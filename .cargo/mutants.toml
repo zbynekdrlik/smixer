@@ -28,6 +28,7 @@ exclude_re = [
   "crates/sx-dante/src/bin/sx-record.rs.* (in|replace) (main|record|follow|say)\\b",
   # What is written into the log, and whether once or each time.
   "crates/sx-server/src/live/loudness.rs.* (with \\|\\||delete !) in send",
+  "crates/sx-server/src/live/follow.rs.* != with == in follow\\b",
   "crates/sx-server/src/engine.rs.* (!= with == in Engine::keep|guard status.success\\(\\)|(in|replace) Engine::heard)",
   "crates/sx-server/src/web.rs.* delete ! in Server::open",
   # A recording has no gap after which its plug-ins would begin anew.
