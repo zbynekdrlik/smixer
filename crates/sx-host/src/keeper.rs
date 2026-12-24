@@ -98,6 +98,9 @@ impl Keeper {
             again: None,
             announced: Retries::default(),
             quiet: Instant::now(),
+            overruns: Retries::default(),
+            overflows: 0,
+            resume: Instant::now(),
             looked: Instant::now(),
             stuck: Duration::ZERO,
             done: 0,
@@ -159,10 +162,14 @@ impl Keeper {
     /// order. A process started again gets these. `None` is a plug-in that saves
     /// none.
     ///
+    /// It waits for the keeper, which may be starting a process: that can take
+    /// as long as the plug-ins need to load.
+    ///
     /// # Errors
     ///
     /// Fails while the plug-ins do not run, and when one of them cannot save;
-    /// the settings saved before then stay the last ones.
+    /// the settings saved before then stay the last ones. One that takes longer
+    /// than ten seconds has its process ended and started again.
     pub fn save(&self) -> Result<Vec<Option<SavedState>>, HostError> {
         self.ask(Command::Save)
     }
@@ -236,6 +243,13 @@ struct Watch {
     announced: Retries,
     /// Until then no announcement is followed.
     quiet: Instant,
+    /// How often the plug-ins were so slow that they have to start from the
+    /// beginning, and how many quanta were given up by then.
+    overruns: Retries,
+    overflows: u64,
+    /// Until then they are left out: heard for a moment only, dropped and heard
+    /// again, they do more harm than good.
+    resume: Instant,
     /// When the process was looked at last.
     looked: Instant,
     /// How long it has had work without finishing any.
@@ -376,16 +390,44 @@ impl Watch {
             let (plugin, reason) = self.refusal(&status);
             self.fail(Failure::Unusable, plugin, reason);
         } else if (status.resync || announced) && !waiting {
-            if announced {
-                self.quiet = self.announced.answered(now);
+            if status.overflows > self.overflows {
+                self.overflows = status.overflows;
+                self.overrun(now);
             }
-            self.shared.unsettled.store(true, Ordering::Release);
-            match self.chain.inner.resync_realtime() {
-                Ok(latency) => self.settle(latency, announced),
-                Err(error) => {
-                    let plugin = self.plugin(slot(&error));
-                    self.fail(Failure::Unusable, plugin, whole(&error));
+            if now >= self.resume {
+                if announced {
+                    self.quiet = self.announced.answered(now);
                 }
+                self.resynchronise(announced);
+            }
+        }
+    }
+
+    /// The plug-ins did not keep up: from when on they get the sound again.
+    fn overrun(&mut self, now: Instant) {
+        let again_in = self.overruns.failed(now);
+        self.resume = now + again_in;
+        if !again_in.is_zero() {
+            self.tell(Event::Failed {
+                how: Failure::TooSlow,
+                plugin: None,
+                reason: "it was too late again and again".into(),
+                again_in,
+            });
+        }
+    }
+
+    /// Lets the plug-ins start from the beginning, in the same process.
+    fn resynchronise(&mut self, announced: bool) {
+        self.shared.unsettled.store(true, Ordering::Release);
+        match self.chain.inner.resync_realtime() {
+            Ok(latency) => {
+                self.overruns.started(Instant::now());
+                self.settle(latency, announced);
+            }
+            Err(error) => {
+                let plugin = self.plugin(slot(&error));
+                self.fail(kind(&error), plugin, whole(&error));
             }
         }
     }
@@ -448,6 +490,7 @@ impl Watch {
                 if let Some(status) = self.chain.inner.realtime_status() {
                     // Sound of the old process may have come in until now.
                     self.unusable = unusable(&status);
+                    self.overflows = status.overflows;
                     self.settle(status.latency, false);
                 }
             }
@@ -527,6 +570,15 @@ fn unusable(status: &RealtimeStatus) -> u64 {
     status.failures + status.non_finite_outputs
 }
 
+/// What an error in a running process means for its chain.
+fn kind(error: &plughost::Error) -> Failure {
+    match error {
+        plughost::Error::Crashed { .. } => Failure::Crashed,
+        plughost::Error::TimedOut { .. } => Failure::Hung,
+        _ => Failure::Unusable,
+    }
+}
+
 /// The plug-in an error happened in.
 fn slot(error: &plughost::Error) -> Option<usize> {
     match error {
@@ -535,5 +587,22 @@ fn slot(error: &plughost::Error) -> Option<usize> {
         | plughost::Error::Cancelled { slot }
         | plughost::Error::Operation { slot, .. } => *slot,
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_error_is_called_what_it_is() {
+        let crashed = plughost::Error::Crashed {
+            slot: Some(0),
+            status: None,
+        };
+        assert_eq!(kind(&crashed), Failure::Crashed);
+        let hung = plughost::Error::TimedOut { slot: Some(0) };
+        assert_eq!(kind(&hung), Failure::Hung);
+        assert_eq!(kind(&plughost::Error::Protocol), Failure::Unusable);
     }
 }

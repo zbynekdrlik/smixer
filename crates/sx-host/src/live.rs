@@ -12,7 +12,7 @@ use sx_dsp::Insert;
 
 use crate::chain::{Chain, HostError, Plugin, Sound};
 use crate::cover::Cover;
-use crate::gather::{Gather, Quantum, Single, to_single};
+use crate::gather::{Gather, Quantum, Single, is_sound, to_single};
 use crate::keeper::{self, Keeper};
 
 /// Frames handed to the plug-ins at once, unless there is a reason for another
@@ -220,8 +220,7 @@ impl Player {
                         (*quanta - 1) * frames >= own
                     }
                 };
-                // One sample that is no number would stay in the mix for good.
-                filled && !faded && self.played.iter().flatten().all(|s| s.is_finite())
+                filled && !faded && is_sound(&self.played)
             }
             Ok(RealtimeOutput::Fallback(FallbackReason::Priming))
                 if matches!(self.since, Since::Opened) =>

@@ -14,6 +14,12 @@ pub(crate) fn to_single(from: &Quantum, to: &mut Single) {
     }
 }
 
+/// Whether every sample is a number. One that is not would stay in the mix for
+/// good.
+pub(crate) fn is_sound(samples: &Single) -> bool {
+    samples.iter().flatten().all(|sample| sample.is_finite())
+}
+
 /// Gathers the mixer's blocks into quanta, and gives back meanwhile what was
 /// made of an earlier one. A sample so comes back one quantum later than it
 /// went in, whatever the blocks are.

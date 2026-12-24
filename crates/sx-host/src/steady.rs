@@ -8,7 +8,7 @@ use sx_dsp::Insert;
 
 use crate::chain::{Chain, HostError, Plugin, Sound, whole};
 use crate::cover::Cover;
-use crate::gather::{Gather, Quantum, Single, to_single};
+use crate::gather::{Gather, Quantum, Single, is_sound, to_single};
 use crate::live::{AHEAD, added};
 
 /// The same chain as a [`LiveChain`](crate::LiveChain), but every quantum waits
@@ -132,7 +132,11 @@ impl Steps {
                 &self.events,
                 &mut self.produced,
             );
-            self.failed = result.err().map(|error| whole(&error));
+            self.failed = match result {
+                Err(error) => Some(whole(&error)),
+                Ok(_) if !is_sound(&played) => Some("a sample that is no number".into()),
+                Ok(_) => None,
+            };
         }
         self.ahead.push_back(played);
     }

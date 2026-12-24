@@ -53,7 +53,8 @@ impl Retries {
     /// again at once: from when on the next of it is answered.
     pub(crate) fn answered(&mut self, now: Instant) -> Instant {
         let next = now + self.failed(now);
-        self.started(now);
+        // The wait is no time in which all was well.
+        self.started(next);
         next
     }
 }
