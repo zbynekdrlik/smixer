@@ -3,3 +3,4 @@
 One line per delivery: date, ticket, pull request, what came of it.
 
 - 24.12.2026 · #3, #5 (both stay open) · PR #10 · v0.2.0 · the mixer from the sources to the stream, with our own gate, compressor, brick wall and equaliser. Open: the offline run (#3), the comparison with Live (#5).
+- 24.12.2026 · #4 (stays open) · on `dev`, for v0.3.0 · plug-ins in real time, every chain in a process of its own that is started again when it crashes or hangs, the dry sound meanwhile; the same in step for renders; `sx-probe live`; a test plug-in for CI. RED 53d807e, 8c4d827 → GREEN 3219dd2, a554c36. Open: all 13 at once on the computer with the real ones, the equaliser's settings compared with the set, a window opened there.
