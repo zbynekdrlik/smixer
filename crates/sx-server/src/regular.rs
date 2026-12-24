@@ -27,11 +27,25 @@ pub struct Regular {
 impl Regular {
     /// The engine said something at `now`.
     pub fn hear(&mut self, now: Instant) -> Option<Told> {
-        None
+        let (since, last) = self.heard.unwrap_or((now, now));
+        let silent = now - last;
+        self.longest = self.longest.max(silent);
+        self.busy += u32::from(silent > BUSY);
+        if now - since < EVERY {
+            self.heard = Some((since, now));
+            return None;
+        }
+        self.heard = Some((now, now));
+        Some(Told {
+            longest: std::mem::take(&mut self.longest),
+            busy: std::mem::take(&mut self.busy),
+        })
     }
 
     /// The engine does not mix: that it says nothing is as it should be.
-    pub fn rest(&mut self) {}
+    pub fn rest(&mut self) {
+        *self = Self::default();
+    }
 }
 
 #[cfg(test)]
