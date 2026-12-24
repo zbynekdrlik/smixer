@@ -171,18 +171,71 @@ fn plug_ins_that_do_not_start_are_told_and_the_sound_goes_past_them() {
         at: Place::Strip("voice".into()),
         nth,
     };
-    let off = |nth| Command::Plugins {
+    let switch = |nth, on| Command::Plugins {
         insert: insert(nth),
-        on: false,
+        on,
     };
-    assert!(client.ask(off(0)).unwrap_err().contains("did not start"));
-    assert!(client.ask(off(1)).unwrap_err().contains("no plug-ins"));
+    let refused = client.ask(switch(1, false)).unwrap_err();
+    assert!(refused.contains("no plug-ins"), "{refused}");
+    // Taken out, they are missed by nobody.
+    client.ask(switch(0, false)).unwrap();
+    client.status(|status| status.chains[0].state == ChainState::Off);
+    client.ask(switch(0, true)).unwrap();
+    client.status(|status| status.chains[0].state == ChainState::Failed);
+    let window = Command::Window {
+        insert: insert(0),
+        plugin: 0,
+        open: true,
+    };
+    let refused = client.ask(window).unwrap_err();
+    assert!(refused.contains("do not run"), "{refused}");
 
     client.ask(open(voice())).unwrap();
     client.ask(open(Fader::Submaster("speech".into()))).unwrap();
     stage.next();
     let [left, _] = stage.next();
     assert_eq!(left.1, RATE / 2, "still in its place in time");
+    engine.stop();
+    stage.stop();
+}
+
+#[test]
+fn plug_ins_that_did_not_start_are_tried_again_until_they_do() {
+    let _one = hold();
+    let folder = tempfile::tempdir().unwrap();
+    let data = folder.path().join("data");
+    let (mixer, stage) = (unique("late-mixer"), unique("late-stage"));
+    let settings = sx_testplug::Settings {
+        gain: 0.5,
+        delay: 6_144,
+    };
+    std::fs::write(folder.path().join("half"), settings.to_state()).unwrap();
+    let insert = "[[mixer.strip.insert]]\nkind = \"plugins\"\n\
+                  [[mixer.strip.insert.plugin]]\nfile = \"sx-testplug.vst3\"\nsettings = \"half\"";
+    let site = write_site(folder.path(), &mixer, &stage, insert);
+    let stage = Stage::start(folder.path(), &stage, &mixer);
+    let engine = Engine::start(&site, &data);
+    let mut client = Client::listening(engine.address);
+    client.status(|status| {
+        let failed = (status.chains.first()).is_some_and(|c| c.state == ChainState::Failed);
+        failed && (status.dante.as_ref()).is_some_and(|d| d.receive[0].receiving)
+    });
+    client.ask(open(voice())).unwrap();
+    client.ask(open(Fader::Submaster("speech".into()))).unwrap();
+    stage.next();
+    let [left, _] = stage.next();
+    assert!((left.2 / PLAYED - 1.0).abs() < 0.001, "{left:?}");
+
+    // What was missing at the start comes: nobody has to switch anything.
+    sx_testplug::install(folder.path()).unwrap();
+    client.status(|status| status.chains[0].state == ChainState::Running);
+    crate::until("the plug-ins are heard", || {
+        let [left, right] = stage.next();
+        // On their way in they take the sound out for a moment, and then every
+        // sound is in its place again.
+        let heard = (left.2 / (PLAYED * 0.5) - 1.0).abs() < 0.001;
+        heard && (left.1, right.1) == (RATE / 2, RATE / 2)
+    });
     engine.stop();
     stage.stop();
 }
