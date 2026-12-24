@@ -52,7 +52,7 @@ fn kept_when_it_ends_by(end: impl FnOnce(&Child, &mut Client)) {
     let engine = start(&site, &data, port);
     let address = (Ipv4Addr::LOCALHOST, port).into();
     until("it listens", || TcpStream::connect(address).is_ok());
-    let mut client = Client::greeted(address);
+    let mut client = Client::listening(address);
     client.status(|status| status.dante.is_some());
     client
         .ask(Ask::Fader {

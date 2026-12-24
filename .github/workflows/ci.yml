@@ -41,9 +41,13 @@ jobs:
           persist-credentials: false
       - name: Rust toolchain (rust-toolchain.toml)
         run: rustup toolchain install
+      # The rig's contract of sx-server is in a crate that also plays sound.
+      - name: ALSA's headers
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -qq && sudo apt-get install -qq --no-install-recommends libasound2-dev
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
-      - run: cargo test --locked --workspace
+      - run: cargo test --locked --workspace --no-fail-fast
 
   # The page, in a real browser on the whole of smixer.
   page:
@@ -55,6 +59,9 @@ jobs:
           persist-credentials: false
       - name: Rust toolchain (rust-toolchain.toml)
         run: rustup toolchain install
+      # The rig's contract of sx-server is in a crate that also plays sound.
+      - name: ALSA's headers
+        run: sudo apt-get update -qq && sudo apt-get install -qq --no-install-recommends libasound2-dev
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
       - uses: taiki-e/install-action@7623a79cdfecb99d681017af368ca353d9f49bb5 # v2.87.19
         with:
@@ -220,6 +227,9 @@ jobs:
           persist-credentials: false
       - name: Rust toolchain (rust-toolchain.toml)
         run: rustup toolchain install
+      # The rig's contract of sx-server is in a crate that also plays sound.
+      - name: ALSA's headers
+        run: sudo apt-get update -qq && sudo apt-get install -qq --no-install-recommends libasound2-dev
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           shared-key: mutation
