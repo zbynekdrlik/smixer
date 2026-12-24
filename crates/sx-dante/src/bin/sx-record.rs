@@ -376,6 +376,10 @@ mod tests {
         assert_eq!(at("21:30"), "2026-01-31T21:30:00+01:00");
         assert_eq!(at("20:15"), "2026-02-01T20:15:00+01:00");
         assert_eq!(at("00:00"), "2026-02-01T00:00:00+01:00");
+        // Just now is a day away.
+        let now = zone.with_ymd_and_hms(2026, 1, 31, 20, 15, 0).unwrap();
+        let end = next(&now, time_of_day("20:15").unwrap()).unwrap();
+        assert_eq!(end.to_rfc3339(), "2026-02-01T20:15:00+01:00");
         assert!(time_of_day("24:00").is_err());
     }
 
