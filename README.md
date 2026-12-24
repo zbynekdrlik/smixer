@@ -36,6 +36,11 @@ It ends after its time, with Ctrl-C, or before the disk is full; a WAV file
 holds 4 h 8 min at 96 kHz. A recorder that was killed leaves files that can be
 read, up to its last two seconds.
 
+It needs the network's clock: from dsync's service on the computer, or by
+listening itself, which on Linux needs the right to port 319
+(`CAP_NET_BIND_SERVICE`) and on Windows Npcap. Without a clock it waits, records
+nothing and says so.
+
 `compare` tells how many frames and milliseconds the second channel is behind
 the first, how many parts of the recording agree on it and whether it stays the
 same, also when the second one carries other sources as well. Where nothing can
