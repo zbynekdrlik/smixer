@@ -1,0 +1,6 @@
+# Whatever cargo runs here (tests, `cargo run`) is a test run for dstack: it
+# serves a Dante device on 127.0.0.1 only and refuses every other address, so
+# nothing started from this repository appears on a site's network. A built
+# program run on its own is not affected.
+[env]
+DSTACK_TEST_LOOPBACK = "1"

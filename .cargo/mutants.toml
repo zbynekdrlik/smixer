@@ -2,8 +2,17 @@ profile = "mutants"
 test_tool = "nextest"
 # What runs plug-ins needs a computer with plug-ins, or processes that crash on
 # purpose; a mutant there costs minutes. Its own tests stay in the test job.
+exclude_globs = ["crates/sx-host/**", "crates/*/examples/**"]
 exclude_re = [
   # Whether a filter's rest of 1e-30 counts as nothing changes the speed only.
   "replace < with (<=|==) in flush",
+  # What only a running Dante device shows. Those tests take seconds each, in
+  # real time, and stay in the test job, as does the one filtered out below.
+  # A field deleted from a struct with a base (`..Default::default()`) cannot be
+  # left out here: cargo-mutants 27.1 does not look those up.
+  "crates/sx-dante/src/device.rs.* (in|replace) (<impl \\w+ for (Shell|Home)|Device::|Home|start|with_free_ports)",
+  "crates/sx-dante/src/device/status.rs.* (in|replace) Live::read",
+  "crates/sx-dante/src/record/mod.rs.* (in|replace) (<impl Drop for Recorder|Recorder::)",
+  "crates/sx-dante/src/bin/sx-record.rs.* (in|replace) (main|record|follow|say)\\b",
 ]
-exclude_globs = ["crates/sx-host/**", "crates/*/examples/**"]
+additional_cargo_test_args = ["-E", "not (package(sx-dante) and (binary(it) or test(sound_thread)))"]
