@@ -3,7 +3,7 @@
 //! It is a stereo effect with a gain and a delay that it really adds and
 //! reports, both kept in its state. What a test needs it to do in the middle of
 //! the sound, it does at a sample of a level that no sound has: [`CRASH`],
-//! [`HANG`], [`SPOIL`], [`LONGER`]. So the test knows the exact frame, and the
+//! [`HANG`], [`SPOIL`], [`LONGER`], [`stall`]. So the test knows the exact frame, and the
 //! host needs no switch that only a test would throw.
 //!
 //! [`install`] puts it where a host finds it.
@@ -13,6 +13,7 @@ mod plugin;
 use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 /// A sample at which the plug-in ends its process.
 pub const CRASH: f64 = 1000.0;
@@ -23,6 +24,22 @@ pub const SPOIL: f64 = 3000.0;
 /// A sample at which the plug-in tells the host that its delay is twice as long
 /// from its next start on.
 pub const LONGER: f64 = 4000.0;
+
+const STALL: f64 = 5000.0;
+
+/// A sample at which the plug-in takes `milliseconds` longer, up to 999.
+#[must_use]
+pub fn stall(milliseconds: u16) -> f64 {
+    STALL + f64::from(milliseconds.min(999))
+}
+
+/// How long the plug-in stalls at a sample of this level.
+fn stalled(level: f64) -> Option<Duration> {
+    let milliseconds = level - STALL;
+    (0.0..1000.0)
+        .contains(&milliseconds)
+        .then(|| Duration::from_secs_f64(milliseconds / 1000.0))
+}
 
 /// What the plug-in keeps in its state.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -112,6 +129,14 @@ mod tests {
         };
         assert_eq!(Settings::from_state(&settings.to_state()), Some(settings));
         assert_eq!(settings.to_state().len(), STATE_BYTES);
+    }
+
+    #[test]
+    fn only_a_stall_stalls() {
+        assert_eq!(stalled(stall(45)), Some(Duration::from_millis(45)));
+        for level in [0.0, 1.0, CRASH, HANG, SPOIL, LONGER, 6000.0] {
+            assert_eq!(stalled(level), None);
+        }
     }
 
     #[test]

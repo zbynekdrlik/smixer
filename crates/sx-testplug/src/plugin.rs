@@ -35,7 +35,7 @@ use vst3::Steinberg::{
 };
 use vst3::{Class, ComPtr, ComRef, ComWrapper, uid};
 
-use crate::{CRASH, HANG, LONGER, SPOIL, STATE_BYTES, Settings};
+use crate::{CRASH, HANG, LONGER, SPOIL, STATE_BYTES, Settings, stalled};
 
 const CLASS: TUID = uid(0x736D_6978, 0x6572_2074, 0x6573_7420, 0x706C_7567);
 const NAME: &str = "sx-testplug";
@@ -88,7 +88,9 @@ impl Effect {
     fn sample(&self, line: &mut VecDeque<f32>, gain: f64, sample: f32) -> f32 {
         let level = f64::from(sample);
         if level == CRASH {
-            std::process::abort();
+            // Not `abort`: the system may take seconds to write down why, and
+            // until then the process looks like one that hangs.
+            std::process::exit(3);
         }
         if level == HANG {
             loop {
@@ -102,6 +104,9 @@ impl Effect {
                 // SAFETY: the host keeps what it gave us alive while we hold it.
                 unsafe { host.restartComponent(int(kLatencyChanged)) };
             }
+        }
+        if let Some(time) = stalled(level) {
+            std::thread::sleep(time);
         }
         line.push_back(if level == SPOIL { f32::NAN } else { sample });
         (f64::from(line.pop_front().unwrap_or_default()) * gain) as f32

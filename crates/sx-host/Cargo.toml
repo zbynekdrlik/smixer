@@ -17,7 +17,10 @@ clap = { version = "4.5", features = ["derive"] }
 # The library and its helper must be the same version.
 plughost = { version = "=0.6.2", features = ["file"] }
 plughost-helper = "=0.6.2"
+sx-dsp = { path = "../sx-dsp" }
 thiserror = "2"
 
 [dev-dependencies]
+assert_no_alloc = "1.1"
+sx-testplug = { path = "../sx-testplug" }
 tempfile = "3"
