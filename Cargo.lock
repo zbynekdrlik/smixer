@@ -2569,6 +2569,7 @@ dependencies = [
  "sx-engine",
  "sx-host",
  "sx-proto",
+ "sx-testplug",
  "tempfile",
  "thiserror 2.0.24",
  "toml 1.2.3+spec-1.1.0",

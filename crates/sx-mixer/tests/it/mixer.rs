@@ -183,3 +183,80 @@ fn plug_ins_that_do_not_start_are_told_and_the_sound_goes_past_them() {
     engine.stop();
     stage.stop();
 }
+
+#[test]
+fn plug_ins_are_heard_at_the_same_moment_and_can_be_taken_out() {
+    let _one = hold();
+    let folder = tempfile::tempdir().unwrap();
+    let data = folder.path().join("data");
+    let (mixer, stage) = (unique("wet-mixer"), unique("wet-stage"));
+    sx_testplug::install(folder.path()).unwrap();
+    let settings = sx_testplug::Settings {
+        gain: 0.5,
+        delay: 6_144,
+    };
+    std::fs::write(folder.path().join("half"), settings.to_state()).unwrap();
+    // Its files are beside the site file.
+    let insert = "[[mixer.strip.insert]]\nkind = \"plugins\"\n\
+                  [[mixer.strip.insert.plugin]]\nfile = \"sx-testplug.vst3\"\nsettings = \"half\"";
+    let site = write_site(folder.path(), &mixer, &stage, insert);
+    let stage = Stage::start(folder.path(), &stage, &mixer);
+    let engine = Engine::start(&site, &data);
+    let mut client = Client::greeted(engine.address);
+    let status = client.status(|status| {
+        let dante = status.dante.as_ref();
+        dante.is_some_and(|d| d.receive[0].receiving) && !status.waits_ms.is_empty()
+    });
+    let chain = &status.chains[0];
+    assert_eq!((chain.state, &chain.problem), (ChainState::Running, &None));
+    // Four quanta of 1024 frames and its own delay.
+    let ms = (4 * 1_024 + 6_144) as f64 / 96.0;
+    assert!((chain.latency_ms - ms).abs() < 1e-9, "{chain:?}");
+
+    client.ask(open(voice())).unwrap();
+    client.ask(open(Fader::Submaster("speech".into()))).unwrap();
+    // On a busy computer the plug-ins may be late, and the dry sound is heard
+    // instead for a moment.
+    let heard = |level: f64| {
+        crate::until("the level is heard", || {
+            let [left, right] = stage.next();
+            assert_eq!((left.1, right.1), (RATE / 2, RATE / 2));
+            (left.2 / level - 1.0).abs() < 0.001
+        });
+    };
+    heard(PLAYED * 0.5);
+    let switch = |on| Command::Plugins {
+        insert: InsertId {
+            at: Place::Strip("voice".into()),
+            nth: 0,
+        },
+        on,
+    };
+    client.ask(switch(false)).unwrap();
+    heard(PLAYED);
+    let status = client.status(|status| status.chains[0].state == ChainState::Off);
+    let off = "the plug-ins of the strip \"voice\" are switched off";
+    assert!(status.problems.iter().any(|p| p == off), "{status:?}");
+    engine.stop();
+
+    // They stay out over a restart, and come back when they are asked to.
+    let engine = Engine::start(&site, &data);
+    let mut client = Client::greeted(engine.address);
+    client.status(|status| (status.chains.first()).is_some_and(|c| c.state == ChainState::Off));
+    heard(PLAYED);
+    client.ask(switch(true)).unwrap();
+    heard(PLAYED * 0.5);
+    // A plug-in without a window says so, and nothing else stops for it.
+    let window = |plugin| Command::Window {
+        insert: InsertId {
+            at: Place::Strip("voice".into()),
+            nth: 0,
+        },
+        plugin,
+        open: true,
+    };
+    client.ask(window(0)).unwrap_err();
+    client.ask(window(7)).unwrap_err();
+    engine.stop();
+    stage.stop();
+}
