@@ -63,7 +63,9 @@ pub fn sound(folder: &Path) -> (u64, Vec<u64>) {
     let Ok(list) = Recording::read(folder) else {
         return (0, vec![0]);
     };
-    let sound = (list.channels.iter()).map(|channel| list.frames - channel.lost);
+    // `frames` is the shortest file's length so far. A longer one may have lost
+    // more than that by now.
+    let sound = (list.channels.iter()).map(|channel| list.frames.saturating_sub(channel.lost));
     (list.frames, sound.collect())
 }
 

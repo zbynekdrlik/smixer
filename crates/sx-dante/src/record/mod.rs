@@ -45,7 +45,7 @@ const MARGIN: u64 = 3840;
 /// How often the headers, the list and the disk are looked after.
 const CARE: Duration = Duration::from_secs(2);
 
-/// How long the writer sleeps when nothing waits.
+/// How long the writer sleeps between two looks at the ring.
 const NAP: Duration = Duration::from_millis(10);
 
 /// The seconds of sound that must fit on the disk beside what is to stay free.
@@ -317,21 +317,17 @@ impl Writer {
     /// Writes the list for good. Windows does not replace a file that somebody
     /// is just reading, so it is tried for a second.
     fn finish_list(&self) -> Result<(), RecordError> {
-        let mut tries = 0;
-        loop {
+        for _ in 0..10 {
             match self.list.write(&self.folder) {
                 Ok(()) => return Ok(()),
-                Err(source) if tries == 10 => {
-                    return Err(RecordError::File {
-                        path: self.folder.join(LIST),
-                        source,
-                    });
-                }
                 Err(error) => tracing::warn!(%error, "{LIST} is not finished yet"),
             }
-            tries += 1;
             std::thread::sleep(Duration::from_millis(100));
         }
+        (self.list.write(&self.folder)).map_err(|source| RecordError::File {
+            path: self.folder.join(LIST),
+            source,
+        })
     }
 
     /// Writes what comes until it is to end.
@@ -340,8 +336,7 @@ impl Writer {
         loop {
             // Read before the ring: what was received until the stop is written.
             let stop = self.shared.stop.load(Ordering::Acquire);
-            let waiting = taps.waiting();
-            for _ in 0..waiting {
+            for _ in 0..taps.waiting() {
                 let Some(head) = taps.next() else { break };
                 self.block(&head, taps)?;
             }
@@ -361,9 +356,7 @@ impl Writer {
                     return Ok(End::Disk);
                 }
             }
-            if waiting == 0 {
-                std::thread::sleep(NAP);
-            }
+            std::thread::sleep(NAP);
         }
     }
 

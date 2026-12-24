@@ -4,9 +4,12 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use assert_no_alloc::{assert_no_alloc, violation_count};
+use dlink::{KeptState, Phase};
 
+use super::status::Received;
 use super::*;
 use crate::record::tap;
+use crate::site::Source;
 
 fn section(text: &str) -> Section {
     let head = "[dante]\nname = \"unit-a\"\nstate = \"state.toml\"\naddress = \"127.0.0.1\"\n";
@@ -38,21 +41,142 @@ fn an_arrival_is_told_per_channel() {
     assert_eq!(told(1), (256, 100, 0));
 }
 
-#[test]
-fn a_flow_is_counted_for_the_channels_in_it() {
-    let live = Live {
+fn live(received: Vec<Received>, flows: Vec<Vec<usize>>) -> Live {
+    Live {
         clock: Clock {
             ready: true,
-            source: "system".into(),
+            source: "system".to_string(),
             holdover: false,
             re_anchors: 0,
         },
-        received: vec![],
-        flows: vec![vec![1, 2], vec![2]],
-        blocks: Blocks::default(),
-    };
+        received,
+        flows,
+        blocks: Blocks {
+            run: 7,
+            ..Blocks::default()
+        },
+    }
+}
+
+#[test]
+fn a_flow_is_counted_for_the_channels_in_it() {
+    let live = live(vec![], vec![vec![1, 2], vec![2]]);
     let receivers: Vec<usize> = (0..3).map(|channel| live.receivers(channel)).collect();
     assert_eq!(receivers, [1, 2, 0]);
+}
+
+#[test]
+fn the_network_takes_its_time_and_a_late_source_s_too() {
+    let network = NetworkTime {
+        receive: 100,
+        later: vec![0, 256],
+        send: 30,
+    };
+    let totals: Vec<u64> = (0..3).map(|channel| network.total(channel)).collect();
+    assert_eq!(totals, [130, 386, 130]);
+}
+
+fn kept(phase: Phase) -> KeptState {
+    KeptState {
+        phase,
+        starts: 3,
+        last_error: Some("setup: no port".to_string()),
+        looks: 9,
+    }
+}
+
+const CHANNELS: &str = "[[dante.receive]]\nlabel = \"In\"\nsource = \"Out 1@box-a\"\n\
+     [[dante.receive]]\nlabel = \"Free\"\n[[dante.transmit]]\nlabel = \"Out\"\n";
+
+#[test]
+fn a_device_that_does_not_run_tells_what_it_will_receive() {
+    let section = section(CHANNELS);
+    let arrivals = Arrivals::new(2);
+    // Sound came until the device was gone.
+    arrivals.note(0, 128, 0, 0);
+    for (phase, state) in [
+        (Phase::Waiting, State::Waiting),
+        (Phase::Retrying, State::Retrying),
+    ] {
+        let receiving = |label: &str, source| Receiving {
+            label: label.to_string(),
+            source,
+            receiving: false,
+            subscription: None,
+            frames: 0,
+            lost: 0,
+            late: 0,
+        };
+        assert_eq!(
+            Status::of(&section, kept(phase), None, &arrivals, None),
+            Status {
+                name: "unit-a".to_string(),
+                rate: 96_000,
+                state,
+                starts: 3,
+                error: Some("setup: no port".to_string()),
+                clock: None,
+                receive: vec![
+                    receiving("In", section.receive[0].source.clone()),
+                    receiving("Free", None)
+                ],
+                transmit: vec![Transmitting {
+                    label: "Out".to_string(),
+                    receivers: 0,
+                }],
+                blocks: Blocks::default(),
+                network: None,
+            }
+        );
+    }
+}
+
+#[test]
+fn a_running_device_tells_what_it_receives_now() {
+    let section = section(CHANNELS);
+    // Another source than the section's: Dante Controller subscribed it.
+    let source = Some(Source::try_from("Out 2@box-b".to_string()).unwrap());
+    let received = Received {
+        source: source.clone(),
+        subscription: Some("Unicast"),
+        frames: 1000,
+        lost: 20,
+        late: 3,
+    };
+    let network = NetworkTime {
+        receive: 1,
+        later: vec![0, 0],
+        send: 2,
+    };
+    let arrivals = Arrivals::new(2);
+    let status = || {
+        let live = live(vec![received.clone()], vec![vec![1]]);
+        let kept = kept(Phase::Running);
+        Status::of(&section, kept, Some(live), &arrivals, Some(network.clone()))
+    };
+    // A tenth of a second but for one frame since sound came.
+    arrivals.note(0, 128, 0, 0);
+    arrivals.note(0, 9599, 0, 9599);
+    let now = status();
+    assert_eq!((now.state, now.blocks.run), (State::Running, 7));
+    assert_eq!(now.clock.map(|clock| clock.ready), Some(true));
+    assert_eq!(now.network.as_ref(), Some(&network));
+    assert_eq!(now.transmit[0].receivers, 1);
+    assert_eq!(
+        now.receive[0],
+        Receiving {
+            label: "In".to_string(),
+            source,
+            receiving: true,
+            subscription: Some("Unicast"),
+            frames: 1000,
+            lost: 20,
+            late: 3,
+        }
+    );
+    assert!(!now.receive[1].receiving, "nothing ever came");
+    arrivals.note(0, 1, 0, 1);
+    assert!(!status().receive[0].receiving, "the source is gone");
 }
 
 struct Silence;

@@ -217,4 +217,39 @@ mod tests {
         let head = taps.next().unwrap();
         assert_eq!((head.start, head.refused, head.unclocked), (24, 0, 0));
     }
+
+    #[test]
+    fn a_block_without_room_for_its_sound_is_refused() {
+        let (mut tap, mut taps) = ring_of(1, 3, 4, Arrivals::new(1));
+        for start in [0, 4, 8] {
+            tap.process(&mut block(&[0.0; 4], Some(start)));
+        }
+        // The writer takes a block's head first, its sound after it.
+        let first = taps.next().unwrap();
+        tap.process(&mut block(&[0.0; 4], Some(12)));
+        taps.part(&first).unwrap();
+        tap.process(&mut block(&[0.0; 4], Some(16)));
+        for (start, refused) in [(4, 0), (8, 0), (16, 1)] {
+            let head = taps.next().unwrap();
+            assert_eq!((head.start, head.refused), (start, refused));
+            taps.part(&head).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_block_longer_than_the_ring_was_made_for_is_refused() {
+        let (mut tap, mut taps) = ring_of(1, 2, 3, Arrivals::new(1));
+        tap.process(&mut block(&[0.0; 4], Some(0)));
+        tap.process(&mut Block::new(3, &[0.0; 3], &mut []).at(4));
+        let head = taps.next().unwrap();
+        assert_eq!((head.start, head.frames, head.refused), (4, 3, 1));
+        assert!(taps.next().is_none());
+    }
+
+    #[test]
+    fn the_ring_holds_four_seconds() {
+        let (tap, _taps) = ring(2, 96_000, 128, Arrivals::new(2));
+        assert_eq!(tap.heads.buffer().capacity(), 3000);
+        assert_eq!(tap.sound.buffer().capacity(), 3000 * 2 * (PREFIX + 128));
+    }
 }
