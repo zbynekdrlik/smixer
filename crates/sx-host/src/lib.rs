@@ -10,7 +10,7 @@
 mod chain;
 mod state;
 
-pub use chain::{Chain, HostError, Parameter, Plugin, Rendered};
+pub use chain::{Chain, HostError, Parameter, Plugin, Rendered, Sound};
 pub use state::{SavedState, StateError};
 
 /// Runs this process as the home of a plug-in chain when it was started as one.

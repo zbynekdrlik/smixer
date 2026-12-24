@@ -2,8 +2,11 @@
 
 use std::path::{Path, PathBuf};
 
-use plughost::file::{FileError, WavOptions, render_wav};
-use plughost::{ChainSlot, Layout, PluginState, Scanner, SpawnOptions, StatePurpose};
+use plughost::file::{FileError, WavFormat, WavOptions, render_wav};
+use plughost::{
+    BundleScan, ChainSlot, Layout, PluginState, ProcessMode, ScanOutcome, Scanner, SpawnOptions,
+    StatePurpose,
+};
 
 use crate::SavedState;
 
@@ -13,6 +16,18 @@ use crate::SavedState;
 pub struct Plugin {
     pub file: PathBuf,
     pub state: Option<SavedState>,
+}
+
+/// The sound a chain is loaded for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Sound {
+    /// Frames a second.
+    pub rate: u32,
+    /// The most frames in one block.
+    pub block: usize,
+    /// What the plug-ins are told: that they play live, or that a file is
+    /// rendered, where a plug-in may take more time for a better result.
+    pub live: bool,
 }
 
 /// One setting of a loaded plug-in, as the plug-in itself words it.
@@ -27,18 +42,75 @@ pub struct Parameter {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rendered {
     pub frames: u64,
-    /// Frames of delay the plug-ins added, already taken out of the file.
+    /// Frames a second in the file; [`frames`](Self::frames) counts them.
+    pub rate: u32,
+    /// Frames of delay the plug-ins added, at the chain's rate, already taken
+    /// out of the file.
     pub latency: u32,
 }
 
 #[derive(Debug, thiserror::Error)]
 pub enum HostError {
-    #[error("{0} holds no plug-in that can be loaded")]
-    NoPlugin(PathBuf),
-    #[error("the plug-in host: {0}")]
-    Host(#[from] plughost::Error),
+    #[error("no plug-in can be loaded from {}: {reason}", .file.display())]
+    NoPlugin { file: PathBuf, reason: String },
+    #[error("the settings given to {name} are those of another plug-in")]
+    OtherSettings { name: String },
+    #[error("the plug-in: {0}")]
+    Plugin(String),
     #[error("the sound file: {0}")]
-    File(#[from] FileError),
+    File(String),
+}
+
+impl From<plughost::Error> for HostError {
+    fn from(error: plughost::Error) -> Self {
+        Self::Plugin(whole(&error))
+    }
+}
+
+impl From<FileError> for HostError {
+    fn from(error: FileError) -> Self {
+        let text = whole(&error);
+        match error {
+            FileError::Render(_) => Self::Plugin(text),
+            _ => Self::File(text),
+        }
+    }
+}
+
+/// An error with everything that caused it; plughost's own text is only the
+/// headline.
+fn whole(error: &dyn std::error::Error) -> String {
+    let mut text = error.to_string();
+    let mut cause = error.source();
+    while let Some(error) = cause {
+        text.push_str(": ");
+        text.push_str(&error.to_string());
+        cause = error.source();
+    }
+    text
+}
+
+/// Why a scan found nothing to load.
+fn nothing_found(scan: &BundleScan) -> HostError {
+    let reason = match &scan.outcome {
+        _ if !scan.path.exists() => "it does not exist".into(),
+        ScanOutcome::Found(_) => {
+            "the file is a plug-in module, but there is no plug-in in it".into()
+        }
+        ScanOutcome::UnsupportedArchitecture => "it is made for another kind of computer".into(),
+        ScanOutcome::InvalidBundle => "it is not a plug-in".into(),
+        ScanOutcome::Failed(failure) => whole(failure),
+        ScanOutcome::Crashed(status) => format!("it crashed while it was loaded ({status})"),
+        ScanOutcome::TimedOut => {
+            "it does not answer; it may be waiting for a click in a window, a licence for example"
+                .into()
+        }
+        other => format!("{other:?}"),
+    };
+    HostError::NoPlugin {
+        file: scan.path.clone(),
+        reason,
+    }
 }
 
 /// Plug-ins in a row, the first one's output feeding the next one.
@@ -48,20 +120,16 @@ pub struct Chain {
 }
 
 impl Chain {
-    /// Starts a process with `plugins` in it, stereo, for sound at `rate` in
-    /// blocks of up to `block` frames. `application` is the executable that
-    /// calls [`run_if_helper`](crate::run_if_helper).
+    /// Starts a process with `plugins` in it, stereo, for `sound`.
+    /// `application` is the executable that calls
+    /// [`run_if_helper`](crate::run_if_helper).
     ///
     /// # Errors
     ///
-    /// Fails when a file holds no plug-in, and when a plug-in does not load,
-    /// refuses its settings or does not run in stereo at that rate.
-    pub fn open(
-        application: &Path,
-        plugins: &[Plugin],
-        rate: u32,
-        block: usize,
-    ) -> Result<Self, HostError> {
+    /// Fails when a file holds no plug-in, when the settings are another
+    /// plug-in's, and when a plug-in does not load, refuses its settings or
+    /// does not run in stereo at that rate.
+    pub fn open(application: &Path, plugins: &[Plugin], sound: Sound) -> Result<Self, HostError> {
         let scanner = Scanner::without_cache(application);
         let mut slots = Vec::with_capacity(plugins.len());
         let mut names = Vec::with_capacity(plugins.len());
@@ -71,9 +139,14 @@ impl Chain {
                 .plugins()
                 .into_iter()
                 .next()
-                .ok_or_else(|| HostError::NoPlugin(plugin.file.clone()))?;
+                .ok_or_else(|| nothing_found(&scan))?;
             let slot = ChainSlot::new(reference);
             slots.push(match &plugin.state {
+                Some(state) if !state.belongs_to(info.id.class_id().as_str()) => {
+                    return Err(HostError::OtherSettings {
+                        name: info.name.clone(),
+                    });
+                }
                 Some(state) => {
                     slot.with_state(PluginState::new(info, state.as_bytes().to_vec(), None))
                 }
@@ -83,7 +156,11 @@ impl Chain {
         }
         let mut inner = plughost::Chain::spawn(application, &slots, &SpawnOptions::default())?;
         let outputs = vec![Layout::Stereo; slots.len()];
-        let config = inner.main_bus_config(f64::from(rate), block, Layout::Stereo, &outputs)?;
+        let mut config =
+            inner.main_bus_config(f64::from(sound.rate), sound.block, Layout::Stereo, &outputs)?;
+        if sound.live {
+            config.mode = ProcessMode::Realtime;
+        }
         inner.prepare_audio(&config)?;
         Ok(Self { inner, names })
     }
@@ -116,11 +193,13 @@ impl Chain {
         Ok(state.component().to_vec())
     }
 
-    /// Every setting of the plug-in at `slot`, in the plug-in's own words.
+    /// The settings of the plug-in at `slot` that have a value, in the
+    /// plug-in's own words.
     ///
     /// # Errors
     ///
-    /// Fails when the plug-in's process is gone.
+    /// Fails when the plug-in has no words for one of its values, and when its
+    /// process is gone.
     pub fn parameters(&mut self, slot: usize) -> Result<Vec<Parameter>, HostError> {
         let mut parameters = Vec::new();
         for (info, value) in self.inner.parameters(slot)? {
@@ -135,16 +214,20 @@ impl Chain {
     }
 
     /// Runs the WAV file `input` through the chain into `output`, as fast as it
-    /// goes, with the plug-ins' delay taken out.
+    /// goes, with the plug-ins' delay taken out. `output` has 32-bit float
+    /// samples, so nothing above full scale is cut off.
     ///
     /// # Errors
     ///
     /// Fails for a file that cannot be read or written or is not in stereo, and
     /// when a plug-in fails on the way; `output` is then left as it was.
     pub fn render(&mut self, input: &Path, output: &Path) -> Result<Rendered, HostError> {
-        let rendered = render_wav(&mut self.inner, input, output, &WavOptions::default())?;
+        let mut options = WavOptions::default();
+        options.format = Some(WavFormat::Float32);
+        let rendered = render_wav(&mut self.inner, input, output, &options)?;
         Ok(Rendered {
             frames: rendered.frames,
+            rate: rendered.sample_rate,
             latency: rendered.latency,
         })
     }

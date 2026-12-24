@@ -8,7 +8,7 @@ The stream mixer that takes the place of Ableton Live on the MBC computer. Assig
 
 ## Build and test
 
-- `cargo fmt --all`, `cargo clippy --all-targets -- -D warnings`, `cargo test`; for Windows `cargo build --release --target x86_64-pc-windows-gnu`. CI runs the same on Linux and Windows.
+- `cargo fmt --all`, `cargo clippy --all-targets -- -D warnings`, `cargo test`; for Windows `cargo build --release --target x86_64-pc-windows-gnu`. CI runs the checks on Linux and Windows; its Windows program is built with the MSVC toolchain. The Rust version is in `rust-toolchain.toml`, the house one.
 - Version: `[workspace.package].version` in `Cargo.toml`.
 - plughost stays inside `sx-host`: none of its types leave the crate. `plughost` and `plughost-helper` are pinned to the same exact version.
 

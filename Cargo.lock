@@ -1302,6 +1302,7 @@ dependencies = [
  "clap",
  "plughost",
  "plughost-helper",
+ "tempfile",
  "thiserror",
 ]
 

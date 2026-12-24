@@ -81,7 +81,7 @@ Rejected: an ASIO application through dasio (not needed, `dlink` does it, and AS
 - **In processes of their own.** The one second of delay leaves several hundred milliseconds spare on every path, so sound goes to the plug-ins well ahead of time. A plug-in that stalls for a moment is not heard at all; Live cannot do this.
 - **When one crashes,** its path goes on without it, at the same time position, while it starts again with its last settings. The page shows it. A safety limiter of our own at the output, idle in normal use, keeps the level within bounds meanwhile.
 - **Their windows** open on the computer as today and can be shown on smixer's page.
-- **Which host: `plughost` 0.6.2,** decided by the test of 24.12.2026 on the computer with the real plug-ins and today's settings (#1, Findings 4). All four load outside Live, take their settings and process sound; the 13 instances need about one logical processor together. If it disappoints later, a small host of our own on the `vst3` 0.3.0 bindings takes its place behind the same types.
+- **Which host: `plughost` 0.6.2,** decided by the test of 24.12.2026 on the computer with the real plug-ins and today's settings (#1, Findings 4). All four load outside Live with their saved settings and process sound; the 13 instances need about one logical processor together. The figures below were taken with files at 96 kHz and the plug-ins told that a file is rendered; they are taken again in live mode (#4). If it disappoints later, a small host of our own on the `vst3` 0.3.0 bindings takes its place behind the same types.
 
 | Plug-in | Delay it adds | Load, one instance |
 |---|---|---|
@@ -118,7 +118,7 @@ Each source needs one more free Dante flow while both run. Checked before the sh
 ## 6. Order of work
 
 - [x] The owner approves this design and the page (24.12.2026)
-- [x] **Do the plug-ins work outside Live:** all four load with today's settings, their latency and load are measured (24.12.2026, #1 Findings 4)
+- [x] **Do the plug-ins work outside Live:** all four load with today's settings, their latency and load are measured (24.12.2026, #1 Findings 4); the equaliser's settings are still to be read back (#4)
 - [ ] The same recording through Live and through the host sounds the same
 - [ ] A recorded service: sources and Ableton's outputs, as the reference for the sound
 - [ ] The engine with the graph and the delays, proven against the recording

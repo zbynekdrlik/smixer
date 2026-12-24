@@ -11,6 +11,13 @@ const WRAPPER: usize = 16;
 /// The name and the length field of the `CcnK` chunk, not counted in it.
 const CHUNK_HEAD: usize = 8;
 
+/// Where the four-letter code of the plug-in stands, after the `CcnK` chunk's
+/// name, length, kind and format, four bytes each.
+const CODE: std::ops::Range<usize> = 32..36;
+/// "VST" in hexadecimal: how the class ID of a VST3 plug-in begins that also
+/// stands for a VST2 one, followed by that plug-in's code.
+const VST2_CLASS: &str = "565354";
+
 /// The settings of one plug-in, checked to be whole.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SavedState(Vec<u8>);
@@ -47,6 +54,20 @@ impl SavedState {
             });
         }
         Ok(Self(bytes))
+    }
+
+    /// Whether these can be the settings of the plug-in with the VST3 class ID
+    /// `class`. Only a class ID that carries a VST2 code can tell; any other
+    /// one is taken.
+    #[must_use]
+    pub fn belongs_to(&self, class: &str) -> bool {
+        let class = class.to_ascii_uppercase();
+        let Some(code) = class.strip_prefix(VST2_CLASS) else {
+            return true;
+        };
+        let mine = self.0.get(CODE).unwrap_or_default();
+        let mine: String = mine.iter().map(|byte| format!("{byte:02X}")).collect();
+        mine.len() == 2 * CODE.len() && code.starts_with(&mine)
     }
 
     #[must_use]
@@ -103,14 +124,30 @@ mod tests {
     fn other_containers_are_refused() {
         let mut other_chunk = state(b"FBCh");
         other_chunk[16] = b'X';
+        let mut other_wrapper = state(b"FBCh");
+        other_wrapper[0] = b'X';
         for bytes in [
             Vec::new(),
             b"VstW".to_vec(),
             b"VST3 a preset file, long enough to hold both headers".to_vec(),
             state(b"")[..22].to_vec(),
             other_chunk,
+            other_wrapper,
         ] {
             assert_eq!(SavedState::new(bytes), Err(StateError::NotJuce));
         }
+    }
+
+    #[test]
+    fn a_state_belongs_to_the_plug_in_whose_code_it_carries() {
+        let saved = SavedState::new(state(b"FBCh\0\0\0\x02abCDthe settings")).unwrap();
+        assert!(saved.belongs_to("56535461624344736F6D65206E616D65"));
+        assert!(saved.belongs_to("56535461624344736f6d65206e616d65"));
+        assert!(!saved.belongs_to("56535461624345736F6D65206E616D65"));
+        // Not a VST2 plug-in's class ID: nothing to compare.
+        assert!(saved.belongs_to("0123456789ABCDEF0123456789ABCDEF"));
+        // Too short to carry a code.
+        let short = SavedState::new(state(b"FBCh")).unwrap();
+        assert!(!short.belongs_to("56535461624344736F6D65206E616D65"));
     }
 }

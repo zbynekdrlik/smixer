@@ -8,7 +8,7 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 use clap::{Args, Parser, Subcommand};
-use sx_host::{Chain, Plugin, SavedState};
+use sx_host::{Chain, Plugin, SavedState, Sound};
 
 #[derive(Parser)]
 #[command(
@@ -24,7 +24,7 @@ struct Cli {
 enum Command {
     /// Loads the chain and prints its delay and the size of the settings it saves back
     Load(ChainArgs),
-    /// Loads the chain and prints every setting of every plug-in
+    /// Loads the chain and prints the settings of every plug-in
     Settings(ChainArgs),
     /// Runs a stereo WAV file through the chain and prints how long it took
     Render {
@@ -46,6 +46,9 @@ struct ChainArgs {
     rate: u32,
     #[arg(long, default_value_t = 1024)]
     block: usize,
+    /// Tell the plug-ins that a file is rendered, not that they play live
+    #[arg(long)]
+    offline: bool,
 }
 
 impl ChainArgs {
@@ -75,9 +78,14 @@ impl ChainArgs {
     fn open(&self) -> Result<(Chain, Vec<Plugin>), Box<dyn Error>> {
         let plugins = self.plugins()?;
         let started = Instant::now();
-        let chain = Chain::open(&std::env::current_exe()?, &plugins, self.rate, self.block)?;
+        let sound = Sound {
+            rate: self.rate,
+            block: self.block,
+            live: !self.offline,
+        };
+        let chain = Chain::open(&std::env::current_exe()?, &plugins, sound)?;
         println!(
-            "loaded in {:.2} s, process {}, delay {} frames = {:.3} ms",
+            "looked up and loaded in {:.2} s, process {}, delay {} frames = {:.3} ms",
             started.elapsed().as_secs_f64(),
             chain.process_id(),
             chain.latency(),
@@ -136,7 +144,7 @@ fn run(command: &Command) -> Result<(), Box<dyn Error>> {
             let started = Instant::now();
             let rendered = chain.render(input, output)?;
             let took = started.elapsed().as_secs_f64();
-            let sound = rendered.frames as f64 / f64::from(args.rate);
+            let sound = rendered.frames as f64 / f64::from(rendered.rate);
             println!(
                 "rendered {sound:.2} s of sound in {took:.2} s = {:.1} % of real time, delay {} frames",
                 took * 100.0 / sound,
