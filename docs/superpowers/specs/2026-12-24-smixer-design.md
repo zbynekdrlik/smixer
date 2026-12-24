@@ -1,6 +1,6 @@
 # smixer: the stream mixer in place of Ableton Live (design, #1)
 
-Status: draft 2 for the owner's approval, 24.12.2026. No code before it. Mockup: `docs/mockups/smixer-page-v2.html`. This repository is public: tracks are described, not named; no hosts, addresses or channel numbers.
+Status: draft 2, approved by the owner on 24.12.2026 to start with; the page is a starting point and grows after the change-over. Mockup: `docs/mockups/smixer-page-v2.html`. This repository is public: tracks are described, not named; no hosts, addresses or channel numbers.
 
 Draft 1 put smixer on Linux with its own processing. The owner ruled on 24.12.2026: first on Windows with the plug-ins in use today; the dependencies are broken one by one after the change-over.
 
@@ -110,7 +110,7 @@ Each source needs one more free Dante flow while both run. Checked before the sh
 
 ## 6. Order of work
 
-- [ ] The owner approves this design and the page
+- [x] The owner approves this design and the page (24.12.2026)
 - [ ] **Do the plug-ins work outside Live:** all four load with today's settings, their latency and load are measured, and the same recording rendered through Live and through the host sounds the same. Nothing is routed anywhere. This decides the host and whether the computer has room
 - [ ] A recorded service: sources and Ableton's outputs, as the reference for the sound
 - [ ] The engine with the graph and the delays, proven against the recording
@@ -125,6 +125,7 @@ Not planned here; every line is a decision of its own when its time comes.
 - A plug-in replaced by our own processing or by one that runs on Linux, decided by a blind comparison (what is available: #1, Findings 3)
 - Leaving Windows, possible once the last Windows-only plug-in is gone
 - Lateness of a source measured by smixer itself instead of by hand
+- A complete page for our needs; the owner finds mockup v2 too simplified (24.12.2026)
 
 ## 8. Open
 
