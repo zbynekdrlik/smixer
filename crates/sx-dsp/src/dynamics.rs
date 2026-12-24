@@ -157,16 +157,13 @@ impl Lowest {
     pub fn next(&mut self, value: f64) -> f64 {
         let window = self.waiting.len();
         let first = self.waiting.get(self.head);
-        if self.len > 0 && first.is_some_and(|(at, _)| at + window as u64 <= self.count) {
+        if first.is_some_and(|(at, _)| at + window as u64 <= self.count) {
             self.head = self.place(1);
             self.len -= 1;
         }
         while let Some(last) = self.len.checked_sub(1) {
-            if self
-                .waiting
-                .get(self.place(last))
-                .is_some_and(|(_, v)| *v < value)
-            {
+            let last_value = self.waiting.get(self.place(last)).map(|(_, v)| v);
+            if last_value.and_then(|v| v.partial_cmp(&value)) == Some(Ordering::Less) {
                 break;
             }
             self.len = last;
