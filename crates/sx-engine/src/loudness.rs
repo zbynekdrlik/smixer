@@ -92,21 +92,22 @@ impl Loudness {
         })
     }
 
-    /// Measures all sound that came since the last call.
+    /// Measures the sound that came since the last call. What comes while this
+    /// measures waits for the next one: a computer too slow for all of it would
+    /// never be done.
     ///
     /// # Errors
     ///
     /// Fails when the library that measures refuses the sound.
     pub fn update(&mut self) -> Result<Loudnesses, ebur128::Error> {
         let width = self.windows.len() * 2;
-        loop {
-            let frames = (self.sound.slots() / width).min(CHUNK);
+        let mut there = self.sound.slots() / width;
+        while there > 0 {
+            let frames = there.min(CHUNK);
             let Ok(chunk) = self.sound.read_chunk(frames * width) else {
                 break;
             };
-            if frames == 0 {
-                break;
-            }
+            there -= frames;
             let (first, second) = chunk.as_slices();
             for (place, window) in self.windows.iter_mut().enumerate() {
                 for (side, into) in [&mut self.left, &mut self.right].into_iter().enumerate() {
