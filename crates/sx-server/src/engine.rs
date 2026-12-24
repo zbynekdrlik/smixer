@@ -224,11 +224,12 @@ impl Engine {
         if negotiate(PROTO, proto) != Some(proto) {
             return Err(refused("it speaks another version"));
         }
+        // Whoever hears that it is there may ask at once.
+        let (asks, mut asked) = mpsc::channel::<Asked>(16);
+        *lock(&self.asks) = Some(asks);
         tracing::info!(version, run, "the engine is there");
         self.tell_engine(Some(EngineView { version, run }));
 
-        let (asks, mut asked) = mpsc::channel::<Asked>(16);
-        *lock(&self.asks) = Some(asks);
         let answers = Mutex::new(HashMap::<u64, Answer>::new());
         let write = async {
             let mut id = 0;

@@ -429,16 +429,17 @@ mod tests {
         }
         assert!(guard.each.len() <= ADDRESSES);
 
-        // The old ones make room for the new ones.
+        // The old ones make room, and only they.
         let mut guard = Guard::default();
-        for n in 1..1_000 {
+        for n in 1..999 {
             guard.mistake(address(n), start);
         }
-        for _ in 0..5 {
-            guard.mistake(HOME, start + FORGET);
+        for later in [HOME, address(999)] {
+            guard.mistake(later, start + Duration::from_secs(60));
         }
+        assert_eq!(guard.each.len(), ADDRESSES);
         guard.mistake(OTHER, start + FORGET);
-        assert_eq!(guard.each.len(), 2);
+        assert_eq!(guard.each.len(), 3);
     }
 
     #[test]
