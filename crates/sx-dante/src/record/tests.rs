@@ -292,9 +292,12 @@ fn it_ends_by_itself_at_the_frame_asked_for() {
 
 #[test]
 fn what_is_on_the_disk_can_be_read_while_it_still_records() {
+    let begun = Instant::now();
     let mut rig = Rig::new(1, None);
     rig.blocks(every(5000, 6000), &[0]);
     until(|| lock(&rig.shared.progress).frames > 0);
+    // The files are looked after now and then, not all the time.
+    assert!(begun.elapsed() >= CARE);
     // As a killed recorder would leave it: copied, never closed.
     let running = rig.folder.path().join("one");
     let copy = rig.folder.path().join("copy");
