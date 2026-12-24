@@ -19,6 +19,7 @@ use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
 use crate::lock;
+use crate::regular::Regular;
 
 /// Between two tries to connect.
 const AGAIN: Duration = Duration::from_millis(500);
@@ -77,6 +78,7 @@ pub struct Engine {
     news: broadcast::Sender<News>,
     asks: Mutex<Option<mpsc::Sender<Asked>>>,
     mixes: watch::Sender<bool>,
+    regular: Mutex<Regular>,
 }
 
 impl Engine {
@@ -93,6 +95,7 @@ impl Engine {
             news: broadcast::channel(WAITING).0,
             asks: Mutex::default(),
             mixes: watch::Sender::new(false),
+            regular: Mutex::default(),
         })
     }
 
@@ -160,15 +163,33 @@ impl Engine {
             ToPage::Status(status) => {
                 if status.dante.is_none() {
                     told.values = None;
+                    lock(&self.regular).rest();
                 }
                 self.mixes_now(status.dante.is_some());
                 told.status = Some(status.clone());
             }
-            ToPage::Values(values) => told.values = Some((Instant::now(), values.clone())),
+            ToPage::Values(values) => {
+                let now = Instant::now();
+                told.values = Some((now, values.clone()));
+                self.heard(now);
+            }
             ToPage::Done { .. } => {}
         }
         // Without a listener nobody needs it.
         let _ = self.news.send(news);
+    }
+
+    fn heard(&self, now: Instant) {
+        let Some(told) = lock(&self.regular).hear(now) else {
+            return;
+        };
+        let longest_ms = told.longest.as_secs_f64() * 1000.0;
+        if told.busy == 0 {
+            tracing::info!(longest_ms, "the engine was heard in time");
+        } else {
+            let busy = told.busy;
+            tracing::warn!(longest_ms, busy, "fohmixer sees the mixer as busy at times");
+        }
     }
 
     fn mixes_now(&self, now: bool) {
@@ -179,6 +200,7 @@ impl Engine {
     fn tell_engine(&self, engine: Option<EngineView>) {
         if engine.is_none() {
             self.mixes_now(false);
+            lock(&self.regular).rest();
             let mut told = lock(&self.told);
             told.status = None;
             told.values = None;

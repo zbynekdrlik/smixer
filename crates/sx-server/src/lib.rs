@@ -9,6 +9,7 @@
 mod engine;
 mod live;
 mod login;
+mod regular;
 mod rig;
 mod site;
 mod web;
