@@ -12,6 +12,7 @@ The stream mixer that takes the place of Ableton Live on the MBC computer. Assig
 - Version: `[workspace.package].version` in `Cargo.toml`. CI wants it higher than on `main`.
 - `sx-dsp` and `sx-engine`: line coverage has a floor (`.github/coverage-floor`), the mixer has a speed limit (`examples/bench.rs`). The tests must notice every mutant of the lines a pull request touches; what is left out, and why, is in `.cargo/mutants.toml`.
 - `sx-dante`: whatever cargo runs here serves a Dante device on 127.0.0.1 only (`.cargo/config.toml`); a built program run by itself goes on the real network, whose names and subscriptions are dcontroller's (zbynekdrlik/dcontroller#346). Its tests with whole devices run in real time: they wait for sound that arrived, never for a time.
+- fohmixer: the tag of `fohmixer-proto` in `Cargo.toml` is also the hub that `crates/sx-conformance/run.sh` builds and runs against smixer; `cargo test` leaves these tests out. The tag goes up when the hub on the MBC computer does.
 - plughost stays inside `sx-host`: none of its types leave the crate. `plughost` and `plughost-helper` are pinned to the same exact version.
 - The tests in `sx-host` run `sx-testplug`, a plug-in of ours that crashes, hangs and stalls on demand. A new test of a live chain judges the sound by what the chain reports, not by the clock: CI computers miss quanta.
 
