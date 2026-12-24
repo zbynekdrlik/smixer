@@ -18,7 +18,7 @@ struct Cli {
     /// The site file: the mixer, and the channels it receives
     #[arg(long)]
     site: PathBuf,
-    /// The recording's folder; it has every channel the site receives
+    /// The recording's folder; it has every channel the site has a source for
     #[arg(long)]
     recording: PathBuf,
     /// The folder for the settings: what the engine keeps in its own, or a copy
@@ -72,8 +72,12 @@ fn told(rendered: &Rendered) -> String {
     let files: String = (rendered.files.iter())
         .map(|file| format!("\n  {}", file.display()))
         .collect();
+    let silent = match rendered.silent.as_slice() {
+        [] => String::new(),
+        inputs => format!("\nsilent, nobody sends them: {}", inputs.join(", ")),
+    };
     format!(
-        "{} frames, {} LUFS, true peak {} dB{files}",
+        "{} frames, {} LUFS, true peak {} dB{files}{silent}",
         rendered.frames,
         level(rendered.loudness.integrated),
         level(rendered.loudness.true_peak),
@@ -96,12 +100,17 @@ mod tests {
                 true_peak: Some(-1.26),
                 ..StreamLoud::default()
             },
+            silent: Vec::new(),
         };
         let files = "\n  Stream L.wav\n  Stream R.wav";
         let loud = format!("96000 frames, -14.0 LUFS, true peak -1.3 dB{files}");
         assert_eq!(told(&rendered), loud);
         rendered.loudness = StreamLoud::default();
-        let silent = format!("96000 frames, nothing LUFS, true peak nothing dB{files}");
+        rendered.silent = vec!["Voice 8".into(), "Voice 9".into()];
+        let silent = format!(
+            "96000 frames, nothing LUFS, true peak nothing dB{files}\n\
+             silent, nobody sends them: Voice 8, Voice 9"
+        );
         assert_eq!(told(&rendered), silent);
     }
 }

@@ -187,6 +187,47 @@ fn a_plug_in_that_fails_on_the_way_ends_it() {
 }
 
 #[test]
+fn an_input_nobody_sends_is_silent() {
+    let sound = sound();
+    let stage = Stage::new("", &sound, RATE);
+    let text = std::fs::read_to_string(&stage.site).unwrap();
+    let reserve = r#"
+        [[mixer.strip]]
+        id = "reserve"
+        name = "Reserve"
+        submaster = "speech"
+        [[mixer.strip.source]]
+        id = "cable"
+        name = "Cable"
+        channels = ["Reserve"]
+        [[dante.receive]]
+        label = "Reserve"
+        "#;
+    std::fs::write(&stage.site, format!("{text}{reserve}")).unwrap();
+    let state = stage.at("data/state.json");
+    let mut saved: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&state).unwrap()).unwrap();
+    saved["state"]["strips"]["reserve"] = saved["state"]["strips"]["voice"].clone();
+    std::fs::write(&state, saved.to_string()).unwrap();
+    let (done, said) = stage.render();
+    assert!(done, "{said}");
+    assert!(
+        said.contains("silent, nobody sends them: Reserve"),
+        "{said}"
+    );
+    for side in stage.stream() {
+        assert_later(&side, &sound, 1.0);
+    }
+
+    // One that somebody sends has to be there.
+    let sent = format!("{text}{reserve}source = \"Reserve@nobody\"");
+    std::fs::write(&stage.site, sent).unwrap();
+    let (done, said) = stage.render();
+    assert!(!done, "{said}");
+    assert!(said.contains("Reserve"), "{said}");
+}
+
+#[test]
 fn what_is_missing_is_said() {
     let sound = sound();
     let stage = Stage::new("", &sound, 48_000);

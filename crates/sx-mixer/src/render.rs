@@ -30,7 +30,7 @@ const FULL: f64 = 8_388_608.0;
 /// What is computed, and with what.
 #[derive(Clone, Debug)]
 pub struct Plan {
-    /// The folder of a recording that has every channel the site receives.
+    /// The folder of a recording that has every channel the site has a source for.
     pub recording: PathBuf,
     /// The folder with what was set (`state.json`) and the changed settings of
     /// the plug-ins, as the engine keeps it.
@@ -80,6 +80,9 @@ pub struct Rendered {
     pub frames: u64,
     pub files: Vec<PathBuf>,
     pub loudness: StreamLoud,
+    /// The inputs that were silent: the recording does not have them, and the
+    /// site knows nobody who sends them.
+    pub silent: Vec<String>,
 }
 
 /// A chain the engine runs while it is asked from outside whether it is well.
@@ -117,8 +120,11 @@ fn saved(data: &Path) -> Result<Saved, RenderError> {
 
 type Samples = hound::WavIntoSamples<BufReader<File>, i32>;
 
-/// The files of the recording in the order of the site's input channels.
-fn sources(site: &SiteFile, plan: &Plan) -> Result<(u64, Vec<(PathBuf, Samples)>), RenderError> {
+/// The files of the recording in the order of the site's input channels;
+/// nothing for a silent one.
+type Sources = Vec<Option<(PathBuf, Samples)>>;
+
+fn sources(site: &SiteFile, plan: &Plan) -> Result<(u64, Sources), RenderError> {
     let list = Recording::read(&plan.recording)?;
     let rate = site.mixer.rate;
     if list.rate != rate {
@@ -129,8 +135,15 @@ fn sources(site: &SiteFile, plan: &Plan) -> Result<(u64, Vec<(PathBuf, Samples)>
     }
     let mut frames = u64::MAX;
     let mut files = Vec::new();
-    for label in site.inputs() {
-        let path = plan.recording.join(&list.channel(&label)?.file);
+    for input in &site.dante.receive {
+        let path = match list.channel(&input.label) {
+            Ok(channel) => plan.recording.join(&channel.file),
+            Err(_) if input.source.is_none() => {
+                files.push(None);
+                continue;
+            }
+            Err(error) => return Err(error.into()),
+        };
         let wav = match WavReader::open(&path) {
             Ok(wav) => wav,
             Err(source) => return Err(RenderError::Wav { path, source }),
@@ -139,7 +152,7 @@ fn sources(site: &SiteFile, plan: &Plan) -> Result<(u64, Vec<(PathBuf, Samples)>
             return Err(RenderError::Format { path, rate });
         }
         frames = frames.min(u64::from(wav.duration()));
-        files.push((path, wav.into_samples()));
+        files.push(Some((path, wav.into_samples())));
     }
     Ok((frames, files))
 }
@@ -209,7 +222,11 @@ pub fn render(
     let mut done = 0;
     while done < frames {
         let now = usize::try_from(frames - done).map_or(BLOCK, |left| left.min(BLOCK));
-        for ((path, samples), channel) in sources.iter_mut().zip(coming.chunks_mut(now)) {
+        for (source, channel) in sources.iter_mut().zip(coming.chunks_mut(now)) {
+            let Some((path, samples)) = source else {
+                channel.fill(0.0);
+                continue;
+            };
             for (to, sample) in channel.iter_mut().zip(samples) {
                 match sample {
                     Ok(sample) => *to = f64::from(sample) / FULL,
@@ -251,6 +268,9 @@ pub fn render(
         frames,
         files,
         loudness: heard.stream,
+        silent: (inputs.into_iter().zip(&sources))
+            .filter_map(|(label, source)| source.is_none().then_some(label))
+            .collect(),
     })
 }
 
