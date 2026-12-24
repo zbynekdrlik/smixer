@@ -317,21 +317,17 @@ impl Writer {
     /// Writes the list for good. Windows does not replace a file that somebody
     /// is just reading, so it is tried for a second.
     fn finish_list(&self) -> Result<(), RecordError> {
-        let mut tries = 0;
-        loop {
+        for _ in 0..10 {
             match self.list.write(&self.folder) {
                 Ok(()) => return Ok(()),
-                Err(source) if tries == 10 => {
-                    return Err(RecordError::File {
-                        path: self.folder.join(LIST),
-                        source,
-                    });
-                }
                 Err(error) => tracing::warn!(%error, "{LIST} is not finished yet"),
             }
-            tries += 1;
             std::thread::sleep(Duration::from_millis(100));
         }
+        (self.list.write(&self.folder)).map_err(|source| RecordError::File {
+            path: self.folder.join(LIST),
+            source,
+        })
     }
 
     /// Writes what comes until it is to end.

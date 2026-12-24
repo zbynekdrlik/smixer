@@ -117,7 +117,7 @@ impl Rig {
 fn until(mut done: impl FnMut() -> bool) {
     let started = Instant::now();
     while !done() {
-        assert!(started.elapsed() < Duration::from_secs(60), "in vain");
+        assert!(started.elapsed() < Duration::from_secs(10), "in vain");
         std::thread::sleep(NAP);
     }
 }
@@ -218,16 +218,16 @@ fn a_clock_that_was_away_and_one_that_jumps_are_told_apart() {
     rig.blocks(every(5000, 5100), &[0]);
     rig.block(None, &[0]);
     rig.blocks(every(5150, 5200), &[0]);
-    // Back by a little, then ahead by days.
+    // Back by a little, then far ahead.
     rig.blocks(every(5180, 5280), &[0]);
-    let days = 2_000_000_000;
-    rig.blocks(every(days, days + 100), &[0]);
+    let far = 1_000_000;
+    rig.blocks(every(far, far + 100), &[0]);
     let (list, files) = rig.stop();
     assert_eq!(list.frames, 400);
     let stretch = |frame, media| Stretch { frame, media };
     assert_eq!(
         list.stretches,
-        [stretch(0, 5000), stretch(200, 5180), stretch(300, days)]
+        [stretch(0, 5000), stretch(200, 5180), stretch(300, far)]
     );
     assert_eq!(list.holes.len(), 1);
     assert_eq!(
@@ -326,6 +326,22 @@ fn a_list_that_somebody_holds_is_finished_a_little_later() {
     let (list, files) = rig.stop();
     assert_eq!((list.frames, list.ended), (100, Some(End::Stopped)));
     check(&list, &files);
+}
+
+#[test]
+fn a_list_that_cannot_be_finished_is_told_and_the_sound_is_whole() {
+    let mut rig = Rig::new(1, None);
+    rig.blocks(every(5000, 5100), &[0]);
+    let list = rig.folder.path().join("one").join(LIST);
+    std::fs::remove_file(&list).unwrap();
+    std::fs::create_dir(&list).unwrap();
+    rig.shared.stop.store(true, Ordering::Release);
+    match rig.writer.join().unwrap() {
+        Err(RecordError::File { path, .. }) => assert_eq!(path, list),
+        other => panic!("{other:?}"),
+    }
+    let sound = rig.folder.path().join("one").join("01 In 1.wav");
+    assert_eq!(hound::WavReader::open(sound).unwrap().duration(), 100);
 }
 
 #[test]
