@@ -42,12 +42,11 @@ pub struct Delay {
 
 impl Delay {
     /// A line for waits up to `longest` frames and blocks up to `block`
-    /// frames at `rate`, that waits `wait` frames.
+    /// frames at `rate`.
     #[must_use]
-    pub fn new(rate: u32, longest: usize, block: usize, wait: usize) -> Self {
+    pub fn new(rate: u32, longest: usize, block: usize) -> Self {
         let frames = longest.saturating_add(block).max(1).next_power_of_two();
         let ms = rate as usize / 1000;
-        let wait = wait.min(longest) as u64;
         Self {
             left: silence(frames),
             right: silence(frames),
@@ -55,8 +54,8 @@ impl Delay {
             end: None,
             since: 0,
             hole: (0, 0),
-            wait,
-            asked: wait,
+            wait: 0,
+            asked: 0,
             moving: None,
             move_frames: u32::try_from(MOVE_MS * ms).unwrap_or(u32::MAX).max(1),
             fade: (FADE_MS * ms) as u64,
@@ -64,7 +63,8 @@ impl Delay {
     }
 
     /// Waits `frames` from now on, at most what the line was made for. The
-    /// sound moves there by a crossfade.
+    /// sound moves there by a crossfade, except before the first block, when
+    /// there is none yet.
     pub fn set_wait(&mut self, frames: usize) {
         self.asked = (frames as u64).min(self.longest);
     }
@@ -112,6 +112,7 @@ impl Delay {
     fn follow(&mut self, start: u64) {
         let Some(end) = self.end else {
             self.since = start;
+            self.wait = self.asked;
             return;
         };
         match start.cmp(&end) {
@@ -155,11 +156,8 @@ impl Delay {
             return (0.0, 0.0);
         }
         let (left, right) = (get(&self.left, time), get(&self.right, time));
-        if age < self.fade {
-            let gain = age as f64 / self.fade as f64;
-            return (left * gain, right * gain);
-        }
-        (left, right)
+        let gain = age.min(self.fade) as f64 / self.fade as f64;
+        (left * gain, right * gain)
     }
 }
 
@@ -237,9 +235,15 @@ mod tests {
         }
     }
 
+    fn waiting(longest: usize, wait: usize) -> Delay {
+        let mut line = Delay::new(RATE, longest, 128);
+        line.set_wait(wait);
+        line
+    }
+
     #[test]
     fn every_frame_comes_out_when_it_is_due_and_the_first_ones_softly() {
-        let mut line = Delay::new(RATE, 1000, 128, 300);
+        let mut line = waiting(1000, 300);
         let mut start = 5_000;
         for frames in [128, 1, 77, 128, 0, 64].into_iter().cycle().take(100) {
             let left = run(&mut line, start, frames);
@@ -255,7 +259,7 @@ mod tests {
     #[test]
     fn the_shortest_and_the_longest_wait_work() {
         for wait in [0, 1000] {
-            let mut line = Delay::new(RATE, 1000, 128, wait as usize);
+            let mut line = waiting(1000, wait as usize);
             check(&mut line, 1, 12_801, |at| said(at.saturating_sub(wait), 1));
         }
     }
@@ -264,7 +268,7 @@ mod tests {
     fn a_hole_of_any_length_moves_nothing_and_loses_nothing_that_came() {
         // The line holds 32768 frames.
         for hole in [128, 9_600, 9_728, 30_080, 32_768, 1_000_064] {
-            let mut line = Delay::new(RATE, 20_000, 128, 15_000);
+            let mut line = waiting(20_000, 15_000);
             check(&mut line, 0, 38_400, |at| {
                 said(at.saturating_sub(15_000), 0)
             });
@@ -279,7 +283,7 @@ mod tests {
 
     #[test]
     fn a_second_hole_right_after_a_long_one_is_silent_too() {
-        let mut line = Delay::new(RATE, 20_000, 128, 15_000);
+        let mut line = waiting(20_000, 15_000);
         check(&mut line, 0, 38_400, |at| {
             said(at.saturating_sub(15_000), 0)
         });
@@ -299,7 +303,7 @@ mod tests {
     #[test]
     fn a_step_back_keeps_what_lies_before_it() {
         for back in [128, 5_120] {
-            let mut line = Delay::new(RATE, 20_000, 128, 15_000);
+            let mut line = waiting(20_000, 15_000);
             check(&mut line, 0, 38_400, |at| {
                 said(at.saturating_sub(15_000), 0)
             });
@@ -308,21 +312,21 @@ mod tests {
         }
         // So far back that the line does not reach there any more: from the
         // oldest frame it still holds, the sound comes in again.
-        let mut line = Delay::new(RATE, 20_000, 128, 15_000);
+        let mut line = waiting(20_000, 15_000);
         check(&mut line, 0, 64_000, |at| {
             said(at.saturating_sub(15_000), 0)
         });
         let oldest = 64_000 - 32_768;
         check(&mut line, 38_400, 96_000, |at| said(at - 15_000, oldest));
         // And farther than the whole line: from the start.
-        let mut line = Delay::new(RATE, 20_000, 128, 15_000);
+        let mut line = waiting(20_000, 15_000);
         check(&mut line, 100_000, 164_000, |at| said(at - 15_000, 100_000));
         check(&mut line, 20_000, 52_000, |at| said(at - 15_000, 20_000));
     }
 
     #[test]
     fn a_step_back_into_a_hole_leaves_no_old_sound() {
-        let mut line = Delay::new(RATE, 20_000, 128, 15_000);
+        let mut line = waiting(20_000, 15_000);
         check(&mut line, 0, 64_000, |at| {
             said(at.saturating_sub(15_000), 0)
         });
@@ -345,7 +349,7 @@ mod tests {
 
     #[test]
     fn a_new_wait_is_reached_in_twenty_milliseconds_without_a_jump() {
-        let mut line = Delay::new(RATE, 1000, 128, 300);
+        let mut line = waiting(1000, 300);
         check(&mut line, 0, 6_400, |at| said(at.saturating_sub(300), 0));
         line.set_wait(500);
         assert_eq!(line.wait(), 500);
@@ -358,7 +362,7 @@ mod tests {
 
     #[test]
     fn a_wait_asked_for_during_a_move_is_reached_after_it() {
-        let mut line = Delay::new(RATE, 1000, 128, 300);
+        let mut line = waiting(1000, 300);
         check(&mut line, 0, 6_400, |at| said(at.saturating_sub(300), 0));
         line.set_wait(500);
         run(&mut line, 6_400, 128);
@@ -374,19 +378,19 @@ mod tests {
 
     #[test]
     fn a_wait_longer_than_the_line_is_cut_to_it() {
-        let mut line = Delay::new(RATE, 1000, 128, 0);
+        let mut line = waiting(1000, 0);
         line.set_wait(5000);
         assert_eq!(line.wait(), 1000);
         for start in (0..7_680).step_by(128) {
             run(&mut line, start, 128);
         }
         check(&mut line, 7_680, 8_960, |at| (at - 1_000) as f64);
-        assert_eq!(Delay::new(RATE, 1000, 128, 5000).wait(), 1000);
+        assert_eq!(waiting(1000, 5000).wait(), 1000);
     }
 
     #[test]
     fn the_end_of_all_time_is_no_reason_to_stop() {
-        let mut line = Delay::new(RATE, 1000, 128, 0);
+        let mut line = waiting(1000, 0);
         for start in [u64::MAX - 200, u64::MAX - 72, u64::MAX] {
             let (mut left, mut right) = ([0.5; 128], [0.5; 128]);
             line.process(start, [&mut left, &mut right]);

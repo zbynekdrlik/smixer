@@ -146,6 +146,11 @@ jobs:
             exit 0
           fi
           cargo mutants --in-diff "$RUNNER_TEMP/pr.diff" --shard "$SHARD/8" --baseline=skip --timeout 60 --jobs 2 --no-shuffle || status=$?
-          # 3: every mutant was noticed, some because the tests hung on them.
-          # 2 is a mutant nobody noticed, 1 and 4 are a fault of the run.
-          case "${status:-0}" in 0|3) ;; *) exit "$status" ;; esac
+          # 3: the tests hung on some mutants, which is noticing them. It is given
+          # also when others were missed, so the list of those decides. 2 is a
+          # mutant nobody noticed, 1 and 4 are a fault of the run.
+          case "${status:-0}" in
+            0) ;;
+            3) [ -f mutants.out/missed.txt ] && [ ! -s mutants.out/missed.txt ] ;;
+            *) exit "$status" ;;
+          esac
