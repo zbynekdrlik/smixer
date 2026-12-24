@@ -17,6 +17,7 @@ ebur128 = "0.1.11"
 rtrb = "0.4"
 serde = { version = "1", features = ["derive"] }
 sx-dsp = { path = "../sx-dsp" }
+sx-proto = { path = "../sx-proto" }
 thiserror = "2"
 triple_buffer = "9"
 

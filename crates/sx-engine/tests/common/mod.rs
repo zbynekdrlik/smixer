@@ -10,8 +10,8 @@ use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use dstack_audio_io::{Block, Planar, Process};
 use sx_dsp::Insert;
 use sx_engine::{
-    BuildError, Control, Engine, InsertSite, Loudness, Place, PluginSite, PluginsSite, Site, State,
-    Surroundings, build,
+    BuildError, Control, Engine, InsertId, InsertSite, Loudness, PluginSite, PluginsSite, Site,
+    State, Surroundings, build,
 };
 
 pub const RATE: u32 = 96_000;
@@ -135,7 +135,7 @@ pub const BELL: &str = r#"
 
 /// Everything open at 0 dB.
 pub fn open(site: &Site) -> State {
-    let mut state = State::for_site(site, &State::default());
+    let mut state = sx_engine::state_for(site, &State::default());
     for strip in state.strips.values_mut() {
         strip.muted = false;
     }
@@ -257,7 +257,7 @@ pub fn try_rig(site: &Site, state: &State, late: &[(&str, usize)]) -> Result<Rig
         .iter()
         .map(|(name, frames)| ((*name).to_owned(), Arc::new(AtomicUsize::new(*frames))))
         .collect();
-    let mut maker = |_: Place<'_>, chain: &PluginsSite| -> Result<Box<dyn Insert>, _> {
+    let mut maker = |_: &InsertId, chain: &PluginsSite| -> Result<Box<dyn Insert>, _> {
         let name = chain.plugins[0].file.to_str().unwrap();
         Ok(match name {
             "key" => Box::new(Key),

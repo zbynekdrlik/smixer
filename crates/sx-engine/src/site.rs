@@ -7,6 +7,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 use sx_dsp::{CompressorSettings, EqualiserSettings, GateSettings, SettingError};
+use sx_proto::{InsertId, LATE_MS, Place, TRIM_DB};
 
 /// The mixer of one site. The order of strips and submasters is the order in
 /// which they are shown.
@@ -166,11 +167,6 @@ pub enum SiteError {
     },
 }
 
-/// What a trim may be, in dB.
-pub const TRIM_DB: (f64, f64) = (-60.0, 40.0);
-/// What the lateness of a source may be, in milliseconds.
-pub const LATE_MS: (f64, f64) = (-1000.0, 5000.0);
-
 /// `value` when it lies in `range`, ends included; not a number never does.
 pub(crate) fn within(
     who: impl FnOnce() -> String,
@@ -234,6 +230,16 @@ fn check_inserts(
 }
 
 impl SourceSite {
+    /// The places of its channels among the input channels `inputs`, left and
+    /// right.
+    pub(crate) fn inputs(&self, inputs: &[String]) -> [usize; 2] {
+        [0, 1].map(|side| {
+            let label = self.channels.get(side).or(self.channels.first());
+            let place = inputs.iter().position(|c| Some(c) == label);
+            place.unwrap_or(usize::MAX)
+        })
+    }
+
     /// How a message calls this source.
     pub(crate) fn called(&self, strip: &StripSite) -> String {
         format!("the source {:?} of the strip {:?}", self.id, strip.id)
@@ -293,6 +299,45 @@ impl Site {
         Ok(())
     }
 
+    /// Every insert, in the order the sound goes through them: sources and
+    /// strips in their order, then the submasters.
+    pub fn inserts(&self) -> impl Iterator<Item = (InsertId, &InsertSite)> {
+        let strips = self.strips.iter().flat_map(|strip| {
+            let sources = strip.sources.iter().map(|source| {
+                let at = Place::Source {
+                    strip: strip.id.clone(),
+                    source: source.id.clone(),
+                };
+                (at, &source.inserts)
+            });
+            sources.chain([(Place::Strip(strip.id.clone()), &strip.inserts)])
+        });
+        let submasters = self.submasters.iter();
+        let submasters = submasters.map(|s| (Place::Submaster(s.id.clone()), &s.inserts));
+        strips.chain(submasters).flat_map(|(at, inserts)| {
+            inserts.iter().enumerate().map(move |(nth, insert)| {
+                let at = at.clone();
+                (InsertId { at, nth }, insert)
+            })
+        })
+    }
+
+    /// Every plug-in, to complete the paths of its files.
+    pub fn plugins_mut(&mut self) -> impl Iterator<Item = &mut PluginSite> {
+        let strips = self.strips.iter_mut().flat_map(|strip| {
+            let sources = strip.sources.iter_mut().map(|source| &mut source.inserts);
+            sources.chain([&mut strip.inserts])
+        });
+        let submasters = self.submasters.iter_mut().map(|s| &mut s.inserts);
+        strips.chain(submasters).flatten().flat_map(|insert| {
+            let plugins = match insert {
+                InsertSite::Plugins(plugins) => plugins.plugins.as_mut_slice(),
+                _ => &mut [],
+            };
+            plugins.iter_mut()
+        })
+    }
+
     /// The place of the submaster `id`.
     pub(crate) fn submaster(
         &self,
@@ -340,6 +385,8 @@ impl Site {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::*;
 
     const TEXT: &str = r#"
@@ -443,6 +490,31 @@ mod tests {
         assert_eq!(site.strips[0].sources[1].trim_db, 0.0);
         let written = toml::to_string(&site).unwrap();
         assert_eq!(toml::from_str::<Site>(&written).unwrap(), site);
+    }
+
+    #[test]
+    fn its_inserts_and_plug_ins_are_told_from_the_sources_on() {
+        let mut site = site();
+        let there: Vec<_> = (site.inserts())
+            .map(|(id, insert)| (id.at.to_string(), id.nth, insert.clone()))
+            .collect();
+        let room = "the source \"hall\" of the strip \"hall\"";
+        let speech = "the submaster \"speech\"";
+        let places: Vec<_> = there.iter().map(|(at, nth, _)| (&**at, *nth)).collect();
+        assert_eq!(places, [(room, 0), (room, 1), (speech, 0), (speech, 1)]);
+        assert_eq!(there[1].2, site.strips[1].sources[0].inserts[1]);
+        assert_eq!(there[2].2, site.submasters[1].inserts[0]);
+
+        for plugin in site.plugins_mut() {
+            plugin.file = Path::new("plug-ins").join(&plugin.file);
+        }
+        let InsertSite::Plugins(chain) = &site.submasters[1].inserts[0] else {
+            panic!("no plug-ins");
+        };
+        let files: Vec<_> = chain.plugins.iter().map(|plugin| &plugin.file).collect();
+        let named =
+            ["compressor.vst3", "limiter.vst3"].map(|name| Path::new("plug-ins").join(name));
+        assert_eq!(files, [&named[0], &named[1]]);
     }
 
     #[test]

@@ -1,0 +1,299 @@
+//! The mixer run from a recording: what the stream would have been, computed
+//! from the recorded sources without a network. The site, the settings and the
+//! plug-ins are the ones of the live mixer, so the result can be laid beside a
+//! recording of the stream, frame by frame.
+
+use std::fs::File;
+use std::io::{BufReader, BufWriter};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
+
+use hound::{SampleFormat, WavReader, WavSpec, WavWriter};
+use sx_dante::record::{ListError, Recording};
+use sx_dante::{Block, Process};
+use sx_dsp::Insert;
+use sx_engine::{BuildError, PluginsSite, STREAM_OUTPUTS, StreamLoud, Surroundings, build};
+use sx_host::{HostError, QUANTUM, SteadyChain};
+use sx_proto::InsertId;
+
+use crate::hand;
+use crate::keep::Saved;
+use crate::running::Untreated;
+use crate::site::SiteFile;
+
+/// The block it computes in. The chains gather their own quanta, so another
+/// one gives the same sound.
+const BLOCK: usize = 1_024;
+/// Full scale of the files, which have 24 bits.
+const FULL: f64 = 8_388_608.0;
+
+/// What is computed, and with what.
+#[derive(Clone, Debug)]
+pub struct Plan {
+    /// The folder of a recording that has every channel the site has a source for.
+    pub recording: PathBuf,
+    /// The folder with what was set (`state.json`) and the changed settings of
+    /// the plug-ins, as the engine keeps it.
+    pub data: PathBuf,
+    /// The folder the stream is written into, a file for each side.
+    pub out: PathBuf,
+    /// The program itself: the plug-ins run in further processes of it.
+    pub application: PathBuf,
+}
+
+/// Why there is no render.
+#[derive(Debug, thiserror::Error)]
+pub enum RenderError {
+    #[error(transparent)]
+    List(#[from] ListError),
+    #[error("{}: {source}", .path.display())]
+    Read {
+        path: PathBuf,
+        source: std::io::Error,
+    },
+    #[error("{}: {source}", .path.display())]
+    Settings {
+        path: PathBuf,
+        source: serde_json::Error,
+    },
+    #[error("{}: {source}", .path.display())]
+    Wav { path: PathBuf, source: hound::Error },
+    #[error("{}: not one channel of 24 bits at {rate} Hz", .path.display())]
+    Format { path: PathBuf, rate: u32 },
+    #[error("the recording has {recorded} frames a second and the site {site}")]
+    Rates { recorded: u32, site: u32 },
+    #[error(transparent)]
+    Build(#[from] BuildError),
+    #[error("the plug-ins at {} ({}) from the frame {frame} on: {source}", .insert.at, .insert.nth)]
+    Plugins {
+        insert: InsertId,
+        frame: u64,
+        source: HostError,
+    },
+    #[error("loudness: {0}")]
+    Loudness(#[from] ebur128::Error),
+}
+
+/// What came out.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Rendered {
+    pub frames: u64,
+    pub files: Vec<PathBuf>,
+    pub loudness: StreamLoud,
+    /// The inputs that were silent: the recording does not have them, and the
+    /// site knows nobody who sends them.
+    pub silent: Vec<String>,
+}
+
+/// A chain the engine runs while it is asked from outside whether it is well.
+struct Watched(Arc<Mutex<SteadyChain>>);
+
+impl Watched {
+    fn with<T>(&self, use_it: impl FnOnce(&mut SteadyChain) -> T) -> T {
+        use_it(&mut self.0.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+}
+
+impl Insert for Watched {
+    fn latency(&self) -> usize {
+        self.with(|chain| chain.latency())
+    }
+
+    fn process(&mut self, sound: [&mut [f64]; 2], key: [&[f64]; 2]) {
+        self.with(|chain| chain.process(sound, key));
+    }
+
+    fn restart(&mut self) {
+        self.with(|chain| chain.restart());
+    }
+}
+
+fn saved(data: &Path) -> Result<Saved, RenderError> {
+    let path = data.join(crate::desk::STATE);
+    match std::fs::read(&path) {
+        Ok(text) => {
+            serde_json::from_slice(&text).map_err(|source| RenderError::Settings { path, source })
+        }
+        Err(source) => Err(RenderError::Read { path, source }),
+    }
+}
+
+type Samples = hound::WavIntoSamples<BufReader<File>, i32>;
+
+/// The files of the recording in the order of the site's input channels;
+/// nothing for a silent one.
+type Sources = Vec<Option<(PathBuf, Samples)>>;
+
+fn sources(site: &SiteFile, plan: &Plan) -> Result<(u64, Sources), RenderError> {
+    let list = Recording::read(&plan.recording)?;
+    let rate = site.mixer.rate;
+    if list.rate != rate {
+        return Err(RenderError::Rates {
+            recorded: list.rate,
+            site: rate,
+        });
+    }
+    let mut frames = u64::MAX;
+    let mut files = Vec::new();
+    for input in &site.dante.receive {
+        let path = match list.channel(&input.label) {
+            Ok(channel) => plan.recording.join(&channel.file),
+            Err(_) if input.source.is_none() => {
+                files.push(None);
+                continue;
+            }
+            Err(error) => return Err(error.into()),
+        };
+        let wav = match WavReader::open(&path) {
+            Ok(wav) => wav,
+            Err(source) => return Err(RenderError::Wav { path, source }),
+        };
+        if wav.spec() != spec(rate) {
+            return Err(RenderError::Format { path, rate });
+        }
+        frames = frames.min(u64::from(wav.duration()));
+        files.push(Some((path, wav.into_samples())));
+    }
+    Ok((frames, files))
+}
+
+fn spec(rate: u32) -> WavSpec {
+    WavSpec {
+        channels: 1,
+        sample_rate: rate,
+        bits_per_sample: 24,
+        sample_format: SampleFormat::Int,
+    }
+}
+
+/// Computes the stream of a whole recording. A frame of the result stands for
+/// the same moment as in the recording: a sound is the total delay later in it
+/// than in its source.
+///
+/// `tell` is told now and then how many frames are done, of how many.
+///
+/// # Errors
+///
+/// Fails when something is missing, and when a plug-in fails on the way: a
+/// render with a part of the sound untreated proves nothing.
+pub fn render(
+    site: &SiteFile,
+    plan: &Plan,
+    mut tell: impl FnMut(u64, u64),
+) -> Result<Rendered, RenderError> {
+    let rate = site.mixer.rate;
+    let Saved { state, off, .. } = saved(&plan.data)?;
+    let (frames, mut sources) = sources(site, plan)?;
+    let inputs = site.inputs();
+    let on = Surroundings {
+        inputs: &inputs,
+        block: BLOCK,
+        // The files hold every sample at its stamp.
+        network: 0,
+    };
+    let mut chains = Vec::new();
+    let mut maker = |id: &InsertId, plugins: &PluginsSite| {
+        if off.contains(id) {
+            return Ok(Box::new(Untreated) as Box<dyn Insert>);
+        }
+        let chain = open(id, plugins, rate, plan)?;
+        let chain = Arc::new(Mutex::new(chain));
+        chains.push((id.clone(), Arc::clone(&chain)));
+        Ok(Box::new(Watched(chain)) as Box<dyn Insert>)
+    };
+    let (mut engine, _control, mut loudness) = build(&site.mixer, &state, on, &mut maker)?;
+
+    let mut files = Vec::new();
+    let mut writers = Vec::new();
+    for output in STREAM_OUTPUTS {
+        let label = site.dante.transmit.get(output).map(|t| t.label.as_str());
+        let path = plan.out.join(format!("{}.wav", label.unwrap_or("Stream")));
+        match WavWriter::create(&path, spec(rate)) {
+            Ok(writer) => writers.push(writer),
+            Err(source) => return Err(RenderError::Wav { path, source }),
+        }
+        files.push(path);
+    }
+
+    let outputs = site.dante.transmit.len();
+    let mut coming = vec![0.0; sources.len() * BLOCK];
+    let mut leaving = vec![0.0; outputs * BLOCK];
+    let mut heard = loudness.update()?;
+    let mut done = 0;
+    while done < frames {
+        let now = usize::try_from(frames - done).map_or(BLOCK, |left| left.min(BLOCK));
+        for (source, channel) in sources.iter_mut().zip(coming.chunks_mut(now)) {
+            let Some((path, samples)) = source else {
+                channel.fill(0.0);
+                continue;
+            };
+            for (to, sample) in channel.iter_mut().zip(samples) {
+                match sample {
+                    Ok(sample) => *to = f64::from(sample) / FULL,
+                    Err(source) => {
+                        let path = path.clone();
+                        return Err(RenderError::Wav { path, source });
+                    }
+                }
+            }
+        }
+        let count = sources.len() * now;
+        let mut block = Block::new(now, &coming[..count], &mut leaving[..outputs * now]).at(done);
+        engine.process(&mut block);
+        for (insert, chain) in &chains {
+            let mut chain = chain.lock().unwrap_or_else(PoisonError::into_inner);
+            chain.check().map_err(|source| RenderError::Plugins {
+                insert: insert.clone(),
+                frame: done,
+                source,
+            })?;
+        }
+        for ((writer, path), channel) in writers.iter_mut().zip(&files).zip(leaving.chunks(now)) {
+            write(writer, channel).map_err(|source| RenderError::Wav {
+                path: path.clone(),
+                source,
+            })?;
+        }
+        heard = loudness.update()?;
+        done += now as u64;
+        tell(done, frames);
+    }
+    for (writer, path) in writers.into_iter().zip(&files) {
+        writer.finalize().map_err(|source| RenderError::Wav {
+            path: path.clone(),
+            source,
+        })?;
+    }
+    Ok(Rendered {
+        frames,
+        files,
+        loudness: heard.stream,
+        silent: (inputs.into_iter().zip(&sources))
+            .filter_map(|(label, source)| source.is_none().then_some(label))
+            .collect(),
+    })
+}
+
+fn write(writer: &mut WavWriter<BufWriter<File>>, channel: &[f64]) -> Result<(), hound::Error> {
+    for sample in channel {
+        let whole = (sample * FULL).round().clamp(-FULL, FULL - 1.0);
+        writer.write_sample(whole as i32)?;
+    }
+    Ok(())
+}
+
+fn open(
+    id: &InsertId,
+    site: &PluginsSite,
+    rate: u32,
+    plan: &Plan,
+) -> Result<SteadyChain, Box<dyn std::error::Error + Send + Sync>> {
+    let plugins = hand::plugins(id, site, &plan.data.join(crate::desk::PLUGINS))?;
+    let plugins: Vec<_> = plugins.into_iter().map(|(_, plugin)| plugin).collect();
+    Ok(SteadyChain::open(
+        &plan.application,
+        &plugins,
+        rate,
+        QUANTUM,
+    )?)
+}

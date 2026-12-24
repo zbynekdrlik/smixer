@@ -11,3 +11,9 @@ TARGETS.md
 
 # Worktrees of parallel work
 /.claude/worktrees/
+/crates/sx-ui/dist/
+
+# The browser tests
+/e2e/node_modules/
+/e2e/test-results/
+/e2e/playwright-report/

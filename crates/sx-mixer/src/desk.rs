@@ -1,0 +1,526 @@
+//! The loop that owns everything: it takes what is asked, has it done, and
+//! tells everyone how things are.
+
+use std::io;
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use sx_dante::device;
+use sx_engine::{Loud, state_for};
+use sx_proto::{
+    ChainStatus, Command, DanteStatus, Desk, DeviceState, Fader, FromEngine, Receiving, Sending,
+    SoundValues, State, Status, StreamValues, StripValues, Values, level,
+};
+
+use crate::health::Judge;
+use crate::keep::Keep;
+use crate::running::{Places, Running, StartError};
+use crate::serve::{self, Peer};
+use crate::site::SiteFile;
+use crate::view;
+
+/// What was set, in the folder for the settings.
+pub(crate) const STATE: &str = "state.json";
+/// The settings of plug-ins changed in their windows, in the same folder.
+pub(crate) const PLUGINS: &str = "plugins";
+
+/// How often levels and loudness are told.
+const VALUES: Duration = Duration::from_millis(66);
+/// How often the status is told, in rounds of values.
+const STATUS: u32 = 8;
+
+/// What the program is started with.
+#[derive(Clone, Debug)]
+pub struct Options {
+    /// The folder for everything that is written.
+    pub data: PathBuf,
+    /// The port on the computer itself; 0 takes any free one.
+    pub port: u16,
+    /// The program itself, for the processes of the plug-ins.
+    pub application: PathBuf,
+}
+
+/// What the loop waits for.
+enum Event {
+    Peers(serve::Event),
+    /// The answer to something that took its time.
+    Done {
+        peer: u64,
+        id: u64,
+        result: Result<(), String>,
+    },
+    Started(Box<Result<Running, StartError>>),
+    Stopped,
+    End,
+}
+
+/// Ends the loop from outside.
+#[derive(Clone)]
+pub struct End(Sender<Event>);
+
+impl End {
+    pub fn end(&self) {
+        // Without a loop there is nothing to end.
+        let _ = self.0.send(Event::End);
+    }
+}
+
+enum Phase {
+    Off,
+    Starting,
+    On(Box<Running>),
+    Stopping,
+    /// It did not start. It stays so until somebody switches it on again: what
+    /// is wrong is in the site file, and does not pass by itself.
+    Failed(String),
+}
+
+/// The mixer's program without its command line.
+pub struct Mixer {
+    site: SiteFile,
+    desk: Desk,
+    places: Places,
+    keep: Keep,
+    /// What was wrong with the saved settings at the start.
+    unread: Option<String>,
+    phase: Phase,
+    peers: Vec<Peer>,
+    judge: Judge,
+    ending: bool,
+    begun: Instant,
+    address: SocketAddr,
+    events: Receiver<Event>,
+    tell: Sender<Event>,
+}
+
+impl Mixer {
+    /// Reads what was set and listens on the port. Nothing sounds yet.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the data folder cannot be used and when the port is taken.
+    pub fn open(site: SiteFile, options: &Options) -> io::Result<Self> {
+        let plugins = options.data.join(PLUGINS);
+        std::fs::create_dir_all(&plugins)?;
+        let (mut keep, unread) = Keep::open(options.data.join(STATE))?;
+        if let Some(problem) = &unread {
+            tracing::error!(problem);
+        }
+        // So that what is told while it is off is what it will start with.
+        keep.saved.state = state_for(&site.mixer, &keep.saved.state);
+        let (tell, events) = channel();
+        let started = SystemTime::now().duration_since(UNIX_EPOCH);
+        let run = format!("{:x}", started.unwrap_or_default().as_nanos());
+        let address = serve::listen(options.port, &run, &tell, Event::Peers)?;
+        tracing::info!(%address, run, "listening");
+        Ok(Self {
+            desk: view::desk(&site.mixer),
+            site,
+            places: Places {
+                plugins,
+                application: options.application.clone(),
+            },
+            keep,
+            unread,
+            phase: Phase::Off,
+            peers: Vec::new(),
+            judge: Judge::default(),
+            ending: false,
+            begun: Instant::now(),
+            address,
+            events,
+            tell,
+        })
+    }
+
+    /// Where it listens.
+    #[must_use]
+    pub fn address(&self) -> SocketAddr {
+        self.address
+    }
+
+    #[must_use]
+    pub fn end(&self) -> End {
+        End(self.tell.clone())
+    }
+
+    /// Runs until [`End::end`], or until somebody connected ends it.
+    pub fn run(mut self) {
+        let mut next = Instant::now();
+        let mut round = 0;
+        loop {
+            self.settle();
+            let wait = next.saturating_duration_since(Instant::now());
+            match self.events.recv_timeout(wait) {
+                Ok(Event::End) | Err(RecvTimeoutError::Disconnected) => break,
+                Ok(event) => self.take(event),
+                Err(RecvTimeoutError::Timeout) => {}
+            }
+            if self.ending {
+                break;
+            }
+            let now = Instant::now();
+            if now >= next {
+                next = now + VALUES;
+                self.round(now, round % STATUS == 0);
+                round += 1;
+            }
+        }
+        if let Err(error) = self.keep.write() {
+            tracing::error!(%error, "what was set last is not saved");
+        }
+        if let Phase::On(running) = self.phase {
+            running.stop();
+        }
+        tracing::info!("ended");
+    }
+
+    /// Goes towards what is asked for: on or off.
+    fn settle(&mut self) {
+        let phase = match (&self.phase, self.keep.saved.power) {
+            (Phase::Off, true) => {
+                let (site, places) = (self.site.clone(), self.places.clone());
+                let saved = self.keep.saved.clone();
+                self.aside("sx-start", move || {
+                    let running = Running::start(&site, &saved.state, &saved.off, &places);
+                    Event::Started(Box::new(running))
+                });
+                Phase::Starting
+            }
+            (Phase::Failed(_), false) => Phase::Off,
+            (Phase::On(_), false) => {
+                if let Phase::On(running) = std::mem::replace(&mut self.phase, Phase::Stopping) {
+                    self.aside("sx-stop", move || {
+                        running.stop();
+                        Event::Stopped
+                    });
+                }
+                Phase::Stopping
+            }
+            _ => return,
+        };
+        self.phase = phase;
+        self.tell_status(Instant::now());
+    }
+
+    /// Does something that takes long on a thread of its own.
+    fn aside(&self, name: &str, what: impl FnOnce() -> Event + Send + 'static) {
+        let tell = self.tell.clone();
+        let thread = std::thread::Builder::new().name(name.into());
+        let started = thread.spawn(move || {
+            // Nobody listens any more when the program ends.
+            let _ = tell.send(what());
+        });
+        if let Err(error) = started {
+            tracing::error!(%error, name, "no thread");
+        }
+    }
+
+    fn take(&mut self, event: Event) {
+        match event {
+            Event::Peers(serve::Event::Came(peer)) => {
+                let greeting = [
+                    FromEngine::Desk(self.desk.clone()),
+                    FromEngine::State(self.keep.saved.state.clone()),
+                    FromEngine::Status(self.status(Instant::now())),
+                ];
+                let id = peer.id;
+                self.peers.push(peer);
+                for message in greeting {
+                    self.answer(id, &message);
+                }
+            }
+            Event::Peers(serve::Event::Gone(peer)) => self.peers.retain(|p| p.id != peer),
+            Event::Peers(serve::Event::Unknown { peer, id, why }) => {
+                self.done(peer, id, Err(why));
+            }
+            Event::Peers(serve::Event::Asked {
+                peer,
+                id,
+                by,
+                command,
+            }) => {
+                let asked = format!("{command:?}");
+                match self.change(peer, id, command) {
+                    Ok(true) => {
+                        tracing::info!(by, asked, "done");
+                        self.tell_state();
+                        self.done(peer, id, Ok(()));
+                    }
+                    // The answer comes later.
+                    Ok(false) => tracing::info!(by, asked, "begun"),
+                    Err(why) => {
+                        tracing::warn!(by, asked, why, "refused");
+                        self.done(peer, id, Err(why));
+                    }
+                }
+            }
+            Event::Done { peer, id, result } => self.done(peer, id, result),
+            Event::Started(running) => {
+                self.phase = match *running {
+                    Ok(running) => {
+                        tracing::info!("the mixer runs");
+                        Phase::On(Box::new(running))
+                    }
+                    Err(error) => {
+                        tracing::error!(%error, "the mixer did not start");
+                        Phase::Failed(error.to_string())
+                    }
+                };
+                self.tell_state();
+                self.tell_status(Instant::now());
+            }
+            Event::Stopped => {
+                tracing::info!("the mixer is off");
+                self.phase = Phase::Off;
+                self.tell_status(Instant::now());
+            }
+            Event::End => {}
+        }
+    }
+
+    /// Makes a change. False: it is under way, and its answer comes later.
+    fn change(&mut self, peer: u64, id: u64, command: Command) -> Result<bool, String> {
+        if let Command::Power { on } = command {
+            if on && matches!(self.phase, Phase::Failed(_)) {
+                self.phase = Phase::Off;
+            }
+            self.keep.saved.power = on;
+            return Ok(true);
+        }
+        if command == Command::End {
+            self.ending = true;
+            return Ok(true);
+        }
+        let running = match &mut self.phase {
+            Phase::On(running) => running,
+            Phase::Starting => return Err("it starts just now; try again in a moment".into()),
+            _ => return Err("it is switched off".into()),
+        };
+        let command = match command {
+            Command::MeasureAgain => {
+                running.loudness.begin_again();
+                return Ok(true);
+            }
+            Command::Plugins { insert, on } => {
+                running.hand(&insert)?.set_on(on);
+                if on {
+                    self.keep.saved.off.remove(&insert);
+                } else {
+                    self.keep.saved.off.insert(insert);
+                }
+                return Ok(true);
+            }
+            Command::Window {
+                insert,
+                plugin,
+                open,
+            } => {
+                let tell = self.tell.clone();
+                let answer = move |result| {
+                    let _ = tell.send(Event::Done { peer, id, result });
+                };
+                let hand = running.hand(&insert)?;
+                hand.window(plugin, open, Box::new(answer));
+                return Ok(false);
+            }
+            command => command,
+        };
+        let control = &mut running.control;
+        let changed = match command {
+            Command::Fader { of, db } => match of {
+                Fader::Strip(strip) => control.set_strip_fader(&strip, db),
+                Fader::Submaster(submaster) => control.set_submaster_fader(&submaster, db),
+            },
+            Command::Mute { of, muted } => match of {
+                Fader::Strip(strip) => control.mute_strip(&strip, muted),
+                Fader::Submaster(submaster) => control.mute_submaster(&submaster, muted),
+            },
+            Command::Pan { strip, pan } => control.set_pan(&strip, pan),
+            Command::Choose { strip, source } => control.choose(&strip, &source),
+            Command::Trim { strip, source, db } => control.set_trim(&strip, &source, db),
+            Command::Late { strip, source, ms } => control.set_late(&strip, &source, ms),
+            Command::Listen { to } => control.listen(to),
+            Command::MeasureAgain
+            | Command::Plugins { .. }
+            | Command::Window { .. }
+            | Command::Power { .. }
+            | Command::End => Ok(()),
+        };
+        changed.map_err(|error| error.to_string())?;
+        if self.keep.saved.state != *control.state() {
+            self.keep.saved.state = control.state().clone();
+        }
+        Ok(true)
+    }
+
+    fn round(&mut self, now: Instant, status: bool) {
+        if let Phase::On(running) = &mut self.phase {
+            running.follow_network();
+            let values = values(running);
+            self.send(&FromEngine::Values(values));
+        }
+        if status {
+            self.tell_status(now);
+        }
+        if let Err(error) = self.keep.tick(now) {
+            tracing::error!(%error, "what was set is not saved, tried again");
+        }
+    }
+
+    fn status(&mut self, now: Instant) -> Status {
+        let mut status = Status {
+            power: self.keep.saved.power,
+            uptime_s: self.begun.elapsed().as_secs(),
+            ..Status::default()
+        };
+        if let Phase::On(running) = &self.phase {
+            let health = running.control.health();
+            let ms = 1_000.0 / f64::from(self.site.mixer.rate);
+            status.lost_frames = health.lost_frames;
+            status.restarts = health.restarts;
+            status.broken = health.broken;
+            if running.knows_network() {
+                let strips = health.waits.into_iter();
+                let in_ms = |waits: Vec<i64>| waits.into_iter().map(|w| w as f64 * ms).collect();
+                status.waits_ms = strips.map(in_ms).collect();
+            }
+            status.dante = Some(dante(running.device.status()));
+            status.chains = chains(running);
+        }
+        let state: &State = &self.keep.saved.state;
+        self.judge.judge(now, &self.desk, state, &mut status);
+        let phase = match &self.phase {
+            Phase::Starting => Some("it starts: the plug-ins are loaded".to_owned()),
+            Phase::Failed(why) => Some(format!("it did not start: {why}")),
+            _ => None,
+        };
+        if let Some(phase) = phase {
+            status.health = sx_proto::Health::Bad;
+            status.problems.insert(0, phase);
+        }
+        if let Some(unread) = &self.unread {
+            status.health = status.health.max(sx_proto::Health::Warn);
+            status.problems.push(unread.clone());
+        }
+        status
+    }
+
+    fn tell_status(&mut self, now: Instant) {
+        let status = self.status(now);
+        self.send(&FromEngine::Status(status));
+    }
+
+    fn tell_state(&mut self) {
+        let state = self.keep.saved.state.clone();
+        self.send(&FromEngine::State(state));
+    }
+
+    fn done(&mut self, peer: u64, id: u64, result: Result<(), String>) {
+        let error = result.err();
+        self.answer(peer, &FromEngine::Done { id, error });
+    }
+
+    /// To everyone. Values only to those who keep up.
+    fn send(&mut self, message: &FromEngine) {
+        let frame = match serve::frame(message) {
+            Ok(frame) => frame,
+            Err(error) => {
+                tracing::error!(%error, "a message could not be made");
+                return;
+            }
+        };
+        let values = matches!(message, FromEngine::Values(_));
+        self.peers
+            .retain(|peer| (values && peer.is_behind()) || peer.send(&frame));
+    }
+
+    fn answer(&mut self, to: u64, message: &FromEngine) {
+        match serve::frame(message) {
+            Ok(frame) => self.peers.retain(|peer| peer.id != to || peer.send(&frame)),
+            Err(error) => tracing::error!(%error, "an answer could not be made"),
+        }
+    }
+}
+
+fn chains(running: &Running) -> Vec<ChainStatus> {
+    let chains = running.chains.iter().map(|chain| match chain {
+        Ok(hand) => hand.status(),
+        Err(status) => status.clone(),
+    });
+    chains.collect()
+}
+
+fn sound(peak: [f64; 2], loud: Loud) -> SoundValues {
+    let lufs = |loud: Option<f64>| loud.map(|lufs| ((lufs * 10.0).round() / 10.0) as f32);
+    SoundValues {
+        peak: peak.map(level),
+        loud: sx_proto::Loud {
+            momentary: lufs(loud.momentary),
+            short_term: lufs(loud.short_term),
+        },
+    }
+}
+
+fn values(running: &mut Running) -> Values {
+    let peaks = running.control.take_peaks();
+    let loud = running.loudness.update().unwrap_or_else(|error| {
+        tracing::error!(%error, "loudness is not measured");
+        sx_engine::Loudnesses::default()
+    });
+    let mut strips = loud.strips.into_iter();
+    let mut submasters = loud.submasters.into_iter();
+    let tenth = |value: Option<f64>| value.map(|v| ((v * 10.0).round() / 10.0) as f32);
+    Values {
+        strips: (peaks.strips.into_iter().zip(peaks.sources))
+            .map(|(peak, sources)| StripValues {
+                sound: sound(peak, strips.next().unwrap_or_default()),
+                sources: sources.into_iter().map(|peak| peak.map(level)).collect(),
+            })
+            .collect(),
+        submasters: (peaks.submasters.into_iter())
+            .map(|peak| sound(peak, submasters.next().unwrap_or_default()))
+            .collect(),
+        stream: StreamValues {
+            sound: sound(peaks.stream, loud.stream.now),
+            integrated: tenth(loud.stream.integrated),
+            true_peak: tenth(loud.stream.true_peak),
+            limiter_db: level(peaks.limiter).min(0.0),
+        },
+    }
+}
+
+fn dante(status: device::Status) -> DanteStatus {
+    let clock = status.clock.is_some_and(|clock| clock.ready);
+    DanteStatus {
+        name: status.name,
+        state: match status.state {
+            device::State::Waiting => DeviceState::Waiting,
+            device::State::Running => DeviceState::Running,
+            device::State::Retrying => DeviceState::Retrying,
+        },
+        starts: status.starts,
+        error: status.blocks.failed.or(status.error),
+        clock,
+        receive: (status.receive.into_iter())
+            .map(|channel| Receiving {
+                label: channel.label,
+                source: channel.source.map(|source| source.to_string()),
+                receiving: channel.receiving,
+                lost: channel.lost,
+                late: channel.late,
+            })
+            .collect(),
+        send: (status.transmit.into_iter())
+            .map(|channel| Sending {
+                label: channel.label,
+                receivers: channel.receivers,
+            })
+            .collect(),
+        lost_blocks: status.blocks.lost,
+        overruns: status.blocks.overruns,
+        longest_us: status.blocks.longest_us,
+    }
+}

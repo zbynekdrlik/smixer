@@ -28,8 +28,13 @@ pub use loudness::{Loud, Loudness, Loudnesses, StreamLoud};
 pub use site::{
     InsertSite, PluginSite, PluginsSite, Site, SiteError, SourceSite, StripSite, SubmasterSite,
 };
-pub use state::{FADER_MAX_DB, FADER_MIN_DB, Listen, State, StripState, SubmasterState, fader};
+pub use state::{fader, state_for};
+pub use sx_proto::{
+    FADER_MAX_DB, FADER_MIN_DB, InsertId, Listen, Place, SourceState, State, StripState,
+    SubmasterState,
+};
 
+use control::Network;
 use engine::{Source, Stereo, Strip, Submaster, change_ramp, gain_ramp, latency, phones_ramp};
 use shared::{Shared, SourceShared, StripShared};
 
@@ -46,28 +51,9 @@ pub struct Surroundings<'a> {
     /// The longest block it computes at once; a longer one is split.
     pub block: usize,
     /// Frames the network takes, from a sample's stamp at its sender to the
-    /// block it comes in, and from the block the stream leaves in to its stamp.
+    /// block it comes in, and from the block the stream leaves in to its
+    /// stamp. [`Control::set_network`] corrects it when it is known better.
     pub network: usize,
-}
-
-/// Where an insert sits.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Place<'a> {
-    Source { strip: &'a str, source: &'a str },
-    Strip(&'a str),
-    Submaster(&'a str),
-}
-
-impl std::fmt::Display for Place<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Source { strip, source } => {
-                write!(f, "the source {source:?} of the strip {strip:?}")
-            }
-            Self::Strip(id) => write!(f, "the strip {id:?}"),
-            Self::Submaster(id) => write!(f, "the submaster {id:?}"),
-        }
-    }
 }
 
 /// Why there is no mixer.
@@ -77,7 +63,7 @@ pub enum BuildError {
     Site(#[from] SiteError),
     #[error("an insert of {place} could not be made")]
     Insert {
-        place: String,
+        place: Place,
         source: Box<dyn std::error::Error + Send + Sync>,
     },
     #[error("loudness cannot be measured")]
@@ -91,7 +77,7 @@ pub(crate) fn frames(ms: f64, rate: u32) -> i64 {
 
 /// Makes plug-ins into an insert.
 type Maker<'m> = dyn FnMut(
-        Place<'_>,
+        &InsertId,
         &PluginsSite,
     ) -> Result<Box<dyn Insert>, Box<dyn std::error::Error + Send + Sync>>
     + 'm;
@@ -99,20 +85,24 @@ type Maker<'m> = dyn FnMut(
 fn make(
     maker: &mut Maker<'_>,
     rate: u32,
-    place: Place<'_>,
+    at: Place,
     inserts: &[InsertSite],
 ) -> Result<Vec<Box<dyn Insert>>, BuildError> {
     let mut made: Vec<Box<dyn Insert>> = Vec::with_capacity(inserts.len());
-    for insert in inserts {
+    for (nth, insert) in inserts.iter().enumerate() {
+        let id = InsertId {
+            at: at.clone(),
+            nth,
+        };
         let insert: Result<Box<dyn Insert>, Box<dyn std::error::Error + Send + Sync>> = match insert
         {
-            InsertSite::Plugins(plugins) => maker(place, plugins),
+            InsertSite::Plugins(plugins) => maker(&id, plugins),
             InsertSite::Gate(settings) => boxed(Gate::new(settings, rate)),
             InsertSite::Compressor(settings) => boxed(Compressor::new(settings, rate)),
             InsertSite::Equaliser(settings) => boxed(Equaliser::new(settings, rate)),
         };
         made.push(insert.map_err(|source| BuildError::Insert {
-            place: place.to_string(),
+            place: id.at,
             source,
         })?);
     }
@@ -128,7 +118,7 @@ fn boxed(
     }
 }
 
-/// Builds the mixer of `site` in the state `saved` (see [`State::for_site`]).
+/// Builds the mixer of `site` in the state `saved` (see [`state_for`]).
 /// `maker` makes the inserts that are plug-ins.
 ///
 /// # Errors
@@ -146,8 +136,9 @@ pub fn build(
     site.check(on.inputs)?;
     let rate = site.rate;
     let block = on.block.max(1);
-    let state = State::for_site(site, saved);
-    let settings = control::settings(site, &state);
+    let state = state_for(site, saved);
+    let network = Network::new(site, on);
+    let settings = control::settings(site, &state, &network);
     let ahead = usize::try_from(frames(LOOK_AHEAD_MS, rate)).unwrap_or(0);
     let limiter = Limiter::new(rate, 10_f64.powf(CEILING_DB / 20.0), ahead);
     let total = frames(site.total_ms, rate);
@@ -164,7 +155,7 @@ pub fn build(
             inserts: make(
                 maker,
                 rate,
-                Place::Submaster(&submaster.id),
+                Place::Submaster(submaster.id.clone()),
                 &submaster.inserts,
             )?,
             gain: gain_ramp(rate, *gain),
@@ -176,7 +167,7 @@ pub fn build(
     let mut said = Vec::with_capacity(site.strips.len());
     for (strip, set) in site.strips.iter().zip(&settings.strips) {
         let submaster = site.submaster(&strip.submaster, String::new)?;
-        let inserts = make(maker, rate, Place::Strip(&strip.id), &strip.inserts)?;
+        let inserts = make(maker, rate, Place::Strip(strip.id.clone()), &strip.inserts)?;
         let after = latency(&inserts)
             + submasters
                 .get(submaster)
@@ -185,21 +176,16 @@ pub fn build(
         let mut rooms = Vec::with_capacity(strip.sources.len());
         for (source, set) in strip.sources.iter().zip(&set.sources) {
             let place = Place::Source {
-                strip: &strip.id,
-                source: &source.id,
+                strip: strip.id.clone(),
+                source: source.id.clone(),
             };
             let inserts = make(maker, rate, place, &source.inserts)?;
             let room = budget - after - latency(&inserts);
             rooms.push(room);
             // A source may turn out to be early by as much as it may be set.
-            let longest = budget + frames(-site::LATE_MS.0, rate);
-            let channel = |side: usize| {
-                let label = source.channels.get(side).or(source.channels.first());
-                let place = on.inputs.iter().position(|c| Some(c) == label);
-                place.unwrap_or(usize::MAX)
-            };
+            let longest = budget + frames(-sx_proto::LATE_MS.0, rate);
             sources.push(Source {
-                channels: [channel(0), channel(1)],
+                channels: source.inputs(on.inputs),
                 trim: gain_ramp(rate, set.trim),
                 late: set.late,
                 line: Delay::new(rate, usize::try_from(longest).unwrap_or(0), block),
@@ -259,7 +245,7 @@ pub fn build(
     };
     Ok((
         engine,
-        Control::new(site.clone(), state, input, shared),
+        Control::new(site.clone(), state, network, input, shared),
         loudness,
     ))
 }

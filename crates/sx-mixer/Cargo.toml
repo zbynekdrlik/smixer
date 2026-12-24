@@ -1,0 +1,42 @@
+[package]
+name = "sx-mixer"
+description = "smixer's engine as a program: the mixer on its Dante device, with its plug-ins, its settings on disk and a port for the server"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[[bin]]
+name = "smixer-engine"
+path = "src/main.rs"
+
+[[bin]]
+name = "sx-render"
+path = "src/bin/sx-render.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+clap = { version = "4.5", features = ["derive"] }
+ctrlc = { version = "3.5", features = ["termination"] }
+ebur128 = "0.1.11"
+hound = "3.5"
+iem-engine-proto.workspace = true
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+sx-dante = { path = "../sx-dante" }
+sx-dsp = { path = "../sx-dsp" }
+sx-engine = { path = "../sx-engine" }
+sx-host = { path = "../sx-host" }
+sx-log = { path = "../sx-log" }
+sx-proto = { path = "../sx-proto" }
+thiserror = "2"
+toml = "1"
+tracing = "0.1"
+
+[dev-dependencies]
+sx-testplug = { path = "../sx-testplug" }
+tempfile = "3"

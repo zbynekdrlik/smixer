@@ -2,7 +2,19 @@ profile = "mutants"
 test_tool = "nextest"
 # What runs plug-ins needs a computer with plug-ins, or processes that crash on
 # purpose; a mutant there costs minutes. Its own tests stay in the test job.
-exclude_globs = ["crates/sx-host/**", "crates/*/examples/**"]
+exclude_globs = [
+  "crates/sx-host/**",
+  "crates/sx-testplug/**",
+  "crates/*/examples/**",
+  # The engine's program on its device, and the hand on its plug-ins.
+  "crates/sx-mixer/src/{desk,hand,main,running}.rs",
+  # What only a browser shows; e2e/ looks at it there. What the page works out
+  # is in logic.rs.
+  "crates/sx-ui/src/{app,control,link,list,login,main,side}.rs",
+  # What only the taskbar of Windows shows; no other system builds it. What the
+  # icon says is in view.rs.
+  "crates/sx-tray/src/{main,windows_tray}.rs",
+]
 exclude_re = [
   # Whether a filter's rest of 1e-30 counts as nothing changes the speed only.
   "replace < with (<=|==) in flush",
@@ -14,5 +26,7 @@ exclude_re = [
   "crates/sx-dante/src/device/status.rs.* (in|replace) Live::read",
   "crates/sx-dante/src/record/mod.rs.* (in|replace) (<impl Drop for Recorder|Recorder::)",
   "crates/sx-dante/src/bin/sx-record.rs.* (in|replace) (main|record|follow|say)\\b",
+  # The render's steps; its tests run the program on files.
+  "crates/sx-mixer/src/bin/sx-render.rs.* (in|replace) (main|run)\\b",
 ]
-additional_cargo_test_args = ["-E", "not (package(sx-dante) and (binary(it) or test(sound_thread)))"]
+additional_cargo_test_args = ["-E", "not ((package(sx-dante) and (binary(it) or test(sound_thread))) or (package(sx-mixer) and test(/^(mixer|program)::/)))"]

@@ -1,0 +1,39 @@
+[package]
+name = "sx-tray"
+description = "smixer's icon in the taskbar: how it is, its page, its address"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[[bin]]
+name = "smixer-tray"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+toml = "1"
+
+[dev-dependencies]
+serde_json = "1"
+
+[target.'cfg(windows)'.dependencies]
+arboard = { version = "3", default-features = false }
+clap = { version = "4.5", features = ["derive"] }
+sx-log = { path = "../sx-log" }
+tracing = "0.1"
+tray-icon = { version = "0.29", default-features = false }
+ureq = { version = "3", default-features = false, features = ["json"] }
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+winreg = "0.56"

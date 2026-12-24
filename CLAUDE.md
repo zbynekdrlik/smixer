@@ -12,12 +12,16 @@ The stream mixer that takes the place of Ableton Live on the MBC computer. Assig
 - Version: `[workspace.package].version` in `Cargo.toml`. CI wants it higher than on `main`.
 - `sx-dsp` and `sx-engine`: line coverage has a floor (`.github/coverage-floor`), the mixer has a speed limit (`examples/bench.rs`). The tests must notice every mutant of the lines a pull request touches; what is left out, and why, is in `.cargo/mutants.toml`.
 - `sx-dante`: whatever cargo runs here serves a Dante device on 127.0.0.1 only (`.cargo/config.toml`); a built program run by itself goes on the real network, whose names and subscriptions are dcontroller's (zbynekdrlik/dcontroller#346). Its tests with whole devices run in real time: they wait for sound that arrived, never for a time.
+- The page (`crates/sx-ui`) is its own build: `trunk build --release` in its folder, and clippy with `--target wasm32-unknown-unknown`. `sx-server` takes `crates/sx-ui/dist` in when it is compiled. `cargo run -p sx-mixer --example rehearsal -- 8490 39301` is all of smixer on this computer with invented sources (PIN 2468); `e2e/` drives the page of it in a browser (`npx playwright test`).
+- `installer/`: Windows PowerShell 5.1, ASCII only. `installer/tests/Test-Install.ps1` runs in CI on a computer that is thrown away, never here or on the mixing computer.
 - plughost stays inside `sx-host`: none of its types leave the crate. `plughost` and `plughost-helper` are pinned to the same exact version.
+- The tests in `sx-host` run `sx-testplug`, a plug-in of ours that crashes, hangs and stalls on demand. A new test of a live chain judges the sound by what the chain reports, not by the clock: CI computers miss quanta.
 
 ## Tests on the MBC computer
 
 It carries the sound of the stream. Tell fohmixer and dasio on a ticket before a test there, and change nothing of Live, its set or the network.
 
-- `sx-probe` works on files only. Run it with `start /low /affinity 3`: CPUs 0-1 are everyone's, 2-3 are dasio's, 4-11 are Live's.
+- CPUs 0-1 are everyone's, 2-3 are dasio's, 4-11 are Live's: start whatever runs there with `/affinity 3`. `sx-probe` opens no sound card and no network; with files it also gets `/low`.
+- `sx-probe live` needs `/normal`: at idle priority its clock starves whenever anything else runs, and it proves nothing. Even on CPUs 0-1 it makes Live's blocks a little longer (dasio's `overruns`), so a long run has a guard that ends it when dasio's `late` or `missed` grows.
 - A file fetched through the gateway may have about 5 MB; fetch a bigger one in parts.
 - Loading smart:comp 2 or smart:deess rewrites the plug-in's own `default` preset in the user's documents, as Live's start does.

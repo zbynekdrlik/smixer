@@ -1,0 +1,24 @@
+[package]
+name = "sx-ui"
+description = "smixer's page: when every source arrives, what shapes it, and how loud the stream is"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+console_error_panic_hook = "0.1"
+futures-channel = "0.3"
+futures-util = { version = "0.3", default-features = false, features = ["async-await-macro", "sink", "std"] }
+gloo-net = { version = "0.6", default-features = false, features = ["http", "json", "websocket"] }
+gloo-timers = { version = "0.3", features = ["futures"] }
+leptos = { version = "0.8.23", features = ["csr"] }
+serde_json = "1"
+sx-proto = { path = "../sx-proto" }
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = ["DomRect", "Element", "Location", "Storage", "Window"] }
