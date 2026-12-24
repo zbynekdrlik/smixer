@@ -1,0 +1,286 @@
+//! A mixer driven without a device: every input is a function of media time,
+//! and what comes out is kept with the time it stands for.
+
+#![allow(dead_code, clippy::unwrap_used, clippy::expect_used)]
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+
+use dstack_audio_io::{Block, Planar, Process};
+use sx_dsp::Insert;
+use sx_engine::{
+    BuildError, Control, Engine, InsertSite, Loudness, Place, PluginSite, PluginsSite, Site, State,
+    Surroundings, build,
+};
+
+pub const RATE: u32 = 96_000;
+/// What the network takes in these tests, in frames.
+pub const NETWORK: usize = 1_500;
+/// The total delay of the site below, in frames.
+pub const TOTAL: u64 = 48_000;
+
+/// Two submasters, `room` steered by `speech`; strips with one side, with two
+/// sides and with two sources that arrive at different times.
+pub const SITE: &str = r#"
+    rate = 96000
+    total_ms = 500.0
+
+    [[submaster]]
+    id = "room"
+    name = "Room"
+    key = "speech"
+    [[submaster]]
+    id = "speech"
+    name = "Speech"
+    [[submaster]]
+    id = "music"
+    name = "Music"
+
+    [[strip]]
+    id = "voice"
+    name = "Voice"
+    submaster = "speech"
+    [[strip.source]]
+    id = "cable"
+    name = "Cable"
+    channels = ["Voice"]
+    [[strip.source]]
+    id = "radio"
+    name = "Radio"
+    channels = ["Radio"]
+    late_ms = 169.0
+
+    [[strip]]
+    id = "band"
+    name = "Band"
+    submaster = "music"
+    [[strip.source]]
+    id = "band"
+    name = "Band"
+    channels = ["Band L", "Band R"]
+    late_ms = 98.33
+
+    [[strip]]
+    id = "hall"
+    name = "Hall"
+    submaster = "room"
+    [[strip.source]]
+    id = "hall"
+    name = "Hall"
+    channels = ["Hall L", "Hall R"]
+    late_ms = -8.0
+"#;
+
+pub const INPUTS: [&str; 6] = ["Voice", "Radio", "Band L", "Band R", "Hall L", "Hall R"];
+
+pub fn site() -> Site {
+    toml::from_str(SITE).unwrap()
+}
+
+/// An insert that the tests make by the name of its "file".
+pub fn insert(name: &str) -> InsertSite {
+    InsertSite::Plugins(PluginsSite {
+        plugins: vec![PluginSite {
+            file: name.into(),
+            settings: None,
+        }],
+    })
+}
+
+/// Everything open at 0 dB.
+pub fn open(site: &Site) -> State {
+    let mut state = State::for_site(site, &State::default());
+    for strip in state.strips.values_mut() {
+        strip.muted = false;
+    }
+    for submaster in state.submasters.values_mut() {
+        submaster.muted = false;
+    }
+    state
+}
+
+/// Adds a delay it reports; the delay can be changed from outside.
+pub struct Late {
+    frames: Arc<AtomicUsize>,
+    past: [Vec<f64>; 2],
+}
+
+impl Late {
+    pub fn new(frames: Arc<AtomicUsize>) -> Self {
+        Self {
+            frames,
+            past: [vec![0.0; 1 << 16], vec![0.0; 1 << 16]],
+        }
+    }
+}
+
+impl Insert for Late {
+    fn latency(&self) -> usize {
+        self.frames.load(Relaxed)
+    }
+
+    fn process(&mut self, sound: [&mut [f64]; 2], _key: [&[f64]; 2]) {
+        let late = self.latency();
+        for (side, past) in sound.into_iter().zip(&mut self.past) {
+            let count = side.len();
+            let from = past.len() - count;
+            past.copy_within(count.., 0);
+            past[from..].copy_from_slice(side);
+            let from = from - late;
+            side.copy_from_slice(&past[from..from + count]);
+        }
+    }
+}
+
+/// Gives the key instead of its own sound.
+pub struct Key;
+
+impl Insert for Key {
+    fn latency(&self) -> usize {
+        0
+    }
+
+    fn process(&mut self, sound: [&mut [f64]; 2], key: [&[f64]; 2]) {
+        for (side, key) in sound.into_iter().zip(key) {
+            side.copy_from_slice(key);
+        }
+    }
+}
+
+/// Doubles the sound.
+pub struct Double;
+
+impl Insert for Double {
+    fn latency(&self) -> usize {
+        0
+    }
+
+    fn process(&mut self, sound: [&mut [f64]; 2], _key: [&[f64]; 2]) {
+        sound.into_iter().flatten().for_each(|x| *x *= 2.0);
+    }
+}
+
+/// Breaks the sound that is over a half.
+pub struct Broken;
+
+impl Insert for Broken {
+    fn latency(&self) -> usize {
+        0
+    }
+
+    fn process(&mut self, sound: [&mut [f64]; 2], _key: [&[f64]; 2]) {
+        let loud = sound.into_iter().flatten().filter(|x| x.abs() > 0.5);
+        loud.for_each(|x| *x = f64::NAN);
+    }
+}
+
+pub struct Rig {
+    pub engine: Engine,
+    pub control: Control,
+    pub loudness: Loudness,
+    /// The delays of the inserts called `late-<name>`.
+    pub late: BTreeMap<String, Arc<AtomicUsize>>,
+    /// The media time of the next block.
+    pub at: u64,
+    /// Stream left and right, headphones left and right, by media time.
+    pub heard: Vec<(u64, [f64; 4])>,
+    outputs: usize,
+}
+
+pub fn try_rig(site: &Site, state: &State, late: &[(&str, usize)]) -> Result<Rig, BuildError> {
+    let inputs = INPUTS.map(String::from);
+    let on = Surroundings {
+        inputs: &inputs,
+        block: 128,
+        network: NETWORK,
+    };
+    let late: BTreeMap<String, Arc<AtomicUsize>> = late
+        .iter()
+        .map(|(name, frames)| ((*name).to_owned(), Arc::new(AtomicUsize::new(*frames))))
+        .collect();
+    let mut maker = |_: Place<'_>, insert: &InsertSite| -> Result<Box<dyn Insert>, _> {
+        let InsertSite::Plugins(chain) = insert;
+        let name = chain.plugins[0].file.to_str().unwrap();
+        Ok(match name {
+            "key" => Box::new(Key),
+            "double" => Box::new(Double),
+            "broken" => Box::new(Broken),
+            _ => match late.get(name) {
+                Some(frames) => Box::new(Late::new(Arc::clone(frames))),
+                None => return Err(format!("{name} is not there").into()),
+            },
+        })
+    };
+    let (engine, control, loudness) = build(site, state, on, &mut maker)?;
+    Ok(Rig {
+        engine,
+        control,
+        loudness,
+        late,
+        at: 0,
+        heard: Vec::new(),
+        outputs: 4,
+    })
+}
+
+pub fn rig(site: &Site, late: &[(&str, usize)]) -> Rig {
+    try_rig(site, &open(site), late).unwrap()
+}
+
+impl Rig {
+    /// Computes one block of `frames` frames. `sound` gives the sample of an
+    /// input at a media time.
+    pub fn block(&mut self, frames: usize, sound: &dyn Fn(&str, u64) -> f64) {
+        let mut input = Vec::with_capacity(INPUTS.len() * frames);
+        for name in INPUTS {
+            input.extend((0..frames as u64).map(|k| sound(name, self.at + k)));
+        }
+        let mut output = vec![9.0; self.outputs * frames];
+        let mut block = Block::new(frames, &input, &mut output).at(self.at);
+        self.engine.process(&mut block);
+        for k in 0..frames {
+            let heard = [0, 1, 2, 3].map(|side| output[side * frames + k]);
+            self.heard.push((self.at + k as u64, heard));
+        }
+        self.at += frames as u64;
+    }
+
+    /// Computes blocks of 128 frames up to the media time `end`.
+    pub fn run(&mut self, end: u64, sound: &dyn Fn(&str, u64) -> f64) {
+        while self.at < end {
+            self.block(128, sound);
+        }
+    }
+
+    /// What the stream was at the media time `at`.
+    pub fn stream(&self, at: u64) -> [f64; 2] {
+        let (_, heard) = self.heard.iter().find(|(t, _)| *t == at).unwrap();
+        [heard[0], heard[1]]
+    }
+
+    /// Every frame of the stream that is not silent.
+    pub fn sounds(&self) -> Vec<(u64, [f64; 2])> {
+        let heard = self.heard.iter().map(|(t, h)| (*t, [h[0], h[1]]));
+        heard
+            .filter(|(_, h)| h.iter().any(|x| x.abs() > 1e-9))
+            .collect()
+    }
+}
+
+/// A buffer for tests that call the engine themselves.
+pub fn planar(frames: usize) -> (Planar, Planar) {
+    (Planar::new(INPUTS.len(), frames), Planar::new(4, frames))
+}
+
+/// Numbers that look random and are the same every time.
+pub struct Dice(pub u64);
+
+impl Dice {
+    pub fn below(&mut self, end: u64) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0 % end
+    }
+}
