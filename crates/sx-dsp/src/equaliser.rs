@@ -37,6 +37,10 @@ pub enum Shape {
     HighShelf,
 }
 
+/// The steepest shelf: `iem_dsp` goes no further than a slope of 1.2, whatever
+/// it is asked for, and that is a little above this Q.
+const SHELF_Q_MAX: f64 = 0.77;
+
 fn flat_q() -> f64 {
     core::f64::consts::FRAC_1_SQRT_2
 }
@@ -47,10 +51,10 @@ impl BandSettings {
         let width = match self.shape {
             Shape::LowCut | Shape::Bell => 2.0 / LN_2 * (0.5 / self.q).asinh(),
             Shape::LowShelf | Shape::HighShelf => {
-                // The slope S that gives this Q, and the width ReaEQ has for S.
+                // One by the slope S that gives this Q; `iem_dsp` takes the
+                // root of it as the width.
                 let a = gain(self.gain_db).sqrt();
-                let slope = (1.0 / (self.q * self.q) - 2.0) / (a + 1.0 / a) + 1.0;
-                slope.max(0.0).sqrt()
+                ((1.0 / (self.q * self.q) - 2.0) / (a + 1.0 / a) + 1.0).sqrt()
             }
         };
         Band {
@@ -80,10 +84,14 @@ impl EqualiserSettings {
             BANDS as f64,
         )])?;
         for band in &self.bands {
+            let steepest = match band.shape {
+                Shape::LowCut | Shape::Bell => 20.0,
+                Shape::LowShelf | Shape::HighShelf => SHELF_Q_MAX,
+            };
             check(&[
                 ("a frequency (Hz) of", band.hz, FREQ_MIN, FREQ_MAX),
                 ("a gain (dB) of", band.gain_db, -24.0, 12.0),
-                ("a Q of", band.q, 0.4, 20.0),
+                ("a Q of", band.q, 0.4, steepest),
             ])?;
         }
         Ok(())
