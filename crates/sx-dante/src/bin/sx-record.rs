@@ -1,0 +1,274 @@
+//! Records channels of a Dante network, each into a file of its own, and
+//! tells how much later one of them is in another (#6).
+
+use std::error::Error;
+use std::io::Write;
+use std::path::PathBuf;
+use std::process::ExitCode;
+use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
+use std::time::Duration;
+
+use chrono::{DateTime, Days, Local, NaiveTime, TimeZone};
+use clap::{Args, Parser, Subcommand};
+use sx_dante::compare::{Answer, FARTHEST, compare};
+use sx_dante::device::State;
+use sx_dante::record::{End, Plan, Progress, Recorder, Recording, clock_time};
+use sx_dante::{Section, Status};
+use tracing_subscriber::EnvFilter;
+
+/// How often it is told how the recording goes.
+const TELL: u32 = 10;
+
+#[derive(Parser)]
+#[command(
+    version,
+    about = "Records channels of a Dante network and compares recorded channels"
+)]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Receives the channels of a site file and writes each into a WAV file, until Ctrl-C
+    Record(RecordArgs),
+    /// Tells how much later the second recorded channel is than the first
+    Compare(CompareArgs),
+}
+
+#[derive(Args)]
+struct RecordArgs {
+    /// The site file; its [dante] section says what is received
+    #[arg(long)]
+    site: PathBuf,
+    /// The recording gets a folder of its own in here, named by the time
+    #[arg(long)]
+    out: PathBuf,
+    /// How long to record, such as `90s` or `1h 30m`, from the first sound block on
+    #[arg(long = "for", value_name = "DURATION", conflicts_with = "until", value_parser = humantime::parse_duration)]
+    length: Option<Duration>,
+    /// The time of day at which it ends, the next one to come
+    #[arg(long, value_name = "HH:MM", value_parser = time_of_day)]
+    until: Option<NaiveTime>,
+    /// The gigabytes that stay free on the disk: the recording ends before
+    #[arg(long, value_name = "GB", default_value_t = 2)]
+    keep_free: u64,
+}
+
+#[derive(Args)]
+struct CompareArgs {
+    /// The earlier one: a mono WAV file, or with --in a channel's label or number
+    first: String,
+    /// The later one, such as the stream that carries the first
+    second: String,
+    /// The recording's folder
+    #[arg(long = "in", value_name = "FOLDER")]
+    folder: Option<PathBuf>,
+    /// The largest offset looked for, in seconds, both ways
+    #[arg(long, value_name = "SECONDS", default_value_t = FARTHEST)]
+    farthest: f64,
+}
+
+fn time_of_day(text: &str) -> Result<NaiveTime, String> {
+    NaiveTime::parse_from_str(text, "%H:%M").map_err(|_| "not a time such as 21:30".to_string())
+}
+
+fn main() -> ExitCode {
+    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("warn"));
+    tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_writer(std::io::stderr)
+        .init();
+    let done = match Cli::parse().command {
+        Command::Record(args) => record(&args),
+        Command::Compare(args) => compare_channels(&args),
+    };
+    done.unwrap_or_else(|error| {
+        eprintln!("{error}");
+        ExitCode::FAILURE
+    })
+}
+
+/// Prints a line. A recording does not end because nobody reads its output.
+fn say(line: &str) {
+    let _ = writeln!(std::io::stdout(), "{line}");
+}
+
+fn record(args: &RecordArgs) -> Result<ExitCode, Box<dyn Error>> {
+    let section = Section::read(&args.site)?;
+    let now = Local::now();
+    let until = args.until.map(|time| next(&now, time)).transpose()?;
+    let length = match &until {
+        Some(until) => Some((*until - now).to_std()?),
+        None => args.length,
+    };
+    let frames =
+        length.map(|length| (length.as_secs_f64() * f64::from(section.rate)).ceil() as u64);
+    let folder = args.out.join(now.format("%Y-%m-%d_%H-%M-%S").to_string());
+    let (stop, stopped) = channel();
+    // Before the start, so that nothing it interrupts is left open.
+    ctrlc::set_handler(move || {
+        let _ = stop.send(());
+    })?;
+    let recorder = Recorder::start(
+        &section,
+        &Plan {
+            folder: folder.clone(),
+            frames,
+            keep_free: args.keep_free.saturating_mul(1_000_000_000),
+        },
+    )?;
+    say(&format!("recording into {}", folder.display()));
+    if let Some(until) = &until {
+        say(&format!("until {}", until.format("%d.%m.%Y %H:%M")));
+    }
+    follow(&recorder, &stopped, until.as_ref());
+    let recording = recorder.stop()?;
+    say(&ended(&recording));
+    Ok(match recording.ended {
+        Some(End::Stopped | End::Length) => ExitCode::SUCCESS,
+        // Shorter than it was to be.
+        _ => ExitCode::FAILURE,
+    })
+}
+
+/// The next `time` of day after `now`.
+fn next<Z: TimeZone>(now: &DateTime<Z>, time: NaiveTime) -> Result<DateTime<Z>, String> {
+    (0..=2)
+        .filter_map(|days| {
+            let day = now.date_naive().checked_add_days(Days::new(days))?;
+            // The hour a change to summer time leaves out is not there.
+            now.timezone()
+                .from_local_datetime(&day.and_time(time))
+                .earliest()
+        })
+        .find(|at| at > now)
+        .ok_or_else(|| format!("there is no {} in the next days", time.format("%H:%M")))
+}
+
+/// Tells how the recording goes until it ends or is to end.
+fn follow(recorder: &Recorder, stopped: &Receiver<()>, until: Option<&DateTime<Local>>) {
+    let mut last = None;
+    for second in (0..TELL).cycle() {
+        match stopped.recv_timeout(Duration::from_secs(1)) {
+            Err(RecvTimeoutError::Timeout) => {}
+            Ok(()) | Err(RecvTimeoutError::Disconnected) => return,
+        }
+        if recorder.ended() || until.is_some_and(|until| Local::now() >= *until) {
+            return;
+        }
+        let (status, progress) = recorder.status();
+        let state = Some(state(&status));
+        if second == TELL - 1 || state != last {
+            say(&line(&status, &progress));
+            last = state;
+        }
+    }
+}
+
+/// What is told at once when it changes: the device's state and which channels
+/// come in.
+fn state(status: &Status) -> (State, bool, Vec<bool>) {
+    (
+        status.state,
+        status.clock.as_ref().is_some_and(|clock| clock.ready),
+        status.receive.iter().map(|c| c.receiving).collect(),
+    )
+}
+
+fn line(status: &Status, progress: &Progress) -> String {
+    let clock = match (&status.state, &status.clock) {
+        (State::Running, Some(clock)) if clock.ready => String::new(),
+        (State::Running, _) => ", no clock on the network yet".to_string(),
+        (State::Waiting, _) => ", waiting for the network interface".to_string(),
+        (State::Retrying, _) => ", the device did not start and is tried again".to_string(),
+    };
+    let silent: Vec<String> = (status.receive.iter())
+        .filter(|channel| !channel.receiving)
+        .map(|channel| {
+            let why = channel.subscription.unwrap_or("not subscribed");
+            format!("`{}` ({why})", channel.label)
+        })
+        .collect();
+    let silent = if silent.is_empty() {
+        String::new()
+    } else {
+        format!("; nothing from {}", silent.join(", "))
+    };
+    let error = status.error.as_ref().or(status.blocks.failed.as_ref());
+    let error = error.map_or(String::new(), |error| format!("; last error: {error}"));
+    let seconds = progress.frames / u64::from(status.rate);
+    format!(
+        "{}{clock}: {} of {} channels come in, most lost by one {} frames{}{silent}{error}",
+        clock_time(Duration::from_secs(seconds)),
+        status.receive.iter().filter(|c| c.receiving).count(),
+        status.receive.len(),
+        progress.lost.iter().max().unwrap_or(&0),
+        progress.free_bytes.map_or(String::new(), |free| {
+            format!(", {} GB free", free / 1_000_000_000)
+        }),
+    )
+}
+
+fn ended(recording: &Recording) -> String {
+    let why = match recording.ended {
+        Some(End::Stopped) => "stopped",
+        Some(End::Length) => "it has its length",
+        Some(End::Full) => "a WAV file holds no more: it ENDED EARLY",
+        Some(End::Disk) => "the disk is full: it ENDED EARLY",
+        Some(End::Failed) | None => "it FAILED",
+    };
+    let length = Duration::from_secs(recording.frames / u64::from(recording.rate));
+    let channels: String = (recording.channels.iter())
+        .map(|channel| format!("\n  {}: {} frames lost", channel.file, channel.lost))
+        .collect();
+    format!("{} recorded, {why}{channels}", clock_time(length))
+}
+
+fn compare_channels(args: &CompareArgs) -> Result<ExitCode, Box<dyn Error>> {
+    let (first, second) = match &args.folder {
+        Some(folder) => {
+            let list = Recording::read(folder)?;
+            (
+                folder.join(&list.channel(&args.first)?.file),
+                folder.join(&list.channel(&args.second)?.file),
+            )
+        }
+        None => (PathBuf::from(&args.first), PathBuf::from(&args.second)),
+    };
+    let comparison = compare(&first, &second, args.farthest)?;
+    say(&comparison.to_string());
+    Ok(match comparison.answer {
+        Answer::Offset(_) => ExitCode::SUCCESS,
+        Answer::Unknown(_) => ExitCode::FAILURE,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_end_is_the_next_time_of_day() {
+        let zone = chrono::FixedOffset::east_opt(3600).unwrap();
+        let now = zone.with_ymd_and_hms(2026, 1, 31, 20, 15, 30).unwrap();
+        let at = |text| next(&now, time_of_day(text).unwrap()).unwrap().to_rfc3339();
+        assert_eq!(at("21:30"), "2026-01-31T21:30:00+01:00");
+        assert_eq!(at("20:15"), "2026-02-01T20:15:00+01:00");
+        assert_eq!(at("00:00"), "2026-02-01T00:00:00+01:00");
+        assert!(time_of_day("24:00").is_err());
+    }
+
+    #[test]
+    fn a_length_and_an_end_do_not_go_together() {
+        let parsed = |more: &[&str]| {
+            let words = ["sx-record", "record", "--site", "a", "--out", "b"];
+            Cli::try_parse_from(words.iter().chain(more)).map(|_| ())
+        };
+        parsed(&["--for", "1h 30m"]).unwrap();
+        parsed(&["--until", "21:30"]).unwrap();
+        parsed(&["--for", "90s", "--until", "21:30"]).unwrap_err();
+        parsed(&["--for", "long"]).unwrap_err();
+    }
+}

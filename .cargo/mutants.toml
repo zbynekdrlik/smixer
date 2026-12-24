@@ -1,9 +1,17 @@
 profile = "mutants"
 test_tool = "nextest"
 # What runs plug-ins needs a computer with plug-ins, or processes that crash on
-# purpose; a mutant there costs minutes. Its own tests stay in the test job.
-exclude_re = [
-  # Whether a filter's rest of 1e-30 counts as nothing changes the speed only.
-  "replace < with (<=|==) in flush",
+# purpose; a mutant there costs minutes. The same goes for whole Dante devices,
+# which run in real time. Their own tests stay in the test job.
+exclude_globs = [
+    "crates/sx-host/**",
+    "crates/*/examples/**",
+    "crates/sx-dante/src/device.rs",
+    "crates/sx-dante/src/bin/**",
 ]
-exclude_globs = ["crates/sx-host/**", "crates/*/examples/**"]
+exclude_re = [
+    "Recorder",
+    # Whether a filter's rest of 1e-30 counts as nothing changes the speed only.
+    "replace < with (<=|==) in flush",
+]
+additional_cargo_test_args = ["-E", "not (package(sx-dante) and (kind(test) or test(sound_thread)))"]
