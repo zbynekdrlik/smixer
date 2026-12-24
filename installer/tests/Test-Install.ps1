@@ -105,6 +105,20 @@ start_engine = ["schtasks", "/run", "/tn", '\smixer\engine']
 '@
     $version = Get-PackageVersion $Package
 
+    Write-Host '=== A program that ends while it is looked at'
+    New-Item -ItemType Directory -Force "$root\app\1.0.0" | Out-Null
+    & (Get-Module Smixer) {
+        # It still has its path when it is looked at for the first time only.
+        function script:Get-Process {
+            $path = { $this.Looked++; if ($this.Looked -eq 1) { 'C:\ProgramData\smixer\app\1.0.0\smixer-engine.exe' } }
+            [pscustomobject]@{ Looked = 0 } | Add-Member ScriptProperty Path $path -PassThru
+        }
+    }
+    Assert (@(Get-Ours $root 'smixer-engine').Count -eq 1) 'it is found without a fault'
+    Remove-OldVersions $root @('2.0.0')
+    Assert (-not (Test-Path "$root\app\1.0.0")) 'and its version is not in use any more'
+    Import-Module (Join-Path $Package 'Smixer.psm1') -Force
+
     Write-Host '=== The first installation'
     Assert ((Install $Package) -eq 0) 'it is installed'
     Assert ((Get-CurrentVersion $root) -eq $version) 'the version is noted'

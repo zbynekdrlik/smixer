@@ -4,7 +4,7 @@
 
 use super::*;
 
-const RATE: u32 = 16_000;
+pub(super) const RATE: u32 = 16_000;
 
 /// A repeatable source of noise between -1 and 1.
 struct Noise(u64);
@@ -20,7 +20,7 @@ impl Noise {
 
 /// Something like speech: noise with most of its power low, in syllables and
 /// pauses, `seconds` long.
-fn speech(seed: u64, seconds: f64) -> Vec<f64> {
+pub(super) fn speech(seed: u64, seconds: f64) -> Vec<f64> {
     let mut noise = Noise(seed);
     let (mut low, mut loud, mut left) = (0.0, 0.0, 0);
     (0..(seconds * f64::from(RATE)) as usize)
@@ -53,7 +53,7 @@ fn chord(seconds: f64) -> Vec<f64> {
 }
 
 /// `samples` later by `frames`, or earlier.
-fn later(samples: &[f64], frames: i64) -> Vec<f64> {
+pub(super) fn later(samples: &[f64], frames: i64) -> Vec<f64> {
     (0..samples.len() as i64)
         .map(|n| {
             usize::try_from(n - frames)
@@ -85,7 +85,7 @@ fn equalised(samples: &[f64]) -> Vec<f64> {
         .collect()
 }
 
-fn wav(path: &Path, samples: &[f64], rate: u32) {
+pub(super) fn wav(path: &Path, samples: &[f64], rate: u32) {
     let spec = hound::WavSpec {
         channels: 1,
         sample_rate: rate,
