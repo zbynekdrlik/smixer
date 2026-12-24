@@ -72,7 +72,15 @@ Rejected: smixer on the Windows notebook through dasio (the owner's ruling of 24
 
 Every place where sound is shaped today, and what it does: equaliser on three presenters and four ambience inputs, de-esser on two hand mics, gate on the presenters, brick wall on the ambience, ducking of the ambience by the hand mics, compressor and limiter on the hand mic and band submasters.
 
-**Open, the owner decides:** see section 7.
+**Proposed: our own processing inside the engine.** Read on 24.12.2026:
+
+- The four Sonible plug-ins exist only for Windows and macOS. Through Wine (yabridge) users report patched files and crashes with them, so that is good for reference recordings at most.
+- Loudness (`ebur128`) and equaliser (`iem-dsp`, `biquad`) are solved. Compressor, gate, limiter and de-esser are written here after published designs; the young crates (`bisque`, `truepeak`) are read as examples and tested before any of their code is used.
+- What is lost: the adaptive part of the Sonible equaliser and the learned part of its de-esser. A fixed chain matches their result on our voices, not their behaviour on anything. The de-esser is the largest risk to quality.
+
+**How the sound is matched:** the same dry recordings go through today's chain and through ours. Equaliser by its frequency response, compressor by its gain over time, the whole by loudness (within 0.5 LU), spectrum (within 1 dB per third of an octave) and true peak. Last comes a blind comparison by the owner, block by block.
+
+**Way out per block:** if ours loses the blind comparison, a native Linux plug-in takes that one place: LSP (open source, CLAP) first, ToneBoosters (paid, VST3) second. It runs in a process of its own, and our limiter stays last, so a crashed plug-in can neither stop the mixer nor send an unlimited signal. The plug-in host is built only if a block needs it.
 
 ### 5.4 Change-over
 
@@ -103,6 +111,6 @@ Each source needs one more free Dante flow while both run. Checked before the sh
 
 ## 7. Open
 
-1. What replaces the four Sonible plug-ins.
+1. The owner's choice for the four Sonible plug-ins: own processing with the way out above (proposed), or Linux plug-ins from the start.
 2. Which computer smixer runs on. Its load is far below iemmixer's, whose box has a 4-core N100. A second box of that kind is enough by estimate; to be measured.
 3. Measured on the running set, not read from the file: the delay of each path, and whether both presenter chains really sound at once (#1, Findings 2).
