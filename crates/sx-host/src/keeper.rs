@@ -196,6 +196,8 @@ impl Keeper {
             tell,
             retries: Retries::default(),
             again: None,
+            announced: Retries::default(),
+            quiet: Instant::now(),
             looked: Instant::now(),
             stuck: Duration::ZERO,
             done: 0,
@@ -328,6 +330,11 @@ struct Watch {
     retries: Retries,
     /// When the process is started again; `None` while it runs.
     again: Option<Instant>,
+    /// How often the plug-ins announced another delay. It takes a start from
+    /// the beginning to know it, and some announce one with every start.
+    announced: Retries,
+    /// Until then no announcement is followed.
+    quiet: Instant,
     /// When the process was looked at last.
     looked: Instant,
     /// How long it has had work without finishing any.
@@ -432,12 +439,12 @@ impl Watch {
         match self.again {
             Some(at) if now >= at => self.start_again(),
             Some(_) => {}
-            None => self.check(passed),
+            None => self.check(now, passed),
         }
         self.report(now);
     }
 
-    fn check(&mut self, passed: Duration) {
+    fn check(&mut self, now: Instant, passed: Duration) {
         let Some(status) = self.chain.inner.realtime_status() else {
             return;
         };
@@ -452,6 +459,7 @@ impl Watch {
         }
         self.done = status.completions;
         let unusable = unusable(&status);
+        let announced = status.latency_changed && now >= self.quiet;
 
         if self.chain.inner.helper_monitor().exit_status().is_some() {
             let (plugin, reason) = self.last_words();
@@ -466,10 +474,14 @@ impl Watch {
             self.unusable = unusable;
             let (plugin, reason) = self.refusal(&status);
             self.fail(Failure::Unusable, plugin, reason);
-        } else if (status.resync || status.latency_changed) && !waiting {
+        } else if (status.resync || announced) && !waiting {
+            if announced {
+                self.quiet = now + self.announced.failed(now);
+                self.announced.started(now);
+            }
             self.shared.unsettled.store(true, Ordering::Release);
             match self.chain.inner.resync_realtime() {
-                Ok(latency) => self.settle(latency, status.latency_changed),
+                Ok(latency) => self.settle(latency, announced),
                 Err(error) => {
                     let plugin = self.plugin(slot(&error));
                     self.fail(Failure::Unusable, plugin, whole(&error));

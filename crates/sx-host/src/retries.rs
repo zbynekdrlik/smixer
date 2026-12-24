@@ -1,4 +1,4 @@
-//! How soon a chain that failed is started again.
+//! How soon something that goes wrong again and again is answered.
 
 use std::time::{Duration, Instant};
 
@@ -13,7 +13,8 @@ const WAIT: Duration = Duration::from_secs(10);
 
 /// Remembers a chain's failures. A plug-in that dies now and then is started
 /// again at once; one that dies as soon as it runs does not keep the computer
-/// busy with starting it.
+/// busy with starting it. The same holds for whatever else takes the plug-ins
+/// out for a moment and may come at once again.
 #[derive(Default)]
 pub(crate) struct Retries {
     /// The failures of the last minute.
