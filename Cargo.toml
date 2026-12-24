@@ -14,6 +14,7 @@ repository = "https://github.com/zbynekdrlik/smixer"
 # All of dstack from one tag.
 dlink = { git = "https://github.com/zbynekdrlik/dstack", tag = "v0.6.333" }
 dstack = { git = "https://github.com/zbynekdrlik/dstack", tag = "v0.6.333" }
+dstack-endpoint = { git = "https://github.com/zbynekdrlik/dstack", tag = "v0.6.333" }
 dstack-audio-io = { git = "https://github.com/zbynekdrlik/dstack", tag = "v0.6.333" }
 iem-dsp = { git = "https://github.com/zbynekdrlik/iemmixer", tag = "v3.3.12" }
 iem-engine-proto = { git = "https://github.com/zbynekdrlik/iemmixer", tag = "v3.3.12" }

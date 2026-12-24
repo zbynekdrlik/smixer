@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 use sx_dsp::{CompressorSettings, EqualiserSettings, GateSettings, SettingError};
-use sx_proto::{InsertId, Place};
+use sx_proto::{InsertId, LATE_MS, Place, TRIM_DB};
 
 /// The mixer of one site. The order of strips and submasters is the order in
 /// which they are shown.
@@ -166,11 +166,6 @@ pub enum SiteError {
         to: f64,
     },
 }
-
-/// What a trim may be, in dB.
-pub const TRIM_DB: (f64, f64) = (-60.0, 40.0);
-/// What the lateness of a source may be, in milliseconds.
-pub const LATE_MS: (f64, f64) = (-1000.0, 5000.0);
 
 /// `value` when it lies in `range`, ends included; not a number never does.
 pub(crate) fn within(

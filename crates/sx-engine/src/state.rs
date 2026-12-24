@@ -3,10 +3,11 @@
 use std::collections::BTreeMap;
 
 use sx_proto::{
-    FADER_MAX_DB, FADER_MIN_DB, Listen, SourceState, State, StripState, SubmasterState,
+    FADER_MAX_DB, FADER_MIN_DB, LATE_MS, Listen, SourceState, State, StripState, SubmasterState,
+    TRIM_DB,
 };
 
-use crate::site::{LATE_MS, Site, SiteError, SourceSite, StripSite, TRIM_DB, within};
+use crate::site::{Site, SiteError, SourceSite, StripSite, within};
 
 /// The gain of a fader at `db`.
 #[must_use]

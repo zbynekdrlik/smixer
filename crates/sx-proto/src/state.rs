@@ -9,6 +9,10 @@ use serde::{Deserialize, Serialize};
 pub const FADER_MAX_DB: f64 = 6.0;
 /// At this level and under it a fader is closed.
 pub const FADER_MIN_DB: f64 = -90.0;
+/// What a source's level may be corrected by.
+pub const TRIM_DB: (f64, f64) = (-60.0, 40.0);
+/// How much later or earlier than the others a source may arrive.
+pub const LATE_MS: (f64, f64) = (-1000.0, 5000.0);
 
 /// Everything the operator sets, by the ids of the site file, so that it
 /// outlives a change of the site.

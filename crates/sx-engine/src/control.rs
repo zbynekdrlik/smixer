@@ -8,10 +8,10 @@ use sx_dsp::pan;
 
 use crate::engine::{Settings, SourceSettings, StripSettings, Tap};
 use crate::shared::Shared;
-use crate::site::{LATE_MS, Site, SiteError, SourceSite, TRIM_DB, within};
+use crate::site::{Site, SiteError, SourceSite, within};
 use crate::state::{as_set, fader, fader_db};
 use crate::{Surroundings, frames};
-use sx_proto::{Listen, SourceState, State, StripState, SubmasterState};
+use sx_proto::{LATE_MS, Listen, SourceState, State, StripState, SubmasterState, TRIM_DB};
 
 /// Why something was not changed.
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]

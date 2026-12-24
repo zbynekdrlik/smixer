@@ -183,7 +183,7 @@ pub fn build(
             let room = budget - after - latency(&inserts);
             rooms.push(room);
             // A source may turn out to be early by as much as it may be set.
-            let longest = budget + frames(-site::LATE_MS.0, rate);
+            let longest = budget + frames(-sx_proto::LATE_MS.0, rate);
             sources.push(Source {
                 channels: source.inputs(on.inputs),
                 trim: gain_ramp(rate, set.trim),
