@@ -21,7 +21,7 @@ The stream mixer that takes the place of Ableton Live on the MBC computer. Assig
 
 It carries the sound of the stream. Tell fohmixer and dasio on a ticket before a test there, and change nothing of Live, its set or the network.
 
-- `sx-probe` opens no sound card and no network. Run it with `start /low /affinity 3`: CPUs 0-1 are everyone's, 2-3 are dasio's, 4-11 are Live's.
-- `sx-probe live` hands the plug-ins their sound in real time. plughost lets the thread they work on join Windows' "Pro Audio" class, so `/low` does not hold for it; the affinity does.
+- CPUs 0-1 are everyone's, 2-3 are dasio's, 4-11 are Live's: start whatever runs there with `/affinity 3`. `sx-probe` opens no sound card and no network; with files it also gets `/low`.
+- `sx-probe live` needs `/normal`: at idle priority its clock starves whenever anything else runs, and it proves nothing. Even on CPUs 0-1 it makes Live's blocks a little longer (dasio's `overruns`), so a long run has a guard that ends it when dasio's `late` or `missed` grows.
 - A file fetched through the gateway may have about 5 MB; fetch a bigger one in parts.
 - Loading smart:comp 2 or smart:deess rewrites the plug-in's own `default` preset in the user's documents, as Live's start does.
