@@ -168,4 +168,31 @@ mod tests {
         assert_eq!((read.strips.len(), read.submasters.len()), (2, 1));
         assert_eq!(sound.slots(), 24_000 * 4 * 2, "even three frames are taken");
     }
+
+    /// A computer too slow for all the sound must still get its answer.
+    #[test]
+    fn it_measures_what_is_there_and_not_what_comes_meanwhile() {
+        let (mut sound, taken) = ring(48_000, measured(2, 1));
+        let whole = sound.slots();
+        let shared = Arc::new(Shared::default());
+        let mut loudness = Loudness::new(48_000, 2, 1, taken, shared).unwrap();
+        let mut came = 0;
+        let mut fill = |sound: &mut rtrb::Producer<f32>| {
+            while sound.push(0.0).is_ok() {
+                came += 1;
+            }
+            came
+        };
+        fill(&mut sound);
+        // The ring is given up after the one call, which ends the sound below.
+        let measuring = std::thread::spawn(move || loudness.update().map(drop));
+        let started = std::time::Instant::now();
+        while !sound.is_abandoned() {
+            assert!(started.elapsed().as_secs() < 10, "it never ends");
+            fill(&mut sound);
+        }
+        measuring.join().unwrap().unwrap();
+        // The ring is full again, and one ring of sound was taken out of it.
+        assert_eq!(fill(&mut sound) - whole, whole);
+    }
 }
