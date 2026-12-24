@@ -22,7 +22,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Loads the chain and prints its delay and whether the settings were taken
+    /// Loads the chain and prints its delay and the size of the settings it saves back
     Load(ChainArgs),
     /// Loads the chain and prints every setting of every plug-in
     Settings(ChainArgs),
@@ -109,16 +109,10 @@ fn run(command: &Command) -> Result<(), Box<dyn Error>> {
             let (mut chain, plugins) = args.open()?;
             for (slot, plugin) in plugins.iter().enumerate() {
                 let now = chain.state(slot)?;
-                let given = plugin.state.as_ref().map(SavedState::as_bytes);
                 println!(
-                    "  plug-in {slot}: {} bytes given, {} bytes saved back, {}",
-                    given.map_or(0, <[u8]>::len),
-                    now.len(),
-                    match given {
-                        Some(given) if given == now => "identical",
-                        Some(_) => "different",
-                        None => "no settings given",
-                    }
+                    "  plug-in {slot}: {} bytes of settings given, {} saved back",
+                    plugin.state.as_ref().map_or(0, |s| s.as_bytes().len()),
+                    now.len()
                 );
             }
         }

@@ -81,7 +81,14 @@ Rejected: an ASIO application through dasio (not needed, `dlink` does it, and AS
 - **In processes of their own.** The one second of delay leaves several hundred milliseconds spare on every path, so sound goes to the plug-ins well ahead of time. A plug-in that stalls for a moment is not heard at all; Live cannot do this.
 - **When one crashes,** its path goes on without it, at the same time position, while it starts again with its last settings. The page shows it. A safety limiter of our own at the output, idle in normal use, keeps the level within bounds meanwhile.
 - **Their windows** open on the computer as today and can be shown on smixer's page.
-- **Which host.** Two Rust projects do this on Windows, `plughost` 0.6.2 and `vst-audio` 0.14.0. Both are about three months old with one main author, and neither documents a run with Sonible. `plughost` is taken first: one process per chain, restart from saved state, and a command line tool that can check and render the plug-ins before we write anything. If it fails the test in section 6, a small host of our own on the `vst3` 0.3.0 bindings takes its place behind the same trait.
+- **Which host: `plughost` 0.6.2,** decided by the test of 24.12.2026 on the computer with the real plug-ins and today's settings (#1, Findings 4). All four load outside Live, take their settings and process sound; the 13 instances need about one logical processor together. If it disappoints later, a small host of our own on the `vst3` 0.3.0 bindings takes its place behind the same types.
+
+| Plug-in | Delay it adds | Load, one instance |
+|---|---|---|
+| smart:EQ 4 | 0 on the presenters, 42.67 ms on the ambience | 6.3 % of one logical processor |
+| smart:deess | 64.00 ms | 5 % |
+| smart:comp 2 | 43.18 ms | 6.7 % |
+| smart:limit | 55.16 ms | 12.7 % |
 
 ### 5.4 What cannot be loaded, because it is a part of Ableton
 
@@ -99,7 +106,7 @@ true:level (39 instances) only measures. smixer measures loudness itself, so it 
 
 Each source needs one more free Dante flow while both run. Checked before the shadow starts.
 
-**Room on the computer** (measured 24.12.2026, 10 s, one source open): 7.2 of 12 logical processors busy, Live 4.35, dasio 2.0; 8.8 of 15.7 GB of memory free. Whether 13 plug-ins fit beside that is the first thing to measure. If not, the shadow runs on another Windows computer.
+**Room on the computer** (measured 24.12.2026, 10 s, one source open): 7.2 of 12 logical processors busy, Live 4.35, dasio 2.0; 8.8 of 15.7 GB of memory free. The 13 plug-ins need about one more logical processor. Live's eight are 45 to 85 % busy and dasio's two are full, so smixer gets the two the other programs share; whether that holds in real time is measured with the engine. If not, the shadow runs on another Windows computer.
 
 ### 5.6 Proof
 
@@ -111,7 +118,8 @@ Each source needs one more free Dante flow while both run. Checked before the sh
 ## 6. Order of work
 
 - [x] The owner approves this design and the page (24.12.2026)
-- [ ] **Do the plug-ins work outside Live:** all four load with today's settings, their latency and load are measured, and the same recording rendered through Live and through the host sounds the same. Nothing is routed anywhere. This decides the host and whether the computer has room
+- [x] **Do the plug-ins work outside Live:** all four load with today's settings, their latency and load are measured (24.12.2026, #1 Findings 4)
+- [ ] The same recording through Live and through the host sounds the same
 - [ ] A recorded service: sources and Ableton's outputs, as the reference for the sound
 - [ ] The engine with the graph and the delays, proven against the recording
 - [ ] The plug-in chains and the devices of 5.4, proven against the recording
