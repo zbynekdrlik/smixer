@@ -40,6 +40,9 @@ try {
     if ($before -and $before -ne $version) {
         Use-Version @use -Version $before
         Write-Log $Root "$before is back"
+        # The one before runs here, so it is the version and not the moment
+        # (nobody signed in, say): no update tries it again.
+        Set-Content -Path (Join-Path $Root 'failed.txt') -Value $version -NoNewline
     }
     throw
 }

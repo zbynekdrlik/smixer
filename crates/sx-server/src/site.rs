@@ -29,7 +29,7 @@ pub struct Section {
     #[serde(default)]
     pub machine: Option<String>,
     /// A file with the token whoever sets something for the rig has to know.
-    /// Without one everybody in the network may.
+    /// Without one every program in the network may, but no page in a browser.
     #[serde(default)]
     pub token_file: Option<PathBuf>,
 }

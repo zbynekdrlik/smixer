@@ -3,8 +3,8 @@
   Installs the newest release of smixer when there is one. A system task runs it
   every hour; it changes something only at night, or with -Now.
 .DESCRIPTION
-  A file update.off in the folder switches it off. A version that did not run is
-  not tried again.
+  A file update.off in the folder switches it off. A version that did not run
+  where the one before does is not tried again (failed.txt).
 #>
 param(
     [Parameter(Mandatory)] [string]$User,
@@ -29,7 +29,7 @@ try {
     $version = $newest.tag_name -replace '^v', ''
     if (-not (Test-Newer (Get-CurrentVersion $Root) $version)) { return }
     $failed = Join-Path $Root 'failed.txt'
-    if ((Test-Path $failed) -and (Get-Content $failed -Raw).Trim() -eq $version) { return }
+    if ((Test-Path $failed) -and "$(Get-Content $failed -Raw)".Trim() -eq $version) { return }
 
     $name = "smixer-windows-$version.zip"
     $from = @{}
@@ -49,12 +49,7 @@ try {
     }
     $package = Join-Path $folder 'package'
     Expand-Archive $zip $package
-    try {
-        & (Join-Path $package 'install.ps1') -User $User -Root $Root -LogonType $LogonType
-    } catch {
-        Set-Content -Path $failed -Value $version -NoNewline
-        throw
-    }
+    & (Join-Path $package 'install.ps1') -User $User -Root $Root -LogonType $LogonType
     Remove-Item $folder -Recurse -Force
 } catch {
     Write-Log $Root "the update failed: $($_.Exception.Message)"

@@ -20,10 +20,12 @@ function Get-PackageVersion([string]$Folder) {
     $version
 }
 
-# The version installed last; '' when there is none.
+# The version installed last; '' when there is none, and when the note of it was
+# damaged, as by a loss of power.
 function Get-CurrentVersion([string]$Root) {
     $file = Join-Path $Root 'current.txt'
-    if (Test-Path $file) { (Get-Content $file -Raw).Trim() } else { '' }
+    $version = if (Test-Path $file) { "$(Get-Content $file -Raw)".Trim() } else { '' }
+    if ($version -match '^\d+\.\d+\.\d+$') { $version } else { '' }
 }
 
 function Get-Sid([string]$User) {
@@ -34,6 +36,8 @@ function Get-Sid([string]$User) {
 # ("*<SID>:<rights>"), whatever the folder above it allows.
 function Protect-Folder([string]$Folder, [string[]]$Grants) {
     New-Item -ItemType Directory -Force $Folder | Out-Null
+    # One that leads elsewhere would give that place away.
+    if ((Get-Item $Folder -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "$Folder is a link" }
     $all = @('*S-1-5-18:(OI)(CI)F', '*S-1-5-32-544:(OI)(CI)F') + $Grants
     $said = & icacls.exe $Folder /inheritance:r /grant:r $all
     if ($LASTEXITCODE -ne 0) { throw "icacls ${Folder}: $said" }
@@ -42,6 +46,7 @@ function Protect-Folder([string]$Folder, [string[]]$Grants) {
 # A system task runs the scripts under app, so nobody else may write there.
 function Initialize-Folders([string]$Root, [string]$User) {
     $sid = Get-Sid $User
+    Protect-Folder $Root @('*S-1-5-32-545:(OI)(CI)RX')
     Protect-Folder (Join-Path $Root 'app') @('*S-1-5-32-545:(OI)(CI)RX')
     Protect-Folder (Join-Path $Root 'downloads') @()
     foreach ($name in 'site', 'data', 'logs') {
@@ -113,13 +118,15 @@ function Register-Update([string]$App, [string]$Root, [string]$User, [string]$Lo
 # Lets the network reach the page and the Dante devices of all engines that may
 # run: this version's and one that still does.
 function Set-Firewall([string]$Root, [string]$App, [int]$Port) {
-    Get-NetFirewallRule -Group $script:Rules -ErrorAction SilentlyContinue | Remove-NetFirewallRule
+    $before = @(Get-NetFirewallRule -Group $script:Rules -ErrorAction SilentlyContinue)
     $open = @{ Group = $script:Rules; Direction = 'Inbound'; Action = 'Allow'; Profile = 'Any' }
     New-NetFirewallRule @open -DisplayName 'smixer page' -Protocol TCP -LocalPort $Port | Out-Null
     $engines = @(Join-Path $App 'smixer-engine.exe') + @(Get-Ours $Root 'smixer-engine' | ForEach-Object Path)
     foreach ($engine in $engines | Sort-Object -Unique) {
         New-NetFirewallRule @open -DisplayName 'smixer engine' -Program $engine | Out-Null
     }
+    # Only now: the engine that plays is never without a rule.
+    if ($before) { $before | Remove-NetFirewallRule }
 }
 
 # The port of the page: `port` in the section [server] of the site file.
@@ -171,7 +178,9 @@ function Use-Version([string]$Root, [string]$User, [string]$LogonType, [string]$
     if (-not (Get-Ours $Root 'smixer-server' | Where-Object { $_.Path -like "$app\*" })) {
         throw "the server that answers is not the one of $Version"
     }
-    Write-Log $Root "the server $($status.version) answers, the engine is '$($status.engine_version)'"
+    # The server does not name an engine that it does not have.
+    $engine = $status.PSObject.Properties['engine_version']
+    Write-Log $Root "the server $($status.version) answers, the engine is '$(if ($engine) { $engine.Value })'"
 }
 
 # Starts a task once its last run is over: before that Windows does nothing.
