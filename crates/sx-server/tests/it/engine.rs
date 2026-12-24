@@ -1,6 +1,6 @@
 //! The engine as the server sees it. The test says what it answers.
 
-use std::io::BufReader;
+use std::io::{BufReader, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
@@ -82,9 +82,18 @@ pub struct Now {
 
 impl Now {
     fn tell(&self, message: &FromEngine) {
+        self.tell_all(&[message]);
+    }
+
+    /// All of them arrive at once, as on a computer that is busy.
+    fn tell_all(&self, messages: &[&FromEngine]) {
+        let mut frames = Vec::new();
+        for message in messages {
+            write_frame(&mut frames, message).unwrap();
+        }
         if let Some(mut stream) = self.stream.as_ref() {
             // The other side may be gone.
-            let _ = write_frame(&mut stream, message);
+            let _ = stream.write_all(&frames);
         }
     }
 
@@ -240,9 +249,8 @@ impl Engine {
                 continue;
             }
             let error = now.carry_out(command).err();
-            now.tell(&FromEngine::State(now.state.clone()));
-            now.tell(&now.status());
-            now.tell(&FromEngine::Done { id, error });
+            let state = FromEngine::State(now.state.clone());
+            now.tell_all(&[&state, &now.status(), &FromEngine::Done { id, error }]);
         }
     }
 }

@@ -48,6 +48,23 @@ fn a_fader_moves_from_both_sides() {
     assert_eq!(engine.asked().pop().unwrap().1, command);
 }
 
+/// The hub keeps what it was told last, and gives that to whoever reads back
+/// what was set just now.
+#[test]
+fn what_was_set_is_told_before_the_answer() {
+    let (_engine, _server, port) = begin("");
+    let (mut hub, _) = Hub::there(port);
+    let track = "live_set tracks[name=Hand one]";
+    let (key, _) = hub.listen(track, "mute", false);
+    for nth in 0..200 {
+        let new = json!({ "key": key, "value": nth % 2 == 0 });
+        hub.came.clear();
+        hub.set(track, "mute", new["value"].clone());
+        let mut told = hub.came.iter().filter_map(|it| it["data"].as_array());
+        assert!(told.any(|items| items.contains(&new)), "{nth}");
+    }
+}
+
 #[test]
 fn levels_are_told_when_they_change() {
     let (engine, _server, port) = begin("");
