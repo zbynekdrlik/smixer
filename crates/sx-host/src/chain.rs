@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 
 use plughost::file::{FileError, WavFormat, WavOptions, render_wav};
 use plughost::{
-    BundleScan, ChainSlot, Layout, PluginState, ProcessMode, ScanOutcome, Scanner, SpawnOptions,
-    StatePurpose,
+    BundleScan, ChainSlot, HostIdentity, Layout, PluginState, ProcessMode, ScanOutcome, Scanner,
+    SpawnOptions, StatePurpose, Timeouts,
 };
 
 use crate::SavedState;
@@ -59,6 +59,12 @@ pub enum HostError {
     Plugin(String),
     #[error("the sound file: {0}")]
     File(String),
+    #[error("the plug-ins delay the sound by {frames} frames, more than can be made up for")]
+    TooLong { frames: usize },
+    #[error("a thread does not start: {0}")]
+    Thread(std::io::Error),
+    #[error("the plug-ins do not run just now")]
+    Down,
 }
 
 impl From<plughost::Error> for HostError {
@@ -79,7 +85,7 @@ impl From<FileError> for HostError {
 
 /// An error with everything that caused it; plughost's own text is only the
 /// headline.
-fn whole(error: &dyn std::error::Error) -> String {
+pub(crate) fn whole(error: &dyn std::error::Error) -> String {
     let mut text = error.to_string();
     let mut cause = error.source();
     while let Some(error) = cause {
@@ -115,7 +121,8 @@ fn nothing_found(scan: &BundleScan) -> HostError {
 
 /// Plug-ins in a row, the first one's output feeding the next one.
 pub struct Chain {
-    inner: plughost::Chain,
+    pub(crate) inner: plughost::Chain,
+    pub(crate) sound: Sound,
     names: Vec<String>,
 }
 
@@ -130,6 +137,16 @@ impl Chain {
     /// plug-in's, and when a plug-in does not load, refuses its settings or
     /// does not run in stereo at that rate.
     pub fn open(application: &Path, plugins: &[Plugin], sound: Sound) -> Result<Self, HostError> {
+        Self::start(application, plugins, sound, &Timeouts::default())
+    }
+
+    /// [`open`](Self::open), with the times the plug-ins have for an answer.
+    pub(crate) fn start(
+        application: &Path,
+        plugins: &[Plugin],
+        sound: Sound,
+        timeouts: &Timeouts,
+    ) -> Result<Self, HostError> {
         let scanner = Scanner::without_cache(application);
         let mut slots = Vec::with_capacity(plugins.len());
         let mut names = Vec::with_capacity(plugins.len());
@@ -154,7 +171,8 @@ impl Chain {
             });
             names.push(format!("{} {}", info.name, info.version));
         }
-        let mut inner = plughost::Chain::spawn(application, &slots, &SpawnOptions::default())?;
+        let options = SpawnOptions::new(HostIdentity::default(), *timeouts);
+        let mut inner = plughost::Chain::spawn(application, &slots, &options)?;
         let outputs = vec![Layout::Stereo; slots.len()];
         let mut config =
             inner.main_bus_config(f64::from(sound.rate), sound.block, Layout::Stereo, &outputs)?;
@@ -162,7 +180,11 @@ impl Chain {
             config.mode = ProcessMode::Realtime;
         }
         inner.prepare_audio(&config)?;
-        Ok(Self { inner, names })
+        Ok(Self {
+            inner,
+            sound,
+            names,
+        })
     }
 
     /// The plug-ins' names and versions, in their order.

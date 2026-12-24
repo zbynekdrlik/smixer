@@ -1,0 +1,21 @@
+[package]
+name = "sx-testplug"
+description = "A VST3 plug-in for the tests of sx-host: a gain and a delay that crash, hang and change on demand. Never shipped"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+# The plug-in itself, and a library that tells the tests how to use it. As a
+# dependency of the tests, cargo builds both before they run.
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[lints]
+workspace = true
+
+[dependencies]
+# What plughost loads VST3 with, too: the plug-in adds nothing to the lock file.
+vst3 = "0.3.0"

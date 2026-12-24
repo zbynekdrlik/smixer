@@ -1,0 +1,149 @@
+//! A plug-in for the tests: the real ones need a licence and cannot run in CI.
+//!
+//! It is a stereo effect with a gain and a delay that it really adds and
+//! reports, both kept in its state. What a test needs it to do in the middle of
+//! the sound, it does at a sample of a level that no sound has: [`CRASH`],
+//! [`HANG`], [`SPOIL`], [`LONGER`], [`stall`]. So the test knows the exact frame, and the
+//! host needs no switch that only a test would throw.
+//!
+//! [`install`] puts it where a host finds it.
+
+mod plugin;
+
+use std::fs::File;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+/// A sample at which the plug-in ends its process.
+pub const CRASH: f64 = 1000.0;
+/// A sample at which the plug-in never comes back from its call.
+pub const HANG: f64 = 2000.0;
+/// A sample that the plug-in turns into one that is not a number.
+pub const SPOIL: f64 = 3000.0;
+/// A sample at which the plug-in tells the host that its delay is twice as long
+/// from its next start on.
+pub const LONGER: f64 = 4000.0;
+
+const STALL: f64 = 5000.0;
+
+/// A sample at which the plug-in takes `milliseconds` longer, up to 999.
+#[must_use]
+pub fn stall(milliseconds: u16) -> f64 {
+    STALL + f64::from(milliseconds.min(999))
+}
+
+/// How long the plug-in stalls at a sample of this level.
+fn stalled(level: f64) -> Option<Duration> {
+    let milliseconds = level - STALL;
+    (0.0..1000.0)
+        .contains(&milliseconds)
+        .then(|| Duration::from_secs_f64(milliseconds / 1000.0))
+}
+
+/// What the plug-in keeps in its state.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Settings {
+    pub gain: f64,
+    /// Frames.
+    pub delay: u32,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            gain: 0.5,
+            delay: 480,
+        }
+    }
+}
+
+const MAGIC: [u8; 4] = *b"sxtp";
+const STATE_BYTES: usize = 16;
+
+impl Settings {
+    /// The state the plug-in saves for these settings.
+    #[must_use]
+    pub fn to_state(self) -> Vec<u8> {
+        let mut state = MAGIC.to_vec();
+        state.extend_from_slice(&self.delay.to_le_bytes());
+        state.extend_from_slice(&self.gain.to_le_bytes());
+        state
+    }
+
+    /// The settings in `state`, or `None` when it is not one of this plug-in.
+    #[must_use]
+    pub fn from_state(state: &[u8]) -> Option<Self> {
+        let settings = state.strip_prefix(&MAGIC)?;
+        let (delay, gain) = settings.split_first_chunk()?;
+        Some(Self {
+            gain: f64::from_le_bytes(gain.try_into().ok()?),
+            delay: u32::from_le_bytes(*delay),
+        })
+    }
+}
+
+/// Puts the plug-in into `folder` as a host expects it and returns its path.
+///
+/// # Errors
+///
+/// Fails when the plug-in was not built next to the running program, which
+/// cargo does for the tests of a crate that depends on this one, and when
+/// `folder` has it already: writing over a library takes down whoever runs it.
+pub fn install(folder: &Path) -> io::Result<PathBuf> {
+    let program = std::env::current_exe()?;
+    let library = format!(
+        "{}sx_testplug{}",
+        std::env::consts::DLL_PREFIX,
+        std::env::consts::DLL_SUFFIX
+    );
+    let library = program.with_file_name(library);
+    let bundle = folder.join("sx-testplug.vst3");
+    // One file on Windows, a folder with the library in it on Linux.
+    let place = if cfg!(windows) {
+        bundle.clone()
+    } else {
+        bundle.join("Contents/x86_64-linux/sx-testplug.so")
+    };
+    if let Some(parent) = place.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let named = |path: &Path, error: io::Error| {
+        io::Error::new(error.kind(), format!("{}: {error}", path.display()))
+    };
+    let mut from = File::open(&library).map_err(|error| named(&library, error))?;
+    let mut to = File::create_new(&place).map_err(|error| named(&place, error))?;
+    io::copy(&mut from, &mut to)?;
+    Ok(bundle)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_survive_their_state() {
+        let settings = Settings {
+            gain: 0.3,
+            delay: 6144,
+        };
+        assert_eq!(Settings::from_state(&settings.to_state()), Some(settings));
+        assert_eq!(settings.to_state().len(), STATE_BYTES);
+    }
+
+    #[test]
+    fn only_a_stall_stalls() {
+        assert_eq!(stalled(stall(45)), Some(Duration::from_millis(45)));
+        for level in [0.0, 1.0, CRASH, HANG, SPOIL, LONGER, 6000.0] {
+            assert_eq!(stalled(level), None);
+        }
+    }
+
+    #[test]
+    fn other_bytes_are_no_state() {
+        let state = Settings::default().to_state();
+        assert_eq!(Settings::from_state(&state[..STATE_BYTES - 1]), None);
+        assert_eq!(Settings::from_state(b"sxtq then twelve"), None);
+        assert_eq!(Settings::from_state(b""), None);
+    }
+}

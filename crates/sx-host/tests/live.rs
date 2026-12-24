@@ -1,0 +1,690 @@
+//! Live chains with the test plug-in in real processes: what is heard while the
+//! plug-ins run, crash, hang, change and are switched off.
+//!
+//! The sound comes at the speed it has in the mixer, and a busy computer may
+//! miss a quantum. So the tests do not count on the clock: every quantum that
+//! was heard has to be one of the few things it may be ([`Heard`]), the count of
+//! those without the plug-ins has to be the one the chain reports, and a test
+//! goes on until it has seen what it is about.
+
+#![allow(clippy::expect_used, clippy::panic)]
+
+use std::path::Path;
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
+
+use assert_no_alloc::{AllocDisabler, assert_no_alloc};
+use sx_dsp::Insert;
+use sx_host::{Event, Failure, HostError, Keeper, LiveChain, Plugin, SavedState, SteadyChain};
+use sx_testplug::{CRASH, HANG, LONGER, SPOIL, Settings, stall};
+
+/// Refuses memory to whatever runs inside `assert_no_alloc`.
+#[global_allocator]
+static ALLOCATOR: AllocDisabler = AllocDisabler;
+
+const RATE: u32 = 96_000;
+const QUANTUM: usize = sx_host::QUANTUM;
+/// What a chain adds to the plug-ins' delay: 42.7 ms.
+const ADDED: usize = 4 * QUANTUM;
+/// The mixer's block.
+const BLOCK: usize = 128;
+const LONGEST_WAIT: Duration = Duration::from_secs(60);
+
+/// One live chain at a time: they need the computer's time.
+static ALONE: Mutex<()> = Mutex::new(());
+
+fn helper() -> &'static Path {
+    Path::new(env!("CARGO_BIN_EXE_sx-probe"))
+}
+
+/// The test plug-in, once for each of `settings`.
+fn plugins(folder: &Path, settings: &[Settings]) -> Vec<Plugin> {
+    let file = sx_testplug::install(folder).expect("the test plug-in was built");
+    settings
+        .iter()
+        .map(|settings| Plugin {
+            file: file.clone(),
+            state: Some(SavedState::raw(settings.to_state())),
+        })
+        .collect()
+}
+
+/// A tone that never stands still at the end of a quantum.
+fn tone(frame: usize) -> f64 {
+    let turns = frame as f64 * 997.0 / f64::from(RATE);
+    0.5 * (std::f64::consts::TAU * turns).sin()
+}
+
+/// What a quantum may sound like.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Heard {
+    /// Nothing, because nothing was sent then.
+    Nothing,
+    /// The plug-ins' sound.
+    Plugins,
+    /// The sound as it was sent, at the same place in time.
+    Dry,
+    /// From the dry sound to the plug-ins'.
+    Rise,
+    /// From the plug-ins' sound to the dry one.
+    Fade,
+    /// The plug-ins' sound is missing: the last sample's distance from the dry
+    /// sound dies away.
+    Fall,
+}
+
+impl Heard {
+    /// The sample `frame` frames into the quantum. `dry` and `wet` are the two
+    /// sounds there, `step` the distance of the last sample from the dry sound.
+    fn sample(self, frame: usize, dry: f64, wet: f64, step: f64) -> f64 {
+        let share = (frame + 1) as f64 / QUANTUM as f64;
+        match self {
+            Self::Nothing => 0.0,
+            Self::Plugins => wet,
+            Self::Dry => dry,
+            Self::Rise => dry + (wet - dry) * share,
+            Self::Fade => wet + (dry - wet) * share,
+            Self::Fall => dry + step * (1.0 - share),
+        }
+    }
+
+    /// Whether `next` can come after this one without a jump.
+    fn leads_to(self, next: Self) -> bool {
+        match self {
+            Self::Nothing => true,
+            Self::Plugins | Self::Rise => {
+                matches!(next, Self::Plugins | Self::Fade | Self::Fall)
+            }
+            // `Fall` from the dry sound is the dry sound moving.
+            Self::Dry | Self::Fade | Self::Fall => {
+                matches!(next, Self::Dry | Self::Rise | Self::Fall)
+            }
+        }
+    }
+}
+
+/// A live chain with a tone running through it.
+struct Run {
+    plugins: Vec<Plugin>,
+    chain: LiveChain,
+    keeper: Option<Keeper>,
+    gain: f64,
+    sent: Vec<f64>,
+    heard: Vec<f64>,
+    /// Quanta that are with the plug-ins, and frames of the one after them.
+    quanta: u64,
+    gathered: usize,
+    /// The delay the chain told, quantum by quantum, before it was heard.
+    latencies: Vec<usize>,
+    events: Vec<Event>,
+    due: Instant,
+    /// Dropped last, as is the right to run.
+    _folder: tempfile::TempDir,
+    _alone: MutexGuard<'static, ()>,
+}
+
+impl Run {
+    fn open(settings: &[Settings]) -> Self {
+        let alone = ALONE.lock().unwrap_or_else(PoisonError::into_inner);
+        let folder = tempfile::tempdir().expect("a folder");
+        let plugins = plugins(folder.path(), settings);
+        let (chain, keeper) =
+            LiveChain::open(helper(), &plugins, RATE, QUANTUM).expect("the chain starts");
+        Self {
+            plugins,
+            chain,
+            keeper: Some(keeper),
+            gain: settings.iter().map(|settings| settings.gain).product(),
+            sent: Vec::new(),
+            heard: Vec::new(),
+            quanta: 0,
+            gathered: 0,
+            latencies: Vec::new(),
+            events: Vec::new(),
+            due: Instant::now(),
+            _folder: folder,
+            _alone: alone,
+        }
+    }
+
+    fn keeper(&self) -> &Keeper {
+        self.keeper.as_ref().expect("the keeper is still there")
+    }
+
+    /// Runs `sound` through the chain in blocks of `block` frames, without
+    /// memory for the sound half, and with the opposite on the right.
+    fn process(&mut self, sound: &[f64], block: usize) {
+        let mut left = sound.to_vec();
+        let mut right: Vec<f64> = sound.iter().map(|sample| -sample).collect();
+        for (left, right) in left.chunks_mut(block).zip(right.chunks_mut(block)) {
+            assert_no_alloc(|| self.chain.process([left, right], [&[], &[]]));
+        }
+        assert!(left.iter().zip(&right).all(|(left, right)| *left == -right));
+        let gathered = self.gathered + sound.len();
+        self.quanta += (gathered / QUANTUM) as u64;
+        self.gathered = gathered % QUANTUM;
+        self.sent.extend_from_slice(sound);
+        self.heard.append(&mut left);
+        if let Some(keeper) = &self.keeper {
+            self.events.extend(keeper.events());
+        }
+    }
+
+    fn restart(&mut self) {
+        assert_no_alloc(|| self.chain.restart());
+        self.gathered = 0;
+    }
+
+    /// Waits until the plug-ins are done with every quantum they got: then
+    /// nothing is missed, however slow the computer is.
+    fn wait(&self) {
+        let start = Instant::now();
+        loop {
+            let status = self.keeper().status();
+            if status.quanta == self.quanta && status.done == status.quanta {
+                return;
+            }
+            assert!(
+                start.elapsed() < LONGEST_WAIT,
+                "not {} quanta done: {status:?}, {:?}",
+                self.quanta,
+                self.keeper().events().collect::<Vec<_>>()
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// Sends the next quantum of the tone when it is due, with `sample` in the
+    /// middle of it.
+    fn send(&mut self, sample: Option<f64>) {
+        let from = self.sent.len();
+        let mut sound: Vec<f64> = (from..from + QUANTUM).map(tone).collect();
+        if let Some(sample) = sample {
+            sound[QUANTUM / 2] = sample;
+        }
+        std::thread::sleep(self.due.saturating_duration_since(Instant::now()));
+        let quantum = Duration::from_secs_f64(QUANTUM as f64 / f64::from(RATE));
+        // Late is late: the sound does not catch up.
+        self.due = (self.due + quantum).max(Instant::now());
+        self.latencies.push(self.chain.latency());
+        self.process(&sound, BLOCK);
+    }
+
+    /// Sends the tone until `done`, which `what` names.
+    fn until(&mut self, what: &str, done: impl Fn(&Self) -> bool) {
+        let start = Instant::now();
+        while !done(self) {
+            assert!(
+                start.elapsed() < LONGEST_WAIT,
+                "not in a minute: {what}; {:?}, {:?}",
+                self.events,
+                self.keeper().status()
+            );
+            self.send(None);
+        }
+    }
+
+    /// Sends the tone until the plug-ins have been heard for a while.
+    fn until_plugins(&mut self) {
+        self.until("the plug-ins are heard", |run| {
+            let quanta = run.latencies.len();
+            quanta > 8 && (quanta - 4..quanta).all(|quantum| run.judge(quantum) == Heard::Plugins)
+        });
+    }
+
+    /// Sends `sample` in the tone and then the tone until `done`, which `what`
+    /// names, and returns the quantum it was in. A busy computer may lose that
+    /// quantum before the plug-ins get it; then it is sent again.
+    fn provoke(&mut self, sample: f64, what: &str, done: impl Fn(&Self) -> bool) -> usize {
+        loop {
+            let quantum = self.latencies.len();
+            self.send(Some(sample));
+            // Three seconds, longer than anything takes that is provoked.
+            let given_up = quantum + 300;
+            self.until(what, |run| done(run) || run.latencies.len() == given_up);
+            if done(self) {
+                return quantum;
+            }
+        }
+    }
+
+    /// Takes the plug-ins down with `sample`, for the `times`th time.
+    fn fail(&mut self, sample: f64, times: usize) -> usize {
+        self.provoke(sample, "the failure is reported", |run| {
+            run.failures().len() == times
+        })
+    }
+
+    /// Sends the tone until the process was started again `times` times and the
+    /// plug-ins are heard. Right after a failure their sound from before it
+    /// still is.
+    fn until_back(&mut self, times: usize) {
+        self.until("the process is back", |run| {
+            let back = |event: &&Event| matches!(event, Event::Back { .. });
+            run.events.iter().filter(back).count() == times
+        });
+        self.until_plugins();
+    }
+
+    fn failures(&self) -> Vec<&Event> {
+        let failed = |event: &&Event| matches!(event, Event::Failed { .. });
+        self.events.iter().filter(failed).collect()
+    }
+
+    /// What was heard in `quantum`.
+    fn judge(&self, quantum: usize) -> Heard {
+        let first = quantum * QUANTUM;
+        let latency = self.latencies[quantum];
+        let dry = |frame: usize| match frame.checked_sub(latency) {
+            Some(sent) => self.sent[sent],
+            None => 0.0,
+        };
+        let step = match first.checked_sub(1) {
+            Some(last) => self.heard[last] - dry(last),
+            None => 0.0,
+        };
+        let is = |heard: &Heard| {
+            (0..QUANTUM).all(|frame| {
+                let dry = dry(first + frame);
+                // A little more than what 32 bits round off.
+                let near = 1e-6 * dry.abs().max(1.0);
+                let sample = heard.sample(frame, dry, dry * self.gain, step);
+                (self.heard[first + frame] - sample).abs() < near
+            })
+        };
+        let kinds = [
+            Heard::Nothing,
+            Heard::Plugins,
+            Heard::Dry,
+            Heard::Rise,
+            Heard::Fade,
+            Heard::Fall,
+        ];
+        kinds.into_iter().find(is).unwrap_or_else(|| {
+            panic!(
+                "quantum {quantum} is nothing that may be heard: {:?} for {:?}",
+                &self.heard[first..first + 4],
+                (first..first + 4).map(dry).collect::<Vec<_>>()
+            )
+        })
+    }
+
+    /// What was heard in every quantum, with no jump between them and as many of
+    /// them without the plug-ins as the chain reports.
+    fn verdict(&self) -> Vec<Heard> {
+        let heard: Vec<Heard> = (0..self.latencies.len())
+            .map(|quantum| self.judge(quantum))
+            .collect();
+        for (quantum, pair) in heard.windows(2).enumerate() {
+            assert!(
+                pair[0].leads_to(pair[1]),
+                "a jump after quantum {quantum}: {heard:?}"
+            );
+        }
+        heard
+    }
+
+    /// [`verdict`](Self::verdict), for a chain that was never switched off.
+    fn verdict_as_reported(&self) -> Vec<Heard> {
+        let heard = self.verdict();
+        let count = |kinds: &[Heard]| heard.iter().filter(|heard| kinds.contains(heard)).count();
+        let dry = count(&[Heard::Dry, Heard::Fall]) as u64;
+        // The one decided last is not heard yet, and what is missing before
+        // there is any sound cannot be heard.
+        let unheard = count(&[Heard::Nothing]) as u64 + 1;
+        std::thread::sleep(Duration::from_millis(100));
+        let status = self.keeper().status();
+        assert!(
+            (dry..=dry + unheard).contains(&status.dry),
+            "{dry} dry: {status:?}, {heard:?}"
+        );
+        assert!(dry == 0 || self.events.len() > 1, "{:?}", self.events);
+        heard
+    }
+}
+
+const QUARTER: Settings = Settings {
+    gain: 0.25,
+    delay: 480,
+};
+
+#[test]
+fn a_live_chain_and_a_steady_one_give_the_same_samples_at_the_delay_they_tell() {
+    let settings = [
+        QUARTER,
+        Settings {
+            gain: 0.5,
+            delay: 1000,
+        },
+    ];
+    let latency = ADDED + 480 + 1000;
+    let mut run = Run::open(&settings);
+    let mut steady =
+        SteadyChain::open(helper(), &run.plugins, RATE, QUANTUM).expect("the chain starts");
+    assert_eq!(run.chain.latency(), latency);
+    assert_eq!(steady.latency(), latency);
+
+    // Twice one impulse, silence, and then a tone, in blocks of any size.
+    let frames = 24 * QUANTUM;
+    let sound: Vec<f64> = (0..frames)
+        .map(|frame| match frame {
+            300 => 1.0,
+            0..10_000 => 0.0,
+            _ => tone(frame),
+        })
+        .collect();
+    let mut sizes = [BLOCK, 1, 1000, QUANTUM, 77].into_iter().cycle();
+    for again in [false, true] {
+        if again {
+            // In the middle of a quantum, with a tone on its way.
+            run.restart();
+            steady.restart();
+            run.heard.clear();
+        }
+        let mut computed = Vec::new();
+        while computed.len() < frames {
+            let from = computed.len();
+            let size = sizes.next().expect("endless").min(frames - from);
+            let sound = &sound[from..from + size];
+            run.process(sound, size);
+            let (mut left, mut right) = (sound.to_vec(), sound.to_vec());
+            steady.process([&mut left, &mut right], [&[], &[]]);
+            assert_eq!(left, right);
+            computed.extend(left);
+            run.wait();
+        }
+
+        assert_eq!(run.heard, computed);
+        let first = computed.iter().position(|sample| *sample != 0.0);
+        assert_eq!(first, Some(300 + latency));
+        assert_eq!(computed[300 + latency], 0.125);
+        for (frame, sample) in computed.iter().enumerate().skip(latency) {
+            assert!((sample - 0.125 * sound[frame - latency]).abs() < 1e-7);
+        }
+        // Leaves a quantum half full.
+        run.process(&sound[..700], 700);
+        steady.process([&mut sound[..700].to_vec(), &mut [0.0; 700]], [&[], &[]]);
+    }
+    steady.check().expect("nothing went wrong");
+    let status = run.keeper().status();
+    assert_eq!((status.missed, status.dry), (0, 0), "{status:?}");
+}
+
+#[test]
+fn sound_that_comes_in_a_burst_is_not_missed() {
+    let mut run = Run::open(&[QUARTER]);
+    // What the mixer makes up for a hole, and all the room there is.
+    for frames in [
+        2048,
+        2048,
+        128,
+        3 * QUANTUM,
+        77,
+        2048,
+        3 * QUANTUM,
+        3 * QUANTUM,
+    ] {
+        let from = run.sent.len();
+        let sound: Vec<f64> = (from..from + frames).map(tone).collect();
+        run.process(&sound, BLOCK);
+        run.wait();
+    }
+    let status = run.keeper().status();
+    assert_eq!((status.missed, status.dry), (0, 0), "{status:?}");
+    let latency = run.chain.latency();
+    for (frame, sample) in run.heard.iter().enumerate().skip(latency) {
+        assert!((sample - 0.25 * tone(frame - latency)).abs() < 1e-7);
+    }
+}
+
+#[test]
+fn the_dry_sound_forgets_too() {
+    let mut run = Run::open(&[QUARTER]);
+    run.until_plugins();
+    drop(run.keeper.take());
+    for _ in 0..8 {
+        run.send(None);
+    }
+    run.restart();
+    let (from, latency) = (run.sent.len(), run.chain.latency());
+    for _ in 0..8 {
+        run.send(None);
+    }
+    for (frame, sample) in run.heard.iter().enumerate().skip(from) {
+        let sent = if frame < from + latency {
+            0.0
+        } else {
+            run.sent[frame - latency]
+        };
+        assert_eq!(*sample, sent, "{frame}");
+    }
+}
+
+/// The plug-ins are taken down by `sample` in the middle of a tone, and are
+/// missing from `missing` quanta later on.
+fn failure(sample: f64, how: Failure, missing: usize) {
+    // The delay of the de-esser: as long as that, a plug-in that starts again
+    // gives silence.
+    let settings = Settings {
+        gain: 0.25,
+        delay: 6144,
+    };
+    let mut run = Run::open(&[settings]);
+    run.until_plugins();
+    let before = run.keeper().status().process;
+    let failed = run.fail(sample, 1);
+    run.until_back(1);
+
+    let heard = run.verdict_as_reported();
+    assert!(
+        matches!(heard[failed + missing], Heard::Fall | Heard::Dry),
+        "{:?}",
+        &heard[failed..=failed + missing]
+    );
+    let Event::Failed {
+        how: reported,
+        plugin,
+        reason,
+        again_in,
+    } = run.failures()[0]
+    else {
+        panic!("no failure")
+    };
+    assert_eq!(*reported, how, "{reason}");
+    assert_eq!(*again_in, Duration::ZERO);
+    if how != Failure::Unusable {
+        let name = concat!("sx-testplug ", env!("CARGO_PKG_VERSION"));
+        assert_eq!(plugin.as_deref(), Some(name), "{reason}");
+    }
+    assert_eq!(run.failures().len(), 1, "{:?}", run.events);
+    // Another process with the same settings.
+    assert_ne!(run.keeper().status().process, before);
+    let saved = run.keeper().save().expect("the plug-in saves");
+    let saved = saved[0].as_ref().map(SavedState::as_bytes);
+    assert_eq!(saved, Some(settings.to_state().as_slice()));
+}
+
+#[test]
+fn a_crash_leaves_the_dry_sound_until_the_plug_in_is_back() {
+    // The quantum with the crash in it is the first that is missing.
+    failure(CRASH, Failure::Crashed, 4);
+}
+
+#[test]
+fn a_hang_leaves_the_dry_sound_until_the_plug_in_is_back() {
+    failure(HANG, Failure::Hung, 4);
+}
+
+#[test]
+fn a_sample_that_is_no_number_is_never_heard() {
+    // It goes through the plug-in's own delay of six quanta first.
+    failure(SPOIL, Failure::Unusable, 4 + 6);
+}
+
+#[test]
+fn a_stall_too_long_is_covered_and_the_plug_in_plays_on() {
+    let mut run = Run::open(&[QUARTER]);
+    run.until_plugins();
+    let process = run.keeper().status().process;
+    let start = Instant::now();
+    let mut covered = 0;
+    while covered < 3 {
+        assert!(start.elapsed() < LONGEST_WAIT, "{covered} stalls covered");
+        let stalled = run.latencies.len();
+        // Three quanta are 32 ms, the lanes are full after 53. When the test
+        // itself is as late as the plug-in, nobody hears the stall.
+        run.send(Some(stall(45)));
+        run.until("the stall is over", |run| {
+            run.latencies.len() == stalled + 8
+        });
+        run.until_plugins();
+        let heard: Vec<Heard> = (stalled..run.latencies.len())
+            .map(|quantum| run.judge(quantum))
+            .collect();
+        covered += usize::from(heard.contains(&Heard::Fall) && heard.contains(&Heard::Rise));
+    }
+    run.verdict_as_reported();
+    let missed = |event: &Event| matches!(event, Event::Missed { .. });
+    assert!(run.events.iter().any(missed), "{:?}", run.events);
+    assert!(run.failures().is_empty(), "{:?}", run.events);
+    assert_eq!(run.keeper().status().process, process);
+}
+
+#[test]
+fn the_settings_saved_last_come_back() {
+    let mut run = Run::open(&[QUARTER]);
+    run.until_plugins();
+    // The plug-in's own change of its settings, saved.
+    let changed = Settings {
+        delay: 960,
+        ..QUARTER
+    };
+    run.provoke(LONGER, "the delay is another", |run| {
+        run.chain.latency() == ADDED + 960
+    });
+    let saved = run.keeper().save().expect("the plug-in saves");
+    assert_eq!(saved, [Some(SavedState::raw(changed.to_state()))]);
+    run.until_plugins();
+    run.fail(CRASH, 1);
+    run.until_back(1);
+    assert_eq!(run.chain.latency(), ADDED + 960);
+    run.verdict_as_reported();
+}
+
+#[test]
+fn a_new_delay_is_told_when_it_is_heard() {
+    let mut run = Run::open(&[QUARTER]);
+    run.until_plugins();
+    assert!(run.latencies.iter().all(|&told| told == ADDED + 480));
+    run.provoke(LONGER, "the delay is another", |run| {
+        run.chain.latency() == ADDED + 960
+    });
+    run.until_plugins();
+    // Every quantum was where the chain told at that moment.
+    run.verdict_as_reported();
+    let changed = Event::LatencyChanged {
+        frames: ADDED + 960,
+    };
+    assert!(run.events.contains(&changed), "{:?}", run.events);
+    assert!(run.failures().is_empty(), "{:?}", run.events);
+}
+
+#[test]
+fn switched_off_and_on_the_sound_stays_in_its_place() {
+    let mut run = Run::open(&[QUARTER]);
+    // Sound that starts late is no hang.
+    std::thread::sleep(Duration::from_millis(1200));
+    run.until_plugins();
+    let process = run.keeper().status().process;
+    assert!(run.keeper().is_on());
+    run.keeper().set_on(false);
+    for _ in 0..12 {
+        run.send(None);
+    }
+    let dry = run.latencies.len() - 8..run.latencies.len();
+    assert!(dry.clone().all(|quantum| run.judge(quantum) == Heard::Dry));
+    run.keeper().set_on(true);
+    run.until_plugins();
+    let heard = run.verdict();
+    assert!(heard[dry.end..].contains(&Heard::Rise), "{heard:?}");
+    assert_eq!(run.keeper().status().process, process);
+    assert!(run.failures().is_empty(), "{:?}", run.events);
+}
+
+#[test]
+fn after_three_failures_the_next_start_waits() {
+    let mut run = Run::open(&[QUARTER]);
+    run.until_plugins();
+    for times in 1..=3 {
+        run.fail(CRASH, times);
+        run.until_back(times);
+    }
+    run.fail(CRASH, 4);
+    let waits: Vec<u64> = run
+        .failures()
+        .iter()
+        .filter_map(|event| match event {
+            Event::Failed { again_in, .. } => Some(again_in.as_secs()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(waits, [0, 0, 0, 10]);
+    for _ in 0..40 {
+        run.send(None);
+    }
+    let heard = run.verdict_as_reported();
+    assert!(heard[heard.len() - 30..].iter().all(|h| *h == Heard::Dry));
+    assert_eq!(run.keeper().status().process, None);
+    assert!(matches!(run.keeper().save(), Err(HostError::Down)));
+}
+
+#[test]
+fn without_its_keeper_the_chain_goes_on_dry() {
+    let mut run = Run::open(&[QUARTER]);
+    run.until_plugins();
+    drop(run.keeper.take());
+    for _ in 0..8 {
+        run.send(None);
+    }
+    let heard = run.verdict();
+    assert_eq!(heard.last(), Some(&Heard::Dry), "{heard:?}");
+    assert_eq!(run.chain.latency(), ADDED + 480);
+}
+
+#[test]
+fn a_plug_in_without_a_window_says_so_and_plays_on() {
+    let mut run = Run::open(&[QUARTER]);
+    run.until_plugins();
+    let opened = run.keeper().open_window(0);
+    assert!(matches!(opened, Err(HostError::Plugin(_))), "{opened:?}");
+    assert!(run.keeper().open_window(7).is_err());
+    run.until_plugins();
+    assert!(run.failures().is_empty(), "{:?}", run.events);
+}
+
+#[test]
+fn a_render_says_when_a_plug_in_failed_on_the_way() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let plugins = plugins(folder.path(), &[QUARTER]);
+    for (sample, expected) in [
+        (0.5, None),
+        (CRASH, Some("the helper exited")),
+        (LONGER, Some("changed its delay")),
+    ] {
+        let mut chain =
+            SteadyChain::open(helper(), &plugins, RATE, QUANTUM).expect("the chain starts");
+        let (mut left, mut right) = (vec![0.0; 4 * QUANTUM], vec![0.0; 4 * QUANTUM]);
+        left[QUANTUM / 2] = sample;
+        chain.process([&mut left, &mut right], [&[], &[]]);
+        // The answer stays the same.
+        for _ in 0..2 {
+            match (chain.check(), expected) {
+                (Ok(()), None) => {}
+                (Err(HostError::Plugin(reason)), Some(expected)) => {
+                    assert!(reason.contains(expected), "{reason}");
+                }
+                (other, _) => panic!("{other:?} for {sample}"),
+            }
+        }
+    }
+}

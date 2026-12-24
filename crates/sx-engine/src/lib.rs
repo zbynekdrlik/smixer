@@ -30,7 +30,8 @@ pub use site::{
 };
 pub use state::{fader, state_for};
 pub use sx_proto::{
-    FADER_MAX_DB, FADER_MIN_DB, Listen, SourceState, State, StripState, SubmasterState,
+    FADER_MAX_DB, FADER_MIN_DB, InsertId, Listen, Place, SourceState, State, StripState,
+    SubmasterState,
 };
 
 use control::Network;
@@ -55,26 +56,6 @@ pub struct Surroundings<'a> {
     pub network: usize,
 }
 
-/// Where an insert sits.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Place<'a> {
-    Source { strip: &'a str, source: &'a str },
-    Strip(&'a str),
-    Submaster(&'a str),
-}
-
-impl std::fmt::Display for Place<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Source { strip, source } => {
-                write!(f, "the source {source:?} of the strip {strip:?}")
-            }
-            Self::Strip(id) => write!(f, "the strip {id:?}"),
-            Self::Submaster(id) => write!(f, "the submaster {id:?}"),
-        }
-    }
-}
-
 /// Why there is no mixer.
 #[derive(Debug, thiserror::Error)]
 pub enum BuildError {
@@ -82,7 +63,7 @@ pub enum BuildError {
     Site(#[from] SiteError),
     #[error("an insert of {place} could not be made")]
     Insert {
-        place: String,
+        place: Place,
         source: Box<dyn std::error::Error + Send + Sync>,
     },
     #[error("loudness cannot be measured")]
@@ -96,7 +77,7 @@ pub(crate) fn frames(ms: f64, rate: u32) -> i64 {
 
 /// Makes plug-ins into an insert.
 type Maker<'m> = dyn FnMut(
-        Place<'_>,
+        &InsertId,
         &PluginsSite,
     ) -> Result<Box<dyn Insert>, Box<dyn std::error::Error + Send + Sync>>
     + 'm;
@@ -104,20 +85,24 @@ type Maker<'m> = dyn FnMut(
 fn make(
     maker: &mut Maker<'_>,
     rate: u32,
-    place: Place<'_>,
+    at: Place,
     inserts: &[InsertSite],
 ) -> Result<Vec<Box<dyn Insert>>, BuildError> {
     let mut made: Vec<Box<dyn Insert>> = Vec::with_capacity(inserts.len());
-    for insert in inserts {
+    for (nth, insert) in inserts.iter().enumerate() {
+        let id = InsertId {
+            at: at.clone(),
+            nth,
+        };
         let insert: Result<Box<dyn Insert>, Box<dyn std::error::Error + Send + Sync>> = match insert
         {
-            InsertSite::Plugins(plugins) => maker(place, plugins),
+            InsertSite::Plugins(plugins) => maker(&id, plugins),
             InsertSite::Gate(settings) => boxed(Gate::new(settings, rate)),
             InsertSite::Compressor(settings) => boxed(Compressor::new(settings, rate)),
             InsertSite::Equaliser(settings) => boxed(Equaliser::new(settings, rate)),
         };
         made.push(insert.map_err(|source| BuildError::Insert {
-            place: place.to_string(),
+            place: id.at,
             source,
         })?);
     }
@@ -170,7 +155,7 @@ pub fn build(
             inserts: make(
                 maker,
                 rate,
-                Place::Submaster(&submaster.id),
+                Place::Submaster(submaster.id.clone()),
                 &submaster.inserts,
             )?,
             gain: gain_ramp(rate, *gain),
@@ -182,7 +167,7 @@ pub fn build(
     let mut said = Vec::with_capacity(site.strips.len());
     for (strip, set) in site.strips.iter().zip(&settings.strips) {
         let submaster = site.submaster(&strip.submaster, String::new)?;
-        let inserts = make(maker, rate, Place::Strip(&strip.id), &strip.inserts)?;
+        let inserts = make(maker, rate, Place::Strip(strip.id.clone()), &strip.inserts)?;
         let after = latency(&inserts)
             + submasters
                 .get(submaster)
@@ -191,8 +176,8 @@ pub fn build(
         let mut rooms = Vec::with_capacity(strip.sources.len());
         for (source, set) in strip.sources.iter().zip(&set.sources) {
             let place = Place::Source {
-                strip: &strip.id,
-                source: &source.id,
+                strip: strip.id.clone(),
+                source: source.id.clone(),
             };
             let inserts = make(maker, rate, place, &source.inserts)?;
             let room = budget - after - latency(&inserts);

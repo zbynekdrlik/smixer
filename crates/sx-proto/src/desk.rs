@@ -81,6 +81,18 @@ pub enum Place {
     Submaster(String),
 }
 
+impl std::fmt::Display for Place {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Source { strip, source } => {
+                write!(f, "the source {source:?} of the strip {strip:?}")
+            }
+            Self::Strip(id) => write!(f, "the strip {id:?}"),
+            Self::Submaster(id) => write!(f, "the submaster {id:?}"),
+        }
+    }
+}
+
 /// An insert: where it sits, and which one it is there, from 0.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct InsertId {
