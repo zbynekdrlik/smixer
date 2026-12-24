@@ -200,10 +200,14 @@ start_engine = ["schtasks", "/run", "/tn", '\smixer\engine']
             try { (Invoke-WebRequest 'http://127.0.0.1:8099/latest.json' -UseBasicParsing -TimeoutSec 3).StatusCode -eq 200 } catch { $false }
         }
         Set-Content "$web\SHA256SUMS" "$('0' * 64)  $name"
+        $begun = Get-Date
         & powershell.exe @update | Out-Host
+        $took = ((Get-Date) - $begun).TotalSeconds
         Assert ($LASTEXITCODE -ne 0) 'a file that is not what the release says is refused'
         $why = Get-Content "$root\logs\install.log" -Tail 1
         Assert ($why -match 'is not what the release says') "for that reason: $why"
+        $least = (Get-Item "$web\$name").Length / 2MB * 0.8
+        Assert ($took -ge $least) "it was fetched slowly, in $took and not less than $least seconds"
         Assert ((Get-CurrentVersion $root) -eq '99.0.1') 'and nothing changed'
         Set-Content "$web\SHA256SUMS" "$((Get-FileHash "$web\$name").Hash.ToLower())  $name"
         & powershell.exe @update | Out-Host
