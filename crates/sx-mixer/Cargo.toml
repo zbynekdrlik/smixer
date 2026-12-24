@@ -38,6 +38,7 @@ toml = "1"
 tracing = "0.1"
 
 [dev-dependencies]
+fohmixer-proto.workspace = true
 sx-testplug = { path = "../sx-testplug" }
 tempfile = "3"
 tracing-subscriber = "0.3"

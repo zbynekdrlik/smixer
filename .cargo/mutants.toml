@@ -26,6 +26,8 @@ exclude_re = [
   "crates/sx-dante/src/device/status.rs.* (in|replace) Live::read",
   "crates/sx-dante/src/record/mod.rs.* (in|replace) (<impl Drop for Recorder|Recorder::)",
   "crates/sx-dante/src/bin/sx-record.rs.* (in|replace) (main|record|follow|say)\\b",
+  # Whether a fault of the network is written into the log once or each time.
+  "crates/sx-server/src/live/loudness.rs.* (with \\|\\||delete !) in send",
   # The render's steps; its tests run the program on files.
   "crates/sx-mixer/src/bin/sx-render.rs.* (in|replace) (main|run)\\b",
 ]

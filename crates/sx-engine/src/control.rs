@@ -33,11 +33,15 @@ pub enum ChangeError {
 pub struct Peaks {
     /// After fader, pan and mute.
     pub strips: Vec<[f64; 2]>,
+    /// The same before them, so that a muted strip shows its sound too.
+    pub strips_before: Vec<[f64; 2]>,
     /// Every source of every strip after its trim and its inserts, chosen or
     /// not.
     pub sources: Vec<Vec<[f64; 2]>>,
     /// After the fader.
     pub submasters: Vec<[f64; 2]>,
+    /// Before it.
+    pub submasters_before: Vec<[f64; 2]>,
     /// As it is sent.
     pub stream: [f64; 2],
     /// The lowest gain of the safety limiter; one when it did nothing.
@@ -389,13 +393,16 @@ impl Control {
     #[must_use]
     pub fn take_peaks(&self) -> Peaks {
         let strips = &self.shared.strips;
+        let submasters = &self.shared.submasters;
         Peaks {
-            strips: strips.iter().map(|s| s.peak.take()).collect(),
+            strips: strips.iter().map(|s| s.levels.after.take()).collect(),
+            strips_before: strips.iter().map(|s| s.levels.before.take()).collect(),
             sources: strips
                 .iter()
                 .map(|s| s.sources.iter().map(|s| s.peak.take()).collect())
                 .collect(),
-            submasters: self.shared.submasters.iter().map(|s| s.take()).collect(),
+            submasters: submasters.iter().map(|s| s.after.take()).collect(),
+            submasters_before: submasters.iter().map(|s| s.before.take()).collect(),
             stream: self.shared.stream.take(),
             limiter: self.shared.limiter.take(),
         }

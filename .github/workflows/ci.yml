@@ -89,6 +89,34 @@ jobs:
           name: page-traces
           path: e2e/test-results
 
+  # The hub the operators have, at the tag Cargo.toml names, with smixer in the
+  # place of Live.
+  fohmixer:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust toolchain (rust-toolchain.toml)
+        run: rustup toolchain install
+      # The rig's contract of sx-server is in a crate that also plays sound.
+      - name: ALSA's headers
+        run: sudo apt-get update -qq && sudo apt-get install -qq --no-install-recommends libasound2-dev
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - name: Which fohmixer
+        id: fohmixer
+        run: |
+          set -euo pipefail
+          revision="$(crates/sx-conformance/run.sh --revision)"
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/fohmixer
+          key: fohmixer-${{ steps.fohmixer.outputs.revision }}-${{ hashFiles('crates/sx-conformance/run.sh') }}
+      - run: cargo clippy --locked -p sx-conformance --all-targets --features fohmixer -- -D warnings
+      - run: FOHMIXER="$HOME/fohmixer" crates/sx-conformance/run.sh
+
   # What is installed on the computer with the plug-ins.
   programs:
     needs: [page]
@@ -134,7 +162,7 @@ jobs:
   # What is on main is a release: the computer looks for it by itself.
   release:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [fmt, test, page, programs, coverage, speed]
+    needs: [fmt, test, page, fohmixer, programs, coverage, speed]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

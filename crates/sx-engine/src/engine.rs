@@ -8,13 +8,9 @@ use rtrb::Producer;
 use sx_dsp::ramp::{GAIN_MS, Ramp, samples};
 use sx_dsp::sanitize::sanitize;
 use sx_dsp::{Delay, Insert, Limiter};
+use sx_proto::{LISTEN_OUTPUTS, STREAM_OUTPUTS};
 
 use crate::shared::Shared;
-
-/// The outputs the stream goes to, left and right.
-pub const STREAM_OUTPUTS: [usize; 2] = [0, 1];
-/// The outputs the operator's headphones hang on, left and right.
-pub const LISTEN_OUTPUTS: [usize; 2] = [2, 3];
 
 /// How long the headphones take to go out and to come in again.
 const PHONES_MS: f64 = 10.0;
@@ -359,7 +355,9 @@ impl Engine {
             }
             strip.choose(frames);
             run(&mut strip.inserts, &mut strip.sound, None, frames, &shared);
-            said.peak.add(add(
+            let levels = &said.levels;
+            levels.before.add(highest(strip.sound.first(frames)));
+            levels.after.add(add(
                 strip.sound.first(frames),
                 strip.sides.each_mut(),
                 submaster.sound.first_mut(frames),
@@ -395,8 +393,9 @@ impl Engine {
             );
             let [gain, _] = gains;
             submaster.gain = gain;
-            if let Some(said) = shared.submasters.get(place) {
-                said.add(peaks);
+            if let Some(levels) = shared.submasters.get(place) {
+                levels.before.add(highest(submaster.sound.first(frames)));
+                levels.after.add(peaks);
             }
         }
         shared

@@ -23,15 +23,15 @@ use std::sync::Arc;
 use sx_dsp::{Compressor, Delay, Equaliser, Gate, Insert, Limiter};
 
 pub use control::{ChangeError, Control, Health, Peaks};
-pub use engine::{Engine, LISTEN_OUTPUTS, STREAM_OUTPUTS};
+pub use engine::Engine;
 pub use loudness::{Loud, Loudness, Loudnesses, StreamLoud};
 pub use site::{
     InsertSite, PluginSite, PluginsSite, Site, SiteError, SourceSite, StripSite, SubmasterSite,
 };
 pub use state::{fader, state_for};
 pub use sx_proto::{
-    FADER_MAX_DB, FADER_MIN_DB, InsertId, Listen, Place, SourceState, State, StripState,
-    SubmasterState,
+    FADER_MAX_DB, FADER_MIN_DB, InsertId, LISTEN_OUTPUTS, Listen, Place, STREAM_OUTPUTS,
+    SourceState, State, StripState, SubmasterState,
 };
 
 use control::Network;

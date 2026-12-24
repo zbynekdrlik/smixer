@@ -40,6 +40,11 @@ pub struct Status {
     pub waits_ms: Vec<Vec<f64>>,
 }
 
+/// The channels of [`DanteStatus::send`] with the stream, left and right.
+pub const STREAM_OUTPUTS: [usize; 2] = [0, 1];
+/// Those the operator's headphones hang on, left and right.
+pub const LISTEN_OUTPUTS: [usize; 2] = [2, 3];
+
 /// The Dante device.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]

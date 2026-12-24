@@ -453,13 +453,15 @@ fn chains(running: &Running) -> Vec<ChainStatus> {
     chains.collect()
 }
 
-fn sound(peak: [f64; 2], loud: Loud) -> SoundValues {
+fn sound(peak: [f64; 2], before: Option<[f64; 2]>, loud: Loud) -> SoundValues {
     let lufs = |loud: Option<f64>| loud.map(|lufs| ((lufs * 10.0).round() / 10.0) as f32);
     SoundValues {
         peak: peak.map(level),
+        before: before.map(|peak| peak.map(level)),
         loud: sx_proto::Loud {
             momentary: lufs(loud.momentary),
             short_term: lufs(loud.short_term),
+            voice: lufs(loud.voice),
         },
     }
 }
@@ -474,17 +476,18 @@ fn values(running: &mut Running) -> Values {
     let mut submasters = loud.submasters.into_iter();
     let tenth = |value: Option<f64>| value.map(|v| ((v * 10.0).round() / 10.0) as f32);
     Values {
-        strips: (peaks.strips.into_iter().zip(peaks.sources))
-            .map(|(peak, sources)| StripValues {
-                sound: sound(peak, strips.next().unwrap_or_default()),
+        strips: (peaks.strips.into_iter().zip(peaks.strips_before))
+            .zip(peaks.sources)
+            .map(|((peak, before), sources)| StripValues {
+                sound: sound(peak, Some(before), strips.next().unwrap_or_default()),
                 sources: sources.into_iter().map(|peak| peak.map(level)).collect(),
             })
             .collect(),
-        submasters: (peaks.submasters.into_iter())
-            .map(|peak| sound(peak, submasters.next().unwrap_or_default()))
+        submasters: (peaks.submasters.into_iter().zip(peaks.submasters_before))
+            .map(|(peak, before)| sound(peak, Some(before), submasters.next().unwrap_or_default()))
             .collect(),
         stream: StreamValues {
-            sound: sound(peaks.stream, loud.stream.now),
+            sound: sound(peaks.stream, None, loud.stream.now),
             integrated: tenth(loud.stream.integrated),
             true_peak: tenth(loud.stream.true_peak),
             limiter_db: level(peaks.limiter).min(0.0),
