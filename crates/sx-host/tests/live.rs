@@ -15,7 +15,9 @@ use std::time::{Duration, Instant};
 
 use assert_no_alloc::{AllocDisabler, violation_count};
 use sx_dsp::Insert;
-use sx_host::{Event, Failure, HostError, Keeper, LiveChain, Plugin, SavedState, SteadyChain};
+use sx_host::{
+    Event, Failure, HostError, Keeper, LiveChain, Plugin, SavedState, Status, SteadyChain,
+};
 use sx_testplug::{CRASH, HANG, LONGER, RESTLESS, SPOIL, Settings, stall};
 
 /// Counts memory taken or given back inside `assert_no_alloc`.
@@ -184,15 +186,20 @@ impl Run {
     /// Waits until the plug-ins are done with every quantum they got: then
     /// nothing is missed, however slow the computer is.
     fn wait(&self) {
+        self.status(|status| status.quanta == self.quanta && status.done == status.quanta);
+    }
+
+    /// The numbers, once they are as `wanted`.
+    fn status(&self, wanted: impl Fn(&Status) -> bool) -> Status {
         let start = Instant::now();
         loop {
             let status = self.keeper().status();
-            if status.quanta == self.quanta && status.done == status.quanta {
-                return;
+            if wanted(&status) {
+                return status;
             }
             assert!(
                 start.elapsed() < LONGEST_WAIT,
-                "not {} quanta done: {status:?}, {:?}",
+                "{} quanta were sent: {status:?}, {:?}",
                 self.quanta,
                 self.keeper().events().collect::<Vec<_>>()
             );
@@ -272,9 +279,22 @@ impl Run {
         self.until_plugins();
     }
 
+    /// What went wrong with the process. That the plug-ins do not keep up may
+    /// be the computer's fault.
     fn failures(&self) -> Vec<&Event> {
-        let failed = |event: &&Event| matches!(event, Event::Failed { .. });
+        let failed = |event: &&Event| match event {
+            Event::Failed { how, .. } => *how != Failure::TooSlow,
+            _ => false,
+        };
         self.events.iter().filter(failed).collect()
+    }
+
+    fn waits(&self) -> Vec<u64> {
+        let wait = |event: &&Event| match event {
+            Event::Failed { again_in, .. } => again_in.as_secs(),
+            _ => 0,
+        };
+        self.failures().iter().map(wait).collect()
     }
 
     /// What was heard in `quantum`.
@@ -338,8 +358,7 @@ impl Run {
         // The one decided last is not heard yet, and what is missing before
         // there is any sound cannot be heard.
         let unheard = count(&[Heard::Nothing]) as u64 + 1;
-        std::thread::sleep(Duration::from_millis(100));
-        let status = self.keeper().status();
+        let status = self.status(|status| status.quanta == self.quanta);
         assert!(
             (dry..=dry + unheard).contains(&status.dry),
             "{dry} dry: {status:?}, {heard:?}"
@@ -556,6 +575,8 @@ fn a_stall_too_long_is_covered_and_the_plug_in_plays_on() {
         covered += usize::from(heard.contains(&Heard::Fall) && heard.contains(&Heard::Rise));
     }
     run.verdict_as_reported();
+    let status = run.status(|status| status.load > 0.0);
+    assert!(status.longest >= Duration::from_millis(45), "{status:?}");
     let missed = |event: &Event| matches!(event, Event::Missed { .. });
     assert!(run.events.iter().any(missed), "{:?}", run.events);
     assert!(run.failures().is_empty(), "{:?}", run.events);
@@ -627,8 +648,9 @@ fn a_plug_in_that_keeps_announcing_its_delay_is_heard_all_the_same() {
 #[test]
 fn switched_off_and_on_the_sound_stays_in_its_place() {
     let mut run = Run::open(&[QUARTER]);
-    // Sound that starts late is no hang.
+    // Sound that starts late is no hang, and takes a while at first.
     std::thread::sleep(Duration::from_millis(1200));
+    run.send(Some(stall(100)));
     run.until_plugins();
     let process = run.keeper().status().process;
     assert!(run.keeper().is_on());
@@ -655,15 +677,7 @@ fn after_three_failures_the_next_start_waits() {
         run.until_back(times);
     }
     run.fail(CRASH, 4);
-    let waits: Vec<u64> = run
-        .failures()
-        .iter()
-        .filter_map(|event| match event {
-            Event::Failed { again_in, .. } => Some(again_in.as_secs()),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(waits, [0, 0, 0, 10]);
+    assert_eq!(run.waits(), [0, 0, 0, 10]);
     for _ in 0..40 {
         run.send(None);
     }
@@ -671,6 +685,97 @@ fn after_three_failures_the_next_start_waits() {
     assert!(heard[heard.len() - 30..].iter().all(|h| *h == Heard::Dry));
     assert_eq!(run.keeper().status().process, None);
     assert!(matches!(run.keeper().save(), Err(HostError::Down)));
+}
+
+#[test]
+fn a_process_that_does_not_start_is_tried_again() {
+    let mut run = Run::open(&[QUARTER]);
+    run.until_plugins();
+    // A library in use can be renamed on Windows too.
+    let file = run.plugins[0].file.clone();
+    let away = file.with_extension("away");
+    std::fs::rename(&file, &away).expect("renamed");
+    run.fail(CRASH, 4);
+    std::fs::rename(&away, &file).expect("renamed back");
+    assert_eq!(run.waits(), [0, 0, 0, 10]);
+    let not_started =
+        |event: &&&Event| matches!(event, Event::Failed { how, .. } if *how == Failure::NotStarted);
+    let failures = run.failures();
+    assert_eq!(
+        failures.iter().filter(not_started).count(),
+        3,
+        "{failures:?}"
+    );
+    run.until_back(1);
+    run.verdict_as_reported();
+}
+
+#[test]
+fn a_delay_too_long_to_make_up_for_is_refused() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let settings = Settings {
+        delay: RATE + 1,
+        ..QUARTER
+    };
+    let plugins = plugins(folder.path(), &[settings]);
+    let opened = LiveChain::open(helper(), &plugins, RATE, QUANTUM);
+    let frames = ADDED + settings.delay as usize;
+    assert!(matches!(opened, Err(HostError::TooLong { frames: told }) if told == frames));
+}
+
+#[test]
+fn a_delay_that_becomes_too_long_ends_with_the_settings_saved_last() {
+    let settings = Settings {
+        delay: 60_000,
+        ..QUARTER
+    };
+    let mut run = Run::open(&[settings]);
+    run.until_plugins();
+    run.fail(LONGER, 1);
+    run.until_back(1);
+    let failures = run.failures();
+    let Event::Failed { how, reason, .. } = failures[0] else {
+        panic!("no failure")
+    };
+    assert_eq!(*how, Failure::Unusable);
+    assert!(reason.contains("124096 frames"), "{reason}");
+    assert_eq!(run.chain.latency(), ADDED + 60_000);
+    run.verdict_as_reported();
+}
+
+#[test]
+fn a_chain_that_is_too_slow_again_and_again_is_left_out_for_a_while() {
+    let mut run = Run::open(&[QUARTER]);
+    run.until_plugins();
+    let process = run.keeper().status().process;
+    let start = Instant::now();
+    let too_slow = |run: &Run| {
+        run.events.iter().find_map(|event| match event {
+            Event::Failed { how, again_in, .. } if *how == Failure::TooSlow => Some(*again_in),
+            _ => None,
+        })
+    };
+    // Every one of them is longer than there is room for.
+    while too_slow(&run).is_none() {
+        assert!(start.elapsed() < LONGEST_WAIT, "{:?}", run.events);
+        let next = run.latencies.len() + 40;
+        run.send(Some(stall(100)));
+        run.until("the stall is over", |run| {
+            run.latencies.len() == next || too_slow(run).is_some()
+        });
+    }
+    assert_eq!(too_slow(&run), Some(Duration::from_secs(10)));
+    // Longer than the plug-ins need to be heard again.
+    let from = run.latencies.len() + 4;
+    for _ in 0..100 {
+        run.send(None);
+    }
+    let heard = run.verdict_as_reported();
+    assert!(heard[from..].iter().all(|h| *h == Heard::Dry), "{heard:?}");
+    run.until_plugins();
+    run.verdict_as_reported();
+    assert!(run.failures().is_empty(), "{:?}", run.events);
+    assert_eq!(run.keeper().status().process, process);
 }
 
 #[test]
@@ -699,6 +804,8 @@ fn a_plug_in_without_a_window_says_so_and_plays_on() {
     let opened = run.keeper().open_window(0);
     assert!(matches!(opened, Err(HostError::Plugin(_))), "{opened:?}");
     assert!(run.keeper().open_window(7).is_err());
+    let closed = run.keeper().close_window(0);
+    assert!(closed.is_ok(), "{closed:?}");
     run.until_plugins();
     assert!(run.failures().is_empty(), "{:?}", run.events);
 }
@@ -710,13 +817,26 @@ fn a_render_says_when_a_plug_in_failed_on_the_way() {
     for (sample, expected) in [
         (0.5, None),
         (CRASH, Some("the helper exited")),
+        (SPOIL, Some("no number")),
         (LONGER, Some("changed its delay")),
     ] {
         let mut chain =
             SteadyChain::open(helper(), &plugins, RATE, QUANTUM).expect("the chain starts");
-        let (mut left, mut right) = (vec![0.0; 4 * QUANTUM], vec![0.0; 4 * QUANTUM]);
-        left[QUANTUM / 2] = sample;
+        let mut sound: Vec<f64> = (0..12 * QUANTUM).map(tone).collect();
+        sound[QUANTUM / 2] = sample;
+        let (mut left, mut right) = (sound.clone(), sound.clone());
         chain.process([&mut left, &mut right], [&[], &[]]);
+        assert!(left.iter().all(|sample| sample.is_finite()));
+        // From the failure on there is the dry sound.
+        let gain = if [CRASH, SPOIL].contains(&sample) {
+            1.0
+        } else {
+            QUARTER.gain
+        };
+        for frame in 8 * QUANTUM..left.len() {
+            let expected = gain * sound[frame - chain.latency()];
+            assert!((left[frame] - expected).abs() < 1e-7, "{sample}: {frame}");
+        }
         // The answer stays the same.
         for _ in 0..2 {
             match (chain.check(), expected) {

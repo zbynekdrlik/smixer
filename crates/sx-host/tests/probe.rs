@@ -67,17 +67,24 @@ fn the_settings_are_told_in_the_plug_ins_own_words() {
     assert!(said.contains("0\t0\tGain\ttimes 0.500"), "{said}");
 }
 
-/// The line of chain `number` in the last report of `sx-probe live`: missed,
-/// late, dry and all quanta, and the level.
-fn last_report(said: &str, number: &str) -> ([u64; 4], f64) {
+/// Checks the level of chain `number` in the last report of `sx-probe live`: as
+/// many decibels as `gain` under `input`, as far as the plug-ins were heard.
+fn check_level(said: &str, number: &str, input: f64, gain: f64) {
     let line: Vec<&str> = said
         .lines()
         .map(|line| line.split_whitespace().collect::<Vec<_>>())
         .rfind(|words| words.first() == Some(&number) && words.last() == Some(&"dBFS"))
         .unwrap_or_else(|| panic!("no chain {number}: {said}"));
-    let count = |index: usize| line[index].parse().expect("a count");
-    let level = line[line.len() - 2].parse().expect("a level");
-    ([count(1), count(2), count(3), count(4)], level)
+    let count = |index: usize| line[index].parse::<f64>().expect("a count");
+    let heard: f64 = line[line.len() - 2].parse().expect("a level");
+    let (dry, quanta) = (count(3), count(4));
+    assert!((100.0..=187.0).contains(&quanta), "{said}");
+    // The numbers are a few quanta old, and every change is half of each.
+    let dry = ((2.0 * dry + 10.0) / quanta).min(1.0);
+    let level = |energy: f64| input + 10.0 * energy.log10();
+    let lowest = level(gain * gain) - 0.5;
+    let highest = level(gain * gain + dry * (1.0 - gain * gain)) + 0.1;
+    assert!((lowest..highest).contains(&heard), "{highest}: {said}");
 }
 
 #[test]
@@ -85,18 +92,24 @@ fn live_chains_run_side_by_side_and_are_told_apart() {
     let folder = tempfile::tempdir().expect("a folder");
     let plugin = sx_testplug::install(folder.path()).expect("the test plug-in was built");
     let plugin = text(&plugin);
-    let said = success(&["live", plugin, plugin, "+", plugin, "--seconds", "2"]);
+    let said = success(&[
+        "live",
+        plugin,
+        plugin,
+        "+",
+        plugin,
+        "--seconds",
+        "2",
+        "--windows",
+    ]);
+    // The test plug-in has none.
+    assert!(said.contains("chain 2: no window of sx-testplug"), "{said}");
     assert!(said.contains("chain 1: started, process "), "{said}");
     // Four quanta, and 480 frames for each plug-in in the row.
     assert!(said.contains(", 5056 frames of delay"), "{said}");
     assert!(said.contains(", 4576 frames of delay"), "{said}");
-    // The noise at -30, halved by every plug-in that was there in time.
-    for (number, level) in [("1", -42.0), ("2", -36.0)] {
-        let ([missed, _, dry, quanta], heard) = last_report(&said, number);
-        assert!((100..=187).contains(&quanta), "{said}");
-        assert!(missed <= quanta && dry <= quanta, "{said}");
-        assert!((level - 0.5..-29.9).contains(&heard), "{said}");
-    }
+    check_level(&said, "1", -30.0, 0.25);
+    check_level(&said, "2", -30.0, 0.5);
 }
 
 /// A WAV file with half a second of a square wave at half of full scale.
@@ -134,9 +147,7 @@ fn a_file_is_played_in_a_loop_at_its_level() {
         "--seconds",
         "2",
     ]);
-    let (_, heard) = last_report(&said, "1");
-    // At -6, halved by the plug-in when it was there in time.
-    assert!((-12.5..-5.9).contains(&heard), "{said}");
+    check_level(&said, "1", -6.02, 0.5);
 }
 
 #[test]

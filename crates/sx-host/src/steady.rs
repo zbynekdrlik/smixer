@@ -8,7 +8,7 @@ use sx_dsp::Insert;
 
 use crate::chain::{Chain, HostError, Plugin, Sound, whole};
 use crate::cover::Cover;
-use crate::gather::{Gather, Quantum};
+use crate::gather::{Gather, Quantum, Single, to_single};
 use crate::live::{AHEAD, added};
 
 /// The same chain as a [`LiveChain`](crate::LiveChain), but every quantum waits
@@ -27,9 +27,9 @@ pub struct SteadyChain {
 struct Steps {
     chain: Chain,
     cover: Cover,
-    coming: [Vec<f32>; 2],
+    coming: Single,
     /// The plug-ins' sound for the quanta to be heard after the next one.
-    ahead: VecDeque<[Vec<f32>; 2]>,
+    ahead: VecDeque<Single>,
     events: Events,
     produced: Events,
     latency: usize,
@@ -115,11 +115,7 @@ impl Insert for SteadyChain {
 
 impl Steps {
     fn next(&mut self, coming: &Quantum, heard: &mut Quantum) {
-        for (to, from) in self.coming.iter_mut().zip(coming) {
-            for (to, from) in to.iter_mut().zip(from) {
-                *to = *from as f32;
-            }
-        }
+        to_single(coming, &mut self.coming);
         // The quantum to be heard next leaves its place to the one computed now.
         let Some(mut played) = self.ahead.pop_front() else {
             return;
