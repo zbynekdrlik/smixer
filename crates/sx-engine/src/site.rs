@@ -385,6 +385,8 @@ impl Site {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::*;
 
     const TEXT: &str = r#"
@@ -488,6 +490,31 @@ mod tests {
         assert_eq!(site.strips[0].sources[1].trim_db, 0.0);
         let written = toml::to_string(&site).unwrap();
         assert_eq!(toml::from_str::<Site>(&written).unwrap(), site);
+    }
+
+    #[test]
+    fn its_inserts_and_plug_ins_are_told_from_the_sources_on() {
+        let mut site = site();
+        let there: Vec<_> = (site.inserts())
+            .map(|(id, insert)| (id.at.to_string(), id.nth, insert.clone()))
+            .collect();
+        let room = "the source \"hall\" of the strip \"hall\"";
+        let speech = "the submaster \"speech\"";
+        let places: Vec<_> = there.iter().map(|(at, nth, _)| (&**at, *nth)).collect();
+        assert_eq!(places, [(room, 0), (room, 1), (speech, 0), (speech, 1)]);
+        assert_eq!(there[1].2, site.strips[1].sources[0].inserts[1]);
+        assert_eq!(there[2].2, site.submasters[1].inserts[0]);
+
+        for plugin in site.plugins_mut() {
+            plugin.file = Path::new("plug-ins").join(&plugin.file);
+        }
+        let InsertSite::Plugins(chain) = &site.submasters[1].inserts[0] else {
+            panic!("no plug-ins");
+        };
+        let files: Vec<_> = chain.plugins.iter().map(|plugin| &plugin.file).collect();
+        let named =
+            ["compressor.vst3", "limiter.vst3"].map(|name| Path::new("plug-ins").join(name));
+        assert_eq!(files, [&named[0], &named[1]]);
     }
 
     #[test]
