@@ -7,6 +7,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 use sx_dsp::{CompressorSettings, EqualiserSettings, GateSettings, SettingError};
+use sx_proto::{InsertId, Place};
 
 /// The mixer of one site. The order of strips and submasters is the order in
 /// which they are shown.
@@ -301,6 +302,45 @@ impl Site {
             }
         }
         Ok(())
+    }
+
+    /// Every insert, in the order the sound goes through them: sources and
+    /// strips in their order, then the submasters.
+    pub fn inserts(&self) -> impl Iterator<Item = (InsertId, &InsertSite)> {
+        let strips = self.strips.iter().flat_map(|strip| {
+            let sources = strip.sources.iter().map(|source| {
+                let at = Place::Source {
+                    strip: strip.id.clone(),
+                    source: source.id.clone(),
+                };
+                (at, &source.inserts)
+            });
+            sources.chain([(Place::Strip(strip.id.clone()), &strip.inserts)])
+        });
+        let submasters = self.submasters.iter();
+        let submasters = submasters.map(|s| (Place::Submaster(s.id.clone()), &s.inserts));
+        strips.chain(submasters).flat_map(|(at, inserts)| {
+            inserts.iter().enumerate().map(move |(nth, insert)| {
+                let at = at.clone();
+                (InsertId { at, nth }, insert)
+            })
+        })
+    }
+
+    /// Every plug-in, to complete the paths of its files.
+    pub fn plugins_mut(&mut self) -> impl Iterator<Item = &mut PluginSite> {
+        let strips = self.strips.iter_mut().flat_map(|strip| {
+            let sources = strip.sources.iter_mut().map(|source| &mut source.inserts);
+            sources.chain([&mut strip.inserts])
+        });
+        let submasters = self.submasters.iter_mut().map(|s| &mut s.inserts);
+        strips.chain(submasters).flatten().flat_map(|insert| {
+            let plugins = match insert {
+                InsertSite::Plugins(plugins) => plugins.plugins.as_mut_slice(),
+                _ => &mut [],
+            };
+            plugins.iter_mut()
+        })
     }
 
     /// The place of the submaster `id`.

@@ -662,6 +662,15 @@ version = "3.3.12"
 source = "git+https://github.com/zbynekdrlik/iemmixer?tag=v3.3.12#ef1c8d49eb0be50061dd2316e2dbb94906dc28c8"
 
 [[package]]
+name = "iem-engine-proto"
+version = "3.3.12"
+source = "git+https://github.com/zbynekdrlik/iemmixer?tag=v3.3.12#ef1c8d49eb0be50061dd2316e2dbb94906dc28c8"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "if-addrs"
 version = "0.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1766,6 +1775,27 @@ dependencies = [
  "sx-testplug",
  "tempfile",
  "thiserror",
+]
+
+[[package]]
+name = "sx-mixer"
+version = "0.2.0"
+dependencies = [
+ "clap",
+ "ctrlc",
+ "iem-engine-proto",
+ "serde",
+ "serde_json",
+ "sx-dante",
+ "sx-dsp",
+ "sx-engine",
+ "sx-host",
+ "sx-proto",
+ "tempfile",
+ "thiserror",
+ "toml 1.2.3+spec-1.1.0",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]
