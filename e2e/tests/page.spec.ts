@@ -26,6 +26,13 @@ async function enter(page: Page) {
   await page.getByRole('button', { name: 'ENTER' }).click();
   // The device and its plug-ins take a moment to start.
   await expect(page.getByTestId('state')).toHaveText(/ALL IS WELL|LOOK HERE|SOMETHING IS WRONG/);
+  // Only once the sources come in is it known how long the network takes, which
+  // is part of the times that the page tells.
+  const missing = async () => {
+    const status = await (await page.request.get('/api/status')).json();
+    return status.problems.filter((one: string) => /(comes from|waits for) the network|engine/.test(one));
+  };
+  await expect.poll(missing).toEqual([]);
 }
 
 const row = (page: Page, name: string) =>
