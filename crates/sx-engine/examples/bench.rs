@@ -62,7 +62,7 @@ fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
         block: FRAMES,
         network: 1_000,
     };
-    let mut state = State::for_site(&site, &State::default());
+    let mut state = sx_engine::state_for(&site, &State::default());
     state.strips.values_mut().for_each(|s| s.muted = false);
     state.submasters.values_mut().for_each(|s| s.muted = false);
     let (mut engine, mut control, mut loudness) = build(&site, &state, on, &mut |place, _| {

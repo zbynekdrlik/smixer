@@ -1,56 +1,12 @@
-//! What the operator sets: faders, mutes, pans and the chosen sources.
+//! What the operator sets, checked against the site.
 
 use std::collections::BTreeMap;
 
-use serde::{Deserialize, Serialize};
+use sx_proto::{
+    FADER_MAX_DB, FADER_MIN_DB, Listen, SourceState, State, StripState, SubmasterState,
+};
 
-use crate::site::{Site, SiteError, within};
-
-/// The highest a fader goes, in dB, as in Ableton Live.
-pub const FADER_MAX_DB: f64 = 6.0;
-/// At this level and under it a fader is closed.
-pub const FADER_MIN_DB: f64 = -90.0;
-
-/// Everything the operator sets, by the ids of the site file, so that it
-/// outlives a change of the site.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct State {
-    pub strips: BTreeMap<String, StripState>,
-    pub submasters: BTreeMap<String, SubmasterState>,
-    pub listen: Listen,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct StripState {
-    /// In dB, [`FADER_MIN_DB`] being closed.
-    pub fader_db: f64,
-    /// From -1 (left) to 1 (right).
-    pub pan: f64,
-    pub muted: bool,
-    /// The id of the source that is heard.
-    pub source: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct SubmasterState {
-    /// In dB, [`FADER_MIN_DB`] being closed.
-    pub fader_db: f64,
-    pub muted: bool,
-}
-
-/// What the operator's headphones get.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case", tag = "what", content = "id")]
-pub enum Listen {
-    /// The stream, as it is sent.
-    #[default]
-    Stream,
-    /// A strip before its fader, so a muted one can be heard too.
-    Strip(String),
-    /// A submaster before its fader.
-    Submaster(String),
-}
+use crate::site::{LATE_MS, Site, SiteError, SourceSite, StripSite, TRIM_DB, within};
 
 /// The gain of a fader at `db`.
 #[must_use]
@@ -68,73 +24,101 @@ pub(crate) fn fader_db(who: impl FnOnce() -> String, db: f64) -> Result<f64, Sit
     Ok(within(who, "a fader (dB) at", db, range)?.max(FADER_MIN_DB))
 }
 
-impl State {
-    /// The state a mixer of `site` starts with: what `saved` says about the
-    /// strips, submasters and sources the site has, and for the rest faders at
-    /// 0 dB, everything muted, the first source. Values out of range are taken
-    /// as if nothing was saved.
-    #[must_use]
-    pub fn for_site(site: &Site, saved: &Self) -> Self {
-        let strips = site.strips.iter().map(|strip| {
-            let first = strip.sources.first().map(|s| s.id.clone());
-            let mut state = StripState {
-                fader_db: 0.0,
-                pan: 0.0,
-                muted: true,
-                source: first.unwrap_or_default(),
-            };
-            if let Some(saved) = saved.strips.get(&strip.id) {
-                if let Ok(db) = fader_db(String::new, saved.fader_db) {
-                    state.fader_db = db;
-                    state.muted = saved.muted;
-                }
-                if (-1.0..=1.0).contains(&saved.pan) {
-                    state.pan = saved.pan;
-                }
-                if strip.sources.iter().any(|s| s.id == saved.source) {
-                    state.source.clone_from(&saved.source);
-                }
-            }
-            (strip.id.clone(), state)
-        });
-        let submasters = site.submasters.iter().map(|submaster| {
-            let saved = saved.submasters.get(&submaster.id);
-            let state = saved
-                .and_then(|saved| {
-                    Some(SubmasterState {
-                        fader_db: fader_db(String::new, saved.fader_db).ok()?,
-                        muted: saved.muted,
-                    })
-                })
-                .unwrap_or(SubmasterState {
-                    fader_db: 0.0,
-                    muted: true,
-                });
-            (submaster.id.clone(), state)
-        });
-        let strips: BTreeMap<_, _> = strips.collect();
-        let submasters: BTreeMap<_, _> = submasters.collect();
-        let known = match &saved.listen {
-            Listen::Stream => true,
-            Listen::Strip(id) => strips.contains_key(id),
-            Listen::Submaster(id) => submasters.contains_key(id),
+/// The trim (dB) and the lateness (ms) of a source: as they were set, else as
+/// the site file has them.
+pub(crate) fn as_set(source: &SourceSite, strip: Option<&StripState>) -> (f64, f64) {
+    let set = strip.and_then(|strip| strip.sources.get(&source.id));
+    let set = set.copied().unwrap_or_default();
+    (
+        set.trim_db.unwrap_or(source.trim_db),
+        set.late_ms.unwrap_or(source.late_ms),
+    )
+}
+
+/// What was saved for the sources `strip` has, as far as it is a possible
+/// value and another one than the site file's.
+fn sources(strip: &StripSite, saved: &StripState) -> BTreeMap<String, SourceState> {
+    let sources = strip.sources.iter().filter_map(|source| {
+        let saved = saved.sources.get(&source.id)?;
+        let new = |value: Option<f64>, site: f64, range| {
+            value.filter(|v| *v != site && within(String::new, "", *v, range).is_ok())
         };
-        Self {
-            strips,
-            submasters,
-            listen: if known {
-                saved.listen.clone()
-            } else {
-                Listen::Stream
-            },
+        let state = SourceState {
+            trim_db: new(saved.trim_db, source.trim_db, TRIM_DB),
+            late_ms: new(saved.late_ms, source.late_ms, LATE_MS),
+        };
+        (state != SourceState::default()).then(|| (source.id.clone(), state))
+    });
+    sources.collect()
+}
+
+/// The state a mixer of `site` starts with: what `saved` says about the
+/// strips, submasters and sources the site has, and for the rest faders at
+/// 0 dB, everything muted, the first source. Values out of range are taken as
+/// if nothing was saved.
+#[must_use]
+pub fn state_for(site: &Site, saved: &State) -> State {
+    let strips = site.strips.iter().map(|strip| {
+        let first = strip.sources.first().map(|s| s.id.clone());
+        let mut state = StripState {
+            fader_db: 0.0,
+            pan: 0.0,
+            muted: true,
+            source: first.unwrap_or_default(),
+            sources: BTreeMap::new(),
+        };
+        if let Some(saved) = saved.strips.get(&strip.id) {
+            if let Ok(db) = fader_db(String::new, saved.fader_db) {
+                state.fader_db = db;
+                state.muted = saved.muted;
+            }
+            if (-1.0..=1.0).contains(&saved.pan) {
+                state.pan = saved.pan;
+            }
+            if strip.sources.iter().any(|s| s.id == saved.source) {
+                state.source.clone_from(&saved.source);
+            }
+            state.sources = sources(strip, saved);
         }
+        (strip.id.clone(), state)
+    });
+    let submasters = site.submasters.iter().map(|submaster| {
+        let saved = saved.submasters.get(&submaster.id);
+        let state = saved
+            .and_then(|saved| {
+                Some(SubmasterState {
+                    fader_db: fader_db(String::new, saved.fader_db).ok()?,
+                    muted: saved.muted,
+                })
+            })
+            .unwrap_or(SubmasterState {
+                fader_db: 0.0,
+                muted: true,
+            });
+        (submaster.id.clone(), state)
+    });
+    let strips: BTreeMap<_, _> = strips.collect();
+    let submasters: BTreeMap<_, _> = submasters.collect();
+    let known = match &saved.listen {
+        Listen::Stream => true,
+        Listen::Strip(id) => strips.contains_key(id),
+        Listen::Submaster(id) => submasters.contains_key(id),
+    };
+    State {
+        strips,
+        submasters,
+        listen: if known {
+            saved.listen.clone()
+        } else {
+            Listen::Stream
+        },
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::site::{SourceSite, StripSite, SubmasterSite};
+    use crate::site::SubmasterSite;
 
     fn site() -> Site {
         let source = |id: &str| SourceSite {
@@ -180,14 +164,15 @@ mod tests {
 
     #[test]
     fn a_mixer_nobody_set_is_muted_at_zero_decibels() {
-        let state = State::for_site(&site(), &State::default());
+        let state = state_for(&site(), &State::default());
         assert_eq!(
             state.strips["voice"],
             StripState {
                 fader_db: 0.0,
                 pan: 0.0,
                 muted: true,
-                source: "cable".into()
+                source: "cable".into(),
+                sources: BTreeMap::new(),
             }
         );
         assert_eq!(
@@ -202,7 +187,7 @@ mod tests {
 
     #[test]
     fn what_was_saved_comes_back_and_what_is_gone_does_not() {
-        let mut saved = State::for_site(&site(), &State::default());
+        let mut saved = state_for(&site(), &State::default());
         saved.strips.insert(
             "voice".into(),
             StripState {
@@ -210,6 +195,13 @@ mod tests {
                 pan: 0.25,
                 muted: false,
                 source: "radio".into(),
+                sources: BTreeMap::from([(
+                    "radio".into(),
+                    SourceState {
+                        trim_db: Some(1.5),
+                        late_ms: Some(-3.0),
+                    },
+                )]),
             },
         );
         saved
@@ -226,25 +218,48 @@ mod tests {
         let text = serde_json::to_string(&saved).unwrap();
         let read: State = serde_json::from_str(&text).unwrap();
         assert_eq!(read, saved);
-        let state = State::for_site(&site(), &read);
+        let state = state_for(&site(), &read);
         saved.strips.remove("gone");
         assert_eq!(state, saved);
 
         saved.listen = Listen::Strip("gone".into());
-        assert_eq!(State::for_site(&site(), &saved).listen, Listen::Stream);
+        assert_eq!(state_for(&site(), &saved).listen, Listen::Stream);
         saved.listen = Listen::Submaster("speech".into());
-        assert_eq!(State::for_site(&site(), &saved).listen, saved.listen);
+        assert_eq!(state_for(&site(), &saved).listen, saved.listen);
     }
 
     #[test]
     fn a_broken_value_is_taken_as_not_saved() {
-        let mut saved = State::for_site(&site(), &State::default());
+        let mut saved = state_for(&site(), &State::default());
         let voice = saved.strips.get_mut("voice").unwrap();
         *voice = StripState {
             fader_db: 40.0,
             pan: f64::NAN,
             muted: false,
             source: "gone".into(),
+            sources: BTreeMap::from([
+                (
+                    "cable".into(),
+                    SourceState {
+                        trim_db: Some(41.0),
+                        late_ms: Some(f64::NAN),
+                    },
+                ),
+                (
+                    "radio".into(),
+                    SourceState {
+                        trim_db: Some(0.0),
+                        late_ms: Some(0.0),
+                    },
+                ),
+                (
+                    "gone".into(),
+                    SourceState {
+                        trim_db: Some(1.0),
+                        late_ms: None,
+                    },
+                ),
+            ]),
         };
         let speech = saved.submasters.get_mut("speech").unwrap();
         *speech = SubmasterState {
@@ -252,8 +267,8 @@ mod tests {
             muted: false,
         };
         assert_eq!(
-            State::for_site(&site(), &saved),
-            State::for_site(&site(), &State::default())
+            state_for(&site(), &saved),
+            state_for(&site(), &State::default())
         );
     }
 }

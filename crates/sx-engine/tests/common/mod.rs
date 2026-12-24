@@ -135,7 +135,7 @@ pub const BELL: &str = r#"
 
 /// Everything open at 0 dB.
 pub fn open(site: &Site) -> State {
-    let mut state = State::for_site(site, &State::default());
+    let mut state = sx_engine::state_for(site, &State::default());
     for strip in state.strips.values_mut() {
         strip.muted = false;
     }

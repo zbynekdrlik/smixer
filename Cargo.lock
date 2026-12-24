@@ -1394,6 +1394,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sx-dsp",
+ "sx-proto",
  "thiserror",
  "toml",
  "triple_buffer",
@@ -1408,6 +1409,14 @@ dependencies = [
  "plughost-helper",
  "tempfile",
  "thiserror",
+]
+
+[[package]]
+name = "sx-proto"
+version = "0.2.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

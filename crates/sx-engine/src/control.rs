@@ -7,10 +7,11 @@ use std::sync::atomic::Ordering::Relaxed;
 use sx_dsp::pan;
 
 use crate::engine::{Settings, SourceSettings, StripSettings, Tap};
-use crate::frames;
-use crate::shared::{Shared, SourceShared};
-use crate::site::{LATE_MS, Site, SiteError, SourceSite, StripSite, TRIM_DB, within};
-use crate::state::{Listen, State, StripState, SubmasterState, fader, fader_db};
+use crate::shared::Shared;
+use crate::site::{LATE_MS, Site, SiteError, SourceSite, TRIM_DB, within};
+use crate::state::{as_set, fader, fader_db};
+use crate::{Surroundings, frames};
+use sx_proto::{Listen, SourceState, State, StripState, SubmasterState};
 
 /// Why something was not changed.
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]
@@ -59,18 +60,52 @@ pub struct Health {
     pub waits: Vec<Vec<i64>>,
 }
 
+/// How long the network takes for each source, against what the mixer was
+/// built for.
+pub(crate) struct Network {
+    /// Frames the mixer was built for.
+    built: i64,
+    /// The input channels of every source of every strip.
+    inputs: Vec<Vec<[usize; 2]>>,
+    /// Frames its sound comes later than that.
+    later: Vec<Vec<i64>>,
+}
+
+impl Network {
+    pub(crate) fn new(site: &Site, on: Surroundings<'_>) -> Self {
+        let strips = site.strips.iter();
+        let inputs: Vec<Vec<_>> = strips
+            .map(|strip| strip.sources.iter().map(|s| s.inputs(on.inputs)).collect())
+            .collect();
+        Self {
+            built: on.network as i64,
+            later: inputs
+                .iter()
+                .map(|sources| vec![0; sources.len()])
+                .collect(),
+            inputs,
+        }
+    }
+
+    fn later(&self, strip: usize, source: usize) -> i64 {
+        let later = self.later.get(strip).and_then(|strip| strip.get(source));
+        later.copied().unwrap_or(0)
+    }
+}
+
 /// Changes the mixer and reads it. What it says is the state, whether or not
 /// sound runs.
 pub struct Control {
     site: Site,
     state: State,
+    network: Network,
     settings: triple_buffer::Input<Settings>,
     shared: Arc<Shared>,
 }
 
 /// What the sound thread has to know of `state`.
-pub(crate) fn settings(site: &Site, state: &State) -> Settings {
-    let strips = site.strips.iter().map(|strip| {
+pub(crate) fn settings(site: &Site, state: &State, network: &Network) -> Settings {
+    let strips = site.strips.iter().enumerate().map(|(place, strip)| {
         let set = state.strips.get(&strip.id);
         let (left, right) = pan(set.map_or(0.0, |s| s.pan));
         let gain = match set {
@@ -84,12 +119,13 @@ pub(crate) fn settings(site: &Site, state: &State) -> Settings {
         StripSettings {
             sides: [left * gain, right * gain],
             source: chosen.unwrap_or(0),
-            sources: strip
-                .sources
-                .iter()
-                .map(|source| SourceSettings {
-                    trim: 10_f64.powf(source.trim_db / 20.0),
-                    late: frames(source.late_ms, site.rate),
+            sources: (strip.sources.iter().enumerate())
+                .map(|(nth, source)| {
+                    let (trim_db, late_ms) = as_set(source, set);
+                    SourceSettings {
+                        trim: 10_f64.powf(trim_db / 20.0),
+                        late: frames(late_ms, site.rate) + network.later(place, nth),
+                    }
                 })
                 .collect(),
         }
@@ -120,18 +156,20 @@ impl Control {
     pub(crate) fn new(
         site: Site,
         state: State,
+        network: Network,
         settings: triple_buffer::Input<Settings>,
         shared: Arc<Shared>,
     ) -> Self {
         Self {
             site,
             state,
+            network,
             settings,
             shared,
         }
     }
 
-    /// The site with the trims and latenesses as they are now.
+    /// The site, as the mixer was built from it.
     #[must_use]
     pub fn site(&self) -> &Site {
         &self.site
@@ -144,7 +182,8 @@ impl Control {
     }
 
     fn tell(&mut self) {
-        self.settings.write(settings(&self.site, &self.state));
+        let settings = settings(&self.site, &self.state, &self.network);
+        self.settings.write(settings);
     }
 
     fn strip(&mut self, id: &str) -> Result<&mut StripState, ChangeError> {
@@ -161,33 +200,59 @@ impl Control {
             .ok_or_else(|| unknown("submaster", id))
     }
 
-    fn strip_site(&mut self, id: &str) -> Result<&mut StripSite, ChangeError> {
-        self.site
-            .strips
-            .iter_mut()
-            .find(|s| s.id == id)
-            .ok_or_else(|| unknown("strip", id))
+    /// A source of a strip: where they stand, and what the site says of it.
+    fn source(&self, strip: &str, id: &str) -> Result<(usize, usize, &SourceSite), ChangeError> {
+        let mut strips = self.site.strips.iter().enumerate();
+        let (place, strip) = strips
+            .find(|(_, s)| s.id == strip)
+            .ok_or_else(|| unknown("strip", strip))?;
+        let mut sources = strip.sources.iter().enumerate();
+        let (nth, source) = sources
+            .find(|(_, s)| s.id == id)
+            .ok_or_else(|| unknown("source", id))?;
+        Ok((place, nth, source))
     }
 
-    fn source(&mut self, strip: &str, id: &str) -> Result<&mut SourceSite, ChangeError> {
-        self.strip_site(strip)?
-            .sources
-            .iter_mut()
-            .find(|s| s.id == id)
-            .ok_or_else(|| unknown("source", id))
+    /// Changes what was set on a source. What is as the site file has it is
+    /// not kept, so that a new site file still counts.
+    fn set_source(
+        &mut self,
+        strip: &str,
+        source: &str,
+        change: impl FnOnce(&mut SourceState, &SourceSite),
+    ) -> Result<(), ChangeError> {
+        let (_, _, site) = self.source(strip, source)?;
+        let site = site.clone();
+        let sources = &mut self.strip(strip)?.sources;
+        let mut set = sources.get(source).copied().unwrap_or_default();
+        change(&mut set, &site);
+        if set == SourceState::default() {
+            sources.remove(source);
+        } else {
+            sources.insert(source.to_owned(), set);
+        }
+        self.tell();
+        Ok(())
     }
 
     /// Frames that are left for the lateness of a source and its wait.
-    fn room(&self, strip: &str, source: &str) -> Result<i64, ChangeError> {
-        let mut strips = self.site.strips.iter().zip(&self.shared.strips);
-        let (site, said) = strips
-            .find(|(site, _)| site.id == strip)
-            .ok_or_else(|| unknown("strip", strip))?;
-        let mut sources = site.sources.iter().zip(&said.sources);
-        let (_, said) = sources
-            .find(|(site, _)| site.id == source)
-            .ok_or_else(|| unknown("source", source))?;
-        Ok(said.room.load(Relaxed))
+    fn room(&self, strip: usize, source: usize) -> i64 {
+        let strips = &self.shared.strips;
+        let said = strips.get(strip).and_then(|s| s.sources.get(source));
+        said.map_or(0, |said| said.room.load(Relaxed)) - self.network.later(strip, source)
+    }
+
+    /// Says how many frames the network takes for each input channel, from a
+    /// sample's stamp at its sender to the stamp of the stream made of it at
+    /// once. The waits take it up, so the total delay stays what it is.
+    pub fn set_network(&mut self, takes: &[usize]) {
+        let network = &mut self.network;
+        let sources = network.inputs.iter().zip(&mut network.later);
+        for (inputs, later) in sources.flat_map(|(i, l)| i.iter().zip(l)) {
+            let takes = inputs.iter().filter_map(|input| takes.get(*input)).max();
+            *later = takes.map_or(0, |takes| *takes as i64 - network.built);
+        }
+        self.tell();
     }
 
     /// Moves a strip's fader to `db`; everything from -90 dB down is closed.
@@ -233,8 +298,8 @@ impl Control {
     ///
     /// Fails when there is no such strip or it has no such source.
     pub fn choose(&mut self, strip: &str, source: &str) -> Result<(), ChangeError> {
-        let chosen = self.source(strip, source)?.id.clone();
-        self.strip(strip)?.source = chosen;
+        self.source(strip, source)?;
+        self.strip(strip)?.source = source.to_owned();
         self.tell();
         Ok(())
     }
@@ -247,9 +312,9 @@ impl Control {
     pub fn set_trim(&mut self, strip: &str, source: &str, db: f64) -> Result<(), ChangeError> {
         let who = || format!("the source {source:?} of the strip {strip:?}");
         let db = within(who, "a trim (dB) of", db, TRIM_DB)?;
-        self.source(strip, source)?.trim_db = db;
-        self.tell();
-        Ok(())
+        self.set_source(strip, source, |set, site| {
+            set.trim_db = Some(db).filter(|db| *db != site.trim_db);
+        })
     }
 
     /// Says how much later than the others a source arrives.
@@ -262,7 +327,8 @@ impl Control {
         let who = || format!("the source {source:?} of the strip {strip:?}");
         let ms = within(who, "a lateness (ms) of", ms, LATE_MS)?;
         let rate = self.site.rate;
-        let missing = frames(ms, rate) - self.room(strip, source)?;
+        let (place, nth, _) = self.source(strip, source)?;
+        let missing = frames(ms, rate) - self.room(place, nth);
         if missing > 0 {
             return Err(ChangeError::TooLate {
                 who: who(),
@@ -270,9 +336,9 @@ impl Control {
                 total_ms: self.site.total_ms,
             });
         }
-        self.source(strip, source)?.late_ms = ms;
-        self.tell();
-        Ok(())
+        self.set_source(strip, source, |set, site| {
+            set.late_ms = Some(ms).filter(|ms| *ms != site.late_ms);
+        })
     }
 
     /// Moves a submaster's fader to `db`; everything from -90 dB down is
@@ -339,13 +405,13 @@ impl Control {
     #[must_use]
     pub fn health(&self) -> Health {
         let shared = &self.shared;
-        let wait = |(site, said): (&SourceSite, &SourceShared)| {
-            said.room.load(Relaxed) - frames(site.late_ms, self.site.rate)
-        };
-        let strips = self.site.strips.iter().zip(&shared.strips);
-        let waits = strips.map(|(site, said)| {
-            let sources = site.sources.iter().zip(&said.sources);
-            sources.map(wait).collect()
+        let waits = self.site.strips.iter().enumerate().map(|(place, strip)| {
+            let set = self.state.strips.get(&strip.id);
+            let sources = strip.sources.iter().enumerate().map(|(nth, source)| {
+                let (_, late_ms) = as_set(source, set);
+                self.room(place, nth) - frames(late_ms, self.site.rate)
+            });
+            sources.collect()
         });
         Health {
             blocks: shared.blocks.load(Relaxed),

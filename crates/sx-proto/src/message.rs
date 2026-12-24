@@ -1,0 +1,146 @@
+//! The two directions between the engine and who is connected to it.
+
+use serde::{Deserialize, Serialize};
+
+use crate::{Command, Desk, State, Status, Values};
+
+/// The version of these messages. Raised when a program one version older
+/// would misunderstand something.
+pub const PROTO: u16 = 1;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "kebab-case")]
+pub enum ToEngine {
+    /// The first message; `who` is for the log.
+    Hello { proto: u16, who: String },
+    /// Asks for a change. The answer carries the same `id`; `by` says for the
+    /// log who wants it.
+    Do {
+        id: u64,
+        by: String,
+        command: Command,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "kebab-case")]
+pub enum FromEngine {
+    /// The answer to a hello: the version both speak, and which engine it is.
+    /// `run` is another one after every start.
+    Hello {
+        proto: u16,
+        version: String,
+        run: String,
+    },
+    /// After the hello, and when the site was read anew.
+    Desk(Desk),
+    /// After the hello and after every change, whoever made it.
+    State(State),
+    Values(Values),
+    Status(Status),
+    /// The answer to [`ToEngine::Do`]: done, or why not.
+    Done {
+        id: u64,
+        error: Option<String>,
+    },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Fader, InsertId, Listen, Place, StripState};
+
+    fn there_and_back<T>(message: &T, text: &str)
+    where
+        T: Serialize + for<'a> Deserialize<'a> + PartialEq + std::fmt::Debug,
+    {
+        assert_eq!(serde_json::to_string(message).unwrap(), text);
+        assert_eq!(&serde_json::from_str::<T>(text).unwrap(), message);
+    }
+
+    /// What an older or newer program reads must stay as it is.
+    #[test]
+    fn the_messages_look_the_same_in_every_version() {
+        let ask = |command| ToEngine::Do {
+            id: 7,
+            by: "page".into(),
+            command,
+        };
+        there_and_back(
+            &ToEngine::Hello {
+                proto: 1,
+                who: "x".into(),
+            },
+            r#"{"type":"hello","proto":1,"who":"x"}"#,
+        );
+        there_and_back(
+            &ask(Command::Fader {
+                of: Fader::Submaster("speech".into()),
+                db: -6.5,
+            }),
+            r#"{"type":"do","id":7,"by":"page","command":{"do":"fader","of":{"submaster":"speech"},"db":-6.5}}"#,
+        );
+        there_and_back(
+            &ask(Command::Plugins {
+                insert: InsertId {
+                    at: Place::Source {
+                        strip: "voice".into(),
+                        source: "cable".into(),
+                    },
+                    nth: 1,
+                },
+                on: false,
+            }),
+            r#"{"type":"do","id":7,"by":"page","command":{"do":"plugins","insert":{"at":{"source":{"strip":"voice","source":"cable"}},"nth":1},"on":false}}"#,
+        );
+        there_and_back(
+            &ask(Command::Listen {
+                to: Listen::Strip("voice".into()),
+            }),
+            r#"{"type":"do","id":7,"by":"page","command":{"do":"listen","to":{"what":"strip","id":"voice"}}}"#,
+        );
+        there_and_back(
+            &ask(Command::MeasureAgain),
+            r#"{"type":"do","id":7,"by":"page","command":{"do":"measure-again"}}"#,
+        );
+        there_and_back(
+            &FromEngine::Done { id: 7, error: None },
+            r#"{"type":"done","id":7,"error":null}"#,
+        );
+        let mut state = State::default();
+        state.strips.insert(
+            "voice".into(),
+            StripState {
+                fader_db: 0.0,
+                pan: 0.0,
+                muted: true,
+                source: "cable".into(),
+                sources: Default::default(),
+            },
+        );
+        there_and_back(
+            &FromEngine::State(state),
+            r#"{"type":"state","strips":{"voice":{"fader_db":0.0,"pan":0.0,"muted":true,"source":"cable"}},"submasters":{},"listen":{"what":"stream"}}"#,
+        );
+    }
+
+    #[test]
+    fn what_a_reader_does_not_know_is_left_out_and_what_is_missing_has_a_default() {
+        let read = |text| serde_json::from_str::<FromEngine>(text).unwrap();
+        assert_eq!(
+            read(r#"{"type":"status","power":true,"weather":"fine"}"#),
+            FromEngine::Status(Status {
+                power: true,
+                ..Status::default()
+            })
+        );
+        assert_eq!(
+            read(r#"{"type":"values"}"#),
+            FromEngine::Values(Values::default())
+        );
+        assert_eq!(
+            read(r#"{"type":"desk"}"#),
+            FromEngine::Desk(Desk::default())
+        );
+    }
+}

@@ -234,6 +234,16 @@ fn check_inserts(
 }
 
 impl SourceSite {
+    /// The places of its channels among the input channels `inputs`, left and
+    /// right.
+    pub(crate) fn inputs(&self, inputs: &[String]) -> [usize; 2] {
+        [0, 1].map(|side| {
+            let label = self.channels.get(side).or(self.channels.first());
+            let place = inputs.iter().position(|c| Some(c) == label);
+            place.unwrap_or(usize::MAX)
+        })
+    }
+
     /// How a message calls this source.
     pub(crate) fn called(&self, strip: &StripSite) -> String {
         format!("the source {:?} of the strip {:?}", self.id, strip.id)

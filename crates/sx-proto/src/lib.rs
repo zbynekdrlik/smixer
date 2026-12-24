@@ -1,0 +1,29 @@
+//! What smixer's programs and its page say to each other.
+//!
+//! The engine owns everything: the [`Desk`] (what the site file makes of it),
+//! the [`State`] (what the operator set), the [`Values`] and the [`Status`].
+//! It sends each of them whole, whenever it changes, and takes [`Command`]s.
+//! The server hands them on to the page as they are, so there is one set of
+//! types from the sound to the screen.
+//!
+//! Between programs the messages travel as length-prefixed JSON. New fields
+//! are added with a default: a reader leaves out what it does not know, so
+//! programs one version apart understand each other.
+
+mod command;
+mod desk;
+mod message;
+mod state;
+mod status;
+mod values;
+
+pub use command::Command;
+pub use desk::{Desk, Fader, InsertId, InsertView, Place, SourceView, StripView, SubmasterView};
+pub use message::{FromEngine, PROTO, ToEngine};
+pub use state::{
+    FADER_MAX_DB, FADER_MIN_DB, Listen, SourceState, State, StripState, SubmasterState,
+};
+pub use status::{
+    ChainState, ChainStatus, DanteStatus, DeviceState, Health, Receiving, Sending, Status,
+};
+pub use values::{Loud, SILENCE_DB, SoundValues, StreamValues, StripValues, Values, level};
