@@ -8,8 +8,9 @@
 //! ```
 //!
 //! The ports are, in this order: the page's, the engine's, the one for
-//! fohmixer, and the one where fohmixer's hub takes loudness; without the last
-//! two nothing is there for fohmixer.
+//! fohmixer, the one where fohmixer's hub takes loudness, and the one of the
+//! control script of Live whose faders are followed. Without the third and the
+//! fourth nothing is there for fohmixer.
 //!
 //! The PIN is 2468. Everything it writes is in a folder that goes with it. The
 //! engine is started again whenever it ends, as on the real computer.
@@ -141,11 +142,14 @@ const TRACKS: [(&str, &str, &str, &str); 7] = [
 ];
 
 /// The part of the site file for a hub that comes to `port` and takes loudness
-/// on `loudness`.
-fn fohmixer(port: u16, loudness: u16) -> Result<String, std::fmt::Error> {
+/// on `loudness`. The faders go with those of the Live at `follow`.
+fn fohmixer(port: u16, loudness: u16, follow: Option<u16>) -> Result<String, std::fmt::Error> {
     let mut text = format!(
         "[fohmixer]\nport = {port}\nloudness = \"127.0.0.1:{loudness}\"\nsend_loudness = true\n"
     );
+    if let Some(follow) = follow {
+        writeln!(text, "follow = {follow}")?;
+    }
     for (what, id, name, marker) in TRACKS {
         writeln!(
             text,
@@ -255,7 +259,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let port = ports.next().unwrap_or(Ok(8490))?;
     let engine_port = ports.next().unwrap_or(Ok(39301))?;
     let fohmixer = match (ports.next().transpose()?, ports.next().transpose()?) {
-        (Some(port), Some(loudness)) => fohmixer(port, loudness)?,
+        (Some(port), Some(loudness)) => fohmixer(port, loudness, ports.next().transpose()?)?,
         _ => String::new(),
     };
     let folder = tempfile::tempdir()?;

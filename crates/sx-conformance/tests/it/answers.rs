@@ -356,3 +356,59 @@ fn smixer_answers_as_the_script_in_live() {
         assert_eq!(plain(ours), plain(theirs), "{target} {value}");
     }
 }
+
+#[test]
+fn the_faders_go_with_those_of_live() {
+    let folder = tempfile::tempdir().unwrap();
+    let simulator = Simulator::start(folder.path());
+    let mut live = Script::open(simulator.port);
+    let hand = "live_set tracks[name=Hand 2 st]";
+    let volume = "live_set tracks[name=Hand 2 st] mixer_device volume";
+    let pan = "live_set tracks[name=Hand 2 st] mixer_device panning";
+    let hands = "live_set tracks[name=Hands grp] mixer_device volume";
+    let ambience = "live_set tracks[name=AMBIENCE] mixer_device volume";
+    // How it stands before smixer comes.
+    live.ask(&[
+        set_to(volume, "value", 0.42.into()),
+        set_to(hand, "mute", true.into()),
+        // The site file does not name it, so it is not followed.
+        set_to(ambience, "value", 0.3.into()),
+    ]);
+    let smixer = Smixer::beside(simulator.port);
+    let mut ours = Script::open(smixer.live);
+    let looks = [
+        shown(volume, "get_prop"),
+        shown(pan, "get_prop"),
+        shown(hands, "get_prop"),
+        get(hand, "mute"),
+    ];
+    // The text is what an operator reads. The number is worked out of the dB
+    // again and may differ in its last digits.
+    let read = |script: &mut Script| {
+        let answers = script.ask(&looks).into_iter();
+        let said = answers.map(|answer| match &answer["data"]["display"] {
+            Value::Null => answer["data"].clone(),
+            text => text.clone(),
+        });
+        said.collect::<Vec<_>>()
+    };
+    let mut same = |live: &mut Script, what: &str| {
+        let expected = read(live);
+        until(what, || (read(&mut ours) == expected).then_some(()));
+        expected
+    };
+    let before = same(&mut live, "it stands as in Live");
+    assert_eq!(before[0], "-17.2 dB");
+    for write in [
+        set_to(volume, "value", 0.61.into()),
+        set_to(pan, "value", json!(-0.5)),
+        set_to(hands, "value", 0.0.into()),
+        set_to(hands, "value", 0.2.into()),
+        set_to(hand, "mute", false.into()),
+    ] {
+        live.ask(std::slice::from_ref(&write));
+        same(&mut live, &write.to_string());
+    }
+    let not_followed = &ours.ask(&[shown(ambience, "get_prop")])[0]["data"]["display"];
+    assert_eq!(not_followed, "0.00 dB");
+}

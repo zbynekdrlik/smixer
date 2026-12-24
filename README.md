@@ -93,6 +93,8 @@ the site file turns it on:
 port = 39121                   # where the hub on this computer finds it
 # loudness = "127.0.0.1:39110" # where that hub takes loudness
 # send_loudness = true         # only once Live's own devices are silent
+# follow = 39103               # Live's control script, as long as both mix: the
+                               # faders, mutes and pans go with those of Live
 
 [[fohmixer.track]]
 strip = "hand-1"               # or: submaster = "hands"
