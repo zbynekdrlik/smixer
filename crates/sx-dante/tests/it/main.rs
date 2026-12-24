@@ -9,6 +9,7 @@
 #![allow(clippy::unwrap_used, clippy::panic)]
 
 mod network;
+mod program;
 mod recorder;
 
 use std::path::Path;
