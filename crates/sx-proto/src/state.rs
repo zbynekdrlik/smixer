@@ -1,0 +1,84 @@
+//! What the operator sets: faders, mutes, pans, the chosen sources and what
+//! was corrected on them.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+/// The highest a fader goes, in dB, as in Ableton Live.
+pub const FADER_MAX_DB: f64 = 6.0;
+/// At this level and under it a fader is closed.
+pub const FADER_MIN_DB: f64 = -90.0;
+/// What a source's level may be corrected by.
+pub const TRIM_DB: (f64, f64) = (-60.0, 40.0);
+/// How much later or earlier than the others a source may arrive.
+pub const LATE_MS: (f64, f64) = (-1000.0, 5000.0);
+
+/// Everything the operator sets, by the ids of the site file, so that it
+/// outlives a change of the site.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct State {
+    pub strips: BTreeMap<String, StripState>,
+    pub submasters: BTreeMap<String, SubmasterState>,
+    pub listen: Listen,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StripState {
+    /// In dB, [`FADER_MIN_DB`] being closed.
+    pub fader_db: f64,
+    /// From -1 (left) to 1 (right).
+    pub pan: f64,
+    pub muted: bool,
+    /// The id of the source that is heard.
+    pub source: String,
+    /// What was set on its sources, for those where it is not what the site
+    /// file says.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub sources: BTreeMap<String, SourceState>,
+}
+
+/// What was set on a source; the site file says the rest.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SourceState {
+    /// What its level is corrected by, in dB.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub trim_db: Option<f64>,
+    /// How much later than the others it arrives, in milliseconds.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub late_ms: Option<f64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SubmasterState {
+    /// In dB, [`FADER_MIN_DB`] being closed.
+    pub fader_db: f64,
+    pub muted: bool,
+}
+
+/// What the operator's headphones get.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", tag = "what", content = "id")]
+pub enum Listen {
+    /// The stream, as it is sent.
+    #[default]
+    Stream,
+    /// A strip before its fader, so a muted one can be heard too.
+    Strip(String),
+    /// A submaster before its fader.
+    Submaster(String),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn everything_can_be_moved_both_ways_from_where_it_is() {
+        for (from, to) in [(FADER_MIN_DB, FADER_MAX_DB), TRIM_DB, LATE_MS] {
+            assert!((from..to).contains(&-1.0) && (from..to).contains(&1.0));
+        }
+    }
+}

@@ -58,16 +58,23 @@ impl SourceShared {
     }
 }
 
+/// The levels of a sound before its fader and after it.
+#[derive(Debug, Default)]
+pub(crate) struct Levels {
+    pub before: Peak,
+    pub after: Peak,
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct StripShared {
-    pub peak: Peak,
+    pub levels: Levels,
     pub sources: Vec<SourceShared>,
 }
 
 #[derive(Debug, Default)]
 pub(crate) struct Shared {
     pub strips: Vec<StripShared>,
-    pub submasters: Vec<Peak>,
+    pub submasters: Vec<Levels>,
     pub stream: Peak,
     pub limiter: Lowest,
     pub blocks: AtomicU64,

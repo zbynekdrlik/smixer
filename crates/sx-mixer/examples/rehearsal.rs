@@ -1,0 +1,332 @@
+//! The whole of smixer on this computer alone, to try its page and to test it:
+//! a Dante device that plays invented sources over the loopback, the engine
+//! with the test plug-in, and the server.
+//!
+//! ```text
+//! cargo build -p sx-mixer -p sx-server
+//! cargo run -p sx-mixer --example rehearsal -- 8490
+//! ```
+//!
+//! The ports are, in this order: the page's, the engine's, the one for
+//! fohmixer, the one where fohmixer's hub takes loudness, and the one of the
+//! control script of Live whose faders are followed. Without the third and the
+//! fourth nothing is there for fohmixer.
+//!
+//! The PIN is 2468. Everything it writes is in a folder that goes with it. The
+//! engine is started again whenever it ends, as on the real computer.
+
+use std::error::Error;
+use std::fmt::Write as _;
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::time::Duration;
+
+use fohmixer_proto::stream_proof::HAND1_SYNC;
+use sx_dante::{Block, Process, Section, start};
+use sx_mixer::SiteFile;
+use sx_proto::State;
+
+const PIN: &str = "2468";
+
+/// A submaster: its id, its name and its inserts.
+type Group = (&'static str, &'static str, &'static str);
+/// A source: its id, its name, how late it is, and its inserts.
+type Source = (&'static str, &'static str, f64, &'static str);
+
+/// Two plug-ins that together take 100 ms.
+const MASTERING: &str = r#"
+    [[mixer.submaster.insert]]
+    kind = "plugins"
+    [[mixer.submaster.insert.plugin]]
+    file = "sx-testplug.vst3"
+    settings = "fifty"
+    [[mixer.submaster.insert.plugin]]
+    file = "sx-testplug.vst3"
+    settings = "fifty"
+"#;
+const DUCKING: &str = r#"
+    key = "hands"
+    [[mixer.submaster.insert]]
+    kind = "gate"
+    threshold_db = -40.0
+    return_db = 6.0
+    attack_ms = 100.0
+    hold_ms = 200.0
+    release_ms = 64.0
+    floor_db = -5.0
+    flip = true
+    keyed = true
+"#;
+const VOICE: &str = r#"
+    [[mixer.strip.source.insert]]
+    kind = "plugins"
+    [[mixer.strip.source.insert.plugin]]
+    file = "sx-testplug.vst3"
+    settings = "fifty"
+"#;
+const TONE: &str = r#"
+    [[mixer.strip.source.insert]]
+    kind = "equaliser"
+    [[mixer.strip.source.insert.band]]
+    shape = "bell"
+    hz = 1000.0
+    gain_db = -3.0
+"#;
+
+const GROUPS: [Group; 4] = [
+    ("hands", "HAND MICS", MASTERING),
+    ("room", "AMBIENCE", DUCKING),
+    ("band", "BAND", ""),
+    ("ready", "ALREADY MASTERED", ""),
+];
+
+const STRIPS: [(&str, &str, &str, &[Source]); 7] = [
+    (
+        "hand-1",
+        "HAND 1",
+        "hands",
+        &[("cable", "cable", 0.0, VOICE)],
+    ),
+    (
+        "hand-2",
+        "HAND 2",
+        "hands",
+        &[("cable", "cable", 0.0, TONE)],
+    ),
+    (
+        "moderator",
+        "MODERATOR",
+        "hands",
+        &[
+            ("cable", "cable", 30.0, TONE),
+            ("radio", "wi-fi", 199.0, TONE),
+        ],
+    ),
+    (
+        "room-1",
+        "AMBIENCE 1",
+        "room",
+        &[("cable", "cable", 0.0, TONE)],
+    ),
+    ("band", "BAND", "band", &[("cable", "cable", 0.0, "")]),
+    (
+        "band-2",
+        "BAND 2",
+        "ready",
+        &[("cable", "cable", 235.0, "")],
+    ),
+    ("cg", "CG", "ready", &[("cable", "cable", 60.0, "")]),
+];
+
+/// What fohmixer knows: a strip or a submaster, the track's name, and its
+/// marker. AMBIENCE has none.
+const TRACKS: [(&str, &str, &str, &str); 7] = [
+    (
+        "strip",
+        "hand-1",
+        HAND1_SYNC,
+        "\"HAND 1\" +G:MBC:1 +LUFS:-18",
+    ),
+    (
+        "strip",
+        "hand-2",
+        "Hand 2 st",
+        "\"HAND 2\" +G:MBC:2 +LUFS:-18",
+    ),
+    ("strip", "moderator", "Moderator st", "\"MOD\" +G:MBC:3 +MG"),
+    ("strip", "band", "Band st", "\"BAND\" +G:MBC:5 +LUFS"),
+    ("strip", "band-2", "Band 2 st", "\"BAND 2\" +G:MBC:6"),
+    ("strip", "cg", "CG st", "\"CG\" +G:MBC:4 +HOME:-6"),
+    ("submaster", "hands", "Hands grp", "\"ALL HANDS\" +G:MBC:7"),
+];
+
+/// The part of the site file for a hub that comes to `port` and takes loudness
+/// on `loudness`. The faders go with those of the Live at `follow`.
+fn fohmixer(port: u16, loudness: u16, follow: Option<u16>) -> Result<String, std::fmt::Error> {
+    let mut text = format!(
+        "[fohmixer]\nport = {port}\nloudness = \"127.0.0.1:{loudness}\"\nsend_loudness = true\n"
+    );
+    if let Some(follow) = follow {
+        writeln!(text, "follow = {follow}")?;
+    }
+    for (what, id, name, marker) in TRACKS {
+        writeln!(
+            text,
+            "[[fohmixer.track]]\n{what} = \"{id}\"\nname = '{name}'\nmarker = '{marker}'"
+        )?;
+    }
+    Ok(text)
+}
+
+/// The site file for the mixer `name` with the stage `stage`.
+fn site(name: &str, stage: &str, port: u16, engine: u16) -> Result<String, std::fmt::Error> {
+    let mut mixer = "[mixer]\nrate = 96000\ntotal_ms = 500.0\n".to_owned();
+    let mut dante = format!(
+        "[dante]\nname = \"{name}\"\nstate = \"{name}.toml\"\naddress = \"127.0.0.1\"\n\
+         work_margin_ns = 40_000_000\n"
+    );
+    for (id, name, inserts) in GROUPS {
+        writeln!(
+            mixer,
+            "[[mixer.submaster]]\nid = \"{id}\"\nname = \"{name}\"{inserts}"
+        )?;
+    }
+    for (id, name, group, sources) in STRIPS {
+        writeln!(
+            mixer,
+            "[[mixer.strip]]\nid = \"{id}\"\nname = \"{name}\"\nsubmaster = \"{group}\""
+        )?;
+        for (source, name, late, inserts) in sources {
+            let label = format!("{id} {source}");
+            writeln!(
+                mixer,
+                "[[mixer.strip.source]]\nid = \"{source}\"\nname = \"{name}\"\n\
+                 channels = [\"{label}\"]\nlate_ms = {late:?}{inserts}"
+            )?;
+            writeln!(
+                dante,
+                "[[dante.receive]]\nlabel = \"{label}\"\nsource = \"{label}@{stage}\""
+            )?;
+        }
+    }
+    dante += "[[dante.transmit]]\nlabel = \"Stream L\"\n[[dante.transmit]]\nlabel = \"Stream R\"\n";
+    Ok(format!(
+        "{mixer}{dante}[server]\nport = {port}\nengine_port = {engine}\n"
+    ))
+}
+
+/// The stage's own Dante section: a channel for every source.
+fn stage_section(stage: &str) -> Result<String, std::fmt::Error> {
+    let mut text =
+        format!("[dante]\nname = \"{stage}\"\nstate = \"{stage}.toml\"\naddress = \"127.0.0.1\"\n");
+    for (id, _, _, sources) in STRIPS {
+        for (source, ..) in sources {
+            writeln!(text, "[[dante.transmit]]\nlabel = \"{id} {source}\"")?;
+        }
+    }
+    Ok(text)
+}
+
+/// A tone on every channel, each another one, that comes and goes.
+struct Tones {
+    frame: u64,
+}
+
+impl Process for Tones {
+    fn process(&mut self, block: &mut Block<'_>) {
+        let mut frames = 0;
+        for channel in 0..block.outputs() {
+            let nth = channel as f64;
+            let output = block.output(channel);
+            frames = output.len() as u64;
+            for (i, y) in (0..).zip(output) {
+                let seconds = (self.frame + i) as f64 / 96_000.0;
+                let turn = std::f64::consts::TAU * seconds;
+                let loud = 0.55 + 0.45 * (turn * (0.2 + 0.07 * nth)).sin();
+                *y = 0.12 * loud * (turn * 180.0 * (nth + 1.0)).sin();
+            }
+        }
+        self.frame += frames;
+    }
+}
+
+/// A program that ends with this one.
+struct Running(Child);
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        // It may have ended already.
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn program(name: &str) -> Result<PathBuf, Box<dyn Error>> {
+    // This one is in the folder "examples" beside the programs.
+    let me = std::env::current_exe()?;
+    let folder = me.parent().and_then(Path::parent).ok_or("no folder")?;
+    let file = folder.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+    if file.exists() {
+        Ok(file)
+    } else {
+        Err(format!("build it first: {}", file.display()).into())
+    }
+}
+
+fn main() -> Result<(), Box<dyn Error>> {
+    let mut ports = std::env::args().skip(1).map(|port| port.parse::<u16>());
+    let port = ports.next().unwrap_or(Ok(8490))?;
+    let engine_port = ports.next().unwrap_or(Ok(39301))?;
+    let fohmixer = match (ports.next().transpose()?, ports.next().transpose()?) {
+        (Some(port), Some(loudness)) => fohmixer(port, loudness, ports.next().transpose()?)?,
+        _ => String::new(),
+    };
+    let folder = tempfile::tempdir()?;
+    let at = folder.path();
+    let id = std::process::id();
+    let (name, stage) = (format!("rehearsal-{id}"), format!("stage-{id}"));
+
+    let file = at.join("site.toml");
+    let site = site(&name, &stage, port, engine_port)?;
+    std::fs::write(&file, site + &fohmixer)?;
+    sx_testplug::install(at)?;
+    let fifty = sx_testplug::Settings {
+        gain: 0.9,
+        delay: 4_800,
+    };
+    std::fs::write(at.join("fifty"), fifty.to_state())?;
+    let data = at.join("data");
+    std::fs::create_dir_all(&data)?;
+    let mut state = sx_engine::state_for(&SiteFile::read(&file)?.mixer, &State::default());
+    for strip in state.strips.values_mut() {
+        strip.muted = false;
+    }
+    for submaster in state.submasters.values_mut() {
+        submaster.muted = false;
+    }
+    std::fs::write(
+        data.join("state.json"),
+        serde_json::json!({ "state": state }).to_string(),
+    )?;
+
+    let server = program("smixer-server")?;
+    let mut pin = Command::new(&server)
+        .args(["pin", "--data"])
+        .arg(&data)
+        .stdin(Stdio::piped())
+        .spawn()?;
+    writeln!(pin.stdin.take().ok_or("no input")?, "{PIN}")?;
+    if !pin.wait()?.success() {
+        return Err("the PIN was not taken".into());
+    }
+
+    let section = Section::parse(&stage_section(&stage)?, at)?;
+    let _stage = start(&section, Tones { frame: 0 })?;
+    let engine = program("smixer-engine")?;
+    let run_engine = || {
+        let mut engine = Command::new(&engine);
+        engine.arg("--site").arg(&file).arg("--data").arg(&data);
+        engine.args(["--port", &engine_port.to_string()]);
+        engine.stdin(Stdio::null()).spawn().map(Running)
+    };
+    let mut running = run_engine()?;
+    let mut serving = Command::new(server);
+    serving.arg("run").arg("--site").arg(&file);
+    let mut serving = Running(serving.arg("--data").arg(&data).spawn()?);
+    println!("http://127.0.0.1:{port} with the PIN {PIN}");
+    let (end, ended) = std::sync::mpsc::channel();
+    ctrlc::set_handler(move || {
+        // It may be ending already.
+        let _ = end.send(());
+    })?;
+    while ended.recv_timeout(Duration::from_millis(200)).is_err() {
+        if let Some(ended) = serving.0.try_wait()? {
+            return Err(format!("the server ended: {ended}").into());
+        }
+        if running.0.try_wait()?.is_some() {
+            running = run_engine()?;
+        }
+    }
+    Ok(())
+}

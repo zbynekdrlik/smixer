@@ -1,0 +1,84 @@
+//! Levels and loudness, many times a second.
+
+use serde::{Deserialize, Serialize};
+
+/// Everything under this level is told as this one, in dB.
+pub const SILENCE_DB: f32 = -120.0;
+
+/// A linear level in dB of full scale, to a tenth.
+#[must_use]
+pub fn level(linear: f64) -> f32 {
+    let db = 20.0 * linear.max(0.0).log10();
+    ((db * 10.0).round() / 10.0).max(f64::from(SILENCE_DB)) as f32
+}
+
+/// In the order of the [`crate::Desk`].
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Values {
+    pub strips: Vec<StripValues>,
+    pub submasters: Vec<SoundValues>,
+    pub stream: StreamValues,
+}
+
+/// A sound: the highest level since the values before, left and right, in dB,
+/// and its loudness.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SoundValues {
+    pub peak: [f32; 2],
+    /// The same before the fader, pan and mute; nothing from an engine that
+    /// does not tell it yet, and for the stream, which has no fader.
+    pub before: Option<[f32; 2]>,
+    pub loud: Loud,
+}
+
+/// Loudness in LUFS; nothing for silence and before enough was heard.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Loud {
+    /// Over 400 ms.
+    pub momentary: Option<f32>,
+    /// Over three seconds.
+    pub short_term: Option<f32>,
+    /// Of the voice in the three seconds, without its pauses.
+    pub voice: Option<f32>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StripValues {
+    pub sound: SoundValues,
+    /// The levels of all its sources, chosen or not, after trim and inserts.
+    pub sources: Vec<[f32; 2]>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StreamValues {
+    pub sound: SoundValues,
+    /// Since the start or the last [`crate::Command::MeasureAgain`], in LUFS.
+    pub integrated: Option<f32>,
+    /// The same, in dB.
+    pub true_peak: Option<f32>,
+    /// What the safety limiter takes away, in dB; nothing in normal use.
+    pub limiter_db: f32,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_level_is_told_to_a_tenth_and_never_as_nothing() {
+        assert_eq!(level(1.0), 0.0);
+        assert_eq!(level(2.0), 6.0);
+        assert_eq!(level(0.501_187_233_627_272_2), -6.0);
+        assert_eq!(level(0.5), -6.0);
+        assert_eq!(level(0.45), -6.9);
+        assert_eq!(level(1.1e-6), -119.2);
+        for silent in [1e-9, 0.0, -1.0, f64::NAN] {
+            assert_eq!(level(silent), SILENCE_DB);
+        }
+    }
+}

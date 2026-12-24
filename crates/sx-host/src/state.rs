@@ -1,4 +1,5 @@
-//! A plug-in's settings as Ableton Live keeps them in a set.
+//! A plug-in's settings, as it saved them itself or as Ableton Live keeps them
+//! in a set.
 //!
 //! Live stores the state a VST3 plug-in gave it, unchanged. The plug-ins of the
 //! stream mix are built with JUCE, which wraps the settings in Steinberg's old
@@ -18,7 +19,7 @@ const CODE: std::ops::Range<usize> = 32..36;
 /// stands for a VST2 one, followed by that plug-in's code.
 const VST2_CLASS: &str = "565354";
 
-/// The settings of one plug-in, checked to be whole.
+/// The settings of one plug-in.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SavedState(Vec<u8>);
 
@@ -31,7 +32,15 @@ pub enum StateError {
 }
 
 impl SavedState {
-    /// Takes the state's bytes as they stand in the set.
+    /// Takes the bytes a plug-in saved, which only that plug-in can judge: its
+    /// loading fails when they are not its own. For a state on its way from a
+    /// set, [`SavedState::new`] tells whether it arrived whole.
+    #[must_use]
+    pub fn raw(bytes: Vec<u8>) -> Self {
+        Self(bytes)
+    }
+
+    /// Takes the state's bytes as they stand in a set.
     ///
     /// # Errors
     ///
@@ -92,6 +101,11 @@ mod tests {
     fn a_whole_state_keeps_its_bytes() {
         let bytes = state(b"FBCh and the settings");
         assert_eq!(SavedState::new(bytes.clone()).unwrap().as_bytes(), bytes);
+    }
+
+    #[test]
+    fn a_state_from_the_plug_in_itself_needs_no_container() {
+        assert_eq!(SavedState::raw(b"any".to_vec()).as_bytes(), b"any");
     }
 
     #[test]

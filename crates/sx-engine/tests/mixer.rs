@@ -246,6 +246,7 @@ fn faders_pans_and_trims_do_what_they_say() {
             pan: 1.0,
             muted: false,
             source: "cable".into(),
+            sources: Default::default(),
         },
     );
     state.submasters.get_mut("speech").unwrap().fader_db = -20.0;
@@ -284,7 +285,11 @@ fn faders_pans_and_trims_do_what_they_say() {
     rig.run(240_000, &impulse(180_000));
     let louder = 0.125 * (1.0 + 10_f64.powf(0.6));
     assert!(near(rig.stream(heard(180_000)), [louder; 2]));
-    assert_eq!(rig.control.site().strips[0].sources[0].trim_db, 0.0);
+    let set = &rig.control.state().strips["voice"].sources;
+    assert_eq!(
+        (set["cable"].trim_db, set["cable"].late_ms),
+        (Some(0.0), None)
+    );
 }
 
 #[test]
@@ -330,7 +335,70 @@ fn a_new_lateness_is_reached_while_it_runs() {
         _ => 0.0,
     });
     assert!(near(rig.stream(heard(20_000)), [0.125; 2]));
-    assert_eq!(rig.control.site().strips[0].sources[0].late_ms, -8.0);
+    let state = rig.control.state();
+    assert_eq!(state.strips["voice"].sources["cable"].late_ms, Some(-8.0));
+}
+
+#[test]
+fn what_is_set_as_in_the_site_file_is_not_kept() {
+    let mut rig = rig(&site(), &[]);
+    let late = site().strips[0].sources[1].late_ms;
+    rig.control.set_late("voice", "radio", late + 1.0).unwrap();
+    rig.control.set_trim("voice", "radio", 2.0).unwrap();
+    // It comes back with the state, also under a site file with new values.
+    let saved = rig.control.state().clone();
+    let mut other = site();
+    other.strips[0].sources[1].trim_db = -1.0;
+    other.strips[0].sources[1].late_ms = late + 1.0;
+    let set = |site: &sx_engine::Site| {
+        let state = sx_engine::state_for(site, &saved);
+        state.strips["voice"].sources["radio"]
+    };
+    assert_eq!(set(&site()).late_ms, Some(late + 1.0));
+    assert_eq!(
+        (set(&other).trim_db, set(&other).late_ms),
+        (Some(2.0), None)
+    );
+
+    rig.control.set_late("voice", "radio", late).unwrap();
+    assert_eq!(rig.control.state().strips["voice"].sources.len(), 1);
+    rig.control.set_trim("voice", "radio", 0.0).unwrap();
+    assert!(rig.control.state().strips["voice"].sources.is_empty());
+}
+
+#[test]
+fn the_waits_take_up_what_the_network_really_takes() {
+    let mut rig = rig(&site(), &[]);
+    let waits = rig.control.health().waits;
+    let room = waits[0][0];
+    // The rig was built for 1500 frames. One source comes 700 later, one 100
+    // earlier; a channel nobody told of is as it was.
+    let takes = [2_200, 1_400, 1_500];
+    rig.control.set_network(&takes);
+    let now = rig.control.health().waits;
+    assert_eq!(now[0][0], room - 700);
+    assert_eq!(now[0][1], waits[0][1] + 100);
+    assert_eq!(now[1], waits[1]);
+    // What a source may be late is less by the same.
+    let most = |frames: i64| frames as f64 / 96.0;
+    assert!(
+        rig.control
+            .set_late("voice", "cable", most(room - 699))
+            .is_err()
+    );
+    rig.control
+        .set_late("voice", "cable", most(room - 700))
+        .unwrap();
+    assert_eq!(rig.control.health().waits[0][0], 0);
+    rig.control.set_late("voice", "cable", 0.0).unwrap();
+    // A sample stamped 20000 comes 700 frames later than the rig gives it, so
+    // it is heard by that much earlier after it came.
+    rig.run(4_000, &|_, _| 0.0);
+    rig.run(80_000, &|input, at| match input {
+        "Voice" => impulse(20_000)("Voice", at),
+        _ => 0.0,
+    });
+    assert!(near(rig.stream(heard(20_000) - 700), [0.125; 2]));
 }
 
 #[test]
@@ -343,13 +411,13 @@ fn a_source_that_is_too_late_is_refused_or_heard_as_early_as_it_can_be() {
     let room = 46_500 - 144 - 111;
     let mut rig = rig(&site, &[("a", 10), ("b", 100), ("c", 1)]);
     assert_eq!(rig.control.health().waits[0], [room + 10, room - 16_224]);
-    let before = rig.control.site().clone();
+    let before = rig.control.state().clone();
     let error = rig.control.set_late("voice", "radio", 700.0).unwrap_err();
     assert_eq!(
         error.to_string(),
         "the source \"radio\" of the strip \"voice\" would need 218.3 ms more than the total delay of 500 ms has"
     );
-    assert_eq!(rig.control.site(), &before);
+    assert_eq!(rig.control.state(), &before);
     let most = room as f64 / 96.0;
     rig.control.set_late("voice", "radio", most).unwrap();
     assert!(rig.control.set_late("voice", "radio", most + 0.02).is_err());
@@ -604,6 +672,7 @@ fn levels_and_loudness_are_told() {
     };
     is(loud.strips[0].momentary, -18.0);
     is(loud.strips[0].short_term, -18.0);
+    is(loud.strips[0].voice, -18.0);
     is(loud.submasters[1].momentary, -38.0);
     is(loud.stream.now.momentary, -38.0);
     is(loud.stream.now.short_term, -38.0);
@@ -627,8 +696,14 @@ fn levels_and_loudness_are_told() {
     same(peaks.strips[0][1], level / 10.0);
     same(peaks.strips[1][0], 0.5);
     same(peaks.strips[1][1], 0.0);
+    same(peaks.strips_before[0][1], level);
+    same(peaks.strips_before[1][0], 0.5);
     same(peaks.submasters[1][0], level / 10.0);
     same(peaks.submasters[2][0], 0.0);
+    // The muted one's sound is there all the same.
+    same(peaks.submasters_before[1][0], level / 10.0);
+    same(peaks.submasters_before[2][0], 0.5);
+    same(peaks.submasters_before[2][1], 0.0);
     same(peaks.stream[0], level / 10.0);
     same(peaks.limiter, 1.0);
     assert_eq!(rig.control.take_peaks().stream, [0.0; 2]);
@@ -678,7 +753,7 @@ fn what_cannot_be_is_refused_and_changes_nothing() {
     );
 
     let mut rig = common::rig(&common::site(), &[]);
-    let before = (rig.control.site().clone(), rig.control.state().clone());
+    let before = rig.control.state().clone();
     let control = &mut rig.control;
     for (change, said) in [
         (control.set_strip_fader("x", 0.0), "there is no strip \"x\""),
@@ -721,5 +796,5 @@ fn what_cannot_be_is_refused_and_changes_nothing() {
         let error = change.unwrap_err().to_string();
         assert!(error.contains(said), "{error:?} does not say {said:?}");
     }
-    assert_eq!((control.site().clone(), control.state().clone()), before);
+    assert_eq!(control.state(), &before);
 }

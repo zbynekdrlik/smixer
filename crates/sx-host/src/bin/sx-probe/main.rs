@@ -1,6 +1,8 @@
 //! Tests on a computer with the real plug-ins whether they run outside
-//! Ableton Live with the settings they have there (#1). It works on files
-//! only: it opens no sound card and no network.
+//! Ableton Live with the settings they have there (#1), and whether they keep
+//! up in real time (#4). It opens no sound card and no network.
+
+mod live;
 
 use std::error::Error;
 use std::path::PathBuf;
@@ -35,6 +37,9 @@ enum Command {
         #[arg(long)]
         output: PathBuf,
     },
+    /// Runs chains in real time, each in a process of its own, and prints every
+    /// ten seconds whether they keep up
+    Live(live::LiveArgs),
 }
 
 #[derive(Args)]
@@ -51,32 +56,32 @@ struct ChainArgs {
     offline: bool,
 }
 
-impl ChainArgs {
-    fn plugins(&self) -> Result<Vec<Plugin>, Box<dyn Error>> {
-        self.plugins
-            .iter()
-            .map(|argument| {
-                let (file, state) = match argument.split_once('=') {
-                    Some((file, state)) => (file, Some(state)),
-                    None => (argument.as_str(), None),
-                };
-                let state = match state {
-                    Some(path) => {
-                        let bytes = std::fs::read(path).map_err(|e| format!("{path}: {e}"))?;
-                        Some(SavedState::new(bytes).map_err(|e| format!("{path}: {e}"))?)
-                    }
-                    None => None,
-                };
-                Ok(Plugin {
-                    file: PathBuf::from(file),
-                    state,
-                })
-            })
-            .collect()
-    }
+/// A plug-in as it is given on the command line.
+fn plugin(argument: &str) -> Result<Plugin, Box<dyn Error>> {
+    let (file, state) = match argument.split_once('=') {
+        Some((file, state)) => (file, Some(state)),
+        None => (argument, None),
+    };
+    let state = match state {
+        Some(path) => {
+            let bytes = std::fs::read(path).map_err(|e| format!("{path}: {e}"))?;
+            Some(SavedState::new(bytes).map_err(|e| format!("{path}: {e}"))?)
+        }
+        None => None,
+    };
+    Ok(Plugin {
+        file: PathBuf::from(file),
+        state,
+    })
+}
 
+impl ChainArgs {
     fn open(&self) -> Result<(Chain, Vec<Plugin>), Box<dyn Error>> {
-        let plugins = self.plugins()?;
+        let plugins = self
+            .plugins
+            .iter()
+            .map(|argument| plugin(argument))
+            .collect::<Result<Vec<_>, _>>()?;
         let started = Instant::now();
         let sound = Sound {
             rate: self.rate,
@@ -151,6 +156,7 @@ fn run(command: &Command) -> Result<(), Box<dyn Error>> {
                 rendered.latency
             );
         }
+        Command::Live(args) => live::run(args)?,
     }
     Ok(())
 }

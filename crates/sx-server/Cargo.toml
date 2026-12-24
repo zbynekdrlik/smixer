@@ -1,0 +1,43 @@
+[package]
+name = "sx-server"
+description = "smixer's server: its page, the login, and what the rig asks of it"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[[bin]]
+name = "smixer-server"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+argon2 = { version = "0.5", features = ["std"] }
+axum = { version = "0.8", features = ["ws"] }
+clap = { version = "4.5", features = ["derive"] }
+dstack.workspace = true
+# The rig's service contract (its `contract` module).
+dstack-endpoint.workspace = true
+fohmixer-proto.workspace = true
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+iem-engine-proto.workspace = true
+mime_guess = "2"
+rust-embed = "8"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+sha2 = "0.10"
+sx-log = { path = "../sx-log" }
+sx-proto = { path = "../sx-proto" }
+thiserror = "2"
+tokio = { version = "1", features = ["io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-tungstenite = { version = "0.29", default-features = false, features = ["handshake"] }
+toml = "1"
+tower = { version = "0.5", features = ["util"] }
+tracing = "0.1"
+
+[dev-dependencies]
+tempfile = "3"

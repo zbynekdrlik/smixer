@@ -1,0 +1,130 @@
+//! How the engine and everything around it is, once a second and whenever
+//! something changes.
+
+use serde::{Deserialize, Serialize};
+
+use crate::desk::InsertId;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Health {
+    #[default]
+    Ok,
+    /// Heard as it should be, but someone should look.
+    Warn,
+    /// The stream is not as it should be.
+    Bad,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Status {
+    /// Whether it is switched on ([`crate::Command::Power`]).
+    pub power: bool,
+    pub health: Health,
+    /// What is wrong, in words, the worst first.
+    pub problems: Vec<String>,
+    /// Seconds since the program started.
+    pub uptime_s: u64,
+    /// Nothing while it is switched off.
+    pub dante: Option<DanteStatus>,
+    pub chains: Vec<ChainStatus>,
+    /// Frames that never came to the mixer.
+    pub lost_frames: u64,
+    /// How often the media time went back.
+    pub restarts: u64,
+    /// Blocks an insert returned broken and that were silenced.
+    pub broken: u64,
+    /// What every source of every strip waits, in milliseconds. Less than
+    /// nothing: its path needs that much more time than there is.
+    pub waits_ms: Vec<Vec<f64>>,
+}
+
+/// The channels of [`DanteStatus::send`] with the stream, left and right.
+pub const STREAM_OUTPUTS: [usize; 2] = [0, 1];
+/// Those the operator's headphones hang on, left and right.
+pub const LISTEN_OUTPUTS: [usize; 2] = [2, 3];
+
+/// The Dante device.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DanteStatus {
+    pub name: String,
+    pub state: DeviceState,
+    /// How often it was started.
+    pub starts: u64,
+    /// Why it does not run, or ended last.
+    pub error: Option<String>,
+    /// Whether the network's clock is there.
+    pub clock: bool,
+    pub receive: Vec<Receiving>,
+    pub send: Vec<Sending>,
+    /// Blocks the sound thread came too late for.
+    pub lost_blocks: u64,
+    /// Blocks that took longer than they last, and the longest one.
+    pub overruns: u64,
+    pub longest_us: u64,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DeviceState {
+    /// The network or its address is not there yet.
+    #[default]
+    Waiting,
+    Running,
+    /// The start failed and is tried again.
+    Retrying,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Receiving {
+    pub label: String,
+    /// `channel@device`.
+    pub source: Option<String>,
+    /// Whether sound comes in; silence counts as sound.
+    pub receiving: bool,
+    pub lost: u64,
+    pub late: u64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Sending {
+    pub label: String,
+    /// How many receivers take it.
+    pub receivers: usize,
+}
+
+/// A chain of plug-ins.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ChainStatus {
+    pub insert: InsertId,
+    pub state: ChainState,
+    /// What it delays, in milliseconds.
+    #[serde(default)]
+    pub latency_ms: f64,
+    /// What went wrong last.
+    #[serde(default)]
+    pub problem: Option<String>,
+    /// How often its process was started again.
+    #[serde(default)]
+    pub restarts: u64,
+    /// Blocks it was late for; the sound without it was heard then.
+    #[serde(default)]
+    pub missed: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ChainState {
+    /// Its sound is heard.
+    Running,
+    /// Taken out by hand.
+    Off,
+    /// Its process starts; the sound goes past it.
+    Starting,
+    /// It cannot be started; the sound goes past it.
+    Failed,
+}

@@ -1,0 +1,31 @@
+[package]
+name = "sx-conformance"
+description = "smixer against fohmixer's own hub and its simulator of Live"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[lib]
+test = false
+doctest = false
+
+[features]
+# The tests need fohmixer beside smixer: run.sh gets it and runs them.
+fohmixer = []
+
+[[test]]
+name = "it"
+required-features = ["fohmixer"]
+
+[dev-dependencies]
+fohmixer-proto.workspace = true
+serde_json = { version = "1", features = ["float_roundtrip"] }
+sx-proto = { path = "../sx-proto" }
+tempfile = "3"
+tokio-tungstenite = "0.29"
