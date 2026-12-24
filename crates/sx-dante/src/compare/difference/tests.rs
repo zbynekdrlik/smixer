@@ -32,6 +32,12 @@ fn near(is: f64, expected: f64) -> bool {
 }
 
 #[test]
+fn a_piece_is_shorter_than_seven_tenths_of_a_second() {
+    let pieces = [16_000.0, 44_100.0, 96_000.0].map(piece);
+    assert_eq!(pieces, [PIECE, 16_384, 65_536]);
+}
+
+#[test]
 fn the_same_mix_softer_and_later_differs_by_its_level_only() {
     let mix = speech(5, 6.0);
     let softer: Vec<f64> = mix.iter().map(|x| x * 0.891_250_938).collect();

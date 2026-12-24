@@ -73,11 +73,11 @@ pub fn difference(a: &Path, b: &Path, later: i64) -> Result<Difference, CompareE
         return Err(CompareError::Rates(a.rate, b.rate));
     }
     let rate = f64::from(a.rate);
-    let skip = later.unsigned_abs();
-    let (from_a, from_b) = if later < 0 { (skip, 0) } else { (0, skip) };
+    // The one that is ahead is read from later on.
+    let (from_a, from_b) = (later.min(0).unsigned_abs(), later.max(0).unsigned_abs());
     let left = |channel: &Channel, from: u64| channel.frames.saturating_sub(from);
     let frames = left(&a, from_a).min(left(&b, from_b));
-    let size = 1usize << (PIECE * rate).log2() as u32;
+    let size = piece(rate);
     let pieces = frames / size as u64;
     if pieces == 0 {
         return Err(CompareError::Little(frames as f64 / rate));
@@ -108,6 +108,11 @@ pub fn difference(a: &Path, b: &Path, later: i64) -> Result<Difference, CompareE
         octaves: spectra.octaves(rate, pieces),
         faults: found.faults,
     })
+}
+
+/// The frames of a piece: the largest power of two that is not too long.
+fn piece(rate: f64) -> usize {
+    1 << (PIECE * rate).log2() as u32
 }
 
 /// The mean power of `samples`, 1 at full scale.
