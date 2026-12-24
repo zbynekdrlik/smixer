@@ -9,6 +9,7 @@
 #![allow(clippy::unwrap_used, clippy::panic)]
 
 mod network;
+mod recorder;
 
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
