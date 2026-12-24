@@ -211,4 +211,20 @@ mod tests {
             assert!(desk.inserts(&nowhere).is_empty());
         }
     }
+
+    #[test]
+    fn a_place_is_named_as_in_the_site_file() {
+        let source = Place::Source {
+            strip: "voice".into(),
+            source: "cable".into(),
+        };
+        let names = [
+            source,
+            Place::Strip("a".into()),
+            Place::Submaster("b".into()),
+        ];
+        let names = names.map(|place| place.to_string());
+        let source = "the source \"cable\" of the strip \"voice\"";
+        assert_eq!(names, [source, "the strip \"a\"", "the submaster \"b\""]);
+    }
 }

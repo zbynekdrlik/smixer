@@ -176,4 +176,11 @@ mod tests {
         keep.saved = changed();
         keep.write().unwrap_err();
     }
+
+    #[test]
+    fn settings_that_are_there_and_cannot_be_read_are_not_taken_for_none() {
+        let folder = tempfile::tempdir().unwrap();
+        // They would be written over.
+        assert!(Keep::open(folder.path().to_owned()).is_err());
+    }
 }

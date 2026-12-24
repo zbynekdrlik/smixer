@@ -9,14 +9,16 @@
 use std::collections::{BTreeMap, HashMap};
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use argon2::Argon2;
 use argon2::password_hash::rand_core::{OsRng, RngCore};
 use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
-use argon2::{Algorithm, Argon2, Params, Version};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+
+use crate::lock;
 
 /// Mistakes in a row that cost nothing.
 const FREE: u32 = 3;
@@ -57,12 +59,6 @@ pub enum Refusal {
     Wait(Duration),
 }
 
-fn argon2() -> Result<Argon2<'static>, argon2::password_hash::Error> {
-    // OWASP's parameters.
-    let params = Params::new(19 * 1024, 2, 1, None)?;
-    Ok(Argon2::new(Algorithm::Argon2id, Version::V0x13, params))
-}
-
 /// Makes `pin` the one that opens the page and ends every login. `data` is the
 /// server's folder.
 ///
@@ -74,8 +70,7 @@ pub fn set_pin(data: &Path, pin: &str) -> Result<(), PinError> {
         return Err(PinError::Digits);
     }
     let salt = SaltString::generate(&mut OsRng);
-    let argon2 = argon2().map_err(PinError::Hash)?;
-    let hash = argon2.hash_password(pin.as_bytes(), &salt);
+    let hash = Argon2::default().hash_password(pin.as_bytes(), &salt);
     let hash = hash.map_err(PinError::Hash)?.to_string();
     std::fs::create_dir_all(data)?;
     write(&data.join("pin"), hash.as_bytes())?;
@@ -180,10 +175,6 @@ pub struct Login {
     looking: Mutex<()>,
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
 fn today() -> u64 {
     let since = SystemTime::now().duration_since(UNIX_EPOCH);
     since.unwrap_or_default().as_secs() / 86_400
@@ -233,8 +224,9 @@ impl Login {
         if !rest.is_zero() {
             return Err(Refusal::Wait(rest));
         }
-        let right = argon2().ok().zip(PasswordHash::new(hash.trim()).ok());
-        let right = right.is_some_and(|(a, hash)| a.verify_password(pin.as_bytes(), &hash).is_ok());
+        let argon2 = Argon2::default();
+        let right = PasswordHash::new(hash.trim())
+            .is_ok_and(|hash| argon2.verify_password(pin.as_bytes(), &hash).is_ok());
         if !right {
             lock(&self.guard).mistake(from, Instant::now());
             tracing::warn!(%from, "a wrong PIN");
@@ -324,6 +316,12 @@ mod tests {
         }
         set_pin(&data, "123456").unwrap();
         assert!(login.has_pin());
+        // As OWASP wants it at least.
+        let kept = std::fs::read_to_string(data.join("pin")).unwrap();
+        assert!(
+            kept.starts_with("$argon2id$v=19$m=19456,t=2,p=1$"),
+            "{kept}"
+        );
         assert_eq!(login.enter(HOME, "123457"), Err(Refusal::Wrong));
         let value = login.enter(HOME, "123456").unwrap();
         assert_eq!(value.len(), 64);
@@ -358,7 +356,13 @@ mod tests {
         let login = Login::open(folder.path()).unwrap();
         let value = login.enter(HOME, "1234").unwrap();
         let day = today();
-        assert!(login.is_in_on(&value, day + 90));
+        let since = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+        assert_eq!(day, since.as_secs().div_euclid(86_400));
+        // It is written down once a day.
+        let file = folder.path().join("logins.json");
+        std::fs::remove_file(&file).unwrap();
+        assert!(login.is_in_on(&value, day) && !file.exists());
+        assert!(login.is_in_on(&value, day + 90) && file.exists());
         assert!(login.is_in_on(&value, day + 180), "it was used in between");
         assert!(!login.is_in_on(&value, day + 271));
     }
@@ -398,11 +402,14 @@ mod tests {
         assert_eq!(guard.rest(HOME, start), Duration::ZERO);
 
         // After a quarter of an hour it begins anew.
-        for _ in 0..5 {
+        let minutes = |m: u64| start + Duration::from_secs(60 * m);
+        for _ in 0..4 {
             guard.mistake(HOME, start);
         }
-        guard.mistake(HOME, start + FORGET);
-        assert_eq!(guard.rest(HOME, start + FORGET), Duration::ZERO);
+        guard.mistake(HOME, minutes(14));
+        assert_eq!(guard.rest(HOME, minutes(14)), wait(5));
+        guard.mistake(HOME, minutes(14 + 15));
+        assert_eq!(guard.rest(HOME, minutes(14 + 15)), Duration::ZERO);
     }
 
     #[test]
@@ -421,6 +428,24 @@ mod tests {
             guard.mistake(address(n), start);
         }
         assert!(guard.each.len() <= ADDRESSES);
+
+        // The old ones make room for the new ones.
+        let mut guard = Guard::default();
+        for n in 1..1_000 {
+            guard.mistake(address(n), start);
+        }
+        for _ in 0..5 {
+            guard.mistake(HOME, start + FORGET);
+        }
+        guard.mistake(OTHER, start + FORGET);
+        assert_eq!(guard.each.len(), 2);
+    }
+
+    #[test]
+    fn logins_that_are_there_and_cannot_be_read_are_an_error() {
+        let folder = tempfile::tempdir().unwrap();
+        std::fs::create_dir(folder.path().join("logins.json")).unwrap();
+        assert!(Login::open(folder.path()).is_err());
     }
 
     #[test]

@@ -27,6 +27,9 @@ pub struct Values {
 #[serde(default)]
 pub struct SoundValues {
     pub peak: [f32; 2],
+    /// The same before the fader, pan and mute; nothing from an engine that
+    /// does not tell it yet, and for the stream, which has no fader.
+    pub before: Option<[f32; 2]>,
     pub loud: Loud,
 }
 
@@ -38,6 +41,8 @@ pub struct Loud {
     pub momentary: Option<f32>,
     /// Over three seconds.
     pub short_term: Option<f32>,
+    /// Of the voice in the three seconds, without its pauses.
+    pub voice: Option<f32>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

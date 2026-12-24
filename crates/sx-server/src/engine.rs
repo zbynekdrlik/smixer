@@ -3,18 +3,21 @@
 
 use std::collections::HashMap;
 use std::net::Ipv4Addr;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use axum::extract::ws::Utf8Bytes;
-use iem_engine_proto::{FrameError, MAX_FRAME, write_frame};
+use iem_engine_proto::{FrameError, MAX_FRAME, negotiate, write_frame};
 use sx_proto::{
     Command, Desk, EngineView, FromEngine, PROTO, ServerView, State, Status, ToEngine, ToPage,
+    Values,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
 use tokio::sync::{broadcast, mpsc, oneshot};
 use tokio::time::timeout;
+
+use crate::lock;
 
 /// Between two tries to connect.
 const AGAIN: Duration = Duration::from_millis(500);
@@ -34,6 +37,8 @@ pub struct Told {
     pub desk: Option<Desk>,
     pub state: Option<State>,
     pub status: Option<Status>,
+    /// The levels, and when they came. There are none while it is switched off.
+    pub values: Option<(Instant, Values)>,
 }
 
 /// Something new, and the same as it goes to a page.
@@ -70,10 +75,6 @@ pub struct Engine {
     told: Mutex<Told>,
     news: broadcast::Sender<News>,
     asks: Mutex<Option<mpsc::Sender<Asked>>>,
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl Engine {
@@ -141,8 +142,14 @@ impl Engine {
             ToPage::Server(server) => told.server = server.clone(),
             ToPage::Desk(desk) => told.desk = Some(desk.clone()),
             ToPage::State(state) => told.state = Some(state.clone()),
-            ToPage::Status(status) => told.status = Some(status.clone()),
-            ToPage::Values(_) | ToPage::Done { .. } => {}
+            ToPage::Status(status) => {
+                if status.dante.is_none() {
+                    told.values = None;
+                }
+                told.status = Some(status.clone());
+            }
+            ToPage::Values(values) => told.values = Some((Instant::now(), values.clone())),
+            ToPage::Done { .. } => {}
         }
         // Without a listener nobody needs it.
         let _ = self.news.send(news);
@@ -150,7 +157,9 @@ impl Engine {
 
     fn tell_engine(&self, engine: Option<EngineView>) {
         if engine.is_none() {
-            lock(&self.told).status = None;
+            let mut told = lock(&self.told);
+            told.status = None;
+            told.values = None;
         }
         self.tell(ToPage::Server(ServerView {
             version: env!("CARGO_PKG_VERSION").into(),
@@ -211,7 +220,8 @@ impl Engine {
         else {
             return Err(refused("it does not greet"));
         };
-        if proto > PROTO || proto + 1 < PROTO {
+        // It says the version it speaks with us, or its own when there is none.
+        if negotiate(PROTO, proto) != Some(proto) {
             return Err(refused("it speaks another version"));
         }
         tracing::info!(version, run, "the engine is there");
@@ -317,5 +327,23 @@ async fn run(command: &[String]) {
         Ok(status) if status.success() => tracing::info!("the engine is started"),
         Ok(status) => tracing::error!(%status, "the engine was not started"),
         Err(error) => tracing::error!(%error, program, "the engine was not started"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_message_has_its_bound() {
+        let of = |length: usize| {
+            let mut bytes = (length as u32).to_le_bytes().to_vec();
+            // No message this server knows.
+            bytes.resize(4 + MAX_FRAME, b' ');
+            bytes
+        };
+        assert_eq!(read(&mut &*of(MAX_FRAME)).await.unwrap(), None);
+        let error = read(&mut &*of(MAX_FRAME + 1)).await.unwrap_err();
+        assert!(error.to_string().contains("too long"), "{error}");
     }
 }

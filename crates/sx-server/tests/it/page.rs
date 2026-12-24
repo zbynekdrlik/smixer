@@ -1,6 +1,7 @@
 //! As a browser uses it.
 
 use std::net::{SocketAddr, TcpStream};
+use std::time::Duration;
 
 use sx_proto::{Ask, Command, ToPage};
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
@@ -79,6 +80,7 @@ fn only_who_knows_the_pin_gets_in_and_stays_in_over_a_restart() {
         set.contains("HttpOnly") && set.contains("SameSite=Strict"),
         "{set}"
     );
+    assert!(set.ends_with("Max-Age=31536000"), "a year: {set}");
     let cookie = entered.cookie();
     assert!(session(&cookie));
     Page::open(to, &[("cookie", &cookie)]).unwrap();
@@ -151,8 +153,17 @@ fn the_page_hears_the_engine_and_has_it_do_things() {
         _ => None,
     });
     assert_eq!((source.as_str(), answer), ("radio", None));
+    // Each answer goes to who asked for it, and the first has none yet.
+    engine.change(|now| now.deaf = true);
+    page.ask(9, Command::MeasureAgain);
+    until("it is asked", || (engine.asked().len() == 2).then_some(()));
+    engine.change(|now| now.deaf = false);
     page.ask(2, Command::MeasureAgain);
-    assert_eq!(page.answer(2).as_deref(), Some("not now"));
+    let first = page.wait(|message| match message {
+        ToPage::Done { id, error } => Some((id, error)),
+        _ => None,
+    });
+    assert_eq!(first, (2, Some("not now".into())));
     assert_eq!(engine.asked()[0].0, "page 127.0.0.1");
 
     // The engine goes, and comes again by itself.
@@ -165,6 +176,30 @@ fn the_page_hears_the_engine_and_has_it_do_things() {
     assert!(page.wait(there));
     page.ask(3, Command::Power { on: true });
     assert_eq!(page.answer(3), None);
+
+    // A command may be long; what is far too long ends the page.
+    let long = |blanks: usize| {
+        let ask = Ask {
+            id: 4,
+            command: Command::Power { on: true },
+        };
+        Message::text(serde_json::to_string(&ask).unwrap() + &" ".repeat(blanks))
+    };
+    page.socket.send(long(10_000)).unwrap();
+    assert_eq!(page.answer(4), None);
+    page.socket.send(long(20_000)).unwrap();
+    until("it is left", || page.socket.read().err());
+
+    // One that speaks another version is of no use.
+    engine.change(|now| now.proto += 1);
+    engine.cut();
+    until("it is not taken", || {
+        let problems = &get(server.address, "/api/status").json()["problems"];
+        (problems[0] == "the engine does not run").then_some(())
+    });
+    std::thread::sleep(Duration::from_secs(1));
+    let status = get(server.address, "/api/status").json();
+    assert_eq!(status["health"], "bad");
 }
 
 #[test]
@@ -181,6 +216,10 @@ fn an_engine_that_does_not_run_is_started() {
     let command = format!("[{shell}\"mkdir\", '{}']", mark.display());
     let server = Server::start(port, &format!("start_engine = {command}"));
     until("it is started", || mark.exists().then_some(()));
+    // It has time to come up before it is started once more.
+    std::fs::remove_dir(&mark).unwrap();
+    std::thread::sleep(Duration::from_millis(1_500));
+    assert!(!mark.exists());
     let _engine = Engine::start(port);
     until("it is there", || {
         (get(server.address, "/api/status").json()["health"] == "ok").then_some(())
@@ -193,4 +232,6 @@ fn what_is_no_file_of_the_page_is_not_found() {
     for path in ["/nothing", "/../Cargo.toml", "/api/nothing"] {
         assert_eq!(get(server.address, path).code, 404, "{path}");
     }
+    let told = get(server.address, "/nothing").body;
+    assert_eq!(told, "there is no such file");
 }

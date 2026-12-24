@@ -1,8 +1,11 @@
-//! The site file's section `[server]`.
+//! What the server reads of the site file: the sections `[server]` and
+//! `[fohmixer]`.
 
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
+
+use crate::live;
 
 /// What the server is told by the site file.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -47,17 +50,29 @@ pub enum SectionError {
         path: PathBuf,
         source: std::io::Error,
     },
-    #[error("[server]: {0}")]
+    #[error("the site file: {0}")]
     Syntax(#[from] toml::de::Error),
+    #[error("[fohmixer]: {0}")]
+    Fohmixer(#[from] live::SiteError),
+}
+
+/// Both sections.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Site {
+    pub server: Section,
+    /// Without it nothing is there for fohmixer.
+    pub fohmixer: Option<live::Section>,
 }
 
 #[derive(Deserialize)]
 struct File {
     server: Option<Section>,
+    fohmixer: Option<live::Section>,
 }
 
-impl Section {
-    /// Reads the file at `path`. Without the section everything is as usual.
+impl Site {
+    /// Reads the file at `path`. Without the section `[server]` everything of
+    /// it is as usual.
     ///
     /// # Errors
     ///
@@ -67,16 +82,22 @@ impl Section {
             path: path.to_path_buf(),
             source,
         })?;
-        let mut section = match toml::from_str::<File>(&text)?.server {
+        let File { server, fohmixer } = toml::from_str(&text)?;
+        let mut server = match server {
             Some(section) => section,
             None => toml::from_str("")?,
         };
-        if let (Some(file), Some(folder)) = (&mut section.token_file, path.parent()) {
+        if let (Some(file), Some(folder)) = (&mut server.token_file, path.parent()) {
             *file = folder.join(&*file);
         }
-        Ok(section)
+        if let Some(section) = &fohmixer {
+            section.check()?;
+        }
+        Ok(Self { server, fohmixer })
     }
+}
 
+impl Section {
     /// The token, when there is to be one.
     pub(crate) fn token(&self) -> std::io::Result<Option<String>> {
         let Some(file) = &self.token_file else {
@@ -95,17 +116,21 @@ mod tests {
     use super::*;
 
     fn read(text: &str) -> Result<Section, SectionError> {
+        site(text).map(|site| site.server)
+    }
+
+    fn site(text: &str) -> Result<Site, SectionError> {
         let folder = tempfile::tempdir().unwrap();
         let file = folder.path().join("site.toml");
         std::fs::write(&file, text).unwrap();
         std::fs::write(folder.path().join("token"), " secret\n").unwrap();
         std::fs::write(folder.path().join("empty"), "\n").unwrap();
-        let section = Section::read(&file)?;
-        if section.token_file.is_some() {
-            let token = section.token().ok().flatten();
+        let site = Site::read(&file)?;
+        if site.server.token_file.is_some() {
+            let token = site.server.token().ok().flatten();
             assert_eq!(token.as_deref(), Some("secret"));
         }
-        Ok(section)
+        Ok(site)
     }
 
     #[test]
@@ -119,10 +144,20 @@ mod tests {
     }
 
     #[test]
+    fn fohmixer_is_there_when_the_file_says_so() {
+        assert_eq!(site("[server]\nport = 80").unwrap().fohmixer, None);
+        let said = site("[fohmixer]\nport = 39104").unwrap();
+        assert_eq!(said.fohmixer.unwrap().port, 39104);
+        let track = "[[fohmixer.track]]\nstrip = \"a\"\nname = \"A\"\n";
+        let error = site(&format!("[fohmixer]\nport = 1\n{track}{track}")).unwrap_err();
+        assert!(error.to_string().starts_with("[fohmixer]: two"), "{error}");
+    }
+
+    #[test]
     fn what_cannot_be_is_refused() {
         let error = read("[server]\nprt = 80").unwrap_err().to_string();
         assert!(error.contains("prt"), "{error}");
-        let error = Section::read(Path::new("no such file")).unwrap_err();
+        let error = Site::read(Path::new("no such file")).unwrap_err();
         assert!(error.to_string().starts_with("no such file: "));
         let folder = tempfile::tempdir().unwrap();
         let file = folder.path().join("empty");

@@ -672,6 +672,7 @@ fn levels_and_loudness_are_told() {
     };
     is(loud.strips[0].momentary, -18.0);
     is(loud.strips[0].short_term, -18.0);
+    is(loud.strips[0].voice, -18.0);
     is(loud.submasters[1].momentary, -38.0);
     is(loud.stream.now.momentary, -38.0);
     is(loud.stream.now.short_term, -38.0);
@@ -695,8 +696,14 @@ fn levels_and_loudness_are_told() {
     same(peaks.strips[0][1], level / 10.0);
     same(peaks.strips[1][0], 0.5);
     same(peaks.strips[1][1], 0.0);
+    same(peaks.strips_before[0][1], level);
+    same(peaks.strips_before[1][0], 0.5);
     same(peaks.submasters[1][0], level / 10.0);
     same(peaks.submasters[2][0], 0.0);
+    // The muted one's sound is there all the same.
+    same(peaks.submasters_before[1][0], level / 10.0);
+    same(peaks.submasters_before[2][0], 0.5);
+    same(peaks.submasters_before[2][1], 0.0);
     same(peaks.stream[0], level / 10.0);
     same(peaks.limiter, 1.0);
     assert_eq!(rig.control.take_peaks().stream, [0.0; 2]);

@@ -60,3 +60,55 @@ pub fn desk(site: &Site) -> Desk {
         strips: strips.collect(),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_page_sees_every_part_of_the_site_by_its_name() {
+        let text = r#"
+            rate = 96000
+            total_ms = 500.0
+            [[submaster]]
+            id = "speech"
+            name = "Speech"
+            [[submaster.insert]]
+            kind = "compressor"
+            threshold_db = -1.0
+            ratio = inf
+            attack_ms = 1.0
+            release_ms = 50.0
+            [[strip]]
+            id = "voice"
+            name = "Voice"
+            submaster = "speech"
+            [[strip.insert]]
+            kind = "compressor"
+            threshold_db = -20.0
+            ratio = 4.0
+            attack_ms = 1.0
+            release_ms = 50.0
+            [[strip.source]]
+            id = "cable"
+            name = "Cable"
+            channels = ["V"]
+            late_ms = 7.0
+            [[strip.source.insert]]
+            kind = "plugins"
+            [[strip.source.insert.plugin]]
+            file = "in/a folder/Warm.vst3"
+        "#;
+        let site: Site = toml::from_str(text).unwrap();
+        let desk = desk(&site);
+        assert_eq!((desk.rate, desk.total_ms), (96_000, 500.0));
+        let (strip, submaster) = (&desk.strips[0], &desk.submasters[0]);
+        assert_eq!((&*strip.name, &*submaster.name), ("Voice", "Speech"));
+        assert_eq!(strip.inserts, [InsertView::Compressor]);
+        assert_eq!(submaster.inserts, [InsertView::BrickWall]);
+        let source = &strip.sources[0];
+        assert_eq!((&*source.name, source.late_ms), ("Cable", 7.0));
+        let names = vec!["Warm".to_owned()];
+        assert_eq!(source.inserts, [InsertView::Plugins { names }]);
+    }
+}

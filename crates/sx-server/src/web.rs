@@ -19,13 +19,15 @@ use serde::Deserialize;
 use sx_proto::{Ask, ToPage};
 use tokio::net::TcpListener;
 use tokio::sync::broadcast::error::RecvError;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
+use tokio::task::JoinHandle;
 use tower::ServiceExt as _;
 
-use crate::Section;
 use crate::engine::Engine;
+use crate::live::Service;
 use crate::login::{Login, Refusal};
 use crate::rig::Rig;
+use crate::{Section, Site};
 
 /// The page as Trunk builds it. A build without it serves everything else.
 #[derive(RustEmbed)]
@@ -76,15 +78,17 @@ pub struct Server {
     router: Router,
     engine: Arc<Engine>,
     section: Section,
+    fohmixer: Option<Service>,
 }
 
 impl Server {
-    /// Takes the port and reads the logins from the folder `data`.
+    /// Takes the ports and reads the logins from the folder `data`.
     ///
     /// # Errors
     ///
-    /// Fails when the port is taken and when a file cannot be read.
-    pub async fn open(section: Section, data: &Path) -> Result<Self, StartError> {
+    /// Fails when a port is taken and when a file cannot be read.
+    pub async fn open(site: Site, data: &Path) -> Result<Self, StartError> {
+        let section = site.server;
         let login = Arc::new(Login::open(data).map_err(StartError::Logins)?);
         if !login.has_pin() {
             tracing::warn!("there is no PIN: nobody can log in until `smixer-server pin` sets one");
@@ -114,6 +118,15 @@ impl Server {
         };
         let port = section.port;
         let taken = |source| StartError::Port { port, source };
+        // First what the page does not show: once the page is there, all is.
+        let fohmixer = match site.fohmixer {
+            Some(section) => {
+                let port = section.port;
+                let service = Service::open(section, Arc::clone(&engine)).await;
+                Some(service.map_err(|source| StartError::Port { port, source })?)
+            }
+            None => None,
+        };
         let listener = TcpListener::bind(("0.0.0.0", port)).await.map_err(taken)?;
         let address = listener.local_addr().map_err(taken)?;
         let router = Router::new()
@@ -131,6 +144,7 @@ impl Server {
             router,
             engine,
             section,
+            fohmixer,
         })
     }
 
@@ -160,12 +174,32 @@ impl Server {
         let service = self
             .router
             .into_make_service_with_connect_info::<SocketAddr>();
+        let (ending, mut ended) = watch::channel(());
+        let ended = async move {
+            // It is over also when nobody says so any more.
+            let _ = ended.changed().await;
+        };
+        let mut fohmixer = self.fohmixer.map(|it| tokio::spawn(it.run(ended)));
         let served = tokio::select! {
             served = async { axum::serve(listener, service).await } => served,
+            failed = until_it_fails(fohmixer.as_mut()) => failed,
             () = end => Ok(()),
         };
+        drop(ending);
+        if let Some(fohmixer) = fohmixer.filter(|it| !it.is_finished()) {
+            // It says goodbye, which takes a moment at most.
+            let _ = fohmixer.await;
+        }
         engine.abort();
         served
+    }
+}
+
+/// Waits for the end of what stands in for Live; for ever when there is none.
+async fn until_it_fails(it: Option<&mut JoinHandle<std::io::Result<()>>>) -> std::io::Result<()> {
+    match it {
+        Some(it) => it.await?,
+        None => std::future::pending().await,
     }
 }
 
@@ -289,10 +323,8 @@ async fn talk(socket: WebSocket, engine: Arc<Engine>, who: String) {
     };
     let take = async {
         while let Some(message) = from_page.next().await {
-            let text = match message? {
-                Message::Text(text) => text,
-                Message::Close(_) => break,
-                _ => continue,
+            let Message::Text(text) = message? else {
+                continue;
             };
             let ask: Ask = match serde_json::from_str(&text) {
                 Ok(ask) => ask,
@@ -344,6 +376,16 @@ async fn other(State(shared): State<Shared>, request: Request) -> Response {
     file(if path.is_empty() { "index.html" } else { path })
 }
 
+/// How long a browser may keep a file. Trunk names the program's files by what
+/// is in them.
+fn keep(path: &str) -> &'static str {
+    if path.ends_with(".html") || path.ends_with(".webmanifest") {
+        "no-cache"
+    } else {
+        "public, max-age=86400"
+    }
+}
+
 fn file(path: &str) -> Response {
     let Some(file) = Page::get(path) else {
         let why = if path == "index.html" {
@@ -354,19 +396,13 @@ fn file(path: &str) -> Response {
         return (StatusCode::NOT_FOUND, why).into_response();
     };
     let kind = mime_guess::from_path(path).first_or_octet_stream();
-    // Trunk names the program's files by what is in them.
-    let keep = if path.ends_with(".html") || path.ends_with(".webmanifest") {
-        "no-cache"
-    } else {
-        "public, max-age=86400"
-    };
     let mut response = file.data.into_owned().into_response();
     let headers = response.headers_mut();
     if let Ok(kind) = HeaderValue::from_str(kind.as_ref()) {
         headers.insert(header::CONTENT_TYPE, kind);
     }
     for (name, value) in [
-        (header::CACHE_CONTROL, keep),
+        (header::CACHE_CONTROL, keep(path)),
         (header::CONTENT_SECURITY_POLICY, POLICY),
         (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
         (header::REFERRER_POLICY, "no-referrer"),
@@ -406,5 +442,13 @@ mod tests {
         assert!(from("http://mixer:8490") && from("https://mixer:8490"));
         assert!(!from("http://mixer") && !from("http://evil") && !from("null"));
         assert!(from_our_page(&HeaderMap::new()), "no browser");
+    }
+
+    #[test]
+    fn a_new_version_of_the_page_is_seen_at_once() {
+        for asked_for_each_time in ["index.html", "site.webmanifest"] {
+            assert_eq!(keep(asked_for_each_time), "no-cache");
+        }
+        assert_ne!(keep("sx-ui-0123456789abcdef.js"), "no-cache");
     }
 }

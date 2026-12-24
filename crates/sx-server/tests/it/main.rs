@@ -6,6 +6,7 @@
 
 mod engine;
 mod http;
+mod live;
 mod page;
 mod rig;
 
@@ -13,6 +14,7 @@ use std::io::Write;
 use std::net::{Ipv4Addr, SocketAddr, TcpListener};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 /// A bound on every wait: a fault fails, it does not hang.
@@ -31,9 +33,19 @@ fn until<T>(what: &str, mut done: impl FnMut() -> Option<T>) -> T {
     }
 }
 
+/// A port for a program that a test starts. The system gives those under 32768
+/// to nobody by itself; one of its own free ones could go to another test before
+/// the program opens it. Tests that run in processes of their own begin apart.
 fn free_port() -> u16 {
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-    listener.local_addr().unwrap().port()
+    static GIVEN: AtomicU32 = AtomicU32::new(0);
+    loop {
+        let nth = GIVEN.fetch_add(1, Ordering::Relaxed);
+        let place = std::process::id().wrapping_mul(16).wrapping_add(nth) % 8_000;
+        let port = 10_000 + u16::try_from(place).unwrap();
+        if TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_ok() {
+            return port;
+        }
+    }
 }
 
 /// The running program; it ends with the test.
@@ -61,8 +73,8 @@ fn set_pin(data: &Path, pin: &str) -> bool {
 }
 
 impl Server {
-    /// Starts it for an engine on `engine_port`; `more` is added to its
-    /// section of the site file.
+    /// Starts it for an engine on `engine_port`; `more` is added to the site
+    /// file, after its section.
     fn start(engine_port: u16, more: &str) -> Self {
         let folder = tempfile::tempdir().unwrap();
         assert!(set_pin(&folder.path().join("data"), PIN));

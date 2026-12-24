@@ -2,12 +2,13 @@
 
 use std::io::BufReader;
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
 
 use iem_engine_proto::{read_frame, write_frame};
 use sx_proto::{
-    Command, DanteStatus, Desk, FromEngine, Health, PROTO, SourceView, State, Status, StripState,
-    StripView, ToEngine,
+    Command, DanteStatus, Desk, Fader, FromEngine, Health, PROTO, Sending, SourceView, State,
+    Status, StripState, StripView, SubmasterState, ToEngine, Values,
 };
 
 pub const TOTAL_MS: f64 = 500.0;
@@ -32,14 +33,102 @@ fn desk() -> Desk {
     }
 }
 
-struct Now {
-    state: State,
+/// Everything open.
+fn state(desk: &Desk) -> State {
+    let strip = |strip: &StripView| StripState {
+        fader_db: 0.0,
+        pan: 0.0,
+        muted: false,
+        source: strip
+            .sources
+            .first()
+            .map_or_else(String::new, |s| s.id.clone()),
+        sources: Default::default(),
+    };
+    let submaster = SubmasterState {
+        fader_db: 0.0,
+        muted: false,
+    };
+    State {
+        strips: (desk.strips.iter())
+            .map(|view| (view.id.clone(), strip(view)))
+            .collect(),
+        submasters: (desk.submasters.iter())
+            .map(|view| (view.id.clone(), submaster.clone()))
+            .collect(),
+        ..State::default()
+    }
+}
+
+pub struct Now {
+    pub desk: Desk,
+    pub state: State,
+    /// What it tells 15 times a second.
+    pub values: Values,
+    /// The outputs of its device.
+    pub sends: Vec<String>,
+    /// Whether it says nothing by itself, as when it hangs.
+    pub silent: bool,
+    /// Whether it leaves whoever asks without an answer.
+    pub deaf: bool,
+    /// Whether its device is still there when it is switched off already.
+    pub ending: bool,
+    /// The version it speaks.
+    pub proto: u16,
     power: bool,
     asked: Vec<(String, Command)>,
     stream: Option<TcpStream>,
 }
 
-/// An engine that keeps what it is told and does nothing.
+impl Now {
+    fn tell(&self, message: &FromEngine) {
+        if let Some(mut stream) = self.stream.as_ref() {
+            // The other side may be gone.
+            let _ = write_frame(&mut stream, message);
+        }
+    }
+
+    fn status(&self) -> FromEngine {
+        let send = |label: &String| Sending {
+            label: label.clone(),
+            receivers: 0,
+        };
+        let dante = DanteStatus {
+            send: self.sends.iter().map(send).collect(),
+            ..DanteStatus::default()
+        };
+        FromEngine::Status(Status {
+            power: self.power,
+            health: Health::Ok,
+            dante: (self.power || self.ending).then_some(dante),
+            ..Status::default()
+        })
+    }
+
+    fn carry_out(&mut self, command: Command) -> Result<(), String> {
+        let state = &mut self.state;
+        match command {
+            Command::Choose { strip, source } => {
+                state.strips.get_mut(&strip).unwrap().source = source;
+            }
+            Command::Power { on } => self.power = on,
+            Command::MeasureAgain => return Err("not now".into()),
+            Command::Fader { of, db } => match of {
+                Fader::Strip(id) => state.strips.get_mut(&id).unwrap().fader_db = db,
+                Fader::Submaster(id) => state.submasters.get_mut(&id).unwrap().fader_db = db,
+            },
+            Command::Mute { of, muted } => match of {
+                Fader::Strip(id) => state.strips.get_mut(&id).unwrap().muted = muted,
+                Fader::Submaster(id) => state.submasters.get_mut(&id).unwrap().muted = muted,
+            },
+            Command::Pan { strip, pan } => state.strips.get_mut(&strip).unwrap().pan = pan,
+            _ => {}
+        }
+        Ok(())
+    }
+}
+
+/// An engine that keeps what it is told and plays nothing.
 #[derive(Clone)]
 pub struct Engine {
     pub port: u16,
@@ -48,20 +137,22 @@ pub struct Engine {
 
 impl Engine {
     pub fn start(port: u16) -> Self {
+        Self::with(port, desk())
+    }
+
+    pub fn with(port: u16, desk: Desk) -> Self {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).unwrap();
-        let mut state = State::default();
-        let voice = StripState {
-            fader_db: 0.0,
-            pan: 0.0,
-            muted: false,
-            source: "cable".into(),
-            sources: Default::default(),
-        };
-        state.strips.insert("voice".into(), voice);
         let engine = Self {
             port: listener.local_addr().unwrap().port(),
             now: Arc::new(Mutex::new(Now {
-                state,
+                state: state(&desk),
+                desk,
+                values: Values::default(),
+                sends: vec!["L".into(), "R".into()],
+                silent: false,
+                deaf: false,
+                ending: false,
+                proto: PROTO,
                 power: true,
                 asked: Vec::new(),
                 stream: None,
@@ -73,76 +164,82 @@ impl Engine {
                 served.serve(stream.unwrap());
             }
         });
+        let telling = engine.clone();
+        std::thread::spawn(move || {
+            loop {
+                std::thread::sleep(Duration::from_millis(66));
+                let now = telling.lock();
+                if now.power && !now.silent {
+                    now.tell(&FromEngine::Values(now.values.clone()));
+                }
+            }
+        });
         engine
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Now> {
+        self.now.lock().unwrap()
     }
 
     /// Everything it was asked, and by whom.
     pub fn asked(&self) -> Vec<(String, Command)> {
-        self.now.lock().unwrap().asked.clone()
+        self.lock().asked.clone()
+    }
+
+    /// Something changes by itself, or by somebody else.
+    pub fn change(&self, change: impl FnOnce(&mut Now)) {
+        let mut now = self.lock();
+        let desk = now.desk.clone();
+        change(&mut now);
+        if now.desk != desk {
+            now.tell(&FromEngine::Desk(now.desk.clone()));
+        }
+        now.tell(&FromEngine::State(now.state.clone()));
+        now.tell(&now.status());
     }
 
     /// Cuts the connection.
     pub fn cut(&self) {
-        if let Some(stream) = self.now.lock().unwrap().stream.take() {
+        if let Some(stream) = self.lock().stream.take() {
             stream.shutdown(std::net::Shutdown::Both).unwrap();
         }
     }
 
-    fn status(now: &Now) -> FromEngine {
-        FromEngine::Status(Status {
-            power: now.power,
-            health: Health::Ok,
-            dante: now.power.then(DanteStatus::default),
-            ..Status::default()
-        })
-    }
-
-    fn serve(&self, mut stream: TcpStream) {
+    fn serve(&self, stream: TcpStream) {
         let mut reader = BufReader::new(stream.try_clone().unwrap());
         let mut body = Vec::new();
         read_frame(&mut reader, &mut body).unwrap();
         let hello: ToEngine = serde_json::from_slice(&body).unwrap();
         assert!(matches!(hello, ToEngine::Hello { proto: PROTO, .. }));
-        let greeting = {
-            let mut now = self.now.lock().unwrap();
-            now.stream = Some(stream.try_clone().unwrap());
-            [
+        {
+            let mut now = self.lock();
+            now.stream = Some(stream);
+            for message in [
                 FromEngine::Hello {
-                    proto: PROTO,
+                    proto: now.proto,
                     version: "7.7.7".into(),
                     run: "run".into(),
                 },
-                FromEngine::Desk(desk()),
+                FromEngine::Desk(now.desk.clone()),
                 FromEngine::State(now.state.clone()),
-                Self::status(&now),
-            ]
-        };
-        for message in greeting {
-            write_frame(&mut stream, &message).unwrap();
+                now.status(),
+            ] {
+                now.tell(&message);
+            }
         }
         while read_frame(&mut reader, &mut body).is_ok() {
             let Ok(ToEngine::Do { id, by, command }) = serde_json::from_slice(&body) else {
                 panic!("not a command");
             };
-            let mut now = self.now.lock().unwrap();
+            let mut now = self.lock();
             now.asked.push((by, command.clone()));
-            let mut error = None;
-            match command {
-                Command::Choose { strip, source } => {
-                    now.state.strips.get_mut(&strip).unwrap().source = source;
-                }
-                Command::Power { on } => now.power = on,
-                Command::MeasureAgain => error = Some("not now".to_owned()),
-                _ => {}
+            if now.deaf {
+                continue;
             }
-            let answers = [
-                FromEngine::State(now.state.clone()),
-                Self::status(&now),
-                FromEngine::Done { id, error },
-            ];
-            for message in answers {
-                write_frame(&mut stream, &message).unwrap();
-            }
+            let error = now.carry_out(command).err();
+            now.tell(&FromEngine::State(now.state.clone()));
+            now.tell(&now.status());
+            now.tell(&FromEngine::Done { id, error });
         }
     }
 }

@@ -26,6 +26,12 @@ exclude_re = [
   "crates/sx-dante/src/device/status.rs.* (in|replace) Live::read",
   "crates/sx-dante/src/record/mod.rs.* (in|replace) (<impl Drop for Recorder|Recorder::)",
   "crates/sx-dante/src/bin/sx-record.rs.* (in|replace) (main|record|follow|say)\\b",
+  # What is written into the log, and whether once or each time.
+  "crates/sx-server/src/live/loudness.rs.* (with \\|\\||delete !) in send",
+  "crates/sx-server/src/engine.rs.* (!= with == in Engine::keep|guard status.success\\(\\))",
+  "crates/sx-server/src/web.rs.* delete ! in Server::open",
+  # A recording has no gap after which its plug-ins would begin anew.
+  "crates/sx-mixer/src/render.rs.* replace <impl Insert for Watched>::restart",
   # The render's steps; its tests run the program on files.
   "crates/sx-mixer/src/bin/sx-render.rs.* (in|replace) (main|run)\\b",
 ]

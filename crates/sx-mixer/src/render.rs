@@ -274,10 +274,14 @@ pub fn render(
     })
 }
 
+/// A sample as the file has it; what is over full scale stays at its end.
+fn whole(sample: f64) -> i32 {
+    (sample * FULL).round().clamp(-FULL, FULL - 1.0) as i32
+}
+
 fn write(writer: &mut WavWriter<BufWriter<File>>, channel: &[f64]) -> Result<(), hound::Error> {
     for sample in channel {
-        let whole = (sample * FULL).round().clamp(-FULL, FULL - 1.0);
-        writer.write_sample(whole as i32)?;
+        writer.write_sample(whole(*sample))?;
     }
     Ok(())
 }
@@ -296,4 +300,16 @@ fn open(
         rate,
         QUANTUM,
     )?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn samples_have_24_bits_and_do_not_turn_over() {
+        let whole = [-2.0, -1.0, -0.5, 0.0, 0.5, 1.0, 2.0].map(whole);
+        let (low, high) = (-8_388_608, 8_388_607);
+        assert_eq!(whole, [low, low, -4_194_304, 0, 4_194_304, high, high]);
+    }
 }

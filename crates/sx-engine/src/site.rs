@@ -385,7 +385,6 @@ impl Site {
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
 
     use super::*;
 
@@ -493,31 +492,6 @@ mod tests {
     }
 
     #[test]
-    fn its_inserts_and_plug_ins_are_told_from_the_sources_on() {
-        let mut site = site();
-        let there: Vec<_> = (site.inserts())
-            .map(|(id, insert)| (id.at.to_string(), id.nth, insert.clone()))
-            .collect();
-        let room = "the source \"hall\" of the strip \"hall\"";
-        let speech = "the submaster \"speech\"";
-        let places: Vec<_> = there.iter().map(|(at, nth, _)| (&**at, *nth)).collect();
-        assert_eq!(places, [(room, 0), (room, 1), (speech, 0), (speech, 1)]);
-        assert_eq!(there[1].2, site.strips[1].sources[0].inserts[1]);
-        assert_eq!(there[2].2, site.submasters[1].inserts[0]);
-
-        for plugin in site.plugins_mut() {
-            plugin.file = Path::new("plug-ins").join(&plugin.file);
-        }
-        let InsertSite::Plugins(chain) = &site.submasters[1].inserts[0] else {
-            panic!("no plug-ins");
-        };
-        let files: Vec<_> = chain.plugins.iter().map(|plugin| &plugin.file).collect();
-        let named =
-            ["compressor.vst3", "limiter.vst3"].map(|name| Path::new("plug-ins").join(name));
-        assert_eq!(files, [&named[0], &named[1]]);
-    }
-
-    #[test]
     fn a_word_nobody_knows_is_refused() {
         for (from, to) in [
             ("total_ms", "total"),
@@ -550,6 +524,34 @@ mod tests {
             change(gate);
         }
         insert.clone()
+    }
+
+    #[test]
+    fn every_insert_is_known_by_its_place() {
+        let mut site = site();
+        let wall = site.submasters[1].inserts[1].clone();
+        site.strips[1].inserts.push(wall);
+        let source = |strip: &str, source: &str| Place::Source {
+            strip: strip.into(),
+            source: source.into(),
+        };
+        let places: Vec<_> = site.inserts().map(|(id, _)| (id.at, id.nth)).collect();
+        // The way of the sound: the sources, their strip, the submasters.
+        let expected = [
+            (source("hall", "hall"), 0),
+            (source("hall", "hall"), 1),
+            (Place::Strip("hall".into()), 0),
+            (Place::Submaster("speech".into()), 0),
+            (Place::Submaster("speech".into()), 1),
+        ];
+        assert_eq!(places, expected);
+        for plugin in site.plugins_mut() {
+            plugin.file = PathBuf::from("plug-ins").join(&plugin.file);
+        }
+        let mut plugins = site.plugins_mut().map(|plugin| plugin.file.clone());
+        let first = plugins.next().unwrap();
+        assert_eq!(first, PathBuf::from("plug-ins/compressor.vst3"));
+        assert_eq!(plugins.count(), 1);
     }
 
     /// The same insert with a look-ahead.

@@ -27,6 +27,7 @@ pub use state::{
     TRIM_DB,
 };
 pub use status::{
-    ChainState, ChainStatus, DanteStatus, DeviceState, Health, Receiving, Sending, Status,
+    ChainState, ChainStatus, DanteStatus, DeviceState, Health, LISTEN_OUTPUTS, Receiving,
+    STREAM_OUTPUTS, Sending, Status,
 };
 pub use values::{Loud, SILENCE_DB, SoundValues, StreamValues, StripValues, Values, level};

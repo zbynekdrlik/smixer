@@ -247,3 +247,39 @@ fn write(mut stream: &TcpStream, frames: &Receiver<Arc<[u8]>>, waiting: &AtomicU
         waiting.fetch_sub(1, Ordering::Relaxed);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Read;
+
+    #[test]
+    fn it_is_behind_when_more_than_a_few_messages_wait_and_ends_with_its_connection() {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let mut theirs = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (stream, _) = listener.accept().unwrap();
+        // Its threads have the connection too.
+        let _held = stream.try_clone().unwrap();
+        let (out, _frames) = sync_channel(WAITING);
+        let peer = Peer {
+            id: 1,
+            who: "test".into(),
+            out,
+            waiting: Arc::default(),
+            stream,
+        };
+        let frame: Arc<[u8]> = Arc::from([1, 2, 3]);
+        for _ in 0..BEHIND {
+            assert!(peer.send(&frame));
+        }
+        assert!(!peer.is_behind());
+        assert!(peer.send(&frame));
+        assert!(peer.is_behind());
+
+        theirs
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        drop(peer);
+        assert_eq!(theirs.read(&mut [0; 8]).unwrap(), 0, "it is closed");
+    }
+}
