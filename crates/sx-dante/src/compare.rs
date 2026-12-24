@@ -74,6 +74,9 @@ pub struct Comparison {
     pub windows: Vec<Window>,
     /// The windows looked at in all.
     pub looked: usize,
+    /// The largest offset looked for both ways, in frames: what was asked for,
+    /// but at most a quarter of the recording.
+    pub farthest: u64,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -91,8 +94,8 @@ pub struct Offset {
     pub agree: usize,
     /// How far they lie apart, in frames.
     pub spread: u64,
-    /// It stayed the same over the recording: no other offset was told by
-    /// several windows, and those that agree do not creep.
+    /// It stayed the same over the recording: no two other windows agree on
+    /// another offset, and those that agree on this one do not creep.
     pub steady: bool,
     /// The sound is upside down in the second channel.
     pub inverted: bool,
@@ -131,7 +134,8 @@ impl Window {
 }
 
 /// How much later the channel in the file `b` is than the one in `a`, looked
-/// for up to `farthest` seconds both ways. Frame 0 of both files is taken as
+/// for up to `farthest` seconds both ways, or a quarter of the shorter file if
+/// that is less ([`Comparison::farthest`]). Frame 0 of both files is taken as
 /// the same moment, as it is in one recording.
 pub fn compare(a: &Path, b: &Path, farthest: f64) -> Result<Comparison, CompareError> {
     let (mut a, mut b) = (Channel::open(a)?, Channel::open(b)?);
@@ -165,6 +169,7 @@ pub fn compare(a: &Path, b: &Path, farthest: f64) -> Result<Comparison, CompareE
         answer: answer(&windows, (CLOSE * rate).ceil() as u64),
         windows,
         looked: parts.len(),
+        farthest: far,
     })
 }
 
@@ -207,15 +212,17 @@ fn answer(windows: &[Window], close: u64) -> Answer {
         return Answer::Unknown(Unknown::NotFound);
     }
     telling.sort_by_key(|window| window.frames);
-    let mut groups: Vec<&[&Window]> = telling
+    let groups: Vec<&[&Window]> = telling
         .chunk_by(|one, next| next.frames.abs_diff(one.frames) <= close)
-        .filter(|group| group.len() >= LEAST)
         .collect();
-    let agreeing: usize = groups.iter().map(|group| group.len()).sum();
-    groups.sort_by_key(|group| group.len());
-    match groups.last() {
+    let agreeing: usize = (groups.iter().map(|group| group.len()))
+        .filter(|windows| *windows >= LEAST)
+        .sum();
+    match groups.iter().max_by_key(|group| group.len()) {
         // One window in three may be wrong.
-        Some(most) if agreeing * 3 >= telling.len() * 2 => {
+        Some(most) if most.len() >= LEAST && agreeing * 3 >= telling.len() * 2 => {
+            // One that stands alone is an accident, two that agree are not.
+            let offsets = groups.iter().filter(|group| group.len() > 1).count();
             let inverted = most.iter().filter(|window| window.inverted).count();
             let at = |n: usize| most.get(n).map_or(0, |window| window.frames);
             let spread = at(most.len() - 1).abs_diff(at(0));
@@ -223,7 +230,7 @@ fn answer(windows: &[Window], close: u64) -> Answer {
                 frames: at(most.len() / 2),
                 agree: most.len(),
                 spread,
-                steady: groups.len() == 1 && spread <= close,
+                steady: offsets == 1 && spread <= close,
                 inverted: inverted * 2 > most.len(),
             })
         }
@@ -463,9 +470,11 @@ impl fmt::Display for Comparison {
         let telling = self.windows.iter().filter(|window| window.tells()).count();
         writeln!(
             f,
-            "{} windows, {} with sound in both, {telling} that say something",
+            "{} windows, {} with sound in both, {telling} that say something; \
+             offsets looked for up to {:.0} ms",
             self.looked,
-            self.windows.len()
+            self.windows.len(),
+            self.ms(self.farthest.cast_signed())
         )?;
         match &self.answer {
             Answer::Offset(offset) => {

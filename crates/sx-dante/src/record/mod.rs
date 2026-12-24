@@ -238,8 +238,8 @@ impl Writer {
         }
         std::fs::create_dir(&plan.folder).map_err(file(&plan.folder))?;
         let frame = FRAME_BYTES * section.receive.len() as u64;
-        let least_free = plan.keep_free + frame * u64::from(section.rate) * ROOM;
-        let needed = least_free + frame * plan.frames.unwrap_or(0);
+        let least_free = (plan.keep_free).saturating_add(frame * u64::from(section.rate) * ROOM);
+        let needed = least_free.saturating_add(frame * plan.frames.unwrap_or(0));
         let there = free().map_err(file(&plan.folder))?;
         if there < needed {
             // Nothing is in it yet.
@@ -297,23 +297,41 @@ impl Writer {
     fn run(mut self, mut taps: Taps) -> Result<Recording, RecordError> {
         let written = self.write(&mut taps);
         // Whatever happened, every file is closed as well as it can be.
-        self.list.ended = Some(*written.as_ref().unwrap_or(&End::Failed));
-        let ends = self.level();
+        let mut closed = self.level();
         self.note();
-        let mut closed = Ok(());
-        for (track, channel) in self.tracks.into_iter().zip(&self.list.channels) {
+        for (track, channel) in (self.tracks.drain(..)).zip(&self.list.channels) {
             let one = track.finish().map_err(|source| RecordError::Wav {
                 path: self.folder.join(&channel.file),
                 source,
             });
             closed = closed.and(one);
         }
-        let listed = (self.list.write(&self.folder)).map_err(|source| RecordError::File {
-            path: self.folder.join(LIST),
-            source,
-        });
-        written.and(ends).and(closed).and(listed)?;
+        let ended = written.and_then(|end| closed.map(|()| end));
+        self.list.ended = Some(*ended.as_ref().unwrap_or(&End::Failed));
+        let listed = self.finish_list();
+        ended?;
+        listed?;
         Ok(self.list)
+    }
+
+    /// Writes the list for good. Windows does not replace a file that somebody
+    /// is just reading, so it is tried for a second.
+    fn finish_list(&self) -> Result<(), RecordError> {
+        let mut tries = 0;
+        loop {
+            match self.list.write(&self.folder) {
+                Ok(()) => return Ok(()),
+                Err(source) if tries == 10 => {
+                    return Err(RecordError::File {
+                        path: self.folder.join(LIST),
+                        source,
+                    });
+                }
+                Err(error) => tracing::warn!(%error, "{LIST} is not finished yet"),
+            }
+            tries += 1;
+            std::thread::sleep(Duration::from_millis(100));
+        }
     }
 
     /// Writes what comes until it is to end.
