@@ -83,6 +83,17 @@ fn every_octave_has_its_own_level() {
         "nothing there"
     );
     assert!(near(is.levels[0], -15.23), "{:?}", is.levels);
+    let line = "\n     1000 Hz   -23.0 dB   -29.0 dB   -6.02 dB\n";
+    assert!(is.to_string().contains(line));
+}
+
+#[test]
+fn at_a_limit_there_is_sound_and_a_fault() {
+    let mut found = Found::default();
+    found.part(0, 1, [SOUND; 2]);
+    assert_eq!(found.gains, [0.0]);
+    found.judge(1, 1, FAR);
+    assert_eq!(found.faults.len(), 1);
 }
 
 #[test]

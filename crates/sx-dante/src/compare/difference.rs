@@ -140,18 +140,19 @@ impl Found {
         if powers.iter().all(|power| *power < SOUND) {
             return;
         }
-        let gain = db(powers[1]) - db(powers[0]);
+        self.judge(at, frames, db(powers[1]) - db(powers[0]));
+    }
+
+    fn judge(&mut self, at: u64, frames: u64, gain: f64) {
         if gain.abs() < FAR {
             self.gains.push(gain);
             return;
         }
         match self.faults.last_mut() {
             // It goes on.
-            Some(last) if last.at + last.frames == at && last.gain * gain > 0.0 => {
+            Some(last) if last.at + last.frames == at && last.gain.signum() == gain.signum() => {
                 last.frames += frames;
-                if gain.abs() > last.gain.abs() {
-                    last.gain = gain;
-                }
+                last.gain = last.gain.abs().max(gain.abs()).copysign(gain);
             }
             _ => self.faults.push(Fault { at, frames, gain }),
         }
