@@ -191,3 +191,89 @@ fn smixer_does_not_follow_a_smixer() {
     }
     assert!(engine.asked().is_empty());
 }
+
+#[test]
+fn an_engine_that_is_switched_on_gets_the_faders_of_live() {
+    let (script, port) = Script::start();
+    let (engine, server, _) = begin(&format!("follow = {port}"));
+    let is = |state: &str| {
+        until("the server knows the engine's state", || {
+            (get(server.address, "/api/status").json()["state"] == state).then_some(())
+        });
+    };
+    is("on");
+    // So it is while its plug-ins are loaded too: it refuses everything.
+    engine.change(|now| now.power = false);
+    is("off");
+    let mut live = script.greet("12.2.5");
+    live.answer(&[(HANDS_VOLUME, "value", json!(0.0))]);
+    live.tell(&json!([{ "key": format!("{HANDS_VOLUME}.value"), "value": 1.0 }]));
+    live.settled();
+    engine.change(|now| now.power = true);
+    let of = Fader::Submaster("hands".into());
+    asked(&engine, &[Command::Fader { of, db: 6.0 }]);
+}
+
+#[test]
+fn many_faders_are_told_once() {
+    let (script, port) = Script::start();
+    let ids: Vec<String> = (0..60).map(|nth| format!("strip-{nth}")).collect();
+    let mut desk = desk();
+    let strip = desk.strips.remove(0);
+    let strips = ids.iter().map(|id| sx_proto::StripView {
+        id: id.clone(),
+        ..strip.clone()
+    });
+    desk.strips = strips.collect();
+    let track = |id: &String| format!("[[fohmixer.track]]\nstrip = \"{id}\"\nname = \"{id}\"\n");
+    let tracks: String = ids.iter().map(track).collect();
+    let engine = Engine::with(0, desk);
+    let section = format!(
+        "[fohmixer]\nport = {}\nfollow = {port}\n{tracks}",
+        free_port()
+    );
+    let server = crate::Server::start(engine.port, &section);
+    until("the engine is there", || {
+        (get(server.address, "/api/status").json()["health"] == "ok").then_some(())
+    });
+    let mut live = script.greet("12.2.5");
+    let at = |id: &String| format!("live_set tracks[name={id}]");
+    let targets: Vec<_> = ids
+        .iter()
+        .map(|id| (at(id), at(id) + " mixer_device volume"))
+        .collect();
+    let mut values = Vec::new();
+    let mut done = Vec::new();
+    for ((track, volume), id) in targets.iter().zip(&ids) {
+        let of = Fader::Strip(id.clone());
+        values.push((volume.as_str(), "value", json!(0.6)));
+        values.push((track.as_str(), "mute", json!(true)));
+        done.push(Command::Fader {
+            of: of.clone(),
+            db: -10.0,
+        });
+        done.push(Command::Mute { of, muted: true });
+    }
+    live.answer(&values);
+    asked(&engine, &done);
+    // The engine tells its state after each of them. That is no reason to begin
+    // again.
+    live.tell(&json!([{ "key": format!("{}.mute", at(&ids[0])), "value": false }]));
+    done.push(Command::Mute {
+        of: Fader::Strip(ids[0].clone()),
+        muted: false,
+    });
+    asked(&engine, &done);
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    asked(&engine, &done);
+}
+
+#[test]
+fn a_live_that_says_nothing_any_more_is_looked_for_again() {
+    let (script, port) = Script::start();
+    // The engine goes on telling levels all the time.
+    let (_engine, _server, _) = begin(&format!("follow = {port}"));
+    let mut live = script.greet("12.2.5");
+    live.answer(&[(HAND, "mute", json!(true))]);
+    script.greet("12.2.5");
+}

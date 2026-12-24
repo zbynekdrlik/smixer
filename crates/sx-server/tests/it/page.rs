@@ -1,5 +1,6 @@
 //! As a browser uses it.
 
+use std::io::ErrorKind;
 use std::net::{SocketAddr, TcpStream};
 use std::time::Duration;
 
@@ -54,6 +55,14 @@ impl Page {
         self.socket.send(Message::text(text)).unwrap();
     }
 
+    /// Waits until the server ends the connection.
+    fn is_left(&mut self) {
+        let failed = until("it is left", || self.socket.read().err());
+        let timed_out = |kind| matches!(kind, ErrorKind::WouldBlock | ErrorKind::TimedOut);
+        let timed_out = matches!(&failed, Error::Io(error) if timed_out(error.kind()));
+        assert!(!timed_out, "it is not left");
+    }
+
     fn answer(&mut self, to: u64) -> Option<String> {
         self.wait(|message| match message {
             ToPage::Done { id, error } if id == to => Some(error),
@@ -90,15 +99,22 @@ fn only_who_knows_the_pin_gets_in_and_stays_in_over_a_restart() {
 
     server.again();
     assert!(session(&cookie));
+    // Every page of that login ends with it, also one that is open elsewhere.
+    let old = log_in(to, PIN).cookie();
+    let mut page = Page::open(to, &[("cookie", &cookie)]).unwrap();
+    let mut other = Page::open(to, &[("cookie", &old)]).unwrap();
     let headers = format!("Cookie: {cookie}");
     assert_eq!(ask(to, "POST /api/logout", &[&headers], "").code, 204);
     assert!(!session(&cookie));
+    page.is_left();
 
     // Another PIN counts at once.
-    let old = log_in(to, PIN).cookie();
     assert!(!set_pin(&server.data(), "12"), "that is no PIN");
+    other.ask(1, Command::MeasureAgain);
+    assert!(other.answer(1).is_some(), "there is no engine");
     assert!(set_pin(&server.data(), "1357"));
     assert!(!session(&old));
+    other.is_left();
     assert_eq!(log_in(to, "1357").code, 204);
 }
 
@@ -188,7 +204,7 @@ fn the_page_hears_the_engine_and_has_it_do_things() {
     page.socket.send(long(10_000)).unwrap();
     assert_eq!(page.answer(4), None);
     page.socket.send(long(20_000)).unwrap();
-    until("it is left", || page.socket.read().err());
+    page.is_left();
 
     // One that speaks another version is of no use.
     engine.change(|now| now.proto += 1);
@@ -220,6 +236,23 @@ fn an_engine_that_does_not_run_is_started() {
     std::fs::remove_dir(&mark).unwrap();
     std::thread::sleep(Duration::from_millis(1_500));
     assert!(!mark.exists());
+    let _engine = Engine::start(port);
+    until("it is there", || {
+        (get(server.address, "/api/status").json()["health"] == "ok").then_some(())
+    });
+}
+
+#[test]
+fn a_command_that_hangs_does_not_keep_the_engine_away() {
+    let port = free_port();
+    let command = if cfg!(windows) {
+        r#"["cmd", "/c", "ping -n 60 127.0.0.1 >nul"]"#
+    } else {
+        r#"["sleep", "60"]"#
+    };
+    let server = Server::start(port, &format!("start_engine = {command}"));
+    std::thread::sleep(Duration::from_secs(1));
+    // Something else starts it.
     let _engine = Engine::start(port);
     until("it is there", || {
         (get(server.address, "/api/status").json()["health"] == "ok").then_some(())

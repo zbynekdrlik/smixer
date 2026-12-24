@@ -75,7 +75,7 @@ pub struct Now {
     pub ending: bool,
     /// The version it speaks.
     pub proto: u16,
-    power: bool,
+    pub power: bool,
     asked: Vec<(String, Command)>,
     stream: Option<TcpStream>,
 }
@@ -106,6 +106,9 @@ impl Now {
     }
 
     fn carry_out(&mut self, command: Command) -> Result<(), String> {
+        if !self.power && !matches!(command, Command::Power { .. }) {
+            return Err("it is switched off".into());
+        }
         let state = &mut self.state;
         match command {
             Command::Choose { strip, source } => {

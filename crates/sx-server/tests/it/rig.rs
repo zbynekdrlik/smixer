@@ -117,3 +117,19 @@ fn without_an_engine_it_says_so_and_sets_nothing() {
     assert_eq!(refused.code, 400);
     assert_eq!(refused.json()["error"], "the engine does not run");
 }
+
+#[test]
+fn a_page_in_a_browser_switches_nothing() {
+    let (engine, server) = with_engine("");
+    let to = server.address;
+    let switch = |headers: &[&str]| ask(to, "PUT /api/state", headers, "{\"state\":\"off\"}").code;
+    // Any page can give its own name this computer's address: then it asks its
+    // own server, as far as the browser knows.
+    let own = format!("Origin: http://{to}");
+    assert_eq!(switch(&[&own]), 403);
+    assert!(engine.asked().is_empty());
+    let read = ask(to, "GET /api/status", &[&own], "");
+    assert_eq!(read.code, 200);
+    // The rig's map is no browser.
+    assert_eq!(switch(&[]), 202);
+}
