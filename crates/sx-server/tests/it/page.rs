@@ -67,9 +67,9 @@ fn only_who_knows_the_pin_gets_in_and_stays_in_over_a_restart() {
     let to = server.address;
     let session = |cookie: &str| {
         let cookie = format!("Cookie: {cookie}");
-        ask(to, "GET /api/session", &[&cookie], "").code
+        ask(to, "GET /api/session", &[&cookie], "").json() == true
     };
-    assert_eq!(get(to, "/api/session").code, 401);
+    assert_eq!(get(to, "/api/session").json(), false);
     assert_eq!(log_in(to, "000000").code, 401);
     assert_eq!(Page::open(to, &[]).err(), Some(401));
     let entered = log_in(to, PIN);
@@ -80,23 +80,23 @@ fn only_who_knows_the_pin_gets_in_and_stays_in_over_a_restart() {
         "{set}"
     );
     let cookie = entered.cookie();
-    assert_eq!(session(&cookie), 204);
+    assert!(session(&cookie));
     Page::open(to, &[("cookie", &cookie)]).unwrap();
     // A page of another site sends the cookie too.
     let foreign = [("cookie", cookie.as_str()), ("origin", "http://elsewhere")];
     assert_eq!(Page::open(to, &foreign).err(), Some(403));
 
     server.again();
-    assert_eq!(session(&cookie), 204);
+    assert!(session(&cookie));
     let headers = format!("Cookie: {cookie}");
     assert_eq!(ask(to, "POST /api/logout", &[&headers], "").code, 204);
-    assert_eq!(session(&cookie), 401);
+    assert!(!session(&cookie));
 
     // Another PIN counts at once.
     let old = log_in(to, PIN).cookie();
     assert!(!set_pin(&server.data(), "12"), "that is no PIN");
     assert!(set_pin(&server.data(), "1357"));
-    assert_eq!(session(&old), 401);
+    assert!(!session(&old));
     assert_eq!(log_in(to, "1357").code, 204);
 }
 

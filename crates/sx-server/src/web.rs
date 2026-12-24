@@ -226,13 +226,10 @@ async fn leave(State(shared): State<Shared>, headers: HeaderMap) -> Response {
     (StatusCode::NO_CONTENT, set_cookie("", 0)).into_response()
 }
 
-/// Whether the browser is logged in.
-async fn session(State(shared): State<Shared>, headers: HeaderMap) -> StatusCode {
-    if shared.is_in(&headers) {
-        StatusCode::NO_CONTENT
-    } else {
-        StatusCode::UNAUTHORIZED
-    }
+/// Whether the browser is logged in. Not being so is no fault, which a browser
+/// would make of a refusal.
+async fn session(State(shared): State<Shared>, headers: HeaderMap) -> Json<bool> {
+    Json(shared.is_in(&headers))
 }
 
 /// Whether a WebSocket is asked for by a page of ours: a browser says which

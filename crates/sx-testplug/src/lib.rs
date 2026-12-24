@@ -100,7 +100,12 @@ pub fn install(folder: &Path) -> io::Result<PathBuf> {
         std::env::consts::DLL_PREFIX,
         std::env::consts::DLL_SUFFIX
     );
-    let library = program.with_file_name(library);
+    // The programs of tests are where the libraries are, those of examples are
+    // beside that folder.
+    let deps = program.with_file_name("..").join("deps").join(&library);
+    let library = Some(program.with_file_name(library))
+        .filter(|library| library.exists())
+        .unwrap_or(deps);
     let bundle = folder.join("sx-testplug.vst3");
     // One file on Windows, a folder with the library in it on Linux.
     let place = if cfg!(windows) {
