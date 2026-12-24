@@ -24,13 +24,13 @@ impl Drop for Program {
 }
 
 /// The rehearsal, with its page, its engine, fohmixer and the loudness on
-/// these ports.
-fn play(ports: [u16; 4]) -> Program {
+/// these ports, and with the one of a Live that it follows.
+fn play(ports: [u16; 4], follow: Option<u16>) -> Program {
     // This test is in the folder "deps" beside the examples.
     let me = std::env::current_exe().unwrap();
     let built = me.parent().and_then(Path::parent).unwrap();
     let program = Command::new(built.join("examples/rehearsal"))
-        .args(ports.map(|port| port.to_string()))
+        .args(ports.into_iter().chain(follow).map(|port| port.to_string()))
         // What cargo runs in this repository does so, and only then is it
         // sure that no Dante device shows up in the network.
         .env("DSTACK_TEST_LOOPBACK", "1")
@@ -52,6 +52,11 @@ pub struct Smixer {
 
 impl Smixer {
     pub fn start() -> Self {
+        Self::beside(None)
+    }
+
+    /// Beside a Live whose control script is there: it follows that one.
+    pub fn beside(live_script: impl Into<Option<u16>>) -> Self {
         let [page, engine, live] = [(); 3].map(|()| free_port());
         let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let loudness = socket.local_addr().unwrap().port();
@@ -60,7 +65,7 @@ impl Smixer {
             engine,
             live,
             loudness,
-            program: play([page, engine, live, loudness]),
+            program: play([page, engine, live, loudness], live_script.into()),
         }
     }
 
@@ -68,7 +73,7 @@ impl Smixer {
     pub fn again(self) -> Self {
         drop(self.program);
         Self {
-            program: play([self.page, self.engine, self.live, self.loudness]),
+            program: play([self.page, self.engine, self.live, self.loudness], None),
             ..self
         }
     }
