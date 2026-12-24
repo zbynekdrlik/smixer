@@ -12,11 +12,13 @@ The stream mixer that takes the place of Ableton Live on the MBC computer. Assig
 - Version: `[workspace.package].version` in `Cargo.toml`. CI wants it higher than on `main`.
 - `sx-dsp` and `sx-engine`: line coverage has a floor (`.github/coverage-floor`), the mixer has a speed limit (`examples/bench.rs`), and the tests must notice every mutant of the lines a pull request touches.
 - plughost stays inside `sx-host`: none of its types leave the crate. `plughost` and `plughost-helper` are pinned to the same exact version.
+- The tests in `sx-host` run `sx-testplug`, a plug-in of ours that crashes, hangs and stalls on demand. A new test of a live chain judges the sound by what the chain reports, not by the clock: CI computers miss quanta.
 
 ## Tests on the MBC computer
 
 It carries the sound of the stream. Tell fohmixer and dasio on a ticket before a test there, and change nothing of Live, its set or the network.
 
-- `sx-probe` works on files only. Run it with `start /low /affinity 3`: CPUs 0-1 are everyone's, 2-3 are dasio's, 4-11 are Live's.
+- `sx-probe` opens no sound card and no network. Run it with `start /low /affinity 3`: CPUs 0-1 are everyone's, 2-3 are dasio's, 4-11 are Live's.
+- `sx-probe live` hands the plug-ins their sound in real time. plughost lets the thread they work on join Windows' "Pro Audio" class, so `/low` does not hold for it; the affinity does.
 - A file fetched through the gateway may have about 5 MB; fetch a bigger one in parts.
 - Loading smart:comp 2 or smart:deess rewrites the plug-in's own `default` preset in the user's documents, as Live's start does.
