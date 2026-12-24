@@ -182,9 +182,14 @@ start_engine = ["schtasks", "/run", "/tn", '\smixer\engine']
     $update = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', "$root\app\99.0.1\update.ps1",
         '-User', $user, '-LogonType', 'S4U', '-Release', 'http://127.0.0.1:8099/latest.json', '-Now')
     try {
+        Wait-Until 'the release can be fetched' {
+            try { (Invoke-WebRequest 'http://127.0.0.1:8099/latest.json' -UseBasicParsing -TimeoutSec 3).StatusCode -eq 200 } catch { $false }
+        }
         Set-Content "$web\SHA256SUMS" "$('0' * 64)  $name"
         & powershell.exe @update | Out-Host
         Assert ($LASTEXITCODE -ne 0) 'a file that is not what the release says is refused'
+        $why = Get-Content "$root\logs\install.log" -Tail 1
+        Assert ($why -match 'is not what the release says') "for that reason: $why"
         Assert ((Get-CurrentVersion $root) -eq '99.0.1') 'and nothing changed'
         Set-Content "$web\SHA256SUMS" "$((Get-FileHash "$web\$name").Hash.ToLower())  $name"
         & powershell.exe @update | Out-Host
