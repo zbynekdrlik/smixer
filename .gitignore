@@ -1,0 +1,10 @@
+.playwright-mcp/
+.mcp.json
+*.als
+.env
+*.env.local
+*.pem
+*.key
+credentials.json
+TARGETS.md
+/target/
