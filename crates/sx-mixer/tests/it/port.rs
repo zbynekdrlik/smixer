@@ -172,3 +172,15 @@ fn who_takes_nothing_falls_behind_and_is_cut_off() {
     drop(peer);
     assert!(matches!(next(&events), Event::Gone(_)));
 }
+
+#[test]
+fn who_is_cut_off_is_gone_though_it_stays_connected() {
+    let (tell, events) = channel();
+    let address = listen(0, "", &tell, |event| event).unwrap();
+    let _client = Client::greeted(address);
+    let peer = came(&events);
+    // By then the engine waits for what it asks.
+    std::thread::sleep(Duration::from_millis(100));
+    drop(peer);
+    assert!(matches!(next(&events), Event::Gone(_)));
+}
