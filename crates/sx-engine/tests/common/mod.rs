@@ -88,6 +88,51 @@ pub fn insert(name: &str) -> InsertSite {
     })
 }
 
+/// Our own inserts, as a site file has them.
+pub fn inserts(text: &str) -> Vec<InsertSite> {
+    #[derive(serde::Deserialize)]
+    struct Inserts {
+        insert: Vec<InsertSite>,
+    }
+    toml::from_str::<Inserts>(text).unwrap().insert
+}
+
+/// Lowers the sound by 5 dB while the key is over -20 dB.
+pub const DUCKING: &str = r#"
+    [[insert]]
+    kind = "gate"
+    threshold_db = -20.0
+    return_db = 6.0
+    attack_ms = 10.0
+    hold_ms = 20.0
+    release_ms = 5.0
+    floor_db = -5.0
+    look_ahead_ms = 1.5
+    flip = true
+    keyed = true
+"#;
+
+/// Lets nothing over -10 dB.
+pub const WALL: &str = r#"
+    [[insert]]
+    kind = "compressor"
+    threshold_db = -10.0
+    ratio = inf
+    attack_ms = 0.016
+    release_ms = 100.0
+    look_ahead_ms = 10.0
+"#;
+
+/// 6 dB more in the middle.
+pub const BELL: &str = r#"
+    [[insert]]
+    kind = "equaliser"
+    [[insert.band]]
+    shape = "bell"
+    hz = 1000.0
+    gain_db = 6.0
+"#;
+
 /// Everything open at 0 dB.
 pub fn open(site: &Site) -> State {
     let mut state = State::for_site(site, &State::default());
@@ -199,8 +244,7 @@ pub fn try_rig(site: &Site, state: &State, late: &[(&str, usize)]) -> Result<Rig
         .iter()
         .map(|(name, frames)| ((*name).to_owned(), Arc::new(AtomicUsize::new(*frames))))
         .collect();
-    let mut maker = |_: Place<'_>, insert: &InsertSite| -> Result<Box<dyn Insert>, _> {
-        let InsertSite::Plugins(chain) = insert;
+    let mut maker = |_: Place<'_>, chain: &PluginsSite| -> Result<Box<dyn Insert>, _> {
         let name = chain.plugins[0].file.to_str().unwrap();
         Ok(match name {
             "key" => Box::new(Key),

@@ -20,7 +20,7 @@ mod state;
 
 use std::sync::Arc;
 
-use sx_dsp::{Delay, Insert, Limiter};
+use sx_dsp::{Compressor, Delay, Equaliser, Gate, Insert, Limiter};
 
 pub use control::{ChangeError, Control, Health, Peaks};
 pub use engine::{Engine, LISTEN_OUTPUTS, STREAM_OUTPUTS};
@@ -95,28 +95,47 @@ pub(crate) fn frames(ms: f64, rate: u32) -> i64 {
     (ms * f64::from(rate) / 1000.0).round() as i64
 }
 
-/// Makes the inserts of one place.
+/// Makes plug-ins into an insert.
 type Maker<'m> = dyn FnMut(
         Place<'_>,
-        &InsertSite,
+        &PluginsSite,
     ) -> Result<Box<dyn Insert>, Box<dyn std::error::Error + Send + Sync>>
     + 'm;
 
 fn make(
     maker: &mut Maker<'_>,
+    rate: u32,
     place: Place<'_>,
     inserts: &[InsertSite],
 ) -> Result<Vec<Box<dyn Insert>>, BuildError> {
-    let made = inserts.iter().map(|insert| maker(place, insert));
-    made.collect::<Result<_, _>>()
-        .map_err(|source| BuildError::Insert {
+    let mut made: Vec<Box<dyn Insert>> = Vec::with_capacity(inserts.len());
+    for insert in inserts {
+        let insert: Result<Box<dyn Insert>, Box<dyn std::error::Error + Send + Sync>> = match insert
+        {
+            InsertSite::Plugins(plugins) => maker(place, plugins),
+            InsertSite::Gate(settings) => boxed(Gate::new(settings, rate)),
+            InsertSite::Compressor(settings) => boxed(Compressor::new(settings, rate)),
+            InsertSite::Equaliser(settings) => boxed(Equaliser::new(settings, rate)),
+        };
+        made.push(insert.map_err(|source| BuildError::Insert {
             place: place.to_string(),
             source,
-        })
+        })?);
+    }
+    Ok(made)
+}
+
+fn boxed(
+    insert: Result<impl Insert + 'static, sx_dsp::SettingError>,
+) -> Result<Box<dyn Insert>, Box<dyn std::error::Error + Send + Sync>> {
+    match insert {
+        Ok(insert) => Ok(Box::new(insert)),
+        Err(error) => Err(error.into()),
+    }
 }
 
 /// Builds the mixer of `site` in the state `saved` (see [`State::for_site`]).
-/// `maker` makes what an insert of the site file stands for.
+/// `maker` makes the inserts that are plug-ins.
 ///
 /// # Errors
 ///
@@ -146,7 +165,12 @@ pub fn build(
         };
         submasters.push(Submaster {
             key,
-            inserts: make(maker, Place::Submaster(&submaster.id), &submaster.inserts)?,
+            inserts: make(
+                maker,
+                rate,
+                Place::Submaster(&submaster.id),
+                &submaster.inserts,
+            )?,
             gain: gain_ramp(rate, *gain),
             sound: Stereo::new(block),
         });
@@ -155,7 +179,7 @@ pub fn build(
     let mut strips = Vec::with_capacity(site.strips.len());
     for (strip, set) in site.strips.iter().zip(&settings.strips) {
         let submaster = site.submaster(&strip.submaster, String::new)?;
-        let inserts = make(maker, Place::Strip(&strip.id), &strip.inserts)?;
+        let inserts = make(maker, rate, Place::Strip(&strip.id), &strip.inserts)?;
         let after = latency(&inserts)
             + submasters
                 .get(submaster)
@@ -166,7 +190,7 @@ pub fn build(
                 strip: &strip.id,
                 source: &source.id,
             };
-            let inserts = make(maker, place, &source.inserts)?;
+            let inserts = make(maker, rate, place, &source.inserts)?;
             let wait = budget - set.late - after - latency(&inserts);
             let Ok(waited) = usize::try_from(wait) else {
                 return Err(BuildError::TooLate {

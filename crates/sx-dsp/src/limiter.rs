@@ -3,6 +3,8 @@
 //! It is there for the moment something goes wrong, a plug-in chain that is
 //! gone for example. In normal use it changes nothing, not even the last bit.
 
+use crate::dynamics::{Ahead, Lowest, left_after_a_frame};
+
 /// How long after a peak the level is back, to about a third of the way.
 const RELEASE_MS: f64 = 80.0;
 /// A gain this near to one is one.
@@ -15,19 +17,14 @@ pub struct Limiter {
     back: f64,
     /// The gain the sound asks for, let go slowly.
     asked: f64,
-    /// The sound that waits, with one place for each frame of the window.
-    left: Box<[f64]>,
-    right: Box<[f64]>,
-    at: usize,
-    /// The lowest gain asked for within the window: candidates in rising
-    /// order, each with the count of its frame.
-    lowest: Box<[(u64, f64)]>,
-    head: usize,
-    len: usize,
-    count: u64,
+    ahead: Ahead,
+    /// The lowest gain asked for within the window: the look-ahead and the
+    /// frame that is heard.
+    lowest: Lowest,
     /// The last window of those lowest gains, and how much they are under one
     /// together. Their mean is the gain.
     held: Box<[f64]>,
+    at: usize,
     under: f64,
     /// How many of them are under one.
     busy: usize,
@@ -38,19 +35,16 @@ impl Limiter {
     /// least one), for sound at `rate`.
     #[must_use]
     pub fn new(rate: u32, ceiling: f64, ahead: usize) -> Self {
-        let window = ahead.saturating_add(1).max(2);
+        let ahead = ahead.max(1);
+        let window = ahead.saturating_add(1);
         Self {
             ceiling,
-            back: 1.0 - (-1000.0 / (RELEASE_MS * f64::from(rate))).exp(),
+            back: 1.0 - left_after_a_frame(RELEASE_MS, rate),
             asked: 1.0,
-            left: vec![0.0; window].into(),
-            right: vec![0.0; window].into(),
-            at: 0,
-            lowest: vec![(0, 1.0); window].into(),
-            head: 0,
-            len: 0,
-            count: 0,
+            ahead: Ahead::new(ahead),
+            lowest: Lowest::new(window),
             held: vec![1.0; window].into(),
+            at: 0,
             under: 0.0,
             busy: 0,
         }
@@ -59,7 +53,7 @@ impl Limiter {
     /// Frames of delay it adds.
     #[must_use]
     pub fn latency(&self) -> usize {
-        self.left.len() - 1
+        self.ahead.frames()
     }
 
     /// Runs one block through it, in place. The lowest gain it used comes
@@ -70,20 +64,9 @@ impl Limiter {
         for (l, r) in left.iter_mut().zip(right.iter_mut()) {
             let gain = self.gain(l.abs().max(r.abs()));
             deepest = deepest.min(gain);
-            // The place written now is read again after a whole window; the
-            // one after it holds the oldest frame.
-            let next = if self.at + 1 == self.left.len() {
-                0
-            } else {
-                self.at + 1
-            };
-            for (line, sample) in [(&mut self.left, l), (&mut self.right, r)] {
-                if let Some(slot) = line.get_mut(self.at) {
-                    *slot = *sample;
-                }
-                *sample = line.get(next).copied().unwrap_or(0.0) * gain;
-            }
-            self.at = next;
+            let (out_l, out_r) = self.ahead.next((*l, *r));
+            *l = out_l * gain;
+            *r = out_r * gain;
         }
         deepest
     }
@@ -100,48 +83,22 @@ impl Limiter {
             self.asked = 1.0;
         }
         self.asked = self.asked.min(wanted);
-        let lowest = self.lowest_in_window(self.asked);
-        let place = (self.count % self.held.len() as u64) as usize;
-        self.count += 1;
-        if let Some(slot) = self.held.get_mut(place) {
+        let lowest = self.lowest.next(self.asked);
+        if let Some(slot) = self.held.get_mut(self.at) {
             let gone = core::mem::replace(slot, lowest);
             self.under += gone - lowest;
             self.busy += usize::from(lowest < 1.0);
             self.busy -= usize::from(gone < 1.0);
+        }
+        self.at += 1;
+        if self.at == self.held.len() {
+            self.at = 0;
         }
         if self.busy == 0 {
             // What rounding left behind goes, so that rest is exactly one.
             self.under = 0.0;
         }
         (1.0 - self.under / self.held.len() as f64).clamp(0.0, 1.0)
-    }
-
-    /// The lowest of the last window of values, `value` being the newest.
-    fn lowest_in_window(&mut self, value: f64) -> f64 {
-        let window = self.lowest.len();
-        while self.len > 0 {
-            let last = (self.head + self.len - 1) % window;
-            if self.lowest.get(last).is_some_and(|(_, v)| *v >= value) {
-                self.len -= 1;
-            } else {
-                break;
-            }
-        }
-        if self.len > 0
-            && self
-                .lowest
-                .get(self.head)
-                .is_some_and(|(frame, _)| frame + window as u64 <= self.count)
-        {
-            self.head = (self.head + 1) % window;
-            self.len -= 1;
-        }
-        let place = (self.head + self.len) % window;
-        if let Some(slot) = self.lowest.get_mut(place) {
-            *slot = (self.count, value);
-            self.len += 1;
-        }
-        self.lowest.get(self.head).map_or(value, |(_, v)| *v)
     }
 }
 

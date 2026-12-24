@@ -7,7 +7,7 @@ mod common;
 use std::sync::atomic::Ordering::Relaxed;
 
 use assert_no_alloc::{AllocDisabler, assert_no_alloc, violation_count};
-use common::{Dice, INPUTS, insert, planar, rig, site};
+use common::{BELL, DUCKING, Dice, INPUTS, WALL, insert, inserts, planar, rig, site};
 use dstack_audio_io::{Block, Process};
 use sx_engine::Listen;
 
@@ -19,6 +19,9 @@ fn a_block_takes_no_memory_whatever_happens() {
     let mut site = site();
     site.strips[0].inserts = vec![insert("a"), insert("broken")];
     site.submasters[0].inserts = vec![insert("key")];
+    site.submasters[0].inserts.extend(inserts(DUCKING));
+    site.strips[1].inserts = inserts(WALL);
+    site.strips[2].sources[0].inserts = inserts(BELL);
     let mut rig = rig(&site, &[("a", 500)]);
     let (mut input, _) = planar(300);
     for channel in 0..INPUTS.len() {

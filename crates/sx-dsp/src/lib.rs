@@ -11,12 +11,20 @@
 
 #![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
+mod compressor;
 mod delay;
+mod dynamics;
+mod equaliser;
+mod gate;
 mod insert;
 mod limiter;
 mod pan;
 
+pub use compressor::{Compressor, CompressorSettings};
 pub use delay::Delay;
+pub use dynamics::SettingError;
+pub use equaliser::{BandSettings, Equaliser, EqualiserSettings, Shape};
+pub use gate::{Gate, GateSettings};
 pub use iem_dsp::{meter, ramp, sanitize};
 pub use insert::Insert;
 pub use limiter::Limiter;

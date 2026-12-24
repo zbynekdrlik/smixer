@@ -6,7 +6,10 @@ mod common;
 
 use std::sync::atomic::Ordering::Relaxed;
 
-use common::{Dice, INPUTS, NETWORK, RATE, TOTAL, insert, open, rig, site, try_rig};
+use common::{
+    BELL, DUCKING, Dice, INPUTS, NETWORK, RATE, TOTAL, WALL, insert, inserts, open, rig, site,
+    try_rig,
+};
 use sx_engine::{ChangeError, Listen, State, StripState};
 
 /// The media time at which a moment is heard: the block it leaves in carries
@@ -238,6 +241,41 @@ fn a_submaster_is_steered_by_the_other_before_its_fader() {
     let sounds = rig.sounds();
     assert_eq!(sounds.len(), 1, "{sounds:?}");
     assert!(near(sounds[0].1, [0.25; 2]), "{sounds:?}");
+}
+
+#[test]
+fn our_own_inserts_work_in_their_places() {
+    let mut site = site();
+    site.submasters[0].inserts = inserts(DUCKING);
+    site.strips[1].inserts = inserts(WALL);
+    site.strips[2].sources[0].inserts = inserts(BELL);
+    let mut state = open(&site);
+    // The key is the voice's group before its fader.
+    state.submasters.get_mut("speech").unwrap().muted = true;
+    let mut rig = try_rig(&site, &state, &[]).unwrap();
+    let sine = |at: u64| (std::f64::consts::TAU * at as f64 / 96.0).sin();
+    let voice = 100_000..130_000;
+    let sound = |input: &str, at: u64| match input {
+        "Voice" if voice.contains(&at) => 0.2 * sine(at),
+        "Hall L" => 0.1 * sine(at),
+        "Band R" => 0.9 * sine(at),
+        _ => 0.0,
+    };
+    rig.run(220_000, &sound);
+    let level = |from: u64, side: usize| {
+        let period = (from..from + 960).map(|at| rig.stream(at)[side]);
+        period.fold(0.0, |peak: f64, x| peak.max(x.abs()))
+    };
+    let db = |gain: f64| 10_f64.powf(gain / 20.0);
+    let near = |is: f64, wanted: f64| assert!((is / wanted - 1.0).abs() < 0.002, "{is} {wanted}");
+    near(level(heard(95_000), 0), 0.1 * db(6.0));
+    near(level(heard(120_000), 0), 0.1 * db(1.0));
+    near(level(heard(150_000), 0), 0.1 * db(6.0));
+    near(level(heard(120_000), 1), db(-10.0));
+    // The delays of all three lines are taken off the waits.
+    let waits = rig.control.health().waits;
+    assert_eq!(waits[0][0] - waits[1][0], 9_440 + 960);
+    assert_eq!(waits[2][0] - waits[0][0], 768 - 144);
 }
 
 #[test]
