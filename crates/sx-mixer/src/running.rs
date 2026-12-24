@@ -46,7 +46,7 @@ pub struct Running {
 
 /// In the place of plug-ins that did not start: the sound goes through as it
 /// is. A stream with one sound untreated is better than none.
-struct Untreated;
+pub struct Untreated;
 
 impl Insert for Untreated {
     fn latency(&self) -> usize {

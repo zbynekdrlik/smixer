@@ -3786,6 +3786,8 @@ version = "0.3.0"
 dependencies = [
  "clap",
  "ctrlc",
+ "ebur128",
+ "hound",
  "iem-engine-proto",
  "serde",
  "serde_json",

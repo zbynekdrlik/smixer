@@ -105,7 +105,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
           New-Item -ItemType Directory package | Out-Null
-          foreach ($name in 'smixer-engine', 'smixer-server', 'smixer-tray', 'sx-probe', 'sx-record') {
+          foreach ($name in 'smixer-engine', 'smixer-server', 'smixer-tray', 'sx-probe', 'sx-record', 'sx-render') {
             Copy-Item "target/release/$name.exe" package
           }
           Copy-Item installer/*.ps1, installer/*.psm1 package

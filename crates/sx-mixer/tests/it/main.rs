@@ -9,6 +9,7 @@ mod client;
 mod mixer;
 mod port;
 mod program;
+mod render;
 mod stage;
 
 use std::path::Path;
