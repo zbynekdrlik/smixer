@@ -147,11 +147,7 @@ impl Hub {
     pub fn page(&self) -> Page {
         let path = format!("/ws?token={}&proto=2", self.token);
         let socket = Socket::open(self.port, &path, &[]).unwrap();
-        Page {
-            socket,
-            written: 0,
-            saw_busy: false,
-        }
+        Page { socket, written: 0 }
     }
 }
 
@@ -159,19 +155,12 @@ impl Hub {
 pub struct Page {
     socket: Socket,
     written: u64,
-    /// Whether the hub ever said that smixer is slow to answer.
-    pub saw_busy: bool,
 }
 
 impl Page {
     pub fn wait<T>(&mut self, what: &str, pick: impl Fn(ServerMsg) -> Option<T>) -> T {
-        let saw_busy = &mut self.saw_busy;
         self.socket.wait(what, |message| {
-            let message = serde_json::from_value(message.clone()).unwrap();
-            if let ServerMsg::Instance { busy, .. } | ServerMsg::Link { busy, .. } = &message {
-                *saw_busy |= busy;
-            }
-            pick(message)
+            pick(serde_json::from_value(message.clone()).unwrap())
         })
     }
 
