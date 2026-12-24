@@ -56,7 +56,7 @@ pub(super) async fn send(live: &Live, hub: SocketAddr) -> std::io::Result<()> {
     loop {
         round.tick().await;
         // An old reading is worse than none: the hub shows that it is missing.
-        let Some((set, moment)) = live.now().filter(|(_, moment)| !moment.hangs()) else {
+        let Some((set, moment)) = live.now_for_sure() else {
             continue;
         };
         let mut failed = None;

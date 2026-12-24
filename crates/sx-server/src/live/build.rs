@@ -73,9 +73,10 @@ impl<'a> Names<'a> {
         }
         let (Fader::Strip(id) | Fader::Submaster(id)) = fader;
         let mut free = name.to_owned();
-        while !self.taken.insert(free.clone()) {
+        while self.taken.contains(&free) {
             free = format!("{free} ({id})");
         }
+        self.taken.insert(free.clone());
         (free, None)
     }
 }

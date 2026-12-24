@@ -73,6 +73,11 @@ impl Live {
         *set = Some((desk, Arc::clone(&made)));
         Some((made, moment))
     }
+
+    /// The same, and nothing either while the engine hangs.
+    fn now_for_sure(&self) -> Option<(Arc<Set>, Moment)> {
+        self.now().filter(|(_, moment)| !moment.hangs())
+    }
 }
 
 /// The place where fohmixer's hub finds the mixer.
