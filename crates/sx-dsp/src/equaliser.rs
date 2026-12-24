@@ -37,6 +37,10 @@ pub enum Shape {
     HighShelf,
 }
 
+/// The steepest shelf: `iem_dsp` goes no further than a slope of 1.2, whatever
+/// it is asked for, and that is a little above this Q.
+const SHELF_Q_MAX: f64 = 0.77;
+
 fn flat_q() -> f64 {
     core::f64::consts::FRAC_1_SQRT_2
 }
@@ -47,10 +51,10 @@ impl BandSettings {
         let width = match self.shape {
             Shape::LowCut | Shape::Bell => 2.0 / LN_2 * (0.5 / self.q).asinh(),
             Shape::LowShelf | Shape::HighShelf => {
-                // The slope S that gives this Q, and the width ReaEQ has for S.
+                // One by the slope S that gives this Q; `iem_dsp` takes the
+                // root of it as the width.
                 let a = gain(self.gain_db).sqrt();
-                let slope = (1.0 / (self.q * self.q) - 2.0) / (a + 1.0 / a) + 1.0;
-                slope.max(0.0).sqrt()
+                ((1.0 / (self.q * self.q) - 2.0) / (a + 1.0 / a) + 1.0).sqrt()
             }
         };
         Band {
@@ -80,10 +84,14 @@ impl EqualiserSettings {
             BANDS as f64,
         )])?;
         for band in &self.bands {
+            let steepest = match band.shape {
+                Shape::LowCut | Shape::Bell => 20.0,
+                Shape::LowShelf | Shape::HighShelf => SHELF_Q_MAX,
+            };
             check(&[
                 ("a frequency (Hz) of", band.hz, FREQ_MIN, FREQ_MAX),
                 ("a gain (dB) of", band.gain_db, -24.0, 12.0),
-                ("a Q of", band.q, 0.4, 20.0),
+                ("a Q of", band.q, 0.4, steepest),
             ])?;
         }
         Ok(())
@@ -170,6 +178,26 @@ mod tests {
         10.0 * ((real * real + up * up) / (real * real + down * down)).log10()
     }
 
+    /// The gain in dB of the textbook low shelf (RBJ) of `band` at `hz`.
+    fn low_shelf(band: &BandSettings, hz: f64) -> f64 {
+        let a = 10_f64.powf(band.gain_db / 40.0);
+        let w = hz / band.hz;
+        let side = w * a.sqrt() / band.q;
+        let (up, down) = (a - w * w, 1.0 - a * w * w);
+        let power = (up * up + side * side) / (down * down + side * side);
+        10.0 * (a * a * power).log10()
+    }
+
+    #[test]
+    fn a_shelf_has_the_slope_of_its_q() {
+        for (gain_db, q) in [(6.0, 0.5), (6.0, 0.77), (-9.0, 0.5), (-9.0, 0.77)] {
+            let shelf = band(Shape::LowShelf, 1_000.0, gain_db, q);
+            for hz in [250.0, 500.0, 1_000.0, 2_000.0, 4_000.0] {
+                near(measured(vec![shelf], hz), low_shelf(&shelf, hz), 0.05);
+            }
+        }
+    }
+
     #[test]
     fn a_bell_has_its_gain_at_its_frequency_and_its_width() {
         let wide = band(Shape::Bell, 1_000.0, 6.0, flat_q());
@@ -248,6 +276,7 @@ mod tests {
                 "a gain (dB) of 12.5",
             ),
             (BandSettings { q: 0.3, ..good }, "a Q of 0.3"),
+            (band(Shape::HighShelf, 1_000.0, 0.0, 0.78), "a Q of 0.78"),
         ] {
             assert!(refused(vec![good, change]).starts_with(said));
         }

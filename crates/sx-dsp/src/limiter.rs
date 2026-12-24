@@ -143,7 +143,8 @@ mod tests {
                     }
                 })
                 .collect();
-            let (left, _) = run(&mut limiter, &sound, 1 + seed as usize * 7);
+            let (left, right) = run(&mut limiter, &sound, 1 + seed as usize * 7);
+            assert!(left.iter().zip(&right).all(|(l, r)| *l == -*r));
             let peak = left.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
             assert!(peak <= 0.9 + 1e-8, "seed {seed}: {peak}");
             assert!(peak > 0.85, "seed {seed}: {peak}");
