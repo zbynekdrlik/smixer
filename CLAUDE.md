@@ -10,8 +10,8 @@ The stream mixer that takes the place of Ableton Live on the MBC computer. Assig
 
 - `cargo fmt --all`, `cargo clippy --all-targets -- -D warnings`, `cargo test`; for Windows `cargo build --release --target x86_64-pc-windows-gnu`. CI runs the checks on Linux and Windows; its Windows program is built with the MSVC toolchain. The Rust version is in `rust-toolchain.toml`, the house one.
 - Version: `[workspace.package].version` in `Cargo.toml`. CI wants it higher than on `main`.
-- `sx-dsp` and `sx-engine`: line coverage has a floor (`.github/coverage-floor`), the mixer has a speed limit (`examples/bench.rs`). The tests must notice every mutant of the lines a pull request touches, in every crate but `sx-host`.
-- `sx-dante`: whatever cargo runs here serves a Dante device on 127.0.0.1 only (`.cargo/config.toml`); a built program run by itself goes on the real network, whose names and subscriptions are dcontroller's (zbynekdrlik/dcontroller#346). Its tests with whole devices run in real time and are not part of the mutation gate (`.cargo/mutants.toml`).
+- `sx-dsp` and `sx-engine`: line coverage has a floor (`.github/coverage-floor`), the mixer has a speed limit (`examples/bench.rs`). The tests must notice every mutant of the lines a pull request touches; what is left out, and why, is in `.cargo/mutants.toml`.
+- `sx-dante`: whatever cargo runs here serves a Dante device on 127.0.0.1 only (`.cargo/config.toml`); a built program run by itself goes on the real network, whose names and subscriptions are dcontroller's (zbynekdrlik/dcontroller#346). Its tests with whole devices run in real time: they wait for sound that arrived, never for a time.
 - plughost stays inside `sx-host`: none of its types leave the crate. `plughost` and `plughost-helper` are pinned to the same exact version.
 
 ## Tests on the MBC computer

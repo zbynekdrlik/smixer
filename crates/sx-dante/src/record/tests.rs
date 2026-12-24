@@ -114,6 +114,14 @@ impl Rig {
     }
 }
 
+fn until(mut done: impl FnMut() -> bool) {
+    let started = Instant::now();
+    while !done() {
+        assert!(started.elapsed() < Duration::from_secs(60), "in vain");
+        std::thread::sleep(NAP);
+    }
+}
+
 fn files(folder: &Path, list: &Recording) -> Vec<Vec<i32>> {
     (list.channels.iter())
         .map(|channel| {
@@ -253,9 +261,7 @@ fn a_full_ring_loses_blocks_but_not_the_time_line() {
     };
     rig.blocks(every(0, 5000), &[0]);
     rig.writer = std::thread::spawn(move || writer.run(taps));
-    while lock(&rig.shared.progress).frames == 0 {
-        std::thread::sleep(NAP);
-    }
+    until(|| lock(&rig.shared.progress).frames > 0);
     rig.blocks(every(5000, 5100), &[0]);
     let (list, files) = rig.stop();
     assert_eq!(list.frames, 5100);
@@ -277,9 +283,7 @@ fn a_full_ring_loses_blocks_but_not_the_time_line() {
 fn it_ends_by_itself_at_the_frame_asked_for() {
     let mut rig = Rig::new(2, Some(123));
     rig.blocks(every(5000, 5200), &[0, 30]);
-    while !rig.writer.is_finished() {
-        std::thread::sleep(NAP);
-    }
+    until(|| rig.writer.is_finished());
     let (list, files) = rig.stop();
     assert_eq!((list.frames, list.ended), (123, Some(End::Length)));
     assert_eq!(list.holes, []);
@@ -290,9 +294,7 @@ fn it_ends_by_itself_at_the_frame_asked_for() {
 fn what_is_on_the_disk_can_be_read_while_it_still_records() {
     let mut rig = Rig::new(1, None);
     rig.blocks(every(5000, 6000), &[0]);
-    while lock(&rig.shared.progress).frames == 0 {
-        std::thread::sleep(NAP);
-    }
+    until(|| lock(&rig.shared.progress).frames > 0);
     // As a killed recorder would leave it: copied, never closed.
     let running = rig.folder.path().join("one");
     let copy = rig.folder.path().join("copy");
@@ -310,14 +312,29 @@ fn what_is_on_the_disk_can_be_read_while_it_still_records() {
 }
 
 #[test]
+fn a_list_that_somebody_holds_is_finished_a_little_later() {
+    let mut rig = Rig::new(1, None);
+    rig.blocks(every(5000, 5100), &[0]);
+    // What cannot be replaced: a folder in its place.
+    let list = rig.folder.path().join("one").join(LIST);
+    std::fs::remove_file(&list).unwrap();
+    std::fs::create_dir(&list).unwrap();
+    rig.shared.stop.store(true, Ordering::Release);
+    std::thread::sleep(Duration::from_millis(250));
+    assert!(!rig.writer.is_finished());
+    std::fs::remove_dir(&list).unwrap();
+    let (list, files) = rig.stop();
+    assert_eq!((list.frames, list.ended), (100, Some(End::Stopped)));
+    check(&list, &files);
+}
+
+#[test]
 fn it_stops_before_the_disk_is_full() {
     let mut rig = Rig::new(1, None);
     rig.blocks(every(5000, 5100), &[0]);
     // The bytes kept free, and ten seconds of sound.
     rig.free.store(1000 + 10 * 3 * RATE - 1, Ordering::Relaxed);
-    while !rig.writer.is_finished() {
-        std::thread::sleep(NAP);
-    }
+    until(|| rig.writer.is_finished());
     let (list, files) = rig.stop();
     assert_eq!((list.frames, list.ended), (100, Some(End::Disk)));
     check(&list, &files);
@@ -347,6 +364,15 @@ fn it_does_not_start_without_the_room_it_needs() {
     }
     assert!(!plan.folder.exists(), "nothing is left behind");
     create(needed).map(|_| ()).unwrap();
+
+    // More than any disk has is to stay free.
+    let all = Plan {
+        folder: folder.path().join("two"),
+        keep_free: u64::MAX,
+        frames: None,
+    };
+    let refused = Writer::create(&section(2), &all, Arc::default(), Box::new(|| Ok(1 << 50)));
+    assert!(matches!(refused.map(|_| ()), Err(RecordError::Disk { .. })));
 }
 
 #[test]
@@ -371,7 +397,15 @@ fn what_cannot_be_recorded_is_refused_before_anything_is_made() {
         "a WAV file holds 4:08:33 at this rate, not more"
     );
 
-    std::fs::create_dir(plan(folder.path()).folder).unwrap();
-    let refused = Recorder::start(&section, &plan(folder.path())).map(|_| ());
-    assert!(matches!(refused, Err(RecordError::File { .. })));
+    // What just fits is made; a folder that is there is somebody else's.
+    let fits = Plan {
+        frames: Some(LONGEST),
+        ..plan(folder.path())
+    };
+    let create = || Writer::create(&section, &fits, Arc::default(), Box::new(|| Ok(u64::MAX)));
+    create().map(|_| ()).unwrap();
+    assert!(matches!(
+        create().map(|_| ()),
+        Err(RecordError::File { .. })
+    ));
 }

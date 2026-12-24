@@ -101,11 +101,15 @@ fn wav(path: &Path, samples: &[f64], rate: u32) {
 }
 
 fn compared(a: &[f64], b: &[f64]) -> Comparison {
+    compared_to(a, b, 1.0)
+}
+
+fn compared_to(a: &[f64], b: &[f64], farthest: f64) -> Comparison {
     let folder = tempfile::tempdir().unwrap();
     let (first, second) = (folder.path().join("a.wav"), folder.path().join("b.wav"));
     wav(&first, a, RATE);
     wav(&second, b, RATE);
-    let comparison = compare(&first, &second, 1.0).unwrap();
+    let comparison = compare(&first, &second, farthest).unwrap();
     println!("{comparison}");
     comparison
 }
@@ -179,6 +183,30 @@ fn an_offset_that_changes_on_the_way_is_told() {
     let stream = [&early[..turn], &late[turn..]].concat();
     let found = offset(&source, &stream);
     assert_eq!((found.frames, found.steady), (3000, false));
+    // A few frames are the same offset: an equaliser that moves makes them.
+    let near = later(&source, 3003);
+    let stream = [&early[..turn], &near[turn..]].concat();
+    let found = offset(&source, &stream);
+    assert_eq!((found.frames, found.spread, found.steady), (3000, 3, true));
+}
+
+#[test]
+fn an_offset_longer_than_a_window_is_found_in_every_window() {
+    let source = speech(1, 60.0);
+    for frames in [120_000, -120_000] {
+        let found = compared_to(&source, &later(&source, frames), 8.0);
+        let Answer::Offset(offset) = &found.answer else {
+            panic!("no offset")
+        };
+        assert_eq!(offset.frames, frames);
+        let parts = cut(source.len() as u64, f64::from(RATE), 8.0).parts;
+        assert_eq!((found.windows.len(), found.looked), (parts.len(), 8));
+        assert_eq!(found.farthest, 128_000);
+        for (window, (from, to)) in found.windows.iter().zip(parts) {
+            assert!((from..=to).contains(&window.at), "{window:?}");
+            assert!(window.tells(), "{window:?}");
+        }
+    }
 }
 
 #[test]
@@ -198,6 +226,30 @@ fn an_offset_that_creeps_does_not_stay_the_same() {
         panic!("no offset")
     };
     assert_eq!((found.agree, found.spread, found.steady), (10, 27, false));
+}
+
+#[test]
+fn a_change_near_the_end_that_two_windows_tell_is_a_change() {
+    let window = |frames| Window {
+        at: 0,
+        frames,
+        over_next: 5.0,
+        over_rest: 20.0,
+        inverted: false,
+    };
+    let steady =
+        |offsets: &[i64]| match answer(&offsets.iter().copied().map(window).collect::<Vec<_>>(), 4)
+        {
+            Answer::Offset(found) => {
+                assert_eq!((found.frames, found.agree), (3000, 10));
+                found.steady
+            }
+            Answer::Unknown(why) => panic!("{why:?}"),
+        };
+    let most = [3000; 10];
+    assert!(!steady(&[&most[..], &[3480, 3481]].concat()));
+    // Two that agree with nobody are two accidents.
+    assert!(steady(&[&most[..], &[3480, 9000]].concat()));
 }
 
 #[test]
@@ -261,7 +313,10 @@ fn files_that_do_not_fit_together_are_refused() {
     wav(&file("long enough"), &speech(1, 2.0), RATE);
     let error = |b: &str, far| compare(&file("a"), &file(b), far).unwrap_err();
     assert!(matches!(error("other rate", 1.0), CompareError::Rates(..)));
-    assert!(matches!(error("short", 1.0), CompareError::Short(_)));
+    assert_eq!(
+        error("short", 1.0).to_string(),
+        "the shorter file has 1.99 s; at least 2 s are needed"
+    );
     assert!(matches!(error("none", 1.0), CompareError::Wav { .. }));
     assert!(matches!(error("a", 0.0), CompareError::Farthest(_)));
     assert!(matches!(error("a", 60.1), CompareError::Farthest(_)));
@@ -434,11 +489,12 @@ fn what_was_found_is_told_in_words() {
         answer: Answer::Offset(offset),
         windows: vec![window(192_000, -4800, 12.345), window(960_000, 7, 1.0)],
         looked: 3,
+        farthest: 192_000,
     };
     let head = "\
 \x20       2.0 s      -4800 frames    -50.000 ms  12.35 times the next best
 \x20      10.0 s          7 frames      0.073 ms   1.00 times the next best  (says nothing)
-3 windows, 2 with sound in both, 1 that say something
+3 windows, 2 with sound in both, 1 that say something; offsets looked for up to 2000 ms
 ";
     let told = |found: &Comparison| {
         let text = found.to_string();
