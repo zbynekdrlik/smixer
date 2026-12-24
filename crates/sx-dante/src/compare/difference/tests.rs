@@ -159,6 +159,8 @@ fn silence_has_no_gain_and_what_is_too_short_or_of_another_rate_is_refused() {
         let refused = differ(&silence, &silence, by);
         assert!(matches!(refused, Err(CompareError::Little(_))), "{by}");
     }
+    let refused = differ(&silence, &silence, PIECE as i64 / 2).unwrap_err();
+    assert_eq!(refused.to_string(), "only 0.26 s are in both");
     let folder = tempfile::tempdir().unwrap();
     let (first, second) = (folder.path().join("a.wav"), folder.path().join("b.wav"));
     wav(&first, &silence, RATE);
