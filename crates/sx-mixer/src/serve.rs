@@ -5,10 +5,10 @@
 //! waits for a slow one: whoever does not take what it is sent is cut off, and
 //! only leaves out [`Values`](sx_proto::Values) while it is a little behind.
 
-use std::io::{self, BufReader, Write};
+use std::io::{self, BufReader, ErrorKind, Read, Write};
 use std::net::{Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, SyncSender, TrySendError, sync_channel};
 use std::time::Duration;
 
@@ -18,6 +18,8 @@ use sx_proto::{Command, FromEngine, PROTO, ToEngine};
 
 /// How long a new connection may take to say hello.
 const HELLO: Duration = Duration::from_secs(5);
+/// How often a read that waits looks whether the connection was cut.
+const LOOK: Duration = Duration::from_secs(1);
 /// How long a peer may take nothing.
 const STALL: Duration = Duration::from_secs(5);
 /// Messages that wait for a peer; with more it is cut off.
@@ -52,6 +54,7 @@ pub struct Peer {
     pub who: String,
     out: SyncSender<Arc<[u8]>>,
     waiting: Arc<AtomicUsize>,
+    cut: Arc<AtomicBool>,
     stream: TcpStream,
 }
 
@@ -86,7 +89,32 @@ impl Peer {
 impl Drop for Peer {
     fn drop(&mut self) {
         // Ends both of its threads. An error means that it is gone already.
+        self.cut.store(true, Ordering::Relaxed);
         let _ = self.stream.shutdown(Shutdown::Both);
+    }
+}
+
+/// What a peer sends. On Windows a read that waits does not hear that the
+/// connection was shut down on this side, so it looks from time to time.
+struct Incoming {
+    stream: TcpStream,
+    cut: Arc<AtomicBool>,
+    /// Only then it may be quiet for longer than the stream's limit.
+    greeted: bool,
+}
+
+impl Read for Incoming {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        loop {
+            let read = self.stream.read(buffer);
+            let limit = read.as_ref().is_err_and(|error| {
+                matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut)
+            });
+            let waits = self.greeted && !self.cut.load(Ordering::Relaxed);
+            if !(limit && waits) {
+                return read;
+            }
+        }
     }
 }
 
@@ -168,10 +196,15 @@ impl Hello {
     ) -> Result<(), FrameError> {
         stream.set_nodelay(true)?;
         stream.set_write_timeout(Some(STALL))?;
-        let mut reader = BufReader::new(stream.try_clone()?);
-        // On Windows each copy of a stream has a limit of its own: it is taken
-        // away below where it is set here.
-        reader.get_ref().set_read_timeout(Some(HELLO))?;
+        let cut = Arc::new(AtomicBool::new(false));
+        let mut reader = BufReader::new(Incoming {
+            stream: stream.try_clone()?,
+            cut: Arc::clone(&cut),
+            greeted: false,
+        });
+        // On Windows each copy of a stream has a limit of its own: it is
+        // changed below where it is set here.
+        reader.get_ref().stream.set_read_timeout(Some(HELLO))?;
         let mut body = Vec::new();
         read_frame(&mut reader, &mut body)?;
         let refused = |why: String| FrameError::Io(io::Error::other(why));
@@ -192,20 +225,26 @@ impl Hello {
                 "{who} speaks version {theirs}, not {PROTO}"
             )));
         }
-        reader.get_ref().set_read_timeout(None)?;
+        reader.get_ref().stream.set_read_timeout(Some(LOOK))?;
+        reader.get_mut().greeted = true;
         tracing::info!(peer = id, who, "connected");
 
         let (out, frames) = sync_channel(WAITING);
         let waiting = Arc::new(AtomicUsize::new(0));
-        let writer = (stream.try_clone()?, Arc::clone(&waiting));
+        let writer = Writer {
+            stream: stream.try_clone()?,
+            waiting: Arc::clone(&waiting),
+            cut: Arc::clone(&cut),
+        };
         std::thread::Builder::new()
             .name("sx-peer-out".into())
-            .spawn(move || write(&writer.0, &frames, &writer.1))?;
+            .spawn(move || writer.run(&frames))?;
         let peer = Peer {
             id,
             who,
             out,
             waiting,
+            cut,
             stream,
         };
         let tell = |what| events.send(event(what)).map_err(|_| FrameError::Closed);
@@ -237,21 +276,73 @@ impl Hello {
     }
 }
 
-fn write(mut stream: &TcpStream, frames: &Receiver<Arc<[u8]>>, waiting: &AtomicUsize) {
-    for frame in frames {
-        if stream.write_all(&frame).is_err() {
-            // The reader sees the end too and tells it.
-            let _ = stream.shutdown(Shutdown::Both);
-            return;
+struct Writer {
+    stream: TcpStream,
+    waiting: Arc<AtomicUsize>,
+    cut: Arc<AtomicBool>,
+}
+
+impl Writer {
+    fn run(mut self, frames: &Receiver<Arc<[u8]>>) {
+        for frame in frames {
+            if self.stream.write_all(&frame).is_err() {
+                // The reader sees the end too and tells it.
+                self.cut.store(true, Ordering::Relaxed);
+                let _ = self.stream.shutdown(Shutdown::Both);
+                return;
+            }
+            self.waiting.fetch_sub(1, Ordering::Relaxed);
         }
-        waiting.fetch_sub(1, Ordering::Relaxed);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Read;
+    use std::sync::mpsc::channel;
+
+    /// A connection: what comes over it, and its other side.
+    fn incoming(cut: &Arc<AtomicBool>, greeted: bool) -> (Incoming, TcpStream) {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let theirs = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (stream, _) = listener.accept().unwrap();
+        let limit = Duration::from_millis(50);
+        stream.set_read_timeout(Some(limit)).unwrap();
+        let cut = Arc::clone(cut);
+        let incoming = Incoming {
+            stream,
+            cut,
+            greeted,
+        };
+        (incoming, theirs)
+    }
+
+    #[test]
+    fn a_read_waits_for_who_was_greeted_until_the_connection_is_cut() {
+        let cut = Arc::default();
+        // Nobody waits long for a greeting.
+        let (mut stranger, _theirs) = incoming(&cut, false);
+        assert!(stranger.read(&mut [0; 8]).is_err());
+
+        let (mut quiet, _theirs) = incoming(&cut, true);
+        let (tell, told) = channel();
+        std::thread::spawn(move || tell.send(quiet.read(&mut [0; 8]).is_err()));
+        let early = told.recv_timeout(Duration::from_millis(300));
+        assert!(early.is_err(), "it was not waited for");
+        cut.store(true, Ordering::Relaxed);
+        assert_eq!(told.recv_timeout(Duration::from_secs(10)), Ok(true));
+    }
+
+    #[test]
+    fn a_connection_that_breaks_is_not_waited_for() {
+        let (mut broken, theirs) = incoming(&Arc::default(), true);
+        broken.stream.write_all(b"never read").unwrap();
+        // It closes with something unread, which is a reset for this side.
+        assert_eq!(theirs.peek(&mut [0; 1]).unwrap(), 1);
+        drop(theirs);
+        let error = broken.read(&mut [0; 8]).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::ConnectionReset);
+    }
 
     #[test]
     fn it_is_behind_when_more_than_a_few_messages_wait_and_ends_with_its_connection() {
@@ -266,6 +357,7 @@ mod tests {
             who: "test".into(),
             out,
             waiting: Arc::default(),
+            cut: Arc::default(),
             stream,
         };
         let frame: Arc<[u8]> = Arc::from([1, 2, 3]);
