@@ -263,6 +263,12 @@ mod tests {
     }
 
     #[test]
+    fn the_lengths_in_the_longest_file_have_32_bits() {
+        // With room for the header.
+        u32::try_from(LONGEST * FRAME_BYTES + 1000).unwrap();
+    }
+
+    #[test]
     fn a_source_that_stutters_for_hours_does_not_grow_the_list() {
         let folder = tempfile::tempdir().unwrap();
         let mut track = Track::create(&folder.path().join("a.wav"), 1).unwrap();

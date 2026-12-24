@@ -336,6 +336,18 @@ label = "Mix L"
     }
 
     #[test]
+    fn a_source_is_a_channel_at_a_device() {
+        let source = |text: &str| Source::try_from(text.to_string());
+        assert_eq!(source("Out 1@stagebox").unwrap().device, "stagebox");
+        for text in ["Out 1", "@stagebox", "Out 1@", "@"] {
+            assert_eq!(
+                source(text).unwrap_err(),
+                format!("`{text}` is not `channel@device`")
+            );
+        }
+    }
+
+    #[test]
     fn a_file_without_the_section_says_so() {
         assert_eq!(problems("[engine]\n"), "there is no [dante] section");
     }
