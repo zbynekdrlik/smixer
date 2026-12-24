@@ -1,0 +1,437 @@
+//! What a mixer is made of: the `[mixer]` section of the site file.
+//!
+//! The real one names tracks and people and stays outside this repository.
+
+use std::collections::BTreeSet;
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+
+/// The mixer of one site. The order of strips and submasters is the order in
+/// which they are shown.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Site {
+    /// Frames a second.
+    pub rate: u32,
+    /// From a sample's stamp at its sender to the same moment in the stream,
+    /// in milliseconds. One value for the whole mixer; the picture is lined up
+    /// to it.
+    pub total_ms: f64,
+    #[serde(rename = "submaster")]
+    pub submasters: Vec<SubmasterSite>,
+    #[serde(rename = "strip")]
+    pub strips: Vec<StripSite>,
+}
+
+/// A group of strips with its own sound and its own fader.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SubmasterSite {
+    pub id: String,
+    pub name: String,
+    /// The submaster whose sound steers this one's inserts (a ducking gate).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    #[serde(default, rename = "insert", skip_serializing_if = "Vec::is_empty")]
+    pub inserts: Vec<InsertSite>,
+}
+
+/// One fader of the mixer.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StripSite {
+    pub id: String,
+    pub name: String,
+    pub submaster: String,
+    #[serde(default, rename = "insert", skip_serializing_if = "Vec::is_empty")]
+    pub inserts: Vec<InsertSite>,
+    /// The places the strip's sound can come from: per venue, per way it
+    /// arrives. Exactly one is chosen; the first one until someone chooses.
+    #[serde(rename = "source")]
+    pub sources: Vec<SourceSite>,
+}
+
+/// One place a strip's sound can come from.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SourceSite {
+    pub id: String,
+    pub name: String,
+    /// The labels of its input channels: one for both sides, or left and right.
+    pub channels: Vec<String>,
+    /// What its level is corrected by, in dB.
+    #[serde(default)]
+    pub trim_db: f64,
+    /// How much later than the others it arrives, in milliseconds; less than
+    /// nothing when it is early.
+    #[serde(default)]
+    pub late_ms: f64,
+    #[serde(default, rename = "insert", skip_serializing_if = "Vec::is_empty")]
+    pub inserts: Vec<InsertSite>,
+}
+
+/// Something in the way of the sound.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum InsertSite {
+    /// Plug-ins in a row. The engine knows nothing of them; whoever starts it
+    /// builds them.
+    Plugins(PluginsSite),
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PluginsSite {
+    #[serde(rename = "plugin")]
+    pub plugins: Vec<PluginSite>,
+}
+
+/// A plug-in: the file it is installed in and the file with its settings.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PluginSite {
+    pub file: PathBuf,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settings: Option<PathBuf>,
+}
+
+/// Why a site cannot be a mixer.
+#[derive(Clone, Debug, PartialEq, thiserror::Error)]
+pub enum SiteError {
+    #[error("a rate of {0} frames a second is not between 44100 and 192000")]
+    Rate(u32),
+    #[error("a total delay of {0} ms is not between 1 and 5000")]
+    Total(f64),
+    #[error("{what} has no id")]
+    NoId { what: &'static str },
+    #[error("the id {id:?} is given to two {what}s")]
+    TwiceTheId { what: &'static str, id: String },
+    #[error("there is no {0}")]
+    Nothing(&'static str),
+    #[error("{who} belongs to the submaster {submaster:?}, which does not exist")]
+    NoSubmaster { who: String, submaster: String },
+    #[error("the submaster {0:?} is steered by itself, straight or through others")]
+    Circle(String),
+    #[error("the strip {0:?} has no source")]
+    NoSource(String),
+    #[error("{who} has {found} channels; one or two are possible")]
+    Channels { who: String, found: usize },
+    #[error("{who} takes the input channel {channel:?}, which does not exist")]
+    NoChannel { who: String, channel: String },
+    #[error("{who}: {what} {value} is not between {from} and {to}")]
+    Range {
+        who: String,
+        what: &'static str,
+        value: f64,
+        from: f64,
+        to: f64,
+    },
+}
+
+/// What a trim may be, in dB.
+pub const TRIM_DB: (f64, f64) = (-60.0, 40.0);
+/// What the lateness of a source may be, in milliseconds.
+pub const LATE_MS: (f64, f64) = (-1000.0, 5000.0);
+
+/// `value` when it lies in `range`, ends included; not a number never does.
+pub(crate) fn within(
+    who: impl FnOnce() -> String,
+    what: &'static str,
+    value: f64,
+    (from, to): (f64, f64),
+) -> Result<f64, SiteError> {
+    if (from..=to).contains(&value) {
+        Ok(value)
+    } else {
+        Err(SiteError::Range {
+            who: who(),
+            what,
+            value,
+            from,
+            to,
+        })
+    }
+}
+
+fn unique<'a>(what: &'static str, ids: impl Iterator<Item = &'a String>) -> Result<(), SiteError> {
+    let mut seen = BTreeSet::new();
+    for id in ids {
+        if id.trim().is_empty() {
+            return Err(SiteError::NoId { what });
+        }
+        if !seen.insert(id) {
+            return Err(SiteError::TwiceTheId {
+                what,
+                id: id.clone(),
+            });
+        }
+    }
+    if seen.is_empty() {
+        return Err(SiteError::Nothing(what));
+    }
+    Ok(())
+}
+
+impl SourceSite {
+    /// How a message calls this source.
+    pub(crate) fn called(&self, strip: &StripSite) -> String {
+        format!("the source {:?} of the strip {:?}", self.id, strip.id)
+    }
+}
+
+impl Site {
+    /// Checks that the site fits together and to the input channels `inputs`.
+    ///
+    /// # Errors
+    ///
+    /// Fails with the first thing that does not fit.
+    pub fn check(&self, inputs: &[String]) -> Result<(), SiteError> {
+        if !(44_100..=192_000).contains(&self.rate) {
+            return Err(SiteError::Rate(self.rate));
+        }
+        if !(1.0..=5000.0).contains(&self.total_ms) {
+            return Err(SiteError::Total(self.total_ms));
+        }
+        unique("submaster", self.submasters.iter().map(|s| &s.id))?;
+        unique("strip", self.strips.iter().map(|s| &s.id))?;
+        self.order()?;
+        for strip in &self.strips {
+            self.submaster(&strip.submaster, || format!("the strip {:?}", strip.id))?;
+            if strip.sources.is_empty() {
+                return Err(SiteError::NoSource(strip.id.clone()));
+            }
+            unique("source", strip.sources.iter().map(|s| &s.id))?;
+            for source in &strip.sources {
+                let who = || source.called(strip);
+                if !(1..=2).contains(&source.channels.len()) {
+                    return Err(SiteError::Channels {
+                        who: who(),
+                        found: source.channels.len(),
+                    });
+                }
+                if let Some(channel) = source.channels.iter().find(|c| !inputs.contains(c)) {
+                    return Err(SiteError::NoChannel {
+                        who: who(),
+                        channel: channel.clone(),
+                    });
+                }
+                within(who, "a trim (dB) of", source.trim_db, TRIM_DB)?;
+                within(who, "a lateness (ms) of", source.late_ms, LATE_MS)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The place of the submaster `id`.
+    pub(crate) fn submaster(
+        &self,
+        id: &str,
+        who: impl FnOnce() -> String,
+    ) -> Result<usize, SiteError> {
+        self.submasters
+            .iter()
+            .position(|s| s.id == id)
+            .ok_or_else(|| SiteError::NoSubmaster {
+                who: who(),
+                submaster: id.to_owned(),
+            })
+    }
+
+    /// The submasters in an order in which each comes after the one that
+    /// steers it.
+    pub(crate) fn order(&self) -> Result<Vec<usize>, SiteError> {
+        let mut keys = Vec::with_capacity(self.submasters.len());
+        for submaster in &self.submasters {
+            keys.push(match &submaster.key {
+                Some(key) => {
+                    Some(self.submaster(key, || format!("the key of {:?}", submaster.id))?)
+                }
+                None => None,
+            });
+        }
+        let mut order: Vec<usize> = Vec::with_capacity(keys.len());
+        while order.len() < keys.len() {
+            let next = keys.iter().enumerate().position(|(place, key)| {
+                !order.contains(&place) && key.is_none_or(|key| order.contains(&key))
+            });
+            let Some(next) = next else {
+                let left = self.submasters.iter().enumerate();
+                let stuck = left
+                    .filter(|(place, _)| !order.contains(place))
+                    .map(|(_, s)| s.id.clone());
+                return Err(SiteError::Circle(stuck.take(1).collect()));
+            };
+            order.push(next);
+        }
+        Ok(order)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TEXT: &str = r#"
+        rate = 96000
+        total_ms = 1000.0
+
+        [[submaster]]
+        id = "room"
+        name = "Room"
+        key = "speech"
+
+        [[submaster]]
+        id = "speech"
+        name = "Speech"
+        [[submaster.insert]]
+        kind = "plugins"
+        [[submaster.insert.plugin]]
+        file = "compressor.vst3"
+        settings = "speech-compressor.bin"
+        [[submaster.insert.plugin]]
+        file = "limiter.vst3"
+
+        [[strip]]
+        id = "voice"
+        name = "Voice"
+        submaster = "speech"
+        [[strip.source]]
+        id = "cable"
+        name = "Cable"
+        channels = ["Voice"]
+        trim_db = 17.0
+        [[strip.source]]
+        id = "radio"
+        name = "Radio"
+        channels = ["Radio L", "Radio R"]
+        late_ms = 169.0
+
+        [[strip]]
+        id = "hall"
+        name = "Hall"
+        submaster = "room"
+        [[strip.source]]
+        id = "hall"
+        name = "Hall"
+        channels = ["Voice"]
+        late_ms = -8.0
+    "#;
+
+    fn site() -> Site {
+        toml::from_str(TEXT).unwrap()
+    }
+
+    fn inputs() -> Vec<String> {
+        ["Voice", "Radio L", "Radio R"].map(String::from).to_vec()
+    }
+
+    fn refused(change: impl FnOnce(&mut Site)) -> String {
+        let mut site = site();
+        change(&mut site);
+        site.check(&inputs()).unwrap_err().to_string()
+    }
+
+    #[test]
+    fn a_site_file_is_read_whole_and_fits() {
+        let site = site();
+        assert_eq!(site.check(&inputs()), Ok(()));
+        let InsertSite::Plugins(chain) = &site.submasters[1].inserts[0];
+        assert_eq!(chain.plugins[0].file, PathBuf::from("compressor.vst3"));
+        assert_eq!(chain.plugins[1].settings, None);
+        assert_eq!(site.strips[0].sources[1].late_ms, 169.0);
+        assert_eq!(site.strips[0].sources[1].trim_db, 0.0);
+        let written = toml::to_string(&site).unwrap();
+        assert_eq!(toml::from_str::<Site>(&written).unwrap(), site);
+    }
+
+    #[test]
+    fn a_word_nobody_knows_is_refused() {
+        for (from, to) in [
+            ("total_ms", "total"),
+            ("trim_db", "trim"),
+            ("settings", "setting"),
+            ("\"plugins\"", "\"reverb\""),
+            ("key", "keys"),
+        ] {
+            assert!(
+                toml::from_str::<Site>(&TEXT.replace(from, to)).is_err(),
+                "{to}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_submaster_comes_after_the_one_that_steers_it() {
+        assert_eq!(site().order(), Ok(vec![1, 0]));
+        let mut free = site();
+        free.submasters[0].key = None;
+        assert_eq!(free.order(), Ok(vec![0, 1]));
+    }
+
+    #[test]
+    fn what_does_not_fit_is_named() {
+        for (said, wanted) in [
+            (refused(|s| s.rate = 8_000), "8000"),
+            (refused(|s| s.total_ms = f64::NAN), "NaN ms"),
+            (refused(|s| s.total_ms = 5000.5), "5000.5 ms"),
+            (refused(|s| s.strips.clear()), "there is no strip"),
+            (refused(|s| s.submasters.clear()), "there is no submaster"),
+            (
+                refused(|s| s.strips[1].id = "voice".into()),
+                "\"voice\" is given to two strips",
+            ),
+            (refused(|s| s.strips[1].id = " ".into()), "strip has no id"),
+            (
+                refused(|s| s.strips[0].submaster = "x".into()),
+                "the strip \"voice\" belongs to the submaster \"x\"",
+            ),
+            (
+                refused(|s| s.submasters[0].key = Some("x".into())),
+                "the key of \"room\"",
+            ),
+            (
+                refused(|s| s.submasters[0].key = Some("room".into())),
+                "\"room\" is steered by itself",
+            ),
+            (
+                refused(|s| s.submasters[1].key = Some("room".into())),
+                "is steered by itself",
+            ),
+            (
+                refused(|s| s.strips[0].sources.clear()),
+                "\"voice\" has no source",
+            ),
+            (
+                refused(|s| s.strips[0].sources[1].id = "cable".into()),
+                "two sources",
+            ),
+            (
+                refused(|s| s.strips[0].sources[1].channels.clear()),
+                "\"radio\" of the strip \"voice\" has 0 channels",
+            ),
+            (
+                refused(|s| s.strips[0].sources[1].channels.push("Voice".into())),
+                "has 3 channels",
+            ),
+            (
+                refused(|s| s.strips[1].sources[0].channels[0] = "Nobody".into()),
+                "\"Nobody\"",
+            ),
+            (
+                refused(|s| s.strips[0].sources[0].trim_db = 40.1),
+                "a trim (dB) of 40.1",
+            ),
+            (
+                refused(|s| s.strips[0].sources[0].trim_db = f64::NAN),
+                "a trim (dB) of NaN",
+            ),
+            (
+                refused(|s| s.strips[0].sources[0].late_ms = -1000.1),
+                "a lateness (ms) of -1000.1",
+            ),
+        ] {
+            assert!(said.contains(wanted), "{said:?} does not say {wanted:?}");
+        }
+    }
+}
