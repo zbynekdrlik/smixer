@@ -18,6 +18,7 @@ mod equaliser;
 mod gate;
 mod insert;
 mod limiter;
+mod loudness;
 mod pan;
 
 pub use compressor::{Compressor, CompressorSettings};
@@ -28,4 +29,5 @@ pub use gate::{Gate, GateSettings};
 pub use iem_dsp::{meter, ramp, sanitize};
 pub use insert::Insert;
 pub use limiter::Limiter;
+pub use loudness::LoudnessWindow;
 pub use pan::pan;

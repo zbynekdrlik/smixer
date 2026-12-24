@@ -120,6 +120,10 @@ impl Insert for Equaliser {
     fn process(&mut self, sound: [&mut [f64]; 2], _key: [&[f64]; 2]) {
         self.0.process(sound);
     }
+
+    fn restart(&mut self) {
+        self.0.reset();
+    }
 }
 
 #[cfg(test)]
@@ -203,6 +207,18 @@ mod tests {
         assert_eq!(measured(Vec::new(), 1_000.0), 0.0);
         let one = band(Shape::Bell, 1_000.0, 3.0, 1.0);
         near(measured(vec![one, one, one], 1_000.0), 9.0, 0.02);
+    }
+
+    #[test]
+    fn it_forgets_what_it_heard() {
+        let bands = vec![band(Shape::Bell, 1_000.0, 12.0, 5.0)];
+        let mut equaliser = Equaliser::new(&EqualiserSettings { bands }, RATE).unwrap();
+        let (mut left, mut right) = ([1.0; 64], [1.0; 64]);
+        equaliser.process([&mut left, &mut right], [&[], &[]]);
+        equaliser.restart();
+        let (mut left, mut right) = ([0.0; 64], [0.0; 64]);
+        equaliser.process([&mut left, &mut right], [&[], &[]]);
+        assert_eq!((left, right), ([0.0; 64], [0.0; 64]));
     }
 
     #[test]

@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use ebur128::{EbuR128, Mode};
 use rtrb::Consumer;
+use sx_dsp::LoudnessWindow;
 
 use crate::engine::measured;
 use crate::shared::Shared;
@@ -42,7 +43,9 @@ pub struct Loudness {
     sound: Consumer<f32>,
     shared: Arc<Shared>,
     strips: usize,
-    meters: Vec<EbuR128>,
+    windows: Vec<LoudnessWindow>,
+    /// The stream since the start or the last [`Loudness::begin_again`].
+    programme: EbuR128,
     left: Vec<f32>,
     right: Vec<f32>,
 }
@@ -61,10 +64,10 @@ fn real(value: Result<f64, ebur128::Error>) -> Option<f64> {
     value.ok().filter(|v| v.is_finite())
 }
 
-fn loud(meter: &EbuR128) -> Loud {
+fn loud(window: &LoudnessWindow) -> Loud {
     Loud {
-        momentary: real(meter.loudness_momentary()),
-        short_term: real(meter.loudness_shortterm()),
+        momentary: window.momentary(),
+        short_term: window.short_term(),
     }
 }
 
@@ -77,19 +80,13 @@ impl Loudness {
         shared: Arc<Shared>,
     ) -> Result<Self, ebur128::Error> {
         let sounds = measured(strips, submasters);
-        let meters = (1..=sounds).map(|place| {
-            let mode = if place == sounds {
-                Mode::M | Mode::S | Mode::I | Mode::TRUE_PEAK | Mode::HISTOGRAM
-            } else {
-                Mode::M | Mode::S
-            };
-            EbuR128::new(2, rate, mode)
-        });
+        let whole = Mode::I | Mode::TRUE_PEAK | Mode::HISTOGRAM;
         Ok(Self {
             sound,
             shared,
             strips,
-            meters: meters.collect::<Result<_, _>>()?,
+            windows: (0..sounds).map(|_| LoudnessWindow::new(rate)).collect(),
+            programme: EbuR128::new(2, rate, whole)?,
             left: Vec::with_capacity(CHUNK),
             right: Vec::with_capacity(CHUNK),
         })
@@ -101,51 +98,47 @@ impl Loudness {
     ///
     /// Fails when the library that measures refuses the sound.
     pub fn update(&mut self) -> Result<Loudnesses, ebur128::Error> {
-        let width = self.meters.len() * 2;
+        let width = self.windows.len() * 2;
         loop {
             let frames = (self.sound.slots() / width).min(CHUNK);
-            if frames == 0 {
-                break;
-            }
             let Ok(chunk) = self.sound.read_chunk(frames * width) else {
                 break;
             };
+            if frames == 0 {
+                break;
+            }
             let (first, second) = chunk.as_slices();
-            for (place, meter) in self.meters.iter_mut().enumerate() {
+            for (place, window) in self.windows.iter_mut().enumerate() {
                 for (side, into) in [&mut self.left, &mut self.right].into_iter().enumerate() {
                     let all = first.iter().chain(second);
                     into.clear();
                     into.extend(all.skip(place * 2 + side).step_by(width));
                 }
-                meter.add_frames_planar_f32(&[&self.left, &self.right])?;
+                window.feed(&self.left, &self.right);
             }
+            // The stream is the last one, so its sound still stands there.
+            self.programme
+                .add_frames_planar_f32(&[&self.left, &self.right])?;
             chunk.commit_all();
         }
-        let now: Vec<Loud> = self.meters.iter().map(loud).collect();
-        let (strips, rest) = now.split_at(self.strips);
-        let stream = self.meters.last().map(|meter| {
-            let peaks = [0, 1].map(|side| meter.true_peak(side).unwrap_or(0.0));
-            StreamLoud {
-                now: loud(meter),
-                integrated: real(meter.loudness_global()),
-                true_peak: real(Ok(20.0 * peaks[0].max(peaks[1]).log10())),
-            }
-        });
+        let mut now: Vec<Loud> = self.windows.iter().map(loud).collect();
+        let stream = now.pop().unwrap_or_default();
+        let submasters = now.split_off(self.strips);
+        let peaks = [0, 1].map(|side| self.programme.true_peak(side).unwrap_or(0.0));
         Ok(Loudnesses {
-            strips: strips.to_vec(),
-            submasters: rest
-                .split_last()
-                .map(|(_, s)| s.to_vec())
-                .unwrap_or_default(),
-            stream: stream.unwrap_or_default(),
+            strips: now,
+            submasters,
+            stream: StreamLoud {
+                now: stream,
+                integrated: real(self.programme.loudness_global()),
+                true_peak: real(Ok(20.0 * peaks[0].max(peaks[1]).log10())),
+            },
         })
     }
 
     /// Starts the integrated loudness and the true peak of the stream anew.
     pub fn begin_again(&mut self) {
-        if let Some(stream) = self.meters.last_mut() {
-            stream.reset();
-        }
+        self.programme.reset();
     }
 
     /// Frames that were not measured because this side was behind.
@@ -154,5 +147,25 @@ impl Loudness {
         self.shared
             .unmeasured
             .load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn half_a_second_of_every_sound_fits_and_all_of_it_is_taken() {
+        let sounds = measured(2, 1);
+        let (mut sound, taken) = ring(48_000, sounds);
+        assert_eq!(sound.slots(), 24_000 * 4 * 2);
+        let shared = Arc::new(Shared::default());
+        let mut loudness = Loudness::new(48_000, 2, 1, taken, shared).unwrap();
+        for _ in 0..3 * sounds * 2 {
+            sound.push(0.0).unwrap();
+        }
+        let read = loudness.update().unwrap();
+        assert_eq!((read.strips.len(), read.submasters.len()), (2, 1));
+        assert_eq!(sound.slots(), 24_000 * 4 * 2, "even three frames are taken");
     }
 }

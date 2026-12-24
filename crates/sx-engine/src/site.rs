@@ -31,7 +31,8 @@ pub struct Site {
 pub struct SubmasterSite {
     pub id: String,
     pub name: String,
-    /// The submaster whose sound steers this one's inserts (a ducking gate).
+    /// The submaster whose sound steers this one's inserts (a ducking gate). It
+    /// is heard as that one leaves its inserts, before its fader.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
     #[serde(default, rename = "insert", skip_serializing_if = "Vec::is_empty")]
@@ -94,6 +95,16 @@ impl InsertSite {
         }
     }
 
+    /// Whether it may add delay.
+    fn may_wait(&self) -> bool {
+        match self {
+            Self::Plugins(_) => true,
+            Self::Gate(settings) => settings.look_ahead_ms != 0.0,
+            Self::Compressor(settings) => settings.look_ahead_ms != 0.0,
+            Self::Equaliser(_) => false,
+        }
+    }
+
     /// Whether it goes by the key of its submaster.
     fn is_keyed(&self) -> bool {
         matches!(self, Self::Gate(settings) if settings.keyed)
@@ -137,6 +148,8 @@ pub enum SiteError {
     Insert { who: String, error: SettingError },
     #[error("{0}: an insert goes by a key, and there is none")]
     NoKey(String),
+    #[error("{0}: behind an insert that goes by a key there is one that adds delay")]
+    KeyTooEarly(String),
     #[error("the strip {0:?} has no source")]
     NoSource(String),
     #[error("{who} has {found} channels; one or two are possible")]
@@ -202,7 +215,14 @@ fn check_inserts(
     inserts: &[InsertSite],
     key: bool,
 ) -> Result<(), SiteError> {
+    let mut keyed = false;
     for insert in inserts {
+        // The key is in its place behind all inserts. By what an insert behind
+        // the keyed one adds, the key would come too late.
+        if keyed && insert.may_wait() {
+            return Err(SiteError::KeyTooEarly(who()));
+        }
+        keyed = keyed || insert.is_keyed();
         insert
             .check()
             .map_err(|error| SiteError::Insert { who: who(), error })?;
@@ -460,6 +480,16 @@ mod tests {
         insert.clone()
     }
 
+    /// The same insert with a look-ahead.
+    fn ahead(mut insert: InsertSite) -> InsertSite {
+        match &mut insert {
+            InsertSite::Gate(gate) => gate.look_ahead_ms = 1.5,
+            InsertSite::Compressor(compressor) => compressor.look_ahead_ms = 1.5,
+            _ => {}
+        }
+        insert
+    }
+
     #[test]
     fn a_key_is_only_where_a_submaster_has_one() {
         let mut site = site();
@@ -472,6 +502,20 @@ mod tests {
         gate(&mut site, |g| g.keyed = false);
         site.submasters[0].inserts = vec![keyed.clone()];
         assert_eq!(site.check(&inputs()), Ok(()));
+        let behind = |last: InsertSite| {
+            let mut site = site.clone();
+            site.submasters[0].inserts.push(last);
+            site.check(&inputs()).map_err(|e| e.to_string())
+        };
+        let wrong = "the submaster \"room\": behind an insert that goes by a key there is one that adds delay";
+        let [plugins, wall] = [0, 1].map(|k| site.submasters[1].inserts[k].clone());
+        assert_eq!(behind(plugins), Err(wrong.into()));
+        assert_eq!(behind(wall.clone()), Ok(()));
+        assert_eq!(behind(ahead(wall)), Err(wrong.into()));
+        let [gate, equaliser] = [0, 1].map(|k| site.strips[1].sources[0].inserts[k].clone());
+        assert_eq!(behind(gate.clone()), Ok(()));
+        assert_eq!(behind(ahead(gate)), Err(wrong.into()));
+        assert_eq!(behind(equaliser), Ok(()));
         site.submasters[1].inserts = vec![keyed.clone()];
         assert_eq!(
             site.check(&inputs()),

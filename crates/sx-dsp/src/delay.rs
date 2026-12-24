@@ -4,14 +4,18 @@
 //! line keeps frames by that time, not by how many came: when a block is lost
 //! on the way, its place stays empty and everything after it is heard when it
 //! should be. A line that counted would play the rest early for good, and the
-//! sound would no longer fit the picture.
+//! sound would no longer fit the picture. For the same reason nothing that
+//! came is thrown away when time makes a jump: a frame is heard at its time.
 
-/// A hole up to this long is filled with silence, so that the sound before it
-/// is still heard. After a longer one the line starts again empty: filling it
-/// would take too long in the sound thread.
-const FILL_MS: usize = 100;
+use core::cmp::Ordering;
+
+/// How long the first sound takes to come in.
+const FADE_MS: usize = 50;
 /// How long a change of the wait takes, from the old place to the new one.
 const MOVE_MS: usize = 20;
+/// Frames of a hole whose places are silenced within one block. The rest waits
+/// for the next blocks, so that a long hole costs no more than a short one.
+const SILENCED_AT_ONCE: u64 = 4096;
 
 /// A stereo delay line. Samples are kept as `f32`, which holds the 24 bits of
 /// a network's sample exactly.
@@ -21,17 +25,19 @@ pub struct Delay {
     right: Box<[f32]>,
     longest: u64,
     /// The time of the frame after the last one written.
-    end: u64,
-    /// Nothing was written before this time.
+    end: Option<u64>,
+    /// Nothing before this time is in the line; the sound comes in from here.
     since: u64,
-    begun: bool,
+    /// Times that never came, from one on and up to another, whose places
+    /// still hold something older.
+    hole: (u64, u64),
     wait: u64,
     /// The wait asked for; reached by a move once the one before is done.
     asked: u64,
     /// The wait moved to, and the frames of the move that are left.
     moving: Option<(u64, u32)>,
-    fill: u64,
     move_frames: u32,
+    fade: u64,
 }
 
 impl Delay {
@@ -43,17 +49,17 @@ impl Delay {
         let ms = rate as usize / 1000;
         let wait = wait.min(longest) as u64;
         Self {
-            left: vec![0.0; frames].into(),
-            right: vec![0.0; frames].into(),
+            left: silence(frames),
+            right: silence(frames),
             longest: longest as u64,
-            end: 0,
+            end: None,
             since: 0,
-            begun: false,
+            hole: (0, 0),
             wait,
             asked: wait,
             moving: None,
-            fill: (FILL_MS * ms).min(frames) as u64,
             move_frames: u32::try_from(MOVE_MS * ms).unwrap_or(u32::MAX).max(1),
+            fade: (FADE_MS * ms) as u64,
         }
     }
 
@@ -75,14 +81,15 @@ impl Delay {
     pub fn process(&mut self, start: u64, sound: [&mut [f64]; 2]) {
         let [left, right] = sound;
         let frames = left.len().min(right.len()) as u64;
-        self.catch_up(start);
+        self.follow(start);
         write(&mut self.left, start, left);
         write(&mut self.right, start, right);
-        self.end = start.saturating_add(frames);
+        self.end = Some(start.saturating_add(frames));
+        self.silence(SILENCED_AT_ONCE);
         if self.moving.is_none() && self.asked != self.wait {
             self.moving = Some((self.asked, self.move_frames));
         }
-        for (at, (l, r)) in (start..).zip(left.iter_mut().zip(right.iter_mut())) {
+        for (at, (l, r)) in times(start).zip(left.iter_mut().zip(right.iter_mut())) {
             let (mut out_l, mut out_r) = self.read(at, self.wait);
             if let Some((goal, rest)) = &mut self.moving {
                 *rest -= 1;
@@ -101,30 +108,72 @@ impl Delay {
         }
     }
 
-    /// Makes the line ready for a block that begins at `start`.
-    fn catch_up(&mut self, start: u64) {
-        if !self.begun {
-            self.begun = true;
+    /// Goes to the time `start`, the next one to be written.
+    fn follow(&mut self, start: u64) {
+        let Some(end) = self.end else {
             self.since = start;
-        } else if start < self.end || start - self.end > self.fill {
-            // Time went back, or the hole is long: what is in the line has no
-            // place on the new time line.
-            self.since = start;
-        } else {
-            for at in self.end..start {
-                put(&mut self.left, at, 0.0);
-                put(&mut self.right, at, 0.0);
+            return;
+        };
+        match start.cmp(&end) {
+            Ordering::Equal => {}
+            Ordering::Greater => {
+                self.silence(u64::MAX);
+                self.hole = (end, start);
+            }
+            Ordering::Less => {
+                // The same times come again. What lies before them is still
+                // good, as far as the line reaches back.
+                let oldest = end.saturating_sub(self.left.len() as u64);
+                self.since = self.since.max(oldest).min(start);
+                self.hole.1 = self.hole.1.min(start);
             }
         }
     }
 
+    /// Silences the places of up to `frames` more frames that never came.
+    fn silence(&mut self, frames: u64) {
+        // What is older than the line is long has given its place away.
+        let oldest = self.end.unwrap_or(0).saturating_sub(self.left.len() as u64);
+        let from = self.hole.0.max(oldest);
+        let to = from.saturating_add(frames).min(self.hole.1);
+        for at in from..to {
+            put(&mut self.left, at, 0.0);
+            put(&mut self.right, at, 0.0);
+        }
+        self.hole.0 = from.max(to);
+    }
+
     /// The frame that is `wait` older than the time `at`.
     fn read(&self, at: u64, wait: u64) -> (f64, f64) {
-        match at.checked_sub(wait) {
-            Some(time) if time >= self.since => (get(&self.left, time), get(&self.right, time)),
-            _ => (0.0, 0.0),
+        let Some(time) = at.checked_sub(wait) else {
+            return (0.0, 0.0);
+        };
+        let Some(age) = time.checked_sub(self.since) else {
+            return (0.0, 0.0);
+        };
+        if (self.hole.0..self.hole.1).contains(&time) {
+            return (0.0, 0.0);
         }
+        let (left, right) = (get(&self.left, time), get(&self.right, time));
+        if age < self.fade {
+            let gain = age as f64 / self.fade as f64;
+            return (left * gain, right * gain);
+        }
+        (left, right)
     }
+}
+
+/// A line of silence whose memory is really there, not only promised, so that
+/// the sound thread is not the first to touch it.
+fn silence(frames: usize) -> Box<[f32]> {
+    let mut line = Vec::with_capacity(frames);
+    line.resize(frames, 0.0);
+    line.into()
+}
+
+/// The times from `start` on.
+fn times(start: u64) -> impl Iterator<Item = u64> {
+    (0..).map(move |k| start.wrapping_add(k))
 }
 
 /// The place of the time `at` in a line of `frames` frames, a power of two.
@@ -146,7 +195,7 @@ fn get(line: &[f32], at: u64) -> f64 {
 }
 
 fn write(line: &mut [f32], start: u64, sound: &[f64]) {
-    for (at, sample) in (start..).zip(sound) {
+    for (at, sample) in times(start).zip(sound) {
         put(line, at, *sample as f32);
     }
 }
@@ -156,146 +205,191 @@ mod tests {
     use super::*;
 
     const RATE: u32 = 96_000;
+    /// The frames in which sound comes in.
+    const FADE: u64 = 4_800;
 
-    /// Sound in which every frame says its own time.
-    fn block(start: u64, frames: usize) -> (Vec<f64>, Vec<f64>) {
-        let left: Vec<f64> = (0..frames).map(|k| (start + k as u64) as f64).collect();
-        let right = left.iter().map(|x| -x).collect();
-        (left, right)
+    /// What the frame of the time `time` says in these tests, when the sound
+    /// came in at `since`.
+    fn said(time: u64, since: u64) -> f64 {
+        match time.checked_sub(since) {
+            None => 0.0,
+            Some(age) => time as f64 * (age.min(FADE) as f64 / FADE as f64),
+        }
     }
 
-    fn run(line: &mut Delay, start: u64, frames: usize) -> (Vec<f64>, Vec<f64>) {
-        let (mut left, mut right) = block(start, frames);
+    /// Runs a block in which every frame says its own time, the right side
+    /// with a minus; gives the left one.
+    fn run(line: &mut Delay, start: u64, frames: usize) -> Vec<f64> {
+        let mut left: Vec<f64> = (0..frames).map(|k| (start + k as u64) as f64).collect();
+        let mut right: Vec<f64> = left.iter().map(|x| -x).collect();
         line.process(start, [&mut left, &mut right]);
-        (left, right)
+        assert!(left.iter().zip(&right).all(|(l, r)| *l == -*r));
+        left
+    }
+
+    /// Runs blocks from `from` up to `to`, which must be whole blocks apart,
+    /// and checks each frame against `due`.
+    fn check(line: &mut Delay, from: u64, to: u64, due: impl Fn(u64) -> f64) {
+        for start in (from..to).step_by(128) {
+            for (at, l) in (start..).zip(run(line, start, 128)) {
+                assert!((l - due(at)).abs() < 1e-6, "at {at}: {l}, not {}", due(at));
+            }
+        }
     }
 
     #[test]
-    fn every_frame_comes_out_when_it_is_due() {
+    fn every_frame_comes_out_when_it_is_due_and_the_first_ones_softly() {
         let mut line = Delay::new(RATE, 1000, 128, 300);
         let mut start = 5_000;
-        for frames in [128, 1, 77, 128, 128, 128, 128, 0, 64, 128, 128, 128] {
-            let (left, right) = run(&mut line, start, frames);
-            for (at, (l, r)) in (start..).zip(left.iter().zip(&right)) {
-                let due = if at < 5_300 { 0.0 } else { (at - 300) as f64 };
-                assert_eq!((*l, *r), (due, -due), "at {at}");
+        for frames in [128, 1, 77, 128, 0, 64].into_iter().cycle().take(100) {
+            let left = run(&mut line, start, frames);
+            for (at, l) in (start..).zip(left) {
+                let due = said(at - 300, 5_000);
+                assert!((l - due).abs() < 1e-6, "at {at}: {l}");
             }
             start += frames as u64;
         }
+        assert_eq!(run(&mut line, start, 1), [(start - 300) as f64]);
     }
 
     #[test]
     fn the_shortest_and_the_longest_wait_work() {
         for wait in [0, 1000] {
-            let mut line = Delay::new(RATE, 1000, 128, wait);
-            for k in 0..40 {
-                let start = 1 + k * 128;
-                let (left, _) = run(&mut line, start, 128);
-                for (at, l) in (start..).zip(left) {
-                    let due = at.checked_sub(wait as u64).filter(|t| *t >= 1).unwrap_or(0);
-                    assert_eq!(l, due as f64);
-                }
-            }
+            let mut line = Delay::new(RATE, 1000, 128, wait as usize);
+            check(&mut line, 1, 12_801, |at| said(at.saturating_sub(wait), 1));
         }
     }
 
     #[test]
-    fn a_lost_block_leaves_a_hole_and_nothing_moves() {
-        let mut line = Delay::new(RATE, 1000, 128, 300);
-        let mut heard = Vec::new();
-        for k in (0..30).filter(|k| *k != 7) {
-            let start = k * 128;
-            heard.extend((start..).zip(run(&mut line, start, 128).0));
-        }
-        for (at, l) in heard {
-            let due = at.saturating_sub(300);
-            let lost = (7 * 128..8 * 128).contains(&due);
-            assert_eq!(l, if lost { 0.0 } else { due as f64 }, "at {at}");
-        }
-    }
-
-    #[test]
-    fn after_a_long_hole_or_a_step_back_the_line_starts_empty() {
-        for restart in [100_000, 10] {
-            let mut line = Delay::new(RATE, 1000, 128, 300);
-            for k in 0..10 {
-                run(&mut line, 20_000 + k * 128, 128);
-            }
-            for k in 0..10 {
-                let start = restart + k * 128;
-                for (at, l) in (start..).zip(run(&mut line, start, 128).0) {
-                    let due = if at < restart + 300 { 0 } else { at - 300 };
-                    assert_eq!(l, due as f64, "restart {restart} at {at}");
-                }
-            }
+    fn a_hole_of_any_length_moves_nothing_and_loses_nothing_that_came() {
+        // The line holds 32768 frames.
+        for hole in [128, 9_600, 9_728, 30_080, 32_768, 1_000_064] {
+            let mut line = Delay::new(RATE, 20_000, 128, 15_000);
+            check(&mut line, 0, 38_400, |at| {
+                said(at.saturating_sub(15_000), 0)
+            });
+            let begins = 38_400 + hole;
+            let due = |at: u64| {
+                let lost = (38_400..begins).contains(&(at - 15_000));
+                if lost { 0.0 } else { (at - 15_000) as f64 }
+            };
+            check(&mut line, begins, begins + 64_000, due);
         }
     }
 
     #[test]
-    fn the_longest_hole_that_is_filled_keeps_the_sound_before_it() {
-        let hole = 9_600;
+    fn a_second_hole_right_after_a_long_one_is_silent_too() {
         let mut line = Delay::new(RATE, 20_000, 128, 15_000);
-        for k in 0..100 {
-            run(&mut line, k * 128, 128);
+        check(&mut line, 0, 38_400, |at| {
+            said(at.saturating_sub(15_000), 0)
+        });
+        // One block between a hole of 12800 frames and one of 1280.
+        let came = |time: u64| time < 38_400 || (51_200..51_328).contains(&time) || time >= 52_608;
+        let due = |at: u64| {
+            if came(at - 15_000) {
+                (at - 15_000) as f64
+            } else {
+                0.0
+            }
+        };
+        check(&mut line, 51_200, 51_328, due);
+        check(&mut line, 52_608, 102_528, due);
+    }
+
+    #[test]
+    fn a_step_back_keeps_what_lies_before_it() {
+        for back in [128, 5_120] {
+            let mut line = Delay::new(RATE, 20_000, 128, 15_000);
+            check(&mut line, 0, 38_400, |at| {
+                said(at.saturating_sub(15_000), 0)
+            });
+            let again = 38_400 - back;
+            check(&mut line, again, again + 64_000, |at| (at - 15_000) as f64);
         }
-        let start = 12_800 + hole;
-        assert_eq!(run(&mut line, start, 128).0[0], (start - 15_000) as f64);
+        // So far back that the line does not reach there any more: from the
+        // oldest frame it still holds, the sound comes in again.
         let mut line = Delay::new(RATE, 20_000, 128, 15_000);
-        for k in 0..100 {
-            run(&mut line, k * 128, 128);
-        }
-        assert_eq!(run(&mut line, start + 1, 128).0[0], 0.0);
+        check(&mut line, 0, 64_000, |at| {
+            said(at.saturating_sub(15_000), 0)
+        });
+        let oldest = 64_000 - 32_768;
+        check(&mut line, 38_400, 96_000, |at| said(at - 15_000, oldest));
+        // And farther than the whole line: from the start.
+        let mut line = Delay::new(RATE, 20_000, 128, 15_000);
+        check(&mut line, 100_000, 164_000, |at| said(at - 15_000, 100_000));
+        check(&mut line, 20_000, 52_000, |at| said(at - 15_000, 20_000));
+    }
+
+    #[test]
+    fn a_step_back_into_a_hole_leaves_no_old_sound() {
+        let mut line = Delay::new(RATE, 20_000, 128, 15_000);
+        check(&mut line, 0, 64_000, |at| {
+            said(at.saturating_sub(15_000), 0)
+        });
+        // A hole of 16000 frames; after one block, 8000 frames back into it.
+        let first = |at: u64| {
+            if at - 15_000 < 64_000 {
+                (at - 15_000) as f64
+            } else {
+                0.0
+            }
+        };
+        check(&mut line, 80_000, 80_128, first);
+        let due = |at: u64| {
+            let time = at - 15_000;
+            let lost = (64_000..72_128).contains(&time);
+            if lost { 0.0 } else { time as f64 }
+        };
+        check(&mut line, 72_128, 130_000, due);
     }
 
     #[test]
     fn a_new_wait_is_reached_in_twenty_milliseconds_without_a_jump() {
         let mut line = Delay::new(RATE, 1000, 128, 300);
-        for k in 0..10 {
-            run(&mut line, k * 128, 128);
-        }
+        check(&mut line, 0, 6_400, |at| said(at.saturating_sub(300), 0));
         line.set_wait(500);
         assert_eq!(line.wait(), 500);
-        let mut before = (1280 - 1 - 300) as f64;
-        for k in 10..40 {
-            let start = k * 128;
-            for (at, l) in (start..).zip(run(&mut line, start, 128).0) {
-                let moved = at - 1280 + 1;
-                if moved >= 1920 {
-                    assert_eq!(l, (at - 500) as f64, "at {at}");
-                } else {
-                    // The sound rises by one a frame; the move takes 200 off
-                    // over 1920 frames.
-                    assert!(
-                        (l - before - 1.0 + 200.0 / 1920.0).abs() < 1e-6,
-                        "at {at}: {l}"
-                    );
-                }
-                before = l;
-            }
-        }
+        // The sound rises by one a frame; the move takes 200 off over 1920.
+        check(&mut line, 6_400, 12_800, |at| {
+            let moved = (at - 6_400 + 1).min(1_920) as f64 / 1_920.0;
+            (at - 300) as f64 - 200.0 * moved
+        });
     }
 
     #[test]
     fn a_wait_asked_for_during_a_move_is_reached_after_it() {
         let mut line = Delay::new(RATE, 1000, 128, 300);
-        run(&mut line, 0, 128);
+        check(&mut line, 0, 6_400, |at| said(at.saturating_sub(300), 0));
         line.set_wait(500);
-        run(&mut line, 128, 128);
+        run(&mut line, 6_400, 128);
         line.set_wait(100);
-        for k in 2..40 {
-            run(&mut line, k * 128, 128);
+        check(&mut line, 6_528, 6_400 + 1_920, |at| {
+            (at - 300) as f64 - 200.0 * ((at - 6_400 + 1) as f64 / 1_920.0)
+        });
+        for start in (8_320..10_240).step_by(128) {
+            run(&mut line, start, 128);
         }
-        assert_eq!(run(&mut line, 40 * 128, 1).0, [(40 * 128 - 100) as f64]);
+        check(&mut line, 10_240, 12_800, |at| (at - 100) as f64);
     }
 
     #[test]
     fn a_wait_longer_than_the_line_is_cut_to_it() {
         let mut line = Delay::new(RATE, 1000, 128, 0);
         line.set_wait(5000);
-        for k in 0..60 {
-            run(&mut line, k * 128, 128);
-        }
         assert_eq!(line.wait(), 1000);
-        assert_eq!(run(&mut line, 60 * 128, 1).0, [(60 * 128 - 1000) as f64]);
+        for start in (0..7_680).step_by(128) {
+            run(&mut line, start, 128);
+        }
+        check(&mut line, 7_680, 8_960, |at| (at - 1_000) as f64);
+        assert_eq!(Delay::new(RATE, 1000, 128, 5000).wait(), 1000);
+    }
+
+    #[test]
+    fn the_end_of_all_time_is_no_reason_to_stop() {
+        let mut line = Delay::new(RATE, 1000, 128, 0);
+        for start in [u64::MAX - 200, u64::MAX - 72, u64::MAX] {
+            let (mut left, mut right) = ([0.5; 128], [0.5; 128]);
+            line.process(start, [&mut left, &mut right]);
+        }
     }
 }

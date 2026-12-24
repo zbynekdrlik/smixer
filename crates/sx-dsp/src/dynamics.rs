@@ -1,6 +1,8 @@
 //! What the gate and the compressor share: settings in decibels and
 //! milliseconds, the look-ahead, and a level that moves in time.
 
+use core::cmp::Ordering;
+
 /// A setting that cannot be.
 #[derive(Clone, Copy, Debug, PartialEq, thiserror::Error)]
 #[error("{what} {value} is not between {from} and {to}")]
@@ -55,8 +57,8 @@ pub(crate) struct Level {
     down: f64,
 }
 
-/// Nearer than this, in dB, the way is done.
-const THERE: f64 = 1e-6;
+/// The way is done when less than half of this part of a dB is left.
+const FINEST: f64 = 1e6;
 
 impl Level {
     pub fn new(up_ms: f64, down_ms: f64, rate: u32, db: f64) -> Self {
@@ -71,14 +73,18 @@ impl Level {
     /// Moves for one frame towards `to` dB; gives the gain of this frame. At
     /// rest at 0 dB that is exactly one.
     pub fn towards(&mut self, to: f64) -> f64 {
-        if self.db != to {
-            let left = if to > self.db { self.up } else { self.down };
-            self.db = to + (self.db - to) * left;
-            if (self.db - to).abs() < THERE {
-                self.db = to;
-            }
-            self.gain = gain(self.db);
-        }
+        let left = match to.partial_cmp(&self.db) {
+            Some(Ordering::Greater) => self.up,
+            Some(Ordering::Less) => self.down,
+            _ => return self.gain,
+        };
+        let rest = (self.db - to) * left;
+        self.db = if (rest * FINEST).round() == 0.0 {
+            to
+        } else {
+            to + rest
+        };
+        self.gain = gain(self.db);
         self.gain
     }
 }
@@ -100,6 +106,11 @@ impl Ahead {
 
     pub fn frames(&self) -> usize {
         self.waiting.len()
+    }
+
+    /// Forgets the sound that waits.
+    pub fn clear(&mut self) {
+        self.waiting.fill((0.0, 0.0));
     }
 
     /// Takes a frame and gives the one it lets out.

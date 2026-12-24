@@ -139,6 +139,10 @@ impl Insert for Gate {
             *r = out_r * gain;
         }
     }
+
+    fn restart(&mut self) {
+        self.ahead.clear();
+    }
 }
 
 #[cfg(test)]
@@ -204,6 +208,18 @@ mod tests {
                 .iter()
                 .all(|g| db(*g) < -9.999)
         );
+    }
+
+    #[test]
+    fn the_level_of_the_threshold_opens_and_that_of_the_return_holds() {
+        let settings = GateSettings {
+            hold_ms: 0.0,
+            ..settings()
+        };
+        let mut gate = Gate::new(&settings, RATE).unwrap();
+        gains(&mut gate, gain(-40.0), 100 * MS);
+        assert_eq!(gains(&mut gate, gain(-46.0), 100 * MS).last(), Some(&1.0));
+        assert!(gains(&mut gate, gain(-46.001), 1)[0] < 1.0);
     }
 
     #[test]
@@ -276,6 +292,11 @@ mod tests {
         gate.process([&mut left, &mut right], [&[], &[]]);
         assert_eq!(left[443], 0.0);
         assert!((left[444] - 0.5).abs() < 1e-6, "{}", left[444]);
+        // What waited is forgotten when it starts again.
+        gate.restart();
+        gate.process([&mut left, &mut right], [&[], &[]]);
+        assert!(left[..144].iter().chain(&right[..144]).all(|x| *x == 0.0));
+        assert!(left[144..].iter().any(|x| *x != 0.0));
     }
 
     #[test]

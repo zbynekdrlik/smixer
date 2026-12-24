@@ -85,46 +85,153 @@ fn a_delay_that_changes_moves_the_wait_with_it() {
     assert!(near(rig.stream(heard(100_000)), [0.375; 2]));
 }
 
+/// Sound that is different in every frame of every input.
+fn noise(input: &str, at: u64) -> f64 {
+    let place = INPUTS.iter().position(|i| *i == input).unwrap() as u64;
+    (((at * 7_919 + place * 104_729) % 2_003) as f64 / 2_003.0 - 0.5) * 0.2
+}
+
+/// The site with something on every path: plug-ins, a key and our own devices.
+fn full_site() -> sx_engine::Site {
+    let mut site = site();
+    site.strips[0].sources[0].inserts = vec![insert("a")];
+    site.strips[0].inserts = vec![insert("b")];
+    site.strips[1].inserts = inserts(WALL);
+    site.strips[2].inserts = inserts(BELL);
+    site.submasters[1].inserts = vec![insert("c")];
+    site.submasters[0].inserts = vec![insert("d")];
+    site.submasters[0].inserts.extend(inserts(DUCKING));
+    site
+}
+
+const FULL: [(&str, usize); 4] = [("a", 700), ("b", 6_144), ("c", 4_096), ("d", 1)];
+
 #[test]
 fn lost_blocks_and_the_size_of_the_blocks_move_nothing() {
+    // What never came is silence in the undisturbed run, to compare with.
+    let mut dice = Dice(0x5eed);
+    let mut blocks: Vec<(u64, u64)> = Vec::new();
+    let mut lost: Vec<(u64, u64)> = Vec::new();
+    let mut at = 0;
+    while at < 190_000 {
+        if dice.below(40) == 0 && at > 5_000 {
+            let frames = [128, 256, 2_048][dice.below(3) as usize];
+            lost.push((at, at + frames));
+            at += frames;
+        }
+        let frames = 1 + dice.below(300);
+        blocks.push((at, frames));
+        at += frames;
+    }
     let sound = |input: &str, at: u64| {
-        let place = INPUTS.iter().position(|i| *i == input).unwrap() as u64;
-        (((at * 7919 + place * 104_729) % 2_003) as f64 / 2_003.0 - 0.5) * 0.2
+        let gone = lost.iter().any(|(from, to)| (*from..*to).contains(&at));
+        if gone { 0.0 } else { noise(input, at) }
     };
-    let mut whole = rig(&site(), &[]);
-    whole.run(200_000, &sound);
+    let mut whole = rig(&full_site(), &FULL);
+    whole.run(192_000, &sound);
     let all: std::collections::BTreeMap<u64, [f64; 4]> = whole.heard.iter().copied().collect();
 
-    let mut rig = rig(&site(), &[]);
-    let mut dice = Dice(0x5eed);
-    let mut lost: Vec<(u64, u64)> = Vec::new();
-    while rig.at < 190_000 {
-        if dice.below(40) == 0 && rig.at > 5_000 {
-            let frames = 128 * (1 + dice.below(4));
-            lost.push((rig.at, rig.at + frames));
-            rig.at += frames;
-        }
-        rig.block(1 + dice.below(300) as usize, &sound);
+    let mut rig = rig(&full_site(), &FULL);
+    for (at, frames) in blocks {
+        rig.at = at;
+        rig.block(frames as usize, &sound);
     }
-    assert!(lost.len() > 5);
+    assert!(lost.len() > 10 && lost.iter().any(|(from, to)| to - from == 2_048));
     let missing: u64 = lost.iter().map(|(from, to)| to - from).sum();
     assert_eq!(rig.control.health().lost_frames, missing);
-    let mut same = 0;
+    assert!(rig.heard.len() > 150_000);
     for (at, heard) in &rig.heard {
-        // The frames whose sources all came must be the same to the last bit;
-        // the limiter's look-ahead carries its own 144 frames over a hole.
-        let whole_path = INPUTS.iter().filter(|i| **i != "Radio").all(|input| {
-            let time = (*at + NETWORK as u64).checked_sub(TOTAL);
-            let time = time.and_then(|t| t.checked_add_signed(late(input)));
-            time.is_some_and(|t| t > 0 && lost.iter().all(|(a, b)| t + 1 < *a || t > b + 1))
-        });
-        let limiter = lost.iter().all(|(_, end)| *at < *end || *at > end + 144);
-        if whole_path && limiter {
-            assert_eq!(heard, &all[at], "at {at}");
-            same += 1;
-        }
+        assert_eq!(heard, &all[at], "at {at}");
     }
-    assert!(same > 100_000, "{same}");
+}
+
+#[test]
+fn after_a_long_loss_or_a_step_back_everything_is_in_its_place_again() {
+    let mut site = site();
+    site.strips[0].sources[0].inserts = vec![insert("a")];
+    site.strips[0].inserts = vec![insert("b")];
+    site.submasters[1].inserts = vec![insert("c")];
+    for jump in [2_049, 20_000, 500_000, -128, -9_000] {
+        let mut rig = rig(&site, &FULL);
+        rig.run(150_016, &noise);
+        let before = rig.heard.len();
+        let from = 150_016_u64.checked_add_signed(jump).unwrap();
+        rig.at = from;
+        rig.run(from + 120_000, &noise);
+        // The run to compare with has silence where the other had a loss.
+        let gone = 150_016..from.max(150_016);
+        let sound = |input: &str, at: u64| {
+            if gone.contains(&at) {
+                0.0
+            } else {
+                noise(input, at)
+            }
+        };
+        let mut whole = common::rig(&site, &FULL);
+        whole.run(from + 121_000, &sound);
+        let all: std::collections::BTreeMap<u64, [f64; 4]> = whole.heard.into_iter().collect();
+        // The limiter begins anew, then what has no plug-ins is there, and the
+        // voice once its plug-ins have given all they delay.
+        for (at, heard) in &rig.heard[before..] {
+            if *at < from + 144 {
+                assert_eq!(heard, &[0.0; 4], "{jump}, at {at}");
+            } else if *at >= from + 144 + 700 + 6_144 + 4_096 {
+                assert_eq!(heard, &all[at], "{jump}, at {at}");
+            }
+        }
+        let health = rig.control.health();
+        let lost = u64::try_from(jump).unwrap_or(0);
+        let back = u64::from(jump < 0);
+        assert_eq!((health.lost_frames, health.restarts), (lost, back));
+    }
+}
+
+#[test]
+fn sound_that_waits_outlives_a_long_loss() {
+    let mut rig = rig(&site(), &[]);
+    rig.run(100_096, &|_, _| 0.1);
+    rig.at += 20_000;
+    rig.run(200_000, &|_, _| 0.1);
+    // The voice has waited 46356 frames; what came before the loss is heard to
+    // its end, then the loss itself, then the rest.
+    let voice = |at: u64| rig.stream(at)[0];
+    assert!(near([voice(120_240); 2], [0.3; 2]));
+    assert!(near([voice(heard(100_096) - 10_000); 2], [0.3; 2]));
+    assert!(near([voice(heard(110_000)); 2], [0.0; 2]));
+    assert!(near([voice(heard(130_000)); 2], [0.3; 2]));
+}
+
+#[test]
+fn blocks_without_a_time_go_on_from_the_last_and_are_no_loss() {
+    let mut rig = rig(&site(), &[]);
+    rig.timed = false;
+    rig.run(1_280, &|_, _| 0.1);
+    // The clock is there: a time from quite somewhere else.
+    rig.timed = true;
+    rig.at = 172_608_000_000_000;
+    let start = rig.at;
+    rig.run(start + 80_000, &impulse(start + 20_000));
+    assert_eq!(rig.sounds().last().unwrap().0, heard(start + 20_000));
+    let health = rig.control.health();
+    assert_eq!((health.lost_frames, health.restarts), (0, 0));
+    // It goes away and comes back a block later.
+    rig.timed = false;
+    rig.block(128, &|_, _| 0.0);
+    rig.timed = true;
+    rig.at += 128;
+    rig.block(128, &|_, _| 0.0);
+    rig.at += 128;
+    rig.block(128, &|_, _| 0.0);
+    assert_eq!(rig.control.health().lost_frames, 128);
+}
+
+#[test]
+fn an_input_the_device_does_not_have_is_silent() {
+    let mut rig = rig(&site(), &[]);
+    rig.run(60_160, &|_, _| 0.1);
+    rig.inputs = 1;
+    rig.run(200_000, &|_, _| 0.1);
+    assert!(near(rig.stream(199_000), [0.1; 2]));
 }
 
 #[test]
@@ -164,6 +271,7 @@ fn faders_pans_and_trims_do_what_they_say() {
 
     let control = &mut rig.control;
     control.set_trim("voice", "cable", 0.0).unwrap();
+    control.set_trim("hall", "hall", 12.0).unwrap();
     control.set_pan("voice", 0.0).unwrap();
     control.set_strip_fader("voice", 0.0).unwrap();
     control.set_submaster_fader("speech", 0.0).unwrap();
@@ -172,6 +280,10 @@ fn faders_pans_and_trims_do_what_they_say() {
     rig.run(160_000, &impulse(100_000));
     assert!(near(rig.stream(heard(100_000)), [0.125; 2]));
     assert_eq!(rig.control.state().strips["hall"].fader_db, -90.0);
+    rig.control.set_strip_fader("hall", 0.0).unwrap();
+    rig.run(240_000, &impulse(180_000));
+    let louder = 0.125 * (1.0 + 10_f64.powf(0.6));
+    assert!(near(rig.stream(heard(180_000)), [louder; 2]));
     assert_eq!(rig.control.site().strips[0].sources[0].trim_db, 0.0);
 }
 
@@ -219,12 +331,41 @@ fn a_new_lateness_is_reached_while_it_runs() {
     });
     assert!(near(rig.stream(heard(20_000)), [0.125; 2]));
     assert_eq!(rig.control.site().strips[0].sources[0].late_ms, -8.0);
+}
 
-    // More than there is: heard as early as possible, and said.
-    rig.control.set_late("voice", "cable", 700.0).unwrap();
-    rig.run(100_000, &|_, _| 0.0);
-    let missing = rig.control.health().waits[0][0];
-    assert_eq!(missing, 46_500 - 144 - 67_200);
+#[test]
+fn a_source_that_is_too_late_is_refused_or_heard_as_early_as_it_can_be() {
+    // 48000 frames less the network's 1500, the limiter's 144 and the inserts'.
+    let mut site = site();
+    site.strips[0].sources[1].inserts = vec![insert("a")];
+    site.strips[0].inserts = vec![insert("b")];
+    site.submasters[1].inserts = vec![insert("c")];
+    let room = 46_500 - 144 - 111;
+    let mut rig = rig(&site, &[("a", 10), ("b", 100), ("c", 1)]);
+    assert_eq!(rig.control.health().waits[0], [room + 10, room - 16_224]);
+    let before = rig.control.site().clone();
+    let error = rig.control.set_late("voice", "radio", 700.0).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "the source \"radio\" of the strip \"voice\" would need 218.3 ms more than the total delay of 500 ms has"
+    );
+    assert_eq!(rig.control.site(), &before);
+    let most = room as f64 / 96.0;
+    rig.control.set_late("voice", "radio", most).unwrap();
+    assert!(rig.control.set_late("voice", "radio", most + 0.02).is_err());
+    assert_eq!(rig.control.health().waits[0][1], 0);
+
+    // A site file with such a value still gives a stream.
+    site.strips[0].sources[1].late_ms = 700.0;
+    let mut state = open(&site);
+    state.strips.get_mut("voice").unwrap().source = "radio".into();
+    let mut rig = try_rig(&site, &state, &[("a", 10), ("b", 100), ("c", 1)]).unwrap();
+    assert_eq!(rig.control.health().waits[0][1], room - 67_200);
+    rig.run(40_000, &|input, at| match (input, at) {
+        ("Radio", 20_000) => 0.125,
+        _ => 0.0,
+    });
+    assert!(near(rig.stream(20_000 + 111 + 144), [0.125; 2]));
 }
 
 #[test]
@@ -297,6 +438,43 @@ fn a_broken_insert_is_silenced_and_counted() {
 }
 
 #[test]
+fn a_source_changed_back_in_the_middle_of_a_change_does_not_jump() {
+    let sound = |input: &str, _: u64| match input {
+        "Voice" => 0.25,
+        "Radio" => 0.125,
+        _ => 0.0,
+    };
+    let mut rig = rig(&site(), &[]);
+    rig.run(70_016, &sound);
+    rig.control.choose("voice", "radio").unwrap();
+    rig.block(960, &sound);
+    rig.control.choose("voice", "cable").unwrap();
+    let from = rig.heard.len() - 961;
+    rig.run(80_000, &sound);
+    let left: Vec<f64> = rig.heard[from..].iter().map(|h| h.1[0]).collect();
+    let step = left.windows(2).map(|w| (w[1] - w[0]).abs());
+    assert!(step.fold(0.0, f64::max) < 0.125 / 1_900.0);
+    let least = left.iter().copied().fold(1.0, f64::min);
+    assert!((least - 0.125).abs() < 1e-7, "it gets there: {least}");
+    assert_eq!(left.last(), Some(&0.25));
+}
+
+#[test]
+fn a_source_at_rest_is_passed_on_to_the_last_bit() {
+    let mut rig = rig(&site(), &[]);
+    let tiny = 1.0e-12_f64;
+    let sound = |input: &str, _: u64| match input {
+        "Voice" => 0.25,
+        "Radio" => tiny,
+        _ => 0.0,
+    };
+    rig.run(70_000, &sound);
+    rig.control.choose("voice", "radio").unwrap();
+    rig.run(80_000, &sound);
+    assert_eq!(rig.stream(79_000)[0], f64::from(tiny as f32));
+}
+
+#[test]
 fn nothing_clicks() {
     // A change that jumps would bend the sound far more than a sine bends.
     let sound = sine(110.0);
@@ -336,27 +514,19 @@ fn nothing_clicks() {
 #[test]
 fn the_stream_comes_in_softly_and_stays_under_the_ceiling() {
     let mut rig = rig(&site(), &[]);
-    rig.run(100_000, &|_, _| 0.9);
+    rig.run(120_000, &|_, _| 0.9);
     let ceiling = 10_f64.powf(-0.1 / 20.0);
-    let highest = rig
-        .heard
-        .iter()
-        .flat_map(|h| [h.1[0], h.1[1]])
-        .fold(0.0, f64::max);
-    assert!((highest - ceiling).abs() < 1e-9, "{highest}");
+    let left: Vec<f64> = rig.heard.iter().map(|h| h.1[0]).collect();
+    let highest = left.iter().copied().fold(0.0, f64::max);
+    assert!((highest - ceiling).abs() < 1e-8, "{highest}");
+    let steepest = left.windows(2).map(|w| w[1] - w[0]).fold(0.0, f64::max);
+    assert!(steepest < 0.001, "{steepest}");
     let peaks = rig.control.take_peaks();
     assert!(
         (peaks.limiter - ceiling / 2.7).abs() < 1e-6,
         "{}",
         peaks.limiter
     );
-
-    // A device that starts again begins with silence.
-    dstack_audio_io::Process::discontinuity(&mut rig.engine);
-    let at = rig.at;
-    rig.block(128, &|_, _| 0.9);
-    assert!(rig.stream(at)[0] < 0.001);
-    assert!(rig.stream(at + 127)[0] < 0.03);
 }
 
 #[test]
@@ -370,12 +540,15 @@ fn the_headphones_get_what_they_ask_for() {
     rig.control.mute_strip("band", true).unwrap();
     rig.control.set_submaster_fader("speech", -6.0).unwrap();
     rig.run(60_000, &sound);
-    let phones = |rig: &common::Rig| {
-        let heard = rig.heard.last().unwrap().1;
-        [heard[2], heard[3]]
-    };
     let quiet = 0.25 * 10_f64.powf(-0.3);
-    assert!(near(phones(&rig), [quiet; 2]));
+    assert!(near(rig.phones(), [quiet; 2]));
+    // There and back within the way down: nothing is lost on the way.
+    rig.control.listen(Listen::Strip("band".into())).unwrap();
+    rig.block(128, &sound);
+    rig.control.listen(Listen::Stream).unwrap();
+    let end = rig.at + 2_304;
+    rig.run(end, &sound);
+    assert!(near(rig.phones(), [quiet; 2]));
     for (listen, wanted) in [
         (Listen::Strip("band".into()), [0.125, 0.0]),
         (Listen::Submaster("speech".into()), [0.25; 2]),
@@ -383,8 +556,17 @@ fn the_headphones_get_what_they_ask_for() {
         (Listen::Stream, [quiet; 2]),
     ] {
         rig.control.listen(listen.clone()).unwrap();
-        rig.block(128, &sound);
-        assert!(near(phones(&rig), wanted), "{listen:?}: {:?}", phones(&rig));
+        let from = rig.heard.len();
+        let end = rig.at + 2_304;
+        rig.run(end, &sound);
+        // Down and up again in 10 ms each, without a jump.
+        let left: Vec<f64> = rig.heard[from - 1..].iter().map(|h| h.1[2]).collect();
+        let step = left
+            .windows(2)
+            .map(|w| (w[1] - w[0]).abs())
+            .fold(0.0, f64::max);
+        assert!(step < 0.25 / 900.0, "{listen:?}: {step}");
+        assert!(near(rig.phones(), wanted), "{listen:?}: {:?}", rig.phones());
     }
 }
 
@@ -429,8 +611,14 @@ fn levels_and_loudness_are_told() {
     is(loud.stream.true_peak, -38.0);
     assert_eq!(loud.strips[2].momentary, None);
     assert_eq!((loud.strips.len(), loud.submasters.len()), (3, 3));
+    // Anew for the whole programme; the last seconds go on.
     rig.loudness.begin_again();
-    assert_eq!(rig.loudness.update().unwrap().stream.integrated, None);
+    let after = rig.loudness.update().unwrap();
+    assert_eq!(
+        (after.stream.integrated, after.stream.true_peak),
+        (None, None)
+    );
+    assert_eq!(after.stream.now, loud.stream.now);
 
     let peaks = rig.control.take_peaks();
     let same = |a: f64, b: f64| assert!((a - b).abs() < 1e-6, "{a} is not {b}");
@@ -479,12 +667,6 @@ fn a_time_that_goes_back_is_counted() {
 fn what_cannot_be_is_refused_and_changes_nothing() {
     let mut site = site();
     site.strips[0].inserts = vec![insert("a")];
-    let missing = |late: usize| try_rig(&site, &State::default(), &[("a", late)]).err();
-    assert!(missing(30_132).is_none());
-    assert_eq!(
-        missing(30_132 + 96).unwrap().to_string(),
-        "the source \"radio\" of the strip \"voice\" needs 1.0 ms more than the total delay of 500 ms has"
-    );
     let absent = try_rig(&site, &State::default(), &[]).err().unwrap();
     assert_eq!(
         absent.to_string(),

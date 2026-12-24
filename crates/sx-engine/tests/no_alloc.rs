@@ -48,6 +48,7 @@ fn a_block_takes_no_memory_whatever_happens() {
             25 => control.listen(Listen::Stream).unwrap(),
             30 => rig.late["a"].store(dice.below(5_000) as usize, Relaxed),
             35 => at += 128 * dice.below(200),
+            37 => at += 128 * dice.below(16),
             40 => at /= 2,
             45 => {
                 rig.loudness.update().unwrap();
@@ -63,9 +64,6 @@ fn a_block_takes_no_memory_whatever_happens() {
         .at(at);
         let engine = &mut rig.engine;
         assert_no_alloc(|| {
-            if round % 50 == 7 {
-                engine.discontinuity();
-            }
             engine.process(&mut block);
         });
         at += frames as u64;

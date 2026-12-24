@@ -30,7 +30,7 @@ pub use site::{
 };
 pub use state::{FADER_MAX_DB, FADER_MIN_DB, Listen, State, StripState, SubmasterState, fader};
 
-use engine::{Source, Stereo, Strip, Submaster, change_ramp, fade_in, gain_ramp, latency};
+use engine::{Source, Stereo, Strip, Submaster, change_ramp, gain_ramp, latency, phones_ramp};
 use shared::{Shared, SourceShared, StripShared};
 
 /// What the stream never gets over, in dB of full scale.
@@ -79,12 +79,6 @@ pub enum BuildError {
     Insert {
         place: String,
         source: Box<dyn std::error::Error + Send + Sync>,
-    },
-    #[error("{who} needs {missing_ms:.1} ms more than the total delay of {total_ms} ms has")]
-    TooLate {
-        who: String,
-        missing_ms: f64,
-        total_ms: f64,
     },
     #[error("loudness cannot be measured")]
     Loudness(#[from] ebur128::Error),
@@ -139,8 +133,10 @@ fn boxed(
 ///
 /// # Errors
 ///
-/// Fails when the site does not fit together, when an insert cannot be made,
-/// and when a path needs more time than the total delay gives.
+/// Fails when the site does not fit together and when an insert cannot be
+/// made. A path that needs more time than the total delay gives is no reason:
+/// a stream with one sound too late is better than none. It is heard as early
+/// as it can be, and [`Health::waits`] says what is missing.
 pub fn build(
     site: &Site,
     saved: &State,
@@ -177,6 +173,7 @@ pub fn build(
     }
 
     let mut strips = Vec::with_capacity(site.strips.len());
+    let mut said = Vec::with_capacity(site.strips.len());
     for (strip, set) in site.strips.iter().zip(&settings.strips) {
         let submaster = site.submaster(&strip.submaster, String::new)?;
         let inserts = make(maker, rate, Place::Strip(&strip.id), &strip.inserts)?;
@@ -185,20 +182,16 @@ pub fn build(
                 .get(submaster)
                 .map_or(0, |submaster| latency(&submaster.inserts));
         let mut sources = Vec::with_capacity(strip.sources.len());
+        let mut rooms = Vec::with_capacity(strip.sources.len());
         for (source, set) in strip.sources.iter().zip(&set.sources) {
             let place = Place::Source {
                 strip: &strip.id,
                 source: &source.id,
             };
             let inserts = make(maker, rate, place, &source.inserts)?;
-            let wait = budget - set.late - after - latency(&inserts);
-            let Ok(waited) = usize::try_from(wait) else {
-                return Err(BuildError::TooLate {
-                    who: source.called(strip),
-                    missing_ms: -wait as f64 * 1000.0 / f64::from(rate),
-                    total_ms: site.total_ms,
-                });
-            };
+            let room = budget - after - latency(&inserts);
+            rooms.push(room);
+            let waited = usize::try_from(room - set.late).unwrap_or(0);
             // A source may turn out to be early by as much as it may be set.
             let longest = budget + frames(-site::LATE_MS.0, rate);
             let channel = |side: usize| {
@@ -215,6 +208,10 @@ pub fn build(
                 sound: Stereo::new(block),
             });
         }
+        said.push(StripShared {
+            sources: rooms.into_iter().map(SourceShared::new).collect(),
+            ..StripShared::default()
+        });
         strips.push(Strip {
             sources,
             chosen: set.source,
@@ -229,18 +226,7 @@ pub fn build(
     }
 
     let shared = Arc::new(Shared {
-        strips: site
-            .strips
-            .iter()
-            .map(|strip| StripShared {
-                sources: strip
-                    .sources
-                    .iter()
-                    .map(|_| SourceShared::default())
-                    .collect(),
-                ..StripShared::default()
-            })
-            .collect(),
+        strips: said,
         submasters: site.submasters.iter().map(|_| Default::default()).collect(),
         ..Shared::default()
     });
@@ -258,6 +244,7 @@ pub fn build(
         block,
         budget,
         next: None,
+        timed: false,
         strips,
         submasters,
         order: site.order()?,
@@ -265,7 +252,8 @@ pub fn build(
         stream: Stereo::new(block),
         headphones: Stereo::new(block),
         listen: settings.listen,
-        fade_in: fade_in(rate),
+        listen_next: settings.listen,
+        phones: phones_ramp(rate),
         settings: output,
         meters,
         shared: Arc::clone(&shared),

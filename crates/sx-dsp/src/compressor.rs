@@ -49,23 +49,17 @@ impl CompressorSettings {
     /// has lasted long enough.
     #[must_use]
     pub fn reduction_db(&self, level_db: f64) -> f64 {
-        let slope = 1.0 - 1.0 / self.ratio;
         let over = level_db - self.threshold_db;
-        if 2.0 * over <= -self.knee_db {
-            0.0
-        } else if 2.0 * over < self.knee_db {
-            let into = over + self.knee_db / 2.0;
-            slope * into * into / (2.0 * self.knee_db)
-        } else {
-            slope * over
-        }
+        let half = self.knee_db / 2.0;
+        // The part in the knee bends, the part over it is straight.
+        let within = (over + half).clamp(0.0, self.knee_db);
+        let bend = within * within / (2.0 * self.knee_db).max(f64::MIN_POSITIVE);
+        (1.0 - 1.0 / self.ratio) * (bend + (over - half).max(0.0))
     }
 }
 
 pub struct Compressor {
     settings: CompressorSettings,
-    /// Up to this peak it does nothing.
-    idle_to: f64,
     after: f64,
     level: Level,
     ahead: Ahead,
@@ -85,7 +79,6 @@ impl Compressor {
         let ahead = Ahead::new(frames(settings.look_ahead_ms, rate));
         Ok(Self {
             settings: *settings,
-            idle_to: gain(settings.threshold_db - settings.knee_db / 2.0),
             after: gain(settings.gain_db),
             // The level goes down in the attack and up again in the release.
             level: Level::new(settings.release_ms, settings.attack_ms, rate, 0.0),
@@ -103,17 +96,17 @@ impl Insert for Compressor {
     fn process(&mut self, sound: [&mut [f64]; 2], _key: [&[f64]; 2]) {
         let [left, right] = sound;
         for (l, r) in left.iter_mut().zip(right) {
-            let peak = l.abs().max(r.abs());
-            let reduction = if peak > self.idle_to {
-                self.settings.reduction_db(20.0 * peak.log10())
-            } else {
-                0.0
-            };
+            let level_db = 20.0 * l.abs().max(r.abs()).log10();
+            let reduction = self.settings.reduction_db(level_db);
             let gain = self.level.towards(self.lowest.next(-reduction)) * self.after;
             let (out_l, out_r) = self.ahead.next((*l, *r));
             *l = out_l * gain;
             *r = out_r * gain;
         }
+    }
+
+    fn restart(&mut self) {
+        self.ahead.clear();
     }
 }
 
@@ -186,6 +179,7 @@ mod tests {
         };
         assert_eq!(hard.reduction_db(-20.0), 0.0);
         assert_eq!(hard.reduction_db(-16.0), 3.0);
+        assert_eq!(hard.reduction_db(f64::NEG_INFINITY), 0.0);
         assert_eq!(wall().reduction_db(-3.0), 7.0);
     }
 
@@ -237,6 +231,9 @@ mod tests {
     #[test]
     fn the_gain_behind_it_is_there_at_rest() {
         let mut compressor = Compressor::new(&wall(), RATE).unwrap();
+        let out = run(&mut compressor, 0.1, 2_000);
+        assert!(out[959] == f64::NEG_INFINITY && (out[960] + 20.5).abs() < 1e-9);
+        compressor.restart();
         let out = run(&mut compressor, 0.1, 2_000);
         assert!(out[959] == f64::NEG_INFINITY && (out[960] + 20.5).abs() < 1e-9);
     }

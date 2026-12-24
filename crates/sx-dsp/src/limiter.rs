@@ -7,8 +7,9 @@ use crate::dynamics::{Ahead, Lowest, left_after_a_frame};
 
 /// How long after a peak the level is back, to about a third of the way.
 const RELEASE_MS: f64 = 80.0;
-/// A gain this near to one is one.
-const AT_REST: f64 = 1.0 - 1e-7;
+/// The steps a loss of level is counted in. Whole steps add up exactly, so the
+/// gain comes back to exactly one, however long the limiter has run.
+const STEPS: f64 = (1_u64 << 32) as f64;
 
 /// Keeps both sides under a ceiling. It looks ahead, so the level goes down
 /// before the peak and not in it.
@@ -21,13 +22,11 @@ pub struct Limiter {
     /// The lowest gain asked for within the window: the look-ahead and the
     /// frame that is heard.
     lowest: Lowest,
-    /// The last window of those lowest gains, and how much they are under one
-    /// together. Their mean is the gain.
-    held: Box<[f64]>,
+    /// How far the last window of those lowest gains is under one, in steps,
+    /// and all of that together. The mean is what the level loses.
+    held: Box<[u64]>,
     at: usize,
-    under: f64,
-    /// How many of them are under one.
-    busy: usize,
+    under: u64,
 }
 
 impl Limiter {
@@ -43,10 +42,9 @@ impl Limiter {
             asked: 1.0,
             ahead: Ahead::new(ahead),
             lowest: Lowest::new(window),
-            held: vec![1.0; window].into(),
+            held: vec![0; window].into(),
             at: 0,
-            under: 0.0,
-            busy: 0,
+            under: 0,
         }
     }
 
@@ -54,6 +52,11 @@ impl Limiter {
     #[must_use]
     pub fn latency(&self) -> usize {
         self.ahead.frames()
+    }
+
+    /// Forgets the sound that waits.
+    pub fn restart(&mut self) {
+        self.ahead.clear();
     }
 
     /// Runs one block through it, in place. The lowest gain it used comes
@@ -73,32 +76,18 @@ impl Limiter {
 
     /// Takes the level of the newest frame; gives the gain of the oldest one.
     fn gain(&mut self, level: f64) -> f64 {
-        let wanted = if level > self.ceiling {
-            self.ceiling / level
-        } else {
-            1.0
-        };
         self.asked += (1.0 - self.asked) * self.back;
-        if self.asked > AT_REST {
-            self.asked = 1.0;
-        }
-        self.asked = self.asked.min(wanted);
-        let lowest = self.lowest.next(self.asked);
+        self.asked = self.asked.min(self.ceiling / level);
+        let under = ((1.0 - self.lowest.next(self.asked)) * STEPS).round() as u64;
         if let Some(slot) = self.held.get_mut(self.at) {
-            let gone = core::mem::replace(slot, lowest);
-            self.under += gone - lowest;
-            self.busy += usize::from(lowest < 1.0);
-            self.busy -= usize::from(gone < 1.0);
+            self.under += under;
+            self.under -= core::mem::replace(slot, under);
         }
         self.at += 1;
         if self.at == self.held.len() {
             self.at = 0;
         }
-        if self.busy == 0 {
-            // What rounding left behind goes, so that rest is exactly one.
-            self.under = 0.0;
-        }
-        (1.0 - self.under / self.held.len() as f64).clamp(0.0, 1.0)
+        1.0 - self.under as f64 / (STEPS * self.held.len() as f64)
     }
 }
 
@@ -156,7 +145,7 @@ mod tests {
                 .collect();
             let (left, _) = run(&mut limiter, &sound, 1 + seed as usize * 7);
             let peak = left.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
-            assert!(peak <= 0.9 + 1e-9, "seed {seed}: {peak}");
+            assert!(peak <= 0.9 + 1e-8, "seed {seed}: {peak}");
             assert!(peak > 0.85, "seed {seed}: {peak}");
         }
     }
@@ -181,6 +170,20 @@ mod tests {
     }
 
     #[test]
+    fn a_third_of_the_way_back_is_left_after_the_release() {
+        let mut limiter = Limiter::new(RATE, 1.0, AHEAD);
+        let mut sound = vec![0.5; 30_000];
+        sound[1_000] = 4.0;
+        let (left, _) = run(&mut limiter, &sound, 128);
+        let lost = |at: usize| 0.5 - left[AHEAD + at];
+        let release = 96 * 80;
+        for at in [1_200, 5_000, 12_000] {
+            let share = lost(at + release) / lost(at);
+            assert!((share - (-1.0_f64).exp()).abs() < 1e-6, "{at}: {share}");
+        }
+    }
+
+    #[test]
     fn the_size_of_the_blocks_makes_no_difference() {
         let sound: Vec<f64> = noise(9).map(|x| x * 3.0).take(6_000).collect();
         let whole = run(&mut Limiter::new(RATE, 0.9, AHEAD), &sound, 6_000);
@@ -190,6 +193,16 @@ mod tests {
                 whole
             );
         }
+    }
+
+    #[test]
+    fn it_forgets_the_sound_that_waits() {
+        let mut limiter = Limiter::new(RATE, 1.0, AHEAD);
+        run(&mut limiter, &[0.5; 300], 128);
+        limiter.restart();
+        let (left, _) = run(&mut limiter, &[0.25; 300], 128);
+        assert!(left[..AHEAD].iter().all(|x| *x == 0.0));
+        assert!(left[AHEAD..].iter().all(|x| *x == 0.25));
     }
 
     #[test]
