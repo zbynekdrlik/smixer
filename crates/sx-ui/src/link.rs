@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 
 use futures_channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
+use futures_util::future::Either;
 use futures_util::{SinkExt, StreamExt, future, pin_mut};
 use gloo_net::http::Request;
 use gloo_net::websocket::{Message, futures::WebSocket};
@@ -14,6 +15,8 @@ use wasm_bindgen_futures::spawn_local;
 
 /// How long the page waits before it looks for a lost server again.
 const AGAIN_MS: u32 = 1_000;
+/// The server says something every second: after this long it is not there.
+const SILENT_MS: u32 = 5_000;
 
 /// Whether the browser is logged in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -117,7 +120,13 @@ impl Link {
             }
         };
         let hear = async {
-            while let Some(Ok(message)) = read.next().await {
+            loop {
+                let silent = TimeoutFuture::new(SILENT_MS);
+                let Either::Left((Some(Ok(message)), _)) =
+                    future::select(read.next(), silent).await
+                else {
+                    break;
+                };
                 let Message::Text(text) = message else {
                     continue;
                 };
@@ -146,7 +155,13 @@ impl Link {
             ToPage::Desk(desk) => self.desk.set(desk),
             ToPage::State(state) => self.state.set(state),
             ToPage::Values(values) => self.values.set(values),
-            ToPage::Status(status) => self.status.set(Some(status)),
+            ToPage::Status(status) => {
+                // Nothing sounds, and no further values come.
+                if status.dante.is_none() {
+                    self.values.set(Values::default());
+                }
+                self.status.set(Some(status));
+            }
             ToPage::Done { id, error } => {
                 let then = self.open.try_update_value(|open| open.waiting.remove(&id));
                 if let Some(then) = then.flatten() {
@@ -216,7 +231,7 @@ impl Link {
         tried
     }
 
-    /// Logs out: the server closes nothing by itself, so the page starts anew.
+    /// Logs out, and starts the page anew.
     pub fn leave(self) {
         spawn_local(async {
             if Request::post("/api/logout").send().await.is_ok() {
