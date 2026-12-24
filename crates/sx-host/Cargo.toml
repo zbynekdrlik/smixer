@@ -1,0 +1,23 @@
+[package]
+name = "sx-host"
+description = "Loads audio plug-ins with their saved settings, each chain in a process of its own"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+clap = { version = "4.5", features = ["derive"] }
+# Young and still 0.x: pinned exactly, and kept behind this crate's own types (#1).
+# The library and its helper must be the same version.
+plughost = { version = "=0.6.2", features = ["file"] }
+plughost-helper = "=0.6.2"
+thiserror = "2"
+
+[dev-dependencies]
+tempfile = "3"

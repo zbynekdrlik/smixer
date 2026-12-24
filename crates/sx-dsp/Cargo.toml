@@ -1,0 +1,14 @@
+[package]
+name = "sx-dsp"
+description = "What smixer does to sound, sample by sample: delay, ramps, dynamics, and the trait everything a path runs through implements"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]

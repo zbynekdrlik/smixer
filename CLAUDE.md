@@ -1,0 +1,21 @@
+# smixer
+
+The stream mixer that takes the place of Ableton Live on the MBC computer. Assignment and state: #1. Design: `docs/superpowers/specs/2026-12-24-smixer-design.md` (approved 24.12.2026).
+
+- The first version runs on Windows with the plug-ins in use today. Linux and other plug-ins come after the change-over, one dependency at a time (owner, 24.12.2026).
+- Public repository: no names of tracks or people from the set, no addresses, no `.als` files or plug-in settings. Site data lives in `~/.config/smixer/site/` on the dev box.
+- Messages to the owner in Slovak; code, commits and docs in English.
+
+## Build and test
+
+- `cargo fmt --all`, `cargo clippy --all-targets -- -D warnings`, `cargo test`; for Windows `cargo build --release --target x86_64-pc-windows-gnu`. CI runs the checks on Linux and Windows; its Windows program is built with the MSVC toolchain. The Rust version is in `rust-toolchain.toml`, the house one.
+- Version: `[workspace.package].version` in `Cargo.toml`.
+- plughost stays inside `sx-host`: none of its types leave the crate. `plughost` and `plughost-helper` are pinned to the same exact version.
+
+## Tests on the MBC computer
+
+It carries the sound of the stream. Tell fohmixer and dasio on a ticket before a test there, and change nothing of Live, its set or the network.
+
+- `sx-probe` works on files only. Run it with `start /low /affinity 3`: CPUs 0-1 are everyone's, 2-3 are dasio's, 4-11 are Live's.
+- A file fetched through the gateway may have about 5 MB; fetch a bigger one in parts.
+- Loading smart:comp 2 or smart:deess rewrites the plug-in's own `default` preset in the user's documents, as Live's start does.
