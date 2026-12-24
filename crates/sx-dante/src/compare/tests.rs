@@ -228,6 +228,30 @@ fn an_offset_that_creeps_does_not_stay_the_same() {
 }
 
 #[test]
+fn a_change_near_the_end_that_two_windows_tell_is_a_change() {
+    let window = |frames| Window {
+        at: 0,
+        frames,
+        over_next: 5.0,
+        over_rest: 20.0,
+        inverted: false,
+    };
+    let steady =
+        |offsets: &[i64]| match answer(&offsets.iter().copied().map(window).collect::<Vec<_>>(), 4)
+        {
+            Answer::Offset(found) => {
+                assert_eq!((found.frames, found.agree), (3000, 10));
+                found.steady
+            }
+            Answer::Unknown(why) => panic!("{why:?}"),
+        };
+    let most = [3000; 10];
+    assert!(!steady(&[&most[..], &[3480, 3481]].concat()));
+    // Two that agree with nobody are two accidents.
+    assert!(steady(&[&most[..], &[3480, 9000]].concat()));
+}
+
+#[test]
 fn where_nothing_can_be_told_it_says_so() {
     let source = speech(1, 60.0);
     let silence = vec![0.0; source.len()];

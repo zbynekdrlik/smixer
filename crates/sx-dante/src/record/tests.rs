@@ -347,6 +347,15 @@ fn it_does_not_start_without_the_room_it_needs() {
     }
     assert!(!plan.folder.exists(), "nothing is left behind");
     create(needed).map(|_| ()).unwrap();
+
+    // More than any disk has is to stay free.
+    let all = Plan {
+        folder: folder.path().join("two"),
+        keep_free: u64::MAX,
+        frames: None,
+    };
+    let refused = Writer::create(&section(2), &all, Arc::default(), Box::new(|| Ok(1 << 50)));
+    assert!(matches!(refused.map(|_| ()), Err(RecordError::Disk { .. })));
 }
 
 #[test]
