@@ -25,6 +25,7 @@ ctrlc = { version = "3.5", features = ["termination"] }
 ebur128 = "0.1.11"
 hound = "3.5"
 iem-engine-proto.workspace = true
+rtrb = "0.4"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 sx-dante = { path = "../sx-dante" }

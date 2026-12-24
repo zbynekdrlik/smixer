@@ -85,6 +85,9 @@ impl fmt::Display for Event {
 pub struct Status {
     /// The process the plug-ins run in; `None` while there is none.
     pub process: Option<u32>,
+    /// The plug-ins are left out for a while, because they did not keep up
+    /// ([`Failure::TooSlow`]).
+    pub resting: bool,
     /// The way through the chain, in frames.
     pub latency: usize,
     /// Quanta of sound that came in.

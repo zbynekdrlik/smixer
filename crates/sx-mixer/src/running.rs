@@ -1,6 +1,7 @@
 //! Everything that is there while the mixer is switched on.
 
 use std::collections::BTreeSet;
+use std::io;
 use std::path::PathBuf;
 
 use sx_dante::{Device, NetworkTime};
@@ -8,7 +9,7 @@ use sx_dsp::Insert;
 use sx_engine::{
     BuildError, Control, InsertSite, Loudness, PluginsSite, State, Surroundings, build,
 };
-use sx_proto::{ChainState, ChainStatus, InsertId};
+use sx_proto::InsertId;
 
 use crate::hand::{self, Hand};
 use crate::site::SiteFile;
@@ -32,74 +33,17 @@ pub enum StartError {
     Build(#[from] BuildError),
     #[error(transparent)]
     Device(#[from] sx_dante::StartError),
+    #[error("a thread does not start: {0}")]
+    Thread(io::Error),
 }
 
 pub struct Running {
     pub control: Control,
     pub loudness: Loudness,
     pub device: Device,
-    /// The chains in the order of the site, and what became of those that did
-    /// not start.
-    pub chains: Vec<Result<Hand, ChainStatus>>,
+    /// The chains in the order of the site.
+    pub chains: Vec<Hand>,
     network: Option<NetworkTime>,
-}
-
-/// In the place of plug-ins that did not start: the sound goes through as it
-/// is. A stream with one sound untreated is better than none.
-pub struct Untreated;
-
-impl Insert for Untreated {
-    fn latency(&self) -> usize {
-        0
-    }
-
-    fn process(&mut self, _: [&mut [f64]; 2], _: [&[f64]; 2]) {}
-
-    fn restart(&mut self) {}
-}
-
-/// Starts all chains at the same time: each takes seconds.
-fn chains(site: &SiteFile, places: &Places) -> Vec<(Box<dyn Insert>, Result<Hand, ChainStatus>)> {
-    let rate = site.mixer.rate;
-    let chains: Vec<(InsertId, &PluginsSite)> = site
-        .mixer
-        .inserts()
-        .filter_map(|(id, insert)| match insert {
-            InsertSite::Plugins(plugins) => Some((id, plugins)),
-            _ => None,
-        })
-        .collect();
-    std::thread::scope(|scope| {
-        let starts: Vec<_> = chains
-            .into_iter()
-            .map(|(id, plugins)| {
-                let start = scope.spawn({
-                    let id = id.clone();
-                    move || hand::open(id, plugins, rate, &places.plugins, &places.application)
-                });
-                (id, start)
-            })
-            .collect();
-        let started = starts.into_iter().map(|(id, start)| {
-            let opened = start.join().unwrap_or_else(|_| Err("it panicked".into()));
-            match opened {
-                Ok((sound, hand)) => (Box::new(sound) as Box<dyn Insert>, Ok(hand)),
-                Err(problem) => {
-                    tracing::error!(chain = ?id, problem, "plug-ins did not start");
-                    let status = ChainStatus {
-                        insert: id,
-                        state: ChainState::Failed,
-                        latency_ms: 0.0,
-                        problem: Some(problem),
-                        restarts: 0,
-                        missed: 0,
-                    };
-                    (Box::new(Untreated) as Box<dyn Insert>, Err(status))
-                }
-            }
-        });
-        started.collect()
-    })
 }
 
 impl Running {
@@ -109,12 +53,21 @@ impl Running {
         off: &BTreeSet<InsertId>,
         places: &Places,
     ) -> Result<Self, StartError> {
-        let (sounds, hands): (Vec<_>, Vec<_>) = chains(site, places).into_iter().unzip();
-        for hand in hands.iter().flatten() {
-            hand.set_on(!off.contains(&hand.id));
+        let (mut seats, mut chains) = (Vec::new(), Vec::new());
+        for (id, insert) in site.mixer.inserts() {
+            if let InsertSite::Plugins(plugins) = insert {
+                let on = !off.contains(&id);
+                let (seat, hand) = hand::open(id.clone(), plugins, on, site.mixer.rate, places)
+                    .map_err(StartError::Thread)?;
+                seats.push((id, seat));
+                chains.push(hand);
+            }
         }
-        // The engine asks for the inserts in another order than the site's.
-        let mut sounds: Vec<_> = hands.iter().map(id).cloned().zip(sounds).collect();
+        // They start at the same time: each takes seconds.
+        for ((_, seat), hand) in seats.iter_mut().zip(&chains) {
+            hand.wait();
+            seat.take();
+        }
         let inputs = site.inputs();
         let on = Surroundings {
             inputs: &inputs,
@@ -123,10 +76,11 @@ impl Running {
             // came in is heard.
             network: 0,
         };
+        // The engine asks for the inserts in another order than the site's.
         let mut maker = |id: &InsertId, _: &PluginsSite| {
-            let place = sounds.iter().position(|(chain, _)| chain == id);
+            let place = seats.iter().position(|(chain, _)| chain == id);
             match place {
-                Some(place) => Ok(sounds.swap_remove(place).1),
+                Some(place) => Ok(Box::new(seats.swap_remove(place).1) as Box<dyn Insert>),
                 None => Err(format!("{id:?} was not started").into()),
             }
         };
@@ -136,7 +90,7 @@ impl Running {
             control,
             loudness,
             device,
-            chains: hands,
+            chains,
             network: None,
         })
     }
@@ -163,24 +117,13 @@ impl Running {
     }
 
     pub fn hand(&self, id: &InsertId) -> Result<&Hand, String> {
-        let chain = self.chains.iter().find(|chain| self::id(chain) == id);
-        match chain {
-            Some(Ok(hand)) => Ok(hand),
-            Some(Err(_)) => Err("these plug-ins did not start".into()),
-            None => Err(format!("there are no plug-ins at {} ({})", id.at, id.nth)),
-        }
+        let chain = self.chains.iter().find(|chain| chain.id == *id);
+        chain.ok_or_else(|| format!("there are no plug-ins at {} ({})", id.at, id.nth))
     }
 
     pub fn stop(self) {
         if let Err(error) = self.device.stop() {
             tracing::error!(error, "the Dante device did not end well");
         }
-    }
-}
-
-fn id(chain: &Result<Hand, ChainStatus>) -> &InsertId {
-    match chain {
-        Ok(hand) => &hand.id,
-        Err(status) => &status.insert,
     }
 }
