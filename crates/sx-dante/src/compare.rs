@@ -57,7 +57,7 @@ pub enum CompareError {
     NotMono { path: PathBuf, channels: u16 },
     #[error("the rates differ: {0} and {1} Hz")]
     Rates(u32, u32),
-    #[error("the shorter file has {0:.1} s; at least {SHORTEST:.0} s are needed")]
+    #[error("the shorter file has {0:.2} s; at least {SHORTEST:.0} s are needed")]
     Short(f64),
     #[error("{0} s is no offset to look for")]
     Farthest(f64),

@@ -371,7 +371,15 @@ fn what_cannot_be_recorded_is_refused_before_anything_is_made() {
         "a WAV file holds 4:08:33 at this rate, not more"
     );
 
-    std::fs::create_dir(plan(folder.path()).folder).unwrap();
-    let refused = Recorder::start(&section, &plan(folder.path())).map(|_| ());
-    assert!(matches!(refused, Err(RecordError::File { .. })));
+    // What just fits is made; a folder that is there is somebody else's.
+    let fits = Plan {
+        frames: Some(LONGEST),
+        ..plan(folder.path())
+    };
+    let create = || Writer::create(&section, &fits, Arc::default(), Box::new(|| Ok(u64::MAX)));
+    create().map(|_| ()).unwrap();
+    assert!(matches!(
+        create().map(|_| ()),
+        Err(RecordError::File { .. })
+    ));
 }
