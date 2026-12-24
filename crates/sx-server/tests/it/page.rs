@@ -2,7 +2,7 @@
 
 use std::io::ErrorKind;
 use std::net::{SocketAddr, TcpStream};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use sx_proto::{Ask, Command, ToPage};
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
@@ -216,6 +216,24 @@ fn the_page_hears_the_engine_and_has_it_do_things() {
     std::thread::sleep(Duration::from_secs(1));
     let status = get(server.address, "/api/status").json();
     assert_eq!(status["health"], "bad");
+}
+
+#[test]
+fn a_page_hears_of_the_server_when_nothing_happens() {
+    // Without an engine there is nothing else to tell.
+    let server = Server::start(free_port(), "");
+    let cookie = log_in(server.address, PIN).cookie();
+    let mut page = Page::open(server.address, &[("cookie", &cookie)]).unwrap();
+    let begun = Instant::now();
+    for _ in 0..4 {
+        let ToPage::Server(there) = page.next() else {
+            panic!("something else");
+        };
+        assert_eq!(there.version, env!("CARGO_PKG_VERSION"));
+    }
+    // A page looks for another one after five seconds without a word.
+    let took = begun.elapsed().as_secs_f64();
+    assert!((1.0..5.0).contains(&took), "{took} s");
 }
 
 #[test]
