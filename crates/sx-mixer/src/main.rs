@@ -1,12 +1,14 @@
 //! `smixer-engine`: the mixer on this computer.
 
+// Installed, it has no console window; what it says goes into its log.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::Parser;
 use sx_mixer::SiteFile;
 use sx_mixer::desk::{Mixer, Options};
-use tracing_subscriber::EnvFilter;
 
 /// The stream mixer: mixes the sources of a Dante network into the stream.
 #[derive(Parser)]
@@ -21,6 +23,9 @@ struct Cli {
     /// The port on this computer where the server connects.
     #[arg(long, default_value_t = 39301)]
     port: u16,
+    /// The folder for the log; without it the log goes to the console.
+    #[arg(long)]
+    log: Option<PathBuf>,
 }
 
 fn main() -> ExitCode {
@@ -29,11 +34,10 @@ fn main() -> ExitCode {
         return ended;
     }
     let cli = Cli::parse();
-    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
-    tracing_subscriber::fmt()
-        .with_env_filter(filter)
-        .with_writer(std::io::stderr)
-        .init();
+    if let Err(error) = sx_log::start("engine", cli.log.as_deref()) {
+        eprintln!("the log cannot be written: {error}");
+        return ExitCode::FAILURE;
+    }
     match run(cli) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {

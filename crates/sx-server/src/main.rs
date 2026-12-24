@@ -1,12 +1,14 @@
 //! `smixer-server`: the page and the rig's side of the mixer.
 
+// Installed, it has no console window; what it says goes into its log.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 use std::io::BufRead;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 use sx_server::{Section, Server, set_pin};
-use tracing_subscriber::EnvFilter;
 
 /// smixer's page, and what the rig asks of the mixer.
 #[derive(Parser)]
@@ -26,6 +28,9 @@ enum Command {
         /// The folder for the PIN and the logins.
         #[arg(long)]
         data: PathBuf,
+        /// The folder for the log; without it the log goes to the console.
+        #[arg(long)]
+        log: Option<PathBuf>,
     },
     /// Reads a new PIN from the standard input. It ends every login.
     Pin {
@@ -36,13 +41,17 @@ enum Command {
 }
 
 fn main() -> ExitCode {
-    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
-    tracing_subscriber::fmt()
-        .with_env_filter(filter)
-        .with_writer(std::io::stderr)
-        .init();
-    let done = match Cli::parse().command {
-        Command::Run { site, data } => run(&site, &data),
+    let command = Cli::parse().command;
+    let log = match &command {
+        Command::Run { log, .. } => log.as_deref(),
+        Command::Pin { .. } => None,
+    };
+    if let Err(error) = sx_log::start("server", log) {
+        eprintln!("the log cannot be written: {error}");
+        return ExitCode::FAILURE;
+    }
+    let done = match command {
+        Command::Run { site, data, .. } => run(&site, &data),
         Command::Pin { data } => pin(&data),
     };
     match done {

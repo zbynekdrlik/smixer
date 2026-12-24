@@ -11,6 +11,10 @@ pub struct Section {
     /// Where the page is, on every address of the computer.
     #[serde(default = "page_port")]
     pub port: u16,
+    /// The page's address for other computers, which the icon in the taskbar
+    /// copies; without one it is the computer's own address.
+    #[serde(default)]
+    pub url: Option<String>,
     /// Where the engine listens on the computer itself.
     #[serde(default = "engine_port")]
     pub engine_port: u16,

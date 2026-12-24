@@ -25,11 +25,11 @@ sx-dante = { path = "../sx-dante" }
 sx-dsp = { path = "../sx-dsp" }
 sx-engine = { path = "../sx-engine" }
 sx-host = { path = "../sx-host" }
+sx-log = { path = "../sx-log" }
 sx-proto = { path = "../sx-proto" }
 thiserror = "2"
 toml = "1"
 tracing = "0.1"
-tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 [dev-dependencies]
 sx-testplug = { path = "../sx-testplug" }

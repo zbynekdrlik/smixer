@@ -300,6 +300,10 @@ async fn read(reader: &mut (impl AsyncReadExt + Unpin)) -> Result<Option<FromEng
         .ok())
 }
 
+/// Windows opens no console window for the command.
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
 /// Runs the command that starts the engine.
 async fn run(command: &[String]) {
     let Some((program, arguments)) = command.split_first() else {
@@ -307,6 +311,8 @@ async fn run(command: &[String]) {
     };
     let mut command = tokio::process::Command::new(program);
     command.args(arguments).stdin(std::process::Stdio::null());
+    #[cfg(windows)]
+    command.creation_flags(CREATE_NO_WINDOW);
     match command.status().await {
         Ok(status) if status.success() => tracing::info!("the engine is started"),
         Ok(status) => tracing::error!(%status, "the engine was not started"),
