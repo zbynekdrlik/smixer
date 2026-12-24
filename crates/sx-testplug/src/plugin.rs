@@ -8,6 +8,7 @@
 
 use std::collections::VecDeque;
 use std::ffi::{c_char, c_void};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -35,7 +36,7 @@ use vst3::Steinberg::{
 };
 use vst3::{Class, ComPtr, ComRef, ComWrapper, uid};
 
-use crate::{CRASH, HANG, LONGER, SPOIL, STATE_BYTES, Settings, stalled};
+use crate::{CRASH, HANG, LONGER, RESTLESS, SPOIL, STATE_BYTES, Settings, stalled};
 
 const CLASS: TUID = uid(0x736D_6978, 0x6572_2074, 0x6573_7420, 0x706C_7567);
 const NAME: &str = "sx-testplug";
@@ -73,6 +74,8 @@ struct Effect {
     lines: Mutex<[VecDeque<f32>; 2]>,
     /// The host's ear for changes.
     host: Mutex<Option<ComPtr<IComponentHandler>>>,
+    /// It announces another delay in every call.
+    restless: AtomicBool,
 }
 
 impl Effect {
@@ -81,6 +84,7 @@ impl Effect {
             settings: Mutex::new(Settings::default()),
             lines: Mutex::new([VecDeque::new(), VecDeque::new()]),
             host: Mutex::new(None),
+            restless: AtomicBool::new(false),
         }
     }
 
@@ -99,17 +103,25 @@ impl Effect {
         }
         if level == LONGER {
             lock(&self.settings).delay *= 2;
-            let host = lock(&self.host).clone();
-            if let Some(host) = host {
-                // SAFETY: the host keeps what it gave us alive while we hold it.
-                unsafe { host.restartComponent(int(kLatencyChanged)) };
-            }
+            self.announce();
+        }
+        if level == RESTLESS {
+            self.restless.store(true, Ordering::Relaxed);
         }
         if let Some(time) = stalled(level) {
             std::thread::sleep(time);
         }
         line.push_back(if level == SPOIL { f32::NAN } else { sample });
         (f64::from(line.pop_front().unwrap_or_default()) * gain) as f32
+    }
+
+    /// Tells the host that the delay is another from the next start on.
+    fn announce(&self) {
+        let host = lock(&self.host).clone();
+        if let Some(host) = host {
+            // SAFETY: the host keeps what it gave us alive while we hold it.
+            unsafe { host.restartComponent(int(kLatencyChanged)) };
+        }
     }
 
     /// The settings in the host's stream.
@@ -318,6 +330,9 @@ impl IAudioProcessorTrait for Effect {
                         .write(self.sample(line, gain, from.add(frame).read()))
                 };
             }
+        }
+        if self.restless.load(Ordering::Relaxed) {
+            self.announce();
         }
         kResultOk
     }

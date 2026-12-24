@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use assert_no_alloc::{AllocDisabler, violation_count};
 use sx_dsp::Insert;
 use sx_host::{Event, Failure, HostError, Keeper, LiveChain, Plugin, SavedState, SteadyChain};
-use sx_testplug::{CRASH, HANG, LONGER, SPOIL, Settings, stall};
+use sx_testplug::{CRASH, HANG, LONGER, RESTLESS, SPOIL, Settings, stall};
 
 /// Counts memory taken or given back inside `assert_no_alloc`.
 #[global_allocator]
@@ -598,6 +598,29 @@ fn a_new_delay_is_told_when_it_is_heard() {
         frames: ADDED + 960,
     };
     assert!(run.events.contains(&changed), "{:?}", run.events);
+    assert!(run.failures().is_empty(), "{:?}", run.events);
+}
+
+#[test]
+fn a_plug_in_that_keeps_announcing_its_delay_is_heard_all_the_same() {
+    let mut run = Run::open(&[QUARTER]);
+    run.until_plugins();
+    let announced = |run: &Run| {
+        let changed = |event: &&Event| matches!(event, Event::LatencyChanged { .. });
+        run.events.iter().filter(changed).count()
+    };
+    run.provoke(RESTLESS, "three announcements are answered", |run| {
+        announced(run) >= 3
+    });
+    let start = Instant::now();
+    run.until_plugins();
+    for _ in 0..200 {
+        run.send(None);
+    }
+    // One more after three, and then one in ten seconds.
+    let more = 1 + start.elapsed().as_secs() as usize / 10;
+    assert!(announced(&run) <= 3 + more, "{:?}", run.events);
+    run.verdict_as_reported();
     assert!(run.failures().is_empty(), "{:?}", run.events);
 }
 
