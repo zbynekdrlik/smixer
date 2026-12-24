@@ -5,9 +5,11 @@
 //! - [`device`]: the device; any [`Process`] runs on it.
 //! - [`record`]: a device that only receives and writes every channel into a
 //!   file of its own, all on one time line.
+//! - [`compare`]: how much later one recorded channel is in another.
 //!
 //! The programs log through `tracing`.
 
+pub mod compare;
 pub mod device;
 pub mod record;
 pub mod site;
