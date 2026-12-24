@@ -257,13 +257,218 @@ fn files_that_do_not_fit_together_are_refused() {
     let file = |name: &str| folder.path().join(name);
     wav(&file("a"), &speech(1, 5.0), RATE);
     wav(&file("other rate"), &speech(1, 5.0), 48_000);
-    wav(&file("short"), &speech(1, 1.0), RATE);
+    wav(&file("short"), &speech(1, 1.99), RATE);
+    wav(&file("long enough"), &speech(1, 2.0), RATE);
     let error = |b: &str, far| compare(&file("a"), &file(b), far).unwrap_err();
     assert!(matches!(error("other rate", 1.0), CompareError::Rates(..)));
     assert!(matches!(error("short", 1.0), CompareError::Short(_)));
     assert!(matches!(error("none", 1.0), CompareError::Wav { .. }));
     assert!(matches!(error("a", 0.0), CompareError::Farthest(_)));
+    assert!(matches!(error("a", 60.1), CompareError::Farthest(_)));
     assert!(matches!(error("a", f64::NAN), CompareError::Farthest(_)));
+    compare(&file("a"), &file("long enough"), 60.0).unwrap();
+}
+
+#[test]
+fn a_recording_is_cut_into_windows_over_its_whole_length() {
+    // 120 s: 118 s have room for the offset on both sides, 23 windows of 5 s.
+    let long = cut(1_920_000, 16_000.0, 1.0);
+    assert_eq!(
+        (long.far, long.length, long.parts.len()),
+        (16_000, 80_000, 23)
+    );
+    assert_eq!(long.parts[0], (16_000, 16_000 + 82_086 - 80_000));
+    assert_eq!(long.parts[22].1, 1_920_000 - 16_000 - 80_000);
+    // Hours get no more windows than these, with more to choose from.
+    let hours = cut(200_000_000, 16_000.0, 2.0);
+    assert_eq!((hours.length, hours.parts.len()), (80_000, 24));
+    assert_eq!(hours.parts[1].0, 32_000 + (200_000_000 - 64_000) / 24);
+    // Two seconds are enough for three short ones and half a second of offset.
+    let short = cut(32_000, 16_000.0, 2.0);
+    assert_eq!(
+        short,
+        Cut {
+            far: 8000,
+            length: 5333,
+            parts: vec![(8000, 8000), (13_333, 13_333), (18_666, 18_667)],
+        }
+    );
+}
+
+#[test]
+fn the_loudest_place_of_a_part_is_taken() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("a.wav");
+    // Half a second of sound in ten of near silence.
+    let sound: Vec<f64> = (0..160_000)
+        .map(|n| {
+            let x = if n % 2 == 0 { 0.5 } else { -0.5 };
+            if (80_000..88_000).contains(&n) {
+                x
+            } else {
+                x * 0.01
+            }
+        })
+        .collect();
+    wav(&path, &sound, RATE);
+    let mut channel = Channel::open(&path).unwrap();
+    // The places are 8000 frames apart, and a window is probed at four.
+    assert_eq!(channel.loudest(8000, 128_000, 8000).unwrap(), 80_000);
+    assert_eq!(channel.loudest(8000, 128_000, 32_000).unwrap(), 56_000);
+    assert_eq!(channel.loudest(8000, 8000, 8000).unwrap(), 8000);
+}
+
+#[test]
+fn samples_are_read_as_they_are_in_every_format() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("a.wav");
+    let written = |bits_per_sample, sample_format, channels| {
+        let spec = hound::WavSpec {
+            channels,
+            sample_rate: RATE,
+            bits_per_sample,
+            sample_format,
+        };
+        let mut wav = hound::WavWriter::create(&path, spec).unwrap();
+        for x in [0.0, 0.25, -0.5, 0.75] {
+            match sample_format {
+                SampleFormat::Float => wav.write_sample(x).unwrap(),
+                SampleFormat::Int => wav
+                    .write_sample((x * f32::from(i16::MAX)).round() as i32)
+                    .unwrap(),
+            }
+        }
+        wav.finalize().unwrap();
+        Channel::open(&path)
+    };
+    let read = |mut channel: Channel| channel.read(1, 2).unwrap();
+    assert_eq!(
+        read(written(32, SampleFormat::Float, 1).unwrap()),
+        [0.25, -0.5]
+    );
+    assert_eq!(
+        read(written(16, SampleFormat::Int, 1).unwrap()),
+        [0.25, -0.5]
+    );
+    let mut short = written(16, SampleFormat::Int, 1).unwrap();
+    assert!(short.read(2, 3).is_err(), "past the end");
+    let stereo = written(16, SampleFormat::Int, 2).map(|_| ());
+    assert!(matches!(
+        stereo,
+        Err(CompareError::NotMono { channels: 2, .. })
+    ));
+}
+
+#[test]
+fn a_window_fades_in_and_out_and_loses_its_mean() {
+    let faded = faded([3.0, 1.0].repeat(100));
+    // The fades are four samples long.
+    let gains = [0.0, 0.5 - 0.125f64.sqrt(), 0.5, 0.5 + 0.125f64.sqrt(), 1.0];
+    for (n, gain) in gains.into_iter().enumerate() {
+        let sign = if n % 2 == 0 { 1.0 } else { -1.0 };
+        assert!((faded[n] - sign * gain).abs() < 1e-12, "{n}: {}", faded[n]);
+        assert!(
+            (faded[199 - n] + sign * gain).abs() < 1e-12,
+            "{n} from the end"
+        );
+    }
+    assert_eq!(faded[100], 1.0);
+}
+
+#[test]
+fn a_flattened_spectrum_is_equally_loud_where_there_is_sound() {
+    let correlator = Correlator::new(16_000, 8000, f64::from(RATE));
+    // Noise with less and less towards the high frequencies.
+    let mut noise = Noise(5);
+    let mut low = 0.0;
+    let sound: Vec<f64> = (0..32_000)
+        .map(|_| {
+            low += 0.05 * (noise.next() - low);
+            low
+        })
+        .collect();
+    let flat = correlator.flat(sound).unwrap();
+    assert_eq!(flat.len(), 16_385);
+    // From 100 Hz on, in bands of 100 Hz and more.
+    let power = |from: usize, to: usize| {
+        flat[from..to].iter().map(|x| x.norm_sqr()).sum::<f64>() / (to - from) as f64
+    };
+    for from in (205..16_000).step_by(1000) {
+        let there = power(from, (from + 1000).min(16_385));
+        assert!((0.8..1.25).contains(&there), "{there} from bin {from}");
+    }
+    // Nothing is made of what is not there: a tone is still one.
+    let tone = (0..32_000).map(|n| (n as f64 * 0.5).sin()).collect();
+    let flat = correlator.flat(tone).unwrap();
+    let far = flat[8000..16_000].iter().map(|x| x.norm_sqr());
+    let loudest = flat.iter().map(|x| x.norm_sqr()).fold(0.0, f64::max);
+    assert!(far.fold(0.0, f64::max) < loudest * 1e-3);
+}
+
+#[test]
+fn what_was_found_is_told_in_words() {
+    let window = |at, frames, over_next| Window {
+        at,
+        frames,
+        over_next,
+        over_rest: 7.0,
+        inverted: false,
+    };
+    assert!(window(0, 0, OVER_NEXT).tells());
+    assert!(!window(0, 0, 1.29).tells());
+    let weak = Window {
+        over_rest: 6.9,
+        ..window(0, 0, 5.0)
+    };
+    assert!(!weak.tells());
+
+    let offset = Offset {
+        frames: -4800,
+        agree: 1,
+        spread: 2,
+        steady: true,
+        inverted: false,
+    };
+    let mut found = Comparison {
+        rate: 96_000,
+        answer: Answer::Offset(offset),
+        windows: vec![window(192_000, -4800, 12.345), window(960_000, 7, 1.0)],
+        looked: 3,
+    };
+    let head = "\
+\x20       2.0 s      -4800 frames    -50.000 ms  12.35 times the next best
+\x20      10.0 s          7 frames      0.073 ms   1.00 times the next best  (says nothing)
+3 windows, 2 with sound in both, 1 that say something
+";
+    let told = |found: &Comparison| {
+        let text = found.to_string();
+        text.strip_prefix(head).expect(&text).to_string()
+    };
+    assert_eq!(
+        told(&found),
+        "The second is 4800 frames = 50.000 ms ahead of the first.\n\
+         1 of 1 windows agree, within 2 frames. It stays the same over the recording."
+    );
+    found.answer = Answer::Offset(Offset {
+        frames: 0,
+        steady: false,
+        inverted: true,
+        ..offset
+    });
+    assert_eq!(
+        told(&found),
+        "The second is 0 frames = 0.000 ms behind the first, and upside down.\n\
+         1 of 1 windows agree, within 2 frames. \
+         It does NOT stay the same over the recording, see above."
+    );
+    for (why, words) in [
+        (Unknown::Silent, "too few windows have sound in both"),
+        (Unknown::NotFound, "the one is not found in the other"),
+        (Unknown::Contradiction, "the windows contradict each other"),
+    ] {
+        found.answer = Answer::Unknown(why);
+        assert_eq!(told(&found), format!("No offset can be told: {words}."));
+    }
 }
 
 #[test]

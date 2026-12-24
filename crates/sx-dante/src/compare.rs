@@ -32,6 +32,9 @@ const PLACES: u64 = 16;
 const CLOSE: f64 = 0.000_25;
 /// Nearer than this to the best place, others belong to it, seconds.
 const PEAK: f64 = 0.002;
+/// The band by which the spectrum is flattened reaches so far to both sides,
+/// Hz, and a tenth of its middle more.
+const BAND: f64 = 20.0;
 /// Below this level (-80 dB) a window is silent.
 const SILENT: f64 = 1e-4;
 /// A best place counts when it is so many times as high as the next best, and
@@ -58,6 +61,8 @@ pub enum CompareError {
     Short(f64),
     #[error("{0} s is no offset to look for")]
     Farthest(f64),
+    #[error("the transform: {0}")]
+    Transform(#[from] realfft::FftError),
 }
 
 /// What a comparison found.
@@ -141,22 +146,17 @@ pub fn compare(a: &Path, b: &Path, farthest: f64) -> Result<Comparison, CompareE
     if (frames as f64) < SHORTEST * rate {
         return Err(CompareError::Short(frames as f64 / rate));
     }
-    let far = ((farthest * rate) as u64).min(frames / 4);
-    let room = frames - 2 * far;
-    let length = ((WINDOW * rate) as u64).min(room / LEAST as u64);
-    let looks = (room / length).min(MOST_WINDOWS);
-    let mut correlator = Correlator::new(length as usize, far as usize, a.rate);
+    let Cut { far, length, parts } = cut(frames, rate, farthest);
+    let correlator = Correlator::new(length as usize, far as usize, rate);
     let mut windows = Vec::new();
-    for part in 0..looks {
-        let from = far + part * room / looks;
-        let to = far + (part + 1) * room / looks - length;
+    for &(from, to) in &parts {
         let at = a.loudest(from, to, length)?;
         let first = a.read(at, length as usize)?;
         let second = b.read(at - far, (length + 2 * far) as usize)?;
         if level(&first) >= SILENT && level(&second) >= SILENT {
             windows.push(Window {
                 at,
-                ..correlator.window(first, second)
+                ..correlator.window(first, second)?
             });
         }
     }
@@ -164,8 +164,37 @@ pub fn compare(a: &Path, b: &Path, farthest: f64) -> Result<Comparison, CompareE
         rate: a.rate,
         answer: answer(&windows, (CLOSE * rate).ceil() as u64),
         windows,
-        looked: looks as usize,
+        looked: parts.len(),
     })
+}
+
+/// How a recording is cut into windows.
+#[derive(Debug, PartialEq)]
+struct Cut {
+    /// The largest offset looked for, frames.
+    far: u64,
+    /// A window's length.
+    length: u64,
+    /// Per window the first and the last frame at which it may begin. Around
+    /// every one there is room for the largest offset.
+    parts: Vec<(u64, u64)>,
+}
+
+fn cut(frames: u64, rate: f64, farthest: f64) -> Cut {
+    let far = ((farthest * rate) as u64).min(frames / 4);
+    let room = frames - 2 * far;
+    let length = ((WINDOW * rate) as u64).min(room / LEAST as u64);
+    let looks = (room / length).min(MOST_WINDOWS);
+    Cut {
+        far,
+        length,
+        parts: (0..looks)
+            .map(|part| {
+                let from = far + part * room / looks;
+                (from, far + (part + 1) * room / looks - length)
+            })
+            .collect(),
+    }
 }
 
 /// What the windows say together; offsets at most `close` frames apart agree.
@@ -267,9 +296,8 @@ impl Channel {
     /// loudest, by short samples of it.
     fn loudest(&mut self, from: u64, to: u64, length: u64) -> Result<u64, CompareError> {
         let mut best = (from, -1.0);
-        let places = if to > from { PLACES } else { 1 };
-        for place in 0..places {
-            let at = from + (to - from) * place / (places - 1).max(1);
+        for place in 0..PLACES {
+            let at = from + (to - from) * place / (PLACES - 1);
             let mut sum = 0.0;
             for quarter in 0..4 {
                 let probe = self.read(at + length * quarter / 4, (length / 64) as usize)?;
@@ -294,21 +322,21 @@ struct Correlator {
     far: usize,
     /// The places around the best one that belong to it.
     peak: usize,
-    /// The width of the band a bin is flattened by at the lowest frequencies.
+    /// Half the bins of the band by which the lowest frequencies are flattened.
     band: usize,
     forward: Arc<dyn RealToComplex<f64>>,
     back: Arc<dyn ComplexToReal<f64>>,
 }
 
 impl Correlator {
-    fn new(length: usize, far: usize, rate: u32) -> Correlator {
+    fn new(length: usize, far: usize, rate: f64) -> Correlator {
         // Long enough that the ends do not meet at any place looked at.
         let size = (length + 2 * far).next_power_of_two();
         let mut planner = RealFftPlanner::new();
         Correlator {
             far,
-            peak: (PEAK * f64::from(rate)) as usize,
-            band: size * 20 / rate as usize + 1,
+            peak: (PEAK * rate) as usize,
+            band: (BAND * size as f64 / rate).ceil() as usize,
             forward: planner.plan_fft_forward(size),
             back: planner.plan_fft_inverse(size),
         }
@@ -316,21 +344,15 @@ impl Correlator {
 
     /// The best place of `first` in `second`, which starts `far` earlier and
     /// ends `far` later.
-    fn window(&mut self, first: Vec<f64>, second: Vec<f64>) -> Window {
-        let first = self.flat(first);
-        let second = self.flat(second);
+    fn window(&self, first: Vec<f64>, second: Vec<f64>) -> Result<Window, CompareError> {
+        let first = self.flat(first)?;
+        let second = self.flat(second)?;
         let mut product: Vec<Complex<f64>> = (first.iter())
             .zip(&second)
             .map(|(one, two)| one.conj() * two)
             .collect();
         let mut alike = self.back.make_output_vec();
-        // Its lengths are its own, and the first and last bin are real.
-        for end in [0, product.len() - 1] {
-            product[end].im = 0.0;
-        }
-        if let Err(error) = self.back.process(&mut product, &mut alike) {
-            tracing::error!(%error, "the inverse transform refused its own lengths");
-        }
+        self.back.process(&mut product, &mut alike)?;
         alike.truncate(2 * self.far + 1);
         let best = highest(&alike, |_| true);
         let around = best.saturating_sub(self.peak)..=best + self.peak;
@@ -346,35 +368,21 @@ impl Correlator {
                 0.0
             }
         };
-        Window {
+        Ok(Window {
             at: 0,
             frames: best as i64 - self.far as i64,
             over_next: over(alike[next].abs()),
             over_rest: over(level(&rest)),
             inverted: alike[best] < 0.0,
-        }
+        })
     }
 
     /// The spectrum of `samples`, every part of it equally loud on average.
-    fn flat(&self, mut samples: Vec<f64>) -> Vec<Complex<f64>> {
-        let mean = samples.iter().sum::<f64>() / samples.len() as f64;
-        let fade = samples.len() / 50;
-        let last = samples.len() - 1;
-        for (n, x) in samples.iter_mut().enumerate() {
-            let edge = n.min(last - n);
-            let gain = if edge < fade {
-                let part = edge as f64 / fade as f64;
-                0.5 - 0.5 * (std::f64::consts::PI * part).cos()
-            } else {
-                1.0
-            };
-            *x = (*x - mean) * gain;
-        }
+    fn flat(&self, samples: Vec<f64>) -> Result<Vec<Complex<f64>>, CompareError> {
+        let mut samples = faded(samples);
         samples.resize(self.forward.len(), 0.0);
         let mut spectrum = self.forward.make_output_vec();
-        if let Err(error) = self.forward.process(&mut samples, &mut spectrum) {
-            tracing::error!(%error, "the transform refused its own lengths");
-        }
+        self.forward.process(&mut samples, &mut spectrum)?;
         // Sums of the powers up to each bin: a band's mean is a difference.
         let mut sums = Vec::with_capacity(spectrum.len() + 1);
         let mut sum = 0.0;
@@ -395,8 +403,26 @@ impl Correlator {
             // made of noise.
             *x /= (mean(bin) + loudest * 1e-8).sqrt().max(f64::MIN_POSITIVE);
         }
-        spectrum
+        Ok(spectrum)
     }
+}
+
+/// `samples` without their mean, faded in and out over a fiftieth of their
+/// length each: a hard edge is a click, and clicks are alike.
+fn faded(mut samples: Vec<f64>) -> Vec<f64> {
+    let mean = samples.iter().sum::<f64>() / samples.len().max(1) as f64;
+    let fade = samples.len() / 50;
+    for x in &mut samples {
+        *x -= mean;
+    }
+    for n in 0..fade {
+        let part = std::f64::consts::PI * n as f64 / fade as f64;
+        let gain = 0.5 - 0.5 * part.cos();
+        let last = samples.len() - 1 - n;
+        samples[n] *= gain;
+        samples[last] *= gain;
+    }
+    samples
 }
 
 /// Where `values` is farthest from 0 among the places `of`.
