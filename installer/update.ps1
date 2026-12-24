@@ -42,7 +42,9 @@ try {
     New-Item -ItemType Directory $folder | Out-Null
     $zip = Join-Path $folder $name
     $sums = Join-Path $folder 'SHA256SUMS'
-    Invoke-WebRequest $from[$name] @ask -OutFile $zip -TimeoutSec 600
+    # Slowly: the sound of the mix comes over the same network card.
+    & curl.exe --fail --silent --show-error --location --limit-rate 2M --max-time 600 --output $zip $from[$name]
+    if ($LASTEXITCODE -ne 0) { throw "$name could not be fetched: curl ended with $LASTEXITCODE" }
     Invoke-WebRequest $from['SHA256SUMS'] @ask -OutFile $sums -TimeoutSec 30
     if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne (Get-Sum (Get-Content $sums -Raw) $name)) {
         throw "$name is not what the release says"
