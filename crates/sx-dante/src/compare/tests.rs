@@ -478,6 +478,36 @@ fn a_window_with_nothing_to_compare_says_nothing() {
     nothing(16, speech(1, 0.5));
 }
 
+/// What a window of two seconds says that is in the second channel at each of
+/// `places` with the level beside it, looked for up to 1000 frames both ways.
+fn window_at(places: &[(i64, f64)]) -> Window {
+    let far = 1000;
+    let first = speech(1, 2.0);
+    let around = vec![0.0; far];
+    let still = [&around[..], &first, &around].concat();
+    let second = (places.iter()).fold(vec![0.0; still.len()], |sum, (frames, level)| {
+        mix(&sum, 1.0, &later(&still, *frames), *level)
+    });
+    let correlator = Correlator::new(first.len(), far, f64::from(RATE));
+    correlator.window(first, second).unwrap()
+}
+
+#[test]
+fn an_offset_as_far_as_is_looked_for_is_found() {
+    for frames in [-1000, 1000] {
+        let window = window_at(&[(frames, 1.0)]);
+        assert_eq!((window.frames, window.tells()), (frames, true));
+    }
+}
+
+#[test]
+fn an_echo_nearly_as_loud_on_either_side_makes_the_best_place_doubtful() {
+    for (best, echo) in [(-300, 300), (300, -300)] {
+        let window = window_at(&[(best, 1.0), (echo, 0.9)]);
+        assert_eq!((window.frames, window.tells()), (best, false));
+    }
+}
+
 #[test]
 fn a_flattened_spectrum_is_equally_loud_where_there_is_sound() {
     let correlator = Correlator::new(16_000, 8000, f64::from(RATE));

@@ -65,6 +65,17 @@ fn a_flow_is_counted_for_the_channels_in_it() {
     assert_eq!(receivers, [1, 2, 0]);
 }
 
+#[test]
+fn the_network_takes_its_time_and_a_late_source_s_too() {
+    let network = NetworkTime {
+        receive: 100,
+        later: vec![0, 256],
+        send: 30,
+    };
+    let totals: Vec<u64> = (0..3).map(|channel| network.total(channel)).collect();
+    assert_eq!(totals, [130, 386, 130]);
+}
+
 fn kept(phase: Phase) -> KeptState {
     KeptState {
         phase,
