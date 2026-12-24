@@ -135,7 +135,7 @@ fn a_device_that_does_not_run_tells_what_it_will_receive() {
 fn a_running_device_tells_what_it_receives_now() {
     let section = section(CHANNELS);
     // Another source than the section's: Dante Controller subscribed it.
-    let source = Source::try_from("Out 2@box-b".to_string()).ok();
+    let source = Some(Source::try_from("Out 2@box-b".to_string()).unwrap());
     let received = Received {
         source: source.clone(),
         subscription: Some("Unicast"),
