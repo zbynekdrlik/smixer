@@ -53,3 +53,102 @@ jobs:
           name: sx-probe-windows
           path: target/release/sx-probe.exe
           if-no-files-found: error
+
+  version:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: The version is higher than the one on main
+        run: |
+          set -euo pipefail
+          version() { git show "$1:Cargo.toml" | sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p'; }
+          old="$(version origin/main)"; new="$(version HEAD)"
+          echo "main: $old, here: $new"
+          [ -n "$old" ] && [ -n "$new" ] && [ "$old" != "$new" ] \
+            && [ "$(printf '%s\n' "$old" "$new" | sort -V | tail -1)" = "$new" ] \
+            || { echo "::error::raise the version in Cargo.toml"; exit 1; }
+
+  coverage:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust toolchain (rust-toolchain.toml)
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - uses: taiki-e/install-action@7623a79cdfecb99d681017af368ca353d9f49bb5 # v2.87.19
+        with:
+          tool: cargo-llvm-cov@0.9.1
+      - name: Line coverage of the mixer against the floor
+        run: |
+          set -euo pipefail
+          cargo llvm-cov --locked -p sx-dsp -p sx-engine --json --summary-only --output-path "$RUNNER_TEMP/coverage.json"
+          pct="$(jq -e '.data[0].totals.lines.percent | numbers' "$RUNNER_TEMP/coverage.json")"
+          floor="$(jq -e 'numbers' .github/coverage-floor)"
+          echo "line coverage: ${pct}% (floor ${floor}%)"
+          awk -v p="$pct" -v f="$floor" 'BEGIN { exit !(p >= f) }' \
+            || { echo "::error::line coverage ${pct}% is below the floor ${floor}%"; exit 1; }
+
+  speed:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust toolchain (rust-toolchain.toml)
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - name: The mixer and its loudness are fast enough
+        run: cargo run --locked --release -p sx-engine --example bench
+
+  mutation:
+    name: mutation (${{ matrix.shard }})
+    if: github.event_name == 'pull_request'
+    needs: [test]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        # From 0 on; as many as the command below divides by.
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Rust toolchain (rust-toolchain.toml)
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          shared-key: mutation
+      - uses: taiki-e/install-action@7623a79cdfecb99d681017af368ca353d9f49bb5 # v2.87.19
+        with:
+          tool: cargo-mutants@27.1.0,cargo-nextest@0.9.146
+      - name: The tests notice every change of the lines this pull request touches
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          set -euo pipefail
+          git diff "origin/$GITHUB_BASE_REF...HEAD" -- '*.rs' > "$RUNNER_TEMP/pr.diff"
+          if [ ! -s "$RUNNER_TEMP/pr.diff" ]; then
+            echo "no Rust code changed"
+            exit 0
+          fi
+          cargo mutants --in-diff "$RUNNER_TEMP/pr.diff" --shard "$SHARD/8" --baseline=skip --timeout 60 --jobs 2 --no-shuffle || status=$?
+          # 3: the tests hung on some mutants, which is noticing them. It is given
+          # also when others were missed, so the list of those decides. 2 is a
+          # mutant nobody noticed, 1 and 4 are a fault of the run.
+          case "${status:-0}" in
+            0) ;;
+            3) [ -f mutants.out/missed.txt ] && [ ! -s mutants.out/missed.txt ] ;;
+            *) exit "$status" ;;
+          esac

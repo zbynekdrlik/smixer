@@ -8,3 +8,6 @@
 credentials.json
 TARGETS.md
 /target/
+
+# Worktrees of parallel work
+/.claude/worktrees/
