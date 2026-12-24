@@ -87,7 +87,7 @@ mod tests {
     fn a_reading_is_what_the_device_in_live_sends() {
         let meter = Meter {
             device: 41,
-            track: "Hand1sync #".into(),
+            track: "Hand one".into(),
             sound: Sound::Strip(0),
         };
         let loud = Loud {
@@ -97,7 +97,7 @@ mod tests {
         };
         let datagram = encode(&reading(&meter, loud));
         let read = fohmixer_proto::lufs::wire::parse(&datagram).unwrap();
-        assert_eq!(read.track_and_set(), Some(("Hand1sync #", "smixer")));
+        assert_eq!(read.track_and_set(), Some(("Hand one", "smixer")));
         assert_eq!((read.kind, read.device), (DeviceKind::Lufs, 41));
         assert_eq!((read.first, read.second, read.port), (-180, -142, None));
         assert!(read.version.starts_with('v'));

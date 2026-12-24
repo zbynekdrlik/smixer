@@ -17,7 +17,7 @@ fn every_fader_is_a_track_in_its_group() {
         [
             BUS,
             "HANDS",
-            "Hand1sync #",
+            HAND1_SYNC,
             "HAND 2",
             "Music grp",
             "Band st",
@@ -72,11 +72,11 @@ fn no_two_tracks_have_the_same_name() {
             BUS,
             "HANDS",
             HAND1_SYNC,
-            "Hand1sync # (hand-2)",
+            &format!("{HAND1_SYNC} (hand-2)"),
             " (a)",
             "HANDS (b)",
             "HANDS (c)",
-            "ToStream 1s sync # (music)",
+            &format!("{BUS} (music)"),
             "Band st",
             STREAM_TRACK,
         ]
@@ -137,7 +137,7 @@ fn a_marked_track_has_the_devices_fohmixer_looks_for() {
     assert_eq!(devices("HANDS"), []);
     assert_eq!(devices("Band st"), [marker("\"BAND\" +G:MBC:3")]);
     assert_eq!(
-        devices("Hand1sync #"),
+        devices(HAND1_SYNC),
         [marker("\"HAND 1\" +G:MBC:1 +LUFS:-14"), loudness.clone()]
     );
     assert_eq!(devices(STREAM_TRACK), [marker("+CTRL:stream"), loudness]);
@@ -149,7 +149,7 @@ fn a_marked_track_has_the_devices_fohmixer_looks_for() {
     assert_eq!(
         told,
         [
-            ("Hand1sync #", Sound::Strip(0)),
+            (HAND1_SYNC, Sound::Strip(0)),
             ("Music grp", Sound::Submaster(1)),
             (STREAM_TRACK, Sound::Stream),
         ]

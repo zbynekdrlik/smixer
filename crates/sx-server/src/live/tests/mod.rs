@@ -5,7 +5,7 @@ mod set;
 
 use std::time::Instant;
 
-use fohmixer_proto::stream_proof::{self, STREAM_TRACK, decide};
+use fohmixer_proto::stream_proof::{self, HAND1_SYNC, STREAM_TRACK, decide};
 use serde_json::Value;
 use sx_proto::{
     DanteStatus, Desk, EngineView, Loud, Sending, ServerView, SoundValues, State, Status,
@@ -43,12 +43,12 @@ fn desk() -> Desk {
 }
 
 fn section() -> Section {
-    toml::from_str(
+    toml::from_str(&format!(
         r#"
         port = 1
         [[track]]
         strip = "hand-1"
-        name = "Hand1sync #"
+        name = "{HAND1_SYNC}"
         marker = '"HAND 1" +G:MBC:1 +LUFS:-14'
         [[track]]
         strip = "band"
@@ -61,8 +61,8 @@ fn section() -> Section {
         [[track]]
         strip = "gone"
         name = "Gone"
-        "#,
-    )
+        "#
+    ))
     .unwrap()
 }
 

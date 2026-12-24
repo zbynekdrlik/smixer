@@ -93,6 +93,9 @@ jobs:
           persist-credentials: false
       - name: Rust toolchain (rust-toolchain.toml)
         run: rustup toolchain install
+      # The rig's contract of sx-server is in a crate that also plays sound.
+      - name: ALSA's headers
+        run: sudo apt-get update -qq && sudo apt-get install -qq --no-install-recommends libasound2-dev
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
       - name: Which fohmixer
         id: fohmixer

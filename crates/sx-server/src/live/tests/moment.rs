@@ -16,7 +16,7 @@ fn faders_pans_and_mutes_say_what_the_engine_says() {
         let path = format!("live_set tracks[name={track}] mixer_device volume");
         (asked.number(&path, "value"), asked.text(&path))
     };
-    assert_eq!(volume("Hand1sync #"), (0.85, "0.00 dB".into()));
+    assert_eq!(volume(HAND1_SYNC), (0.85, "0.00 dB".into()));
     assert_eq!(volume("HAND 2"), (0.7, "-6.00 dB".into()));
     assert_eq!(volume("Band st"), (0.0, "-inf dB".into()));
     assert_eq!(volume("Music grp"), (0.55, "-12.0 dB".into()));
@@ -44,7 +44,7 @@ fn a_muted_track_shows_the_sound_it_holds_back() {
     };
     let heard = asked(told.clone());
     let (low, high) = (live_value(-20.0), live_value(-10.0));
-    assert_eq!(level(&heard, "Hand1sync #"), [low, high, high]);
+    assert_eq!(level(&heard, HAND1_SYNC), [low, high, high]);
     let (left, right) = post_fader(-300, -400, 0.7, 0.5);
     assert!(left > 0.0 && right > 0.0);
     assert_eq!(level(&heard, "HAND 2"), [left, right, left.max(right)]);
@@ -62,7 +62,7 @@ fn a_muted_track_shows_the_sound_it_holds_back() {
 #[test]
 fn a_written_volume_comes_back_as_it_was_written() {
     let mut asked = asked(told());
-    let path = "live_set tracks[name=Hand1sync #] mixer_device volume";
+    let path = &format!("live_set tracks[name={HAND1_SYNC}] mixer_device volume");
     let fader = Fader::Strip("hand-1".into());
     let stands = |asked: &mut Asked, db: f64| {
         let strip = asked.moment.state.strips.get_mut("hand-1").unwrap();

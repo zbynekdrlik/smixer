@@ -159,7 +159,7 @@ mod tests {
             r#"
             [[track]]
             strip = "hand-1"
-            name = "Hand1sync #"
+            name = "Hand one"
             marker = '"HAND 1" +G:MBC:1 +LUFS:-14'
             [[track]]
             submaster = "hands"
