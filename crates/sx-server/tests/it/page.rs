@@ -170,15 +170,15 @@ fn the_page_hears_the_engine_and_has_it_do_things() {
 #[test]
 fn an_engine_that_does_not_run_is_started() {
     let port = free_port();
-    let mark = tempfile::tempdir().unwrap();
-    let mark = mark.path().join("asked for");
+    let folder = tempfile::tempdir().unwrap();
+    let mark = folder.path().join("asked for");
     // The command only notes that it was asked; the engine is the test's.
-    let command = if cfg!(windows) {
-        format!("[\"cmd\", \"/c\", 'type nul > \"{}\"']", mark.display())
+    let shell = if cfg!(windows) {
+        "\"cmd\", \"/c\", "
     } else {
-        format!("[\"touch\", '{}']", mark.display())
+        ""
     };
-    std::fs::create_dir_all(mark.parent().unwrap()).unwrap();
+    let command = format!("[{shell}\"mkdir\", '{}']", mark.display());
     let server = Server::start(port, &format!("start_engine = {command}"));
     until("it is started", || mark.exists().then_some(()));
     let _engine = Engine::start(port);

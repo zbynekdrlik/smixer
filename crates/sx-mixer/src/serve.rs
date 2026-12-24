@@ -168,8 +168,10 @@ impl Hello {
     ) -> Result<(), FrameError> {
         stream.set_nodelay(true)?;
         stream.set_write_timeout(Some(STALL))?;
-        stream.set_read_timeout(Some(HELLO))?;
         let mut reader = BufReader::new(stream.try_clone()?);
+        // On Windows each copy of a stream has a limit of its own: it is taken
+        // away below where it is set here.
+        reader.get_ref().set_read_timeout(Some(HELLO))?;
         let mut body = Vec::new();
         read_frame(&mut reader, &mut body)?;
         let refused = |why: String| FrameError::Io(io::Error::other(why));
@@ -190,7 +192,7 @@ impl Hello {
                 "{who} speaks version {theirs}, not {PROTO}"
             )));
         }
-        stream.set_read_timeout(None)?;
+        reader.get_ref().set_read_timeout(None)?;
         tracing::info!(peer = id, who, "connected");
 
         let (out, frames) = sync_channel(WAITING);

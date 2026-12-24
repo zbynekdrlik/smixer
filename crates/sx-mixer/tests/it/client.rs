@@ -88,6 +88,7 @@ impl Client {
     }
 
     /// The first message that `pick` takes.
+    #[track_caller]
     pub fn wait<T>(&mut self, mut pick: impl FnMut(FromEngine) -> Option<T>) -> T {
         let started = std::time::Instant::now();
         loop {
@@ -99,6 +100,7 @@ impl Client {
     }
 
     /// The first status that is as `good` says.
+    #[track_caller]
     pub fn status(&mut self, good: impl Fn(&Status) -> bool) -> Status {
         self.wait(|message| match message {
             FromEngine::Status(status) => good(&status).then_some(status),
@@ -107,6 +109,7 @@ impl Client {
     }
 
     /// Asks for a change and gives the answer.
+    #[track_caller]
     pub fn ask(&mut self, command: Command) -> Result<(), String> {
         self.asked += 1;
         let id = self.asked;
@@ -119,6 +122,7 @@ impl Client {
         self.answer(id)
     }
 
+    #[track_caller]
     pub fn answer(&mut self, to: u64) -> Result<(), String> {
         self.wait(|message| match message {
             FromEngine::Done { id, error } if id == to => Some(error.map_or(Ok(()), Err)),
