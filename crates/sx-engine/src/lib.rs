@@ -182,14 +182,13 @@ pub fn build(
             let inserts = make(maker, rate, place, &source.inserts)?;
             let room = budget - after - latency(&inserts);
             rooms.push(room);
-            let waited = usize::try_from(room - set.late).unwrap_or(0);
             // A source may turn out to be early by as much as it may be set.
             let longest = budget + frames(-site::LATE_MS.0, rate);
             sources.push(Source {
                 channels: source.inputs(on.inputs),
                 trim: gain_ramp(rate, set.trim),
                 late: set.late,
-                line: Delay::new(rate, usize::try_from(longest).unwrap_or(0), block, waited),
+                line: Delay::new(rate, usize::try_from(longest).unwrap_or(0), block),
                 inserts,
                 sound: Stereo::new(block),
             });

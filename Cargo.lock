@@ -1736,7 +1736,7 @@ dependencies = [
 
 [[package]]
 name = "sx-dsp"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "assert_no_alloc",
  "ebur128",
@@ -1748,7 +1748,7 @@ dependencies = [
 
 [[package]]
 name = "sx-engine"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "assert_no_alloc",
  "dstack-audio-io",
@@ -1765,7 +1765,7 @@ dependencies = [
 
 [[package]]
 name = "sx-host"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "assert_no_alloc",
  "clap",
