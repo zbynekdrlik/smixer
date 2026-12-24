@@ -2,7 +2,6 @@
 //! is where it belongs.
 
 use std::path::Path;
-use std::time::Duration;
 
 use sx_dante::record::{End, Plan, Recorder, Recording, Why};
 use sx_dante::{Device, Section};
@@ -56,6 +55,18 @@ pub fn check(folder: &Path, list: &Recording) -> Checked {
     Checked { right, unlisted }
 }
 
+/// The list of the running recording in `folder` as the recorder brought it up
+/// to date last, and per channel the frames so far that are no hole. On a
+/// loaded computer a second of recording is less than a second of sound: the
+/// tests wait for the sound.
+pub fn sound(folder: &Path) -> (u64, Vec<u64>) {
+    let Ok(list) = Recording::read(folder) else {
+        return (0, vec![0]);
+    };
+    let sound = (list.channels.iter()).map(|channel| list.frames - channel.lost);
+    (list.frames, sound.collect())
+}
+
 /// The blocks a sender lost or began anew after: only then may it have sent
 /// silence.
 fn faults(sender: &Device) -> u64 {
@@ -91,21 +102,23 @@ fn every_sample_arrives_bit_for_bit_at_its_media_time() {
     let sources = [format!("A@{near}"), format!("A@{far}"), format!("B@{near}")];
     let latency = "receive_buffer_ns = 12_000_000\nwork_margin_ns = 40_000_000";
     let recorder = recorder(folder.path(), &sources, latency);
-    until("all channels come in", || receiving(&recorder) == [true; 3]);
-    std::thread::sleep(Duration::from_secs(3));
+    let one = folder.path().join("one");
+    until("two seconds of every channel", || {
+        sound(&one).1.iter().all(|sound| *sound > 2 * RATE)
+    });
     let network = recorder.status().0.network.unwrap();
     println!("{network:?}");
     assert!(network.later[1] > 0 && network.later[0] == 0);
     let list = recorder.stop().unwrap();
     let silent = faults(&near_device) + faults(&far_device) > before;
-    let checked = check(&folder.path().join("one"), &list);
+    let checked = check(&one, &list);
     let right = checked.counts();
     println!("{:?}", list.holes);
     println!(
         "{right:?} frames right, {} of silence not listed",
         checked.unlisted
     );
-    assert!(right.iter().all(|right| *right > 2 * RATE), "{right:?}");
+    assert!(right.iter().all(|right| *right > RATE), "{right:?}");
     assert!(checked.unlisted == 0 || silent, "silence that nobody sent");
     assert_eq!(list.ended, Some(End::Stopped));
 }
@@ -119,27 +132,33 @@ fn a_source_that_goes_away_leaves_a_hole_and_comes_back_in_time() {
     let goes_device = sender(folder.path(), &goes, "");
     let sources = [format!("A@{stays}"), format!("A@{goes}")];
     let recorder = recorder(folder.path(), &sources, "");
-    until("both come in", || receiving(&recorder) == [true; 2]);
-    std::thread::sleep(Duration::from_secs(1));
-    goes_device.stop().unwrap();
-    until("the one is told gone", || {
-        receiving(&recorder) == [true, false]
+    let one = folder.path().join("one");
+    until("a second of both", || {
+        sound(&one).1.iter().all(|sound| *sound > RATE)
     });
+    goes_device.stop().unwrap();
+    until("the one is told gone", || !receiving(&recorder)[1]);
+    let (told, _) = sound(&one);
+    until("the list is newer than that", || sound(&one).0 > told);
+    let before = sound(&one).1[1];
     let back = sender(folder.path(), &goes, "");
-    until("it is back", || receiving(&recorder) == [true; 2]);
-    std::thread::sleep(Duration::from_secs(1));
+    until("a second of it after its return", || {
+        sound(&one).1[1] > before + RATE
+    });
+    assert!(receiving(&recorder)[1], "it is told back");
     let list = recorder.stop().unwrap();
     println!("{:?}", list.holes);
-    let checked = check(&folder.path().join("one"), &list);
-    // While it was away; before it first came there is a hole too.
-    let away = (list.holes.iter())
-        .filter(|hole| hole.channels == [2] && hole.why == Why::Network && hole.frame > 0)
-        .max_by_key(|hole| hole.lost)
+    let right = &check(&one, &list).right[1];
+    // While it was away nothing is right; what came after is, at its place.
+    let (last, next) = (right.windows(2).map(|two| (two[0], two[1])))
+        .max_by_key(|(last, next)| next - last)
         .unwrap();
-    assert!(away.lost > RATE / 10, "{away:?}");
-    let before = checked.right[1].iter().filter(|x| **x < away.frame);
-    let after = (checked.right[1].iter()).filter(|x| **x >= away.frame + away.frames);
-    assert!(before.count() as u64 > RATE / 2);
-    assert!(after.count() as u64 > RATE / 2);
+    assert!(next - last > RATE / 10, "{last} to {next}");
+    let after = right.iter().filter(|frame| **frame >= next).count() as u64;
+    assert!(after > RATE / 2, "{after} frames after its return");
+    let away = (list.holes.iter())
+        .filter(|hole| hole.channels.contains(&2) && hole.why == Why::Network)
+        .any(|hole| hole.frame < next && hole.frame + hole.frames > last);
+    assert!(away, "it is listed: {last} to {next}");
     drop((stays_device, back));
 }

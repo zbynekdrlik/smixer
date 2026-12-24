@@ -45,7 +45,7 @@ struct RecordArgs {
     /// The recording gets a folder of its own in here, named by the time
     #[arg(long)]
     out: PathBuf,
-    /// How long to record, such as `90s` or `1h 30m`, from the first sound block on
+    /// How long to record, such as `90s` or `1h 30m`, once there is a clock on the network
     #[arg(long = "for", value_name = "DURATION", conflicts_with = "until", value_parser = humantime::parse_duration)]
     length: Option<Duration>,
     /// The time of day at which it ends, the next one to come
@@ -247,7 +247,126 @@ fn compare_channels(args: &CompareArgs) -> Result<ExitCode, Box<dyn Error>> {
 
 #[cfg(test)]
 mod tests {
+    use sx_dante::NetworkTime;
+    use sx_dante::device::{Blocks, Clock, Receiving};
+    use sx_dante::record::Channel;
+
     use super::*;
+
+    fn status(receiving: [bool; 2]) -> Status {
+        let channel = |label: &str, receiving, subscription| Receiving {
+            label: label.to_string(),
+            source: None,
+            receiving,
+            subscription,
+            frames: 0,
+            lost: 0,
+            late: 0,
+        };
+        Status {
+            name: "recorder-a".to_string(),
+            rate: 1000,
+            state: State::Running,
+            starts: 1,
+            error: None,
+            clock: Some(Clock {
+                ready: true,
+                source: "service".to_string(),
+                holdover: false,
+                re_anchors: 0,
+            }),
+            receive: vec![
+                channel("Speech 1", receiving[0], Some("Unresolved")),
+                channel("Mix L", receiving[1], None),
+            ],
+            transmit: vec![],
+            blocks: Blocks::default(),
+            network: None::<NetworkTime>,
+        }
+    }
+
+    #[test]
+    fn a_line_tells_what_is_wrong() {
+        let progress = Progress {
+            frames: 3_723_456,
+            lost: vec![5, 77],
+            free_bytes: Some(98_765_432_100),
+        };
+        let told = |status: &Status| line(status, &progress);
+        let end = "come in, most lost by one 77 frames, 98 GB free";
+        assert_eq!(
+            told(&status([true, true])),
+            format!("1:02:03: 2 of 2 channels {end}")
+        );
+        assert_eq!(
+            told(&status([false, false])),
+            format!(
+                "1:02:03: 0 of 2 channels {end}; nothing from `Speech 1` (Unresolved), \
+                 `Mix L` (not subscribed)"
+            )
+        );
+        let mut without = status([true, true]);
+        without.clock = without.clock.map(|clock| Clock {
+            ready: false,
+            ..clock
+        });
+        assert!(told(&without).starts_with("1:02:03, no clock on the network yet: 2 of"));
+        without.clock = None;
+        without.state = State::Waiting;
+        assert!(told(&without).starts_with("1:02:03, waiting for the network interface: "));
+        without.state = State::Retrying;
+        without.error = Some("no port".to_string());
+        let line = told(&without);
+        assert!(line.starts_with("1:02:03, the device did not start and is tried again: "));
+        assert!(line.ends_with(" free; last error: no port"), "{line}");
+        without.error = None;
+        without.blocks.failed = Some("broken".to_string());
+        assert!(told(&without).ends_with("; last error: broken"));
+    }
+
+    #[test]
+    fn a_change_is_told_at_once() {
+        let first = state(&status([true, false]));
+        assert_eq!(first, (State::Running, true, vec![true, false]));
+        let mut without = status([true, false]);
+        without.clock = None;
+        assert_eq!(state(&without), (State::Running, false, vec![true, false]));
+    }
+
+    #[test]
+    fn the_end_is_told_with_its_reason_and_the_losses() {
+        let mut recording = Recording {
+            program: String::new(),
+            device: String::new(),
+            begun: String::new(),
+            rate: 1000,
+            frames: 65_999,
+            stretches: vec![],
+            channels: vec![Channel {
+                label: "Speech 1".to_string(),
+                source: None,
+                file: "01 Speech 1.wav".to_string(),
+                lost: 12,
+            }],
+            holes: vec![],
+            holes_left_out: 0,
+            ended: Some(End::Stopped),
+        };
+        assert_eq!(
+            ended(&recording),
+            "0:01:05 recorded, stopped\n  01 Speech 1.wav: 12 frames lost"
+        );
+        for (why, words) in [
+            (Some(End::Length), "it has its length"),
+            (Some(End::Full), "ENDED EARLY"),
+            (Some(End::Disk), "the disk is full: it ENDED EARLY"),
+            (Some(End::Failed), "it FAILED"),
+            (None, "it FAILED"),
+        ] {
+            recording.ended = why;
+            assert!(ended(&recording).contains(words), "{why:?}");
+        }
+    }
 
     #[test]
     fn the_end_is_the_next_time_of_day() {
