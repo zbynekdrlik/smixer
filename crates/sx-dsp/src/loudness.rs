@@ -14,6 +14,9 @@ const MOMENTARY: usize = 40;
 const SHORT_TERM: usize = 300;
 /// At this loudness and under it there is silence, in LUFS.
 const SILENCE: f64 = -120.0;
+/// From this loudness on, over 400 ms, somebody speaks or sings, in LUFS: as
+/// fohmixer's loudness device has it.
+const VOICE: f64 = -40.0;
 /// Filter states below this are zero; smaller numbers are slow.
 const NOTHING: f64 = 1e-30;
 
@@ -71,11 +74,13 @@ fn flush(x: f64) -> f64 {
 }
 
 /// Measures the loudness of one stereo sound over the last 400 ms and over the
-/// last three seconds.
+/// last three seconds, and that of the voice in them.
 pub struct LoudnessWindow {
     sides: [[Filter; 2]; 2],
     /// The energy of the last parts, a ring; `at` is the next one written.
     parts: [f64; SHORT_TERM],
+    /// Which of them end 400 ms with voice in them.
+    voices: [bool; SHORT_TERM],
     at: usize,
     whole: usize,
     /// The part that is being added up.
@@ -95,6 +100,7 @@ impl LoudnessWindow {
         Self {
             sides: [filters; 2],
             parts: [0.0; SHORT_TERM],
+            voices: [false; SHORT_TERM],
             at: 0,
             whole: 0,
             energy: 0.0,
@@ -113,14 +119,23 @@ impl LoudnessWindow {
             }
             self.frames += 1;
             if self.frames == self.part {
-                if let Some(part) = self.parts.get_mut(self.at) {
-                    *part = self.energy;
-                }
-                self.at = (self.at + 1) % SHORT_TERM;
-                self.whole = (self.whole + 1).min(SHORT_TERM);
-                self.energy = 0.0;
-                self.frames = 0;
+                self.end_part();
             }
+        }
+    }
+
+    fn end_part(&mut self) {
+        let place = self.at;
+        if let Some(part) = self.parts.get_mut(place) {
+            *part = self.energy;
+        }
+        self.at = (place + 1) % SHORT_TERM;
+        self.whole = (self.whole + 1).min(SHORT_TERM);
+        self.energy = 0.0;
+        self.frames = 0;
+        let voice = self.momentary().is_some_and(|loud| loud >= VOICE);
+        if let Some(part) = self.voices.get_mut(place) {
+            *part = voice;
         }
     }
 
@@ -138,11 +153,28 @@ impl LoudnessWindow {
         self.over(SHORT_TERM)
     }
 
+    /// Of the parts of the last three seconds with voice in them, in LUFS, so
+    /// that a pause does not count; `None` when they are less than a third.
+    #[must_use]
+    pub fn voice(&self) -> Option<f64> {
+        let parts = self.parts.iter().zip(&self.voices);
+        let voices = parts.filter(|(_, voice)| **voice);
+        let (count, energy) = voices.fold((0, 0.0), |(count, sum), (energy, _)| {
+            (count + 1, sum + energy)
+        });
+        (count >= SHORT_TERM / 3).then(|| self.mean(energy, count))
+    }
+
+    /// The loudness of `parts` parts with the energy `energy`.
+    fn mean(&self, energy: f64, parts: usize) -> f64 {
+        -0.691 + 10.0 * (energy / (parts * self.part) as f64).log10()
+    }
+
     fn over(&self, parts: usize) -> Option<f64> {
         // The newest part stands before `at`.
         let newest = (0..parts).map(|k| (self.at + SHORT_TERM - 1 - k) % SHORT_TERM);
         let energy: f64 = newest.filter_map(|place| self.parts.get(place)).sum();
-        let loud = -0.691 + 10.0 * (energy / (parts * self.part) as f64).log10();
+        let loud = self.mean(energy, parts);
         (self.whole >= parts && loud.max(SILENCE) != SILENCE).then_some(loud)
     }
 }
@@ -215,6 +247,37 @@ mod tests {
         assert_eq!(feed(19_199, 19_200), (true, false));
         assert_eq!(feed(19_200, 143_999), (true, false));
         assert_eq!(feed(143_999, 144_000), (true, true));
+    }
+
+    #[test]
+    fn a_pause_does_not_make_a_voice_quieter() {
+        // A tone of 1 kHz is as loud as it is high (EBU Tech 3341).
+        let after = |tone_db: f64, tone: usize, pause: usize| {
+            let mut window = LoudnessWindow::new(48_000);
+            let level = 10_f64.powf(tone_db / 20.0);
+            let tone: Vec<f32> = (0..tone * 480)
+                .map(|k| (level * (TAU * k as f64 / 48.0).sin()) as f32)
+                .collect();
+            window.feed(&[0.0; 48_000], &[0.0; 48_000]);
+            window.feed(&tone, &tone);
+            let pause = vec![0.0; pause * 480];
+            window.feed(&pause, &pause);
+            window.voice()
+        };
+        let near = |is: Option<f64>, wanted: f64| {
+            let is = is.unwrap();
+            assert!((is - wanted).abs() < 0.05, "{is}, not {wanted}");
+        };
+        near(after(-20.0, 300, 0), -20.0);
+        // The voice lasts as long as it is in the last 400 ms.
+        near(after(-20.0, 100, 0), -20.0);
+        near(after(-20.0, 100, 39), -20.0 + 10.0 * (100.0_f64 / 139.0).log10());
+        near(after(-20.0, 100, 100), -20.0 + 10.0 * (100.0_f64 / 139.0).log10());
+        near(after(-20.0, 61, 39), -20.0 + 10.0 * 0.61_f64.log10());
+        assert_eq!(after(-20.0, 60, 39), None, "less than a third");
+        assert_eq!(after(-20.0, 100, 250), None, "it was too long ago");
+        near(after(-39.5, 300, 0), -39.5);
+        assert_eq!(after(-40.5, 300, 0), None, "too quiet for a voice");
     }
 
     #[test]

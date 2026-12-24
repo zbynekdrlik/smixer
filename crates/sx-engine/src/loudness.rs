@@ -16,6 +16,8 @@ pub struct Loud {
     pub momentary: Option<f64>,
     /// Over the last three seconds.
     pub short_term: Option<f64>,
+    /// Of the voice in the last three seconds, without its pauses.
+    pub voice: Option<f64>,
 }
 
 /// How loud the stream is.
@@ -68,6 +70,7 @@ fn loud(window: &LoudnessWindow) -> Loud {
     Loud {
         momentary: window.momentary(),
         short_term: window.short_term(),
+        voice: window.voice(),
     }
 }
 

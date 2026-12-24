@@ -359,7 +359,9 @@ impl Engine {
             }
             strip.choose(frames);
             run(&mut strip.inserts, &mut strip.sound, None, frames, &shared);
-            said.peak.add(add(
+            let levels = &said.levels;
+            levels.before.add(highest(strip.sound.first(frames)));
+            levels.after.add(add(
                 strip.sound.first(frames),
                 strip.sides.each_mut(),
                 submaster.sound.first_mut(frames),
@@ -395,8 +397,9 @@ impl Engine {
             );
             let [gain, _] = gains;
             submaster.gain = gain;
-            if let Some(said) = shared.submasters.get(place) {
-                said.add(peaks);
+            if let Some(levels) = shared.submasters.get(place) {
+                levels.before.add(highest(submaster.sound.first(frames)));
+                levels.after.add(peaks);
             }
         }
         shared
