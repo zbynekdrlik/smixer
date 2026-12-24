@@ -13,14 +13,20 @@ use std::path::Path;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use assert_no_alloc::{AllocDisabler, assert_no_alloc};
+use assert_no_alloc::{AllocDisabler, violation_count};
 use sx_dsp::Insert;
 use sx_host::{Event, Failure, HostError, Keeper, LiveChain, Plugin, SavedState, SteadyChain};
 use sx_testplug::{CRASH, HANG, LONGER, SPOIL, Settings, stall};
 
-/// Refuses memory to whatever runs inside `assert_no_alloc`.
+/// Counts memory taken or given back inside `assert_no_alloc`.
 #[global_allocator]
 static ALLOCATOR: AllocDisabler = AllocDisabler;
+
+/// Runs what the sound thread runs, which takes no memory and gives none back.
+fn assert_no_alloc(run: impl FnOnce()) {
+    assert_no_alloc::assert_no_alloc(run);
+    assert_eq!(violation_count(), 0);
+}
 
 const RATE: u32 = 96_000;
 const QUANTUM: usize = sx_host::QUANTUM;
@@ -435,6 +441,12 @@ fn sound_that_comes_in_a_burst_is_not_missed() {
     for (frame, sample) in run.heard.iter().enumerate().skip(latency) {
         assert!((sample - 0.25 * tone(frame - latency)).abs() < 1e-7);
     }
+}
+
+#[test]
+#[should_panic(expected = "left: 1")]
+fn memory_taken_in_the_sound_thread_is_noticed() {
+    assert_no_alloc(|| std::mem::forget(std::hint::black_box(vec![1_u8; 100])));
 }
 
 #[test]
