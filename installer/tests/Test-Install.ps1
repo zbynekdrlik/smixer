@@ -152,38 +152,68 @@ start_engine = ["schtasks", "/run", "/tn", '\smixer\engine']
         $now = Get-One 'smixer-engine'; $now -and $now.Path -like "$root\app\99.0.0\*"
     }
 
+    Write-Host '=== A version whose engine does not run'
+    $silent = New-Package '99.0.1'
+    Copy-Item "$env:SystemRoot\System32\whoami.exe" "$silent\smixer-engine.exe" -Force
+    # Nothing may start the engine of before while the installation begins.
+    foreach ($name in 'engine', 'server') { Disable-ScheduledTask -TaskPath '\smixer\' -TaskName $name | Out-Null }
+    foreach ($name in 'smixer-server', 'smixer-engine') { Get-Ours $root $name | Stop-Process -Force }
+    Assert ((Install $silent) -eq 0) 'it is installed, because its page can say what is wrong'
+    Assert ((Get-Status).problems -contains 'the engine does not run') 'and it does'
+
     Write-Host '=== A version that does not run'
-    $broken = New-Package '99.0.1'
+    $broken = New-Package '99.0.2'
     Copy-Item "$env:SystemRoot\System32\whoami.exe" "$broken\smixer-server.exe" -Force
     Assert ((Install $broken) -ne 0) 'it is refused'
-    Assert ((Get-CurrentVersion $root) -eq '99.0.0') 'the version before is the current one'
-    Assert ((Get-One 'smixer-server').Path -like "$root\app\99.0.0\*") 'and its server runs'
+    Assert ((Get-CurrentVersion $root) -eq '99.0.1') 'the version before is the current one'
+    Assert ((Get-One 'smixer-server').Path -like "$root\app\99.0.1\*") 'and its server runs'
+    Assert ((Get-Content "$root\failed.txt" -Raw) -eq '99.0.2') 'and it is noted that this one is no good'
+    # Its engine was started, because none ran.
+    Get-Ours $root 'smixer-engine' | Stop-Process -Force
 
     Write-Host '=== A release'
     $web = Join-Path $work 'web'
     New-Item -ItemType Directory $web | Out-Null
-    $name = 'smixer-windows-99.0.2.zip'
-    Compress-Archive (Join-Path (New-Package '99.0.2') '*') "$web\$name"
+    $name = 'smixer-windows-99.0.3.zip'
+    Compress-Archive (Join-Path (New-Package '99.0.3') '*') "$web\$name"
     $files = foreach ($file in $name, 'SHA256SUMS') { @{ name = $file; browser_download_url = "http://127.0.0.1:8099/$file" } }
-    @{ tag_name = 'v99.0.2'; assets = @($files) } | ConvertTo-Json -Depth 4 | Set-Content "$web\latest.json"
+    @{ tag_name = 'v99.0.3'; assets = @($files) } | ConvertTo-Json -Depth 4 | Set-Content "$web\latest.json"
     $python = Start-Process python -ArgumentList '-m', 'http.server', '8099', '--bind', '127.0.0.1', '--directory', $web -PassThru
-    $update = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', "$root\app\99.0.0\update.ps1",
+    $update = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', "$root\app\99.0.1\update.ps1",
         '-User', $user, '-LogonType', 'S4U', '-Release', 'http://127.0.0.1:8099/latest.json', '-Now')
     try {
         Set-Content "$web\SHA256SUMS" "$('0' * 64)  $name"
         & powershell.exe @update | Out-Host
         Assert ($LASTEXITCODE -ne 0) 'a file that is not what the release says is refused'
-        Assert ((Get-CurrentVersion $root) -eq '99.0.0') 'and nothing changed'
+        Assert ((Get-CurrentVersion $root) -eq '99.0.1') 'and nothing changed'
         Set-Content "$web\SHA256SUMS" "$((Get-FileHash "$web\$name").Hash.ToLower())  $name"
         & powershell.exe @update | Out-Host
         Assert ($LASTEXITCODE -eq 0) 'the right one is installed'
     } finally {
         Stop-Process -Id $python.Id -Force
     }
-    Assert ((Get-CurrentVersion $root) -eq '99.0.2') 'it is the current version'
-    Assert ((Get-One 'smixer-server').Path -like "$root\app\99.0.2\*") 'and its server runs'
+    Assert ((Get-CurrentVersion $root) -eq '99.0.3') 'it is the current version'
+    Assert ((Get-One 'smixer-server').Path -like "$root\app\99.0.3\*") 'and its server runs'
+    Wait-Until 'its engine runs' { $s = Get-Status; $s -and $s.state -eq 'on' }
     $kept = @(Get-ChildItem "$root\app" -Directory | ForEach-Object Name | Sort-Object)
-    Assert (($kept -join ' ') -eq '99.0.0 99.0.2') "only it and the one before are kept: $kept"
+    Assert (($kept -join ' ') -eq '99.0.1 99.0.3') "only it and the one before are kept: $kept"
+
+    Write-Host '=== What a loss of power or somebody else may leave'
+    $current = Join-Path $root 'current.txt'
+    foreach ($bytes in @(), (New-Object byte[] 6)) {
+        [IO.File]::WriteAllBytes($current, [byte[]]$bytes)
+        Assert ((Get-CurrentVersion $root) -eq '') 'a damaged note says nothing'
+        Assert (Test-Newer (Get-CurrentVersion $root) '0.0.1') 'and any version may take its place'
+    }
+    Set-Content $current '99.0.3' -NoNewline
+    $rights = (& icacls.exe $root) -join "`n"
+    Assert ($rights -match 'BUILTIN\\Users:\(OI\)\(CI\)\(RX\)' -and $rights -notmatch '\(I\)') 'users add nothing beside our folders'
+    # A folder of the user that leads to the programs would give them away.
+    Remove-Item "$root\downloads" -Recurse -Force
+    New-Item -ItemType Junction "$root\downloads" -Target "$root\app" | Out-Null
+    Assert ((Install (New-Package '99.0.4')) -ne 0) 'a folder that leads elsewhere is refused'
+    $rights = (& icacls.exe "$root\app") -join "`n"
+    Assert ($rights -match 'BUILTIN\\Users:\(OI\)\(CI\)\(RX\)') 'and the programs keep their rights'
     Write-Host '=== All is well'
 } catch {
     Show-Logs
