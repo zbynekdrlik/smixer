@@ -136,7 +136,10 @@ fn there_is_room_for_sixteen() {
         .map(|_| (Client::greeted(address), came(&events)))
         .collect();
     let mut one_more = Client::connect(address);
+    let started = std::time::Instant::now();
     assert!(closed(&mut one_more));
+    let took = started.elapsed();
+    assert!(took < Duration::from_secs(4), "it was waited for: {took:?}");
     drop(there);
     for _ in 0..16 {
         assert!(matches!(next(&events), Event::Gone(_)));

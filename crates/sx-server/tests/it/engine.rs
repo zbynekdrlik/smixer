@@ -71,6 +71,10 @@ pub struct Now {
     pub silent: bool,
     /// Whether it leaves whoever asks without an answer.
     pub deaf: bool,
+    /// Whether its device is still there when it is switched off already.
+    pub ending: bool,
+    /// The version it speaks.
+    pub proto: u16,
     power: bool,
     asked: Vec<(String, Command)>,
     stream: Option<TcpStream>,
@@ -96,7 +100,7 @@ impl Now {
         FromEngine::Status(Status {
             power: self.power,
             health: Health::Ok,
-            dante: self.power.then_some(dante),
+            dante: (self.power || self.ending).then_some(dante),
             ..Status::default()
         })
     }
@@ -147,6 +151,8 @@ impl Engine {
                 sends: vec!["L".into(), "R".into()],
                 silent: false,
                 deaf: false,
+                ending: false,
+                proto: PROTO,
                 power: true,
                 asked: Vec::new(),
                 stream: None,
@@ -210,7 +216,7 @@ impl Engine {
             now.stream = Some(stream);
             for message in [
                 FromEngine::Hello {
-                    proto: PROTO,
+                    proto: now.proto,
                     version: "7.7.7".into(),
                     run: "run".into(),
                 },

@@ -89,4 +89,11 @@ mod tests {
         assert_eq!(Place::parse("").unwrap(), Place::default());
         Place::parse("[server]\nport = \"x\"").unwrap_err();
     }
+
+    #[test]
+    fn the_address_for_others_is_one_of_this_computer() {
+        let address = own_address().unwrap();
+        UdpSocket::bind((address, 0)).unwrap();
+        assert!(!address.is_loopback());
+    }
 }

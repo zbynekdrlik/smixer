@@ -5,13 +5,10 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 use sx_dante::{Section, SectionError};
-use sx_engine::{LISTEN_OUTPUTS, STREAM_OUTPUTS, Site, SiteError};
+use sx_engine::{Site, SiteError};
 
 /// How many channels the device may send: the stream, or the headphones too.
-const OUTPUTS: [usize; 2] = [
-    STREAM_OUTPUTS.len(),
-    STREAM_OUTPUTS.len() + LISTEN_OUTPUTS.len(),
-];
+const OUTPUTS: [usize; 2] = [2, 4];
 
 /// A site file whose parts fit together.
 #[derive(Clone, Debug)]
@@ -92,5 +89,52 @@ impl SiteFile {
     #[must_use]
     pub fn inputs(&self) -> Vec<String> {
         self.dante.receive.iter().map(|r| r.label.clone()).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn it_sends_the_stream_and_perhaps_the_headphones() {
+        let read = |outputs: usize| {
+            let site = r#"
+                [mixer]
+                rate = 96000
+                total_ms = 500.0
+                [[mixer.submaster]]
+                id = "speech"
+                name = "Speech"
+                [[mixer.strip]]
+                id = "voice"
+                name = "Voice"
+                submaster = "speech"
+                [[mixer.strip.source]]
+                id = "cable"
+                name = "Cable"
+                channels = ["Voice"]
+                [dante]
+                name = "mixer"
+                state = "mixer.toml"
+                address = "127.0.0.1"
+                [[dante.receive]]
+                label = "Voice"
+                source = "Voice@stage"
+            "#;
+            let output = |nth| format!("[[dante.transmit]]\nlabel = \"{nth}\"\n");
+            let outputs: String = (0..outputs).map(output).collect();
+            SiteFile::parse(&format!("{site}\n{outputs}"), Path::new(""))
+        };
+        for good in [2, 4] {
+            assert_eq!(read(good).unwrap().dante.transmit.len(), good);
+        }
+        for bad in [1, 3, 5] {
+            let error = read(bad).unwrap_err();
+            assert!(
+                matches!(error, SiteFileError::Outputs(n) if n == bad),
+                "{error}"
+            );
+        }
     }
 }

@@ -323,10 +323,8 @@ async fn talk(socket: WebSocket, engine: Arc<Engine>, who: String) {
     };
     let take = async {
         while let Some(message) = from_page.next().await {
-            let text = match message? {
-                Message::Text(text) => text,
-                Message::Close(_) => break,
-                _ => continue,
+            let Message::Text(text) = message? else {
+                continue;
             };
             let ask: Ask = match serde_json::from_str(&text) {
                 Ok(ask) => ask,
@@ -378,6 +376,16 @@ async fn other(State(shared): State<Shared>, request: Request) -> Response {
     file(if path.is_empty() { "index.html" } else { path })
 }
 
+/// How long a browser may keep a file. Trunk names the program's files by what
+/// is in them.
+fn keep(path: &str) -> &'static str {
+    if path.ends_with(".html") || path.ends_with(".webmanifest") {
+        "no-cache"
+    } else {
+        "public, max-age=86400"
+    }
+}
+
 fn file(path: &str) -> Response {
     let Some(file) = Page::get(path) else {
         let why = if path == "index.html" {
@@ -388,19 +396,13 @@ fn file(path: &str) -> Response {
         return (StatusCode::NOT_FOUND, why).into_response();
     };
     let kind = mime_guess::from_path(path).first_or_octet_stream();
-    // Trunk names the program's files by what is in them.
-    let keep = if path.ends_with(".html") || path.ends_with(".webmanifest") {
-        "no-cache"
-    } else {
-        "public, max-age=86400"
-    };
     let mut response = file.data.into_owned().into_response();
     let headers = response.headers_mut();
     if let Ok(kind) = HeaderValue::from_str(kind.as_ref()) {
         headers.insert(header::CONTENT_TYPE, kind);
     }
     for (name, value) in [
-        (header::CACHE_CONTROL, keep),
+        (header::CACHE_CONTROL, keep(path)),
         (header::CONTENT_SECURITY_POLICY, POLICY),
         (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
         (header::REFERRER_POLICY, "no-referrer"),
@@ -440,5 +442,13 @@ mod tests {
         assert!(from("http://mixer:8490") && from("https://mixer:8490"));
         assert!(!from("http://mixer") && !from("http://evil") && !from("null"));
         assert!(from_our_page(&HeaderMap::new()), "no browser");
+    }
+
+    #[test]
+    fn a_new_version_of_the_page_is_seen_at_once() {
+        for asked_for_each_time in ["index.html", "site.webmanifest"] {
+            assert_eq!(keep(asked_for_each_time), "no-cache");
+        }
+        assert_ne!(keep("sx-ui-0123456789abcdef.js"), "no-cache");
     }
 }

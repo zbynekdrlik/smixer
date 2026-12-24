@@ -70,3 +70,15 @@ pub enum Listen {
     /// A submaster before its fader.
     Submaster(String),
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn everything_can_be_moved_both_ways_from_where_it_is() {
+        for (from, to) in [(FADER_MIN_DB, FADER_MAX_DB), TRIM_DB, LATE_MS] {
+            assert!((from..to).contains(&-1.0) && (from..to).contains(&1.0));
+        }
+    }
+}

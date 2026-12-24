@@ -270,6 +270,9 @@ mod tests {
     #[test]
     fn nothing_is_said_when_all_is_well() {
         assert_eq!(said(good()), (Health::Ok, vec![]));
+        // Another channel is of no concern to who does not hear it.
+        let spare = |dante: &mut DanteStatus| dante.receive.insert(0, Receiving::default());
+        assert_eq!(said(with(spare)), (Health::Ok, vec![]));
         assert_eq!(said(Status::default()), (Health::Ok, vec![]));
     }
 

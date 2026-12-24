@@ -1,5 +1,7 @@
 //! As the rig's map reads and sets it.
 
+use std::time::{Duration, Instant};
+
 use serde_json::json;
 use sx_proto::Command;
 
@@ -83,6 +85,23 @@ fn it_is_switched_off_and_on_by_who_knows_the_token() {
     }
     let on = Command::Power { on: true };
     assert_eq!(engine.asked().pop().unwrap().1, on);
+
+    // It is off when its device is gone.
+    engine.change(|now| now.ending = true);
+    let ends = engine.clone();
+    let device = std::thread::spawn(move || {
+        until("it is asked", || {
+            let off = Command::Power { on: false };
+            (ends.asked().pop()?.1 == off).then_some(())
+        });
+        std::thread::sleep(Duration::from_millis(500));
+        let gone = Instant::now();
+        ends.change(|now| now.ending = false);
+        gone
+    });
+    assert_eq!(switch(&token, "off").code, 202);
+    let answered = Instant::now();
+    assert!(answered > device.join().unwrap(), "too early");
 }
 
 #[test]

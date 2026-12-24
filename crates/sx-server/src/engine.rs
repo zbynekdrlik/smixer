@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use axum::extract::ws::Utf8Bytes;
-use iem_engine_proto::{FrameError, MAX_FRAME, write_frame};
+use iem_engine_proto::{FrameError, MAX_FRAME, negotiate, write_frame};
 use sx_proto::{
     Command, Desk, EngineView, FromEngine, PROTO, ServerView, State, Status, ToEngine, ToPage,
     Values,
@@ -220,7 +220,8 @@ impl Engine {
         else {
             return Err(refused("it does not greet"));
         };
-        if proto > PROTO || proto + 1 < PROTO {
+        // It says the version it speaks with us, or its own when there is none.
+        if negotiate(PROTO, proto) != Some(proto) {
             return Err(refused("it speaks another version"));
         }
         tracing::info!(version, run, "the engine is there");
@@ -326,5 +327,23 @@ async fn run(command: &[String]) {
         Ok(status) if status.success() => tracing::info!("the engine is started"),
         Ok(status) => tracing::error!(%status, "the engine was not started"),
         Err(error) => tracing::error!(%error, program, "the engine was not started"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_message_has_its_bound() {
+        let of = |length: usize| {
+            let mut bytes = (length as u32).to_le_bytes().to_vec();
+            // No message this server knows.
+            bytes.resize(4 + MAX_FRAME, b' ');
+            bytes
+        };
+        assert_eq!(read(&mut &*of(MAX_FRAME)).await.unwrap(), None);
+        let error = read(&mut &*of(MAX_FRAME + 1)).await.unwrap_err();
+        assert!(error.to_string().contains("too long"), "{error}");
     }
 }

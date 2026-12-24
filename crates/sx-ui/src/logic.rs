@@ -197,7 +197,7 @@ pub fn lit(peak: [f32; 2]) -> f32 {
 #[must_use]
 pub fn step(value: f64, by: f64, (from, to): (f64, f64)) -> f64 {
     let size = by.abs();
-    let on_grid = if by > 0.0 {
+    let on_grid = if by.is_sign_positive() {
         (value / size + 1e-6).floor()
     } else {
         (value / size - 1e-6).ceil()
@@ -473,6 +473,7 @@ mod tests {
         assert_eq!(step(2.3, -1.0, range), 2.0);
         assert_eq!(step(-0.5, 0.5, range), 0.0);
         assert_eq!(step(0.3, 0.1, range), 0.4);
+        assert_eq!(step(0.3, -0.1, range), 0.2);
         assert_eq!(step(10.0, 1.0, range), 10.0);
         assert_eq!(step(-9.7, -1.0, range), -10.0);
     }

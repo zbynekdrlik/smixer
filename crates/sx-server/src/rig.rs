@@ -6,7 +6,7 @@
 //! belong to whoever mixes.
 
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use dstack_endpoint::contract::Service;
 use serde_json::{Map, Value, json};
@@ -17,8 +17,9 @@ use crate::engine::{Engine, Told};
 
 /// The shape of the config. Raised when a field changes its meaning.
 const SHAPE: u64 = 1;
-/// How long switching may take before it is answered with what is there.
-const SWITCHING: Duration = Duration::from_secs(15);
+/// How often, ten times a second, it is looked whether the mixer is switched,
+/// before it is answered with what is there.
+const SWITCHING: u32 = 150;
 
 pub struct Rig {
     pub engine: Arc<Engine>,
@@ -317,8 +318,7 @@ impl Service for Rig {
 
     fn set_state(&self, on: bool, caller: &str) -> Result<(), String> {
         self.ask(caller, Command::Power { on })?;
-        let begun = Instant::now();
-        while begun.elapsed() < SWITCHING {
+        for _ in 0..SWITCHING {
             let status = self.engine.told().status.unwrap_or_default();
             if status.power == on && status.dante.is_some() == on {
                 break;

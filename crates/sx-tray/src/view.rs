@@ -132,6 +132,10 @@ mod tests {
         let line = view(Some(&status("on", "bad", &[&long]))).line;
         assert_eq!(line.chars().count(), LONGEST);
         assert!(line.ends_with("č..."));
+        // One that just fits stays whole.
+        let fits = "č".repeat(LONGEST - "smixer 1.2.3: ".len());
+        let line = view(Some(&status("on", "bad", &[&fits]))).line;
+        assert!(line.ends_with(&fits), "{line}");
     }
 
     #[test]
@@ -144,7 +148,10 @@ mod tests {
 
     #[test]
     fn the_picture_has_the_light_s_colour() {
-        for light in [Light::Green, Light::Yellow, Light::Red, Light::Grey] {
+        let lights = [Light::Green, Light::Yellow, Light::Red, Light::Grey];
+        let colours = std::collections::BTreeSet::from(lights.map(Light::colour));
+        assert_eq!(colours.len(), 4, "each has its own");
+        for light in lights {
             let picture = picture(light);
             assert_eq!(picture.len(), (SIZE * SIZE * 4) as usize);
             let (pixels, _) = picture.as_chunks::<4>();
