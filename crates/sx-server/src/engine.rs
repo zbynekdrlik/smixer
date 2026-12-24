@@ -14,7 +14,8 @@ use sx_proto::{
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
-use tokio::sync::{broadcast, mpsc, oneshot};
+use tokio::sync::{broadcast, mpsc, oneshot, watch};
+use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
 use crate::lock;
@@ -75,6 +76,7 @@ pub struct Engine {
     told: Mutex<Told>,
     news: broadcast::Sender<News>,
     asks: Mutex<Option<mpsc::Sender<Asked>>>,
+    mixes: watch::Sender<bool>,
 }
 
 impl Engine {
@@ -90,7 +92,14 @@ impl Engine {
             told: Mutex::new(told),
             news: broadcast::channel(WAITING).0,
             asks: Mutex::default(),
+            mixes: watch::Sender::new(false),
         })
+    }
+
+    /// Whether the engine mixes. Only while it does, it takes changes of the
+    /// mix.
+    pub fn mixes(&self) -> watch::Receiver<bool> {
+        self.mixes.subscribe()
     }
 
     pub fn told(&self) -> Told {
@@ -111,6 +120,12 @@ impl Engine {
         ];
         let now = messages.into_iter().flatten().filter_map(News::new);
         (now.collect(), news)
+    }
+
+    /// The server and its engine as they are now, as it goes to a page.
+    pub fn server_now(&self) -> Option<Utf8Bytes> {
+        let server = lock(&self.told).server.clone();
+        Some(News::new(ToPage::Server(server))?.text)
     }
 
     /// Has the engine do something: done, or why not.
@@ -146,6 +161,7 @@ impl Engine {
                 if status.dante.is_none() {
                     told.values = None;
                 }
+                self.mixes_now(status.dante.is_some());
                 told.status = Some(status.clone());
             }
             ToPage::Values(values) => told.values = Some((Instant::now(), values.clone())),
@@ -155,8 +171,14 @@ impl Engine {
         let _ = self.news.send(news);
     }
 
+    fn mixes_now(&self, now: bool) {
+        self.mixes
+            .send_if_modified(|mixes| std::mem::replace(mixes, now) != now);
+    }
+
     fn tell_engine(&self, engine: Option<EngineView>) {
         if engine.is_none() {
+            self.mixes_now(false);
             let mut told = lock(&self.told);
             told.status = None;
             told.values = None;
@@ -171,6 +193,7 @@ impl Engine {
     /// that starts it.
     pub async fn keep(self: Arc<Self>, port: u16, start: Vec<String>) {
         let mut started: Option<Instant> = None;
+        let mut starting: Option<JoinHandle<()>> = None;
         let mut last = String::new();
         loop {
             match TcpStream::connect((Ipv4Addr::LOCALHOST, port)).await {
@@ -191,9 +214,11 @@ impl Engine {
                         tracing::warn!(error, "no engine");
                         last = error;
                     }
-                    if started.is_none_or(|at| at.elapsed() >= STARTING) {
+                    let time = started.is_none_or(|at| at.elapsed() >= STARTING);
+                    if time && starting.as_ref().is_none_or(JoinHandle::is_finished) {
                         started = Some(Instant::now());
-                        run(&start).await;
+                        // It may hang, and something else may start the engine.
+                        starting = Some(tokio::spawn(run(start.clone())));
                     }
                 }
             }
@@ -316,7 +341,7 @@ async fn read(reader: &mut (impl AsyncReadExt + Unpin)) -> Result<Option<FromEng
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 /// Runs the command that starts the engine.
-async fn run(command: &[String]) {
+async fn run(command: Vec<String>) {
     let Some((program, arguments)) = command.split_first() else {
         return;
     };
