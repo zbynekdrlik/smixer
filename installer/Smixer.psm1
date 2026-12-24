@@ -66,11 +66,12 @@ function Copy-App([string]$Source, [string]$Root, [string]$Version) {
     }
 }
 
-# Our processes: those of the program $Name, of any version.
+# Our processes: those of the program $Name, of any version. One that ends has
+# no path any more, so that is looked at once.
 function Get-Ours([string]$Root, [string]$Name) {
     $app = (Join-Path $Root 'app') + '\'
     @(Get-Process -Name $Name -ErrorAction SilentlyContinue |
-        Where-Object { $_.Path -and $_.Path.StartsWith($app, [StringComparison]::OrdinalIgnoreCase) })
+        Where-Object { "$($_.Path)".StartsWith($app, [StringComparison]::OrdinalIgnoreCase) })
 }
 
 function Stop-Ours([string]$Root, [string]$Name) {
@@ -122,7 +123,7 @@ function Set-Firewall([string]$Root, [string]$App, [int]$Port) {
     $open = @{ Group = $script:Rules; Direction = 'Inbound'; Action = 'Allow'; Profile = 'Any' }
     New-NetFirewallRule @open -DisplayName 'smixer page' -Protocol TCP -LocalPort $Port | Out-Null
     $engines = @(Join-Path $App 'smixer-engine.exe') + @(Get-Ours $Root 'smixer-engine' | ForEach-Object Path)
-    foreach ($engine in $engines | Sort-Object -Unique) {
+    foreach ($engine in $engines | Where-Object { $_ } | Sort-Object -Unique) {
         New-NetFirewallRule @open -DisplayName 'smixer engine' -Program $engine | Out-Null
     }
     # Only now: the engine that plays is never without a rule.
@@ -196,7 +197,7 @@ function Start-Task([string]$Name) {
 # Removes the versions nobody needs: not in $Keep, and nothing of them runs.
 function Remove-OldVersions([string]$Root, [string[]]$Keep) {
     $running = foreach ($name in 'smixer-engine', 'smixer-server', 'smixer-tray') { Get-Ours $Root $name }
-    $used = @($running | ForEach-Object { Split-Path (Split-Path $_.Path) -Leaf })
+    $used = @($running | ForEach-Object Path | Where-Object { $_ } | ForEach-Object { Split-Path (Split-Path $_) -Leaf })
     foreach ($folder in Get-ChildItem (Join-Path $Root 'app') -Directory) {
         if ($Keep -contains $folder.Name -or $used -contains $folder.Name) { continue }
         Remove-Item $folder.FullName -Recurse -Force
