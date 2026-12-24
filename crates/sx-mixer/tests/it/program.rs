@@ -42,10 +42,8 @@ fn a_site_that_cannot_be_ends_the_program_with_the_reason() {
     assert!(log.contains("there is no [mixer] section"), "{log}");
 }
 
-/// A graceful end on a signal; on Windows the end is asked for in another way.
-#[cfg(unix)]
-#[test]
-fn what_was_set_a_moment_before_the_end_is_kept() {
+/// Sets a fader and ends the program at once by `end`; everything else is kept.
+fn kept_when_it_ends_by(end: impl FnOnce(&Child, &mut Client)) {
     let _one = hold();
     let folder = tempfile::tempdir().unwrap();
     let site = write_site(folder.path(), &unique("program"), "nobody", "");
@@ -62,10 +60,23 @@ fn what_was_set_a_moment_before_the_end_is_kept() {
             db: -3.5,
         })
         .unwrap();
-    let killed = Command::new("kill").arg(engine.id().to_string()).status();
-    assert!(killed.unwrap().success());
+    end(&engine, &mut client);
     let output = engine.wait_with_output().unwrap();
     assert!(output.status.success(), "{}", log(&output));
     let kept = std::fs::read_to_string(data.join("state.json")).unwrap();
     assert!(kept.contains("\"fader_db\": -3.5"), "{kept}");
+}
+
+#[test]
+fn what_was_set_a_moment_before_somebody_ends_it_is_kept() {
+    kept_when_it_ends_by(|_, client| client.ask(Ask::End).unwrap());
+}
+
+#[cfg(unix)]
+#[test]
+fn what_was_set_a_moment_before_a_signal_is_kept() {
+    kept_when_it_ends_by(|engine, _| {
+        let killed = Command::new("kill").arg(engine.id().to_string()).status();
+        assert!(killed.unwrap().success());
+    });
 }

@@ -83,6 +83,7 @@ pub struct Mixer {
     phase: Phase,
     peers: Vec<Peer>,
     judge: Judge,
+    ending: bool,
     begun: Instant,
     address: SocketAddr,
     events: Receiver<Event>,
@@ -121,6 +122,7 @@ impl Mixer {
             phase: Phase::Off,
             peers: Vec::new(),
             judge: Judge::default(),
+            ending: false,
             begun: Instant::now(),
             address,
             events,
@@ -139,7 +141,7 @@ impl Mixer {
         End(self.tell.clone())
     }
 
-    /// Runs until [`End::end`].
+    /// Runs until [`End::end`], or until somebody connected ends it.
     pub fn run(mut self) {
         let mut next = Instant::now();
         let mut round = 0;
@@ -150,6 +152,9 @@ impl Mixer {
                 Ok(Event::End) | Err(RecvTimeoutError::Disconnected) => break,
                 Ok(event) => self.take(event),
                 Err(RecvTimeoutError::Timeout) => {}
+            }
+            if self.ending {
+                break;
             }
             let now = Instant::now();
             if now >= next {
@@ -280,6 +285,10 @@ impl Mixer {
             self.keep.saved.power = on;
             return Ok(true);
         }
+        if command == Command::End {
+            self.ending = true;
+            return Ok(true);
+        }
         let running = match &mut self.phase {
             Phase::On(running) => running,
             Phase::Starting => return Err("it starts just now; try again in a moment".into()),
@@ -332,7 +341,8 @@ impl Mixer {
             Command::MeasureAgain
             | Command::Plugins { .. }
             | Command::Window { .. }
-            | Command::Power { .. } => Ok(()),
+            | Command::Power { .. }
+            | Command::End => Ok(()),
         };
         changed.map_err(|error| error.to_string())?;
         if self.keep.saved.state != *control.state() {

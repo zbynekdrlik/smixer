@@ -64,4 +64,7 @@ pub enum Command {
     Power {
         on: bool,
     },
+    /// Ends the engine's program once everything that was set is saved: how a
+    /// new version takes its place.
+    End,
 }
