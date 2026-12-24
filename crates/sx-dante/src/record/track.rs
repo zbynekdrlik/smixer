@@ -263,6 +263,37 @@ mod tests {
     }
 
     #[test]
+    fn holes_that_are_one_reach_from_the_first_to_the_last() {
+        let (_, gaps) = written(|track| {
+            track.put(0, &[1; 50], 0, Why::Skipped, FAR).unwrap();
+            track.put(50, &[0; 10], 4, Why::Skipped, FAR).unwrap();
+            track.put(60, &[1; 20], 0, Why::Skipped, FAR).unwrap();
+            track.put(80, &[0; 10], 3, Why::Skipped, FAR).unwrap();
+        });
+        let one = Gap {
+            frame: 50,
+            frames: 40,
+            lost: 7,
+            why: Why::Network,
+        };
+        assert_eq!(gaps, [one]);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_disk_full_at_the_end_is_told() {
+        let mut track = Track::create(Path::new("/dev/full"), RATE).unwrap();
+        track.put(0, &[1], 0, Why::Skipped, FAR).unwrap();
+        assert!(track.finish().is_err());
+    }
+
+    #[test]
+    fn the_lengths_in_the_longest_file_have_32_bits() {
+        // With room for the header.
+        u32::try_from(LONGEST * FRAME_BYTES + 1000).unwrap();
+    }
+
+    #[test]
     fn a_source_that_stutters_for_hours_does_not_grow_the_list() {
         let folder = tempfile::tempdir().unwrap();
         let mut track = Track::create(&folder.path().join("a.wav"), 1).unwrap();

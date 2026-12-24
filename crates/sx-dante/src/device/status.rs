@@ -1,12 +1,16 @@
 //! How a device is, in words and numbers of our own.
 
-use dlink::Link;
+use dlink::{KeptState, Link, Phase};
 use serde::{Deserialize, Serialize};
 
 #[cfg(doc)]
 use dlink::Block;
 
-use crate::site::Source;
+use super::Arrivals;
+use crate::site::{Section, Source};
+
+/// A source is taken as gone after this part of a second without a frame.
+const GONE: u64 = 10;
 
 /// What the network takes of the way from a source to a receiver of ours, in
 /// frames. Sound is stamped on the network's media clock where it is sent, and
@@ -56,6 +60,62 @@ pub struct Status {
     pub transmit: Vec<Transmitting>,
     pub blocks: Blocks,
     pub network: Option<NetworkTime>,
+}
+
+impl Status {
+    /// The status of `section`'s device by what is known of it: from its
+    /// keeper, from the device itself, which there is only while it runs, and
+    /// from its sound thread.
+    pub(super) fn of(
+        section: &Section,
+        kept: KeptState,
+        live: Option<Live>,
+        arrivals: &Arrivals,
+        network: Option<NetworkTime>,
+    ) -> Status {
+        Status {
+            name: section.name.clone(),
+            rate: section.rate,
+            state: match kept.phase {
+                Phase::Waiting => State::Waiting,
+                Phase::Running => State::Running,
+                Phase::Retrying => State::Retrying,
+            },
+            starts: kept.starts,
+            error: kept.last_error,
+            clock: live.as_ref().map(|live| live.clock.clone()),
+            receive: (section.receive.iter().enumerate())
+                .map(|(channel, asked)| {
+                    // Until it runs, it will subscribe to what the section says.
+                    let received = match &live {
+                        Some(live) => live.received.get(channel).cloned().unwrap_or_default(),
+                        None => Received {
+                            source: asked.source.clone(),
+                            ..Received::default()
+                        },
+                    };
+                    Receiving {
+                        label: asked.label.clone(),
+                        source: received.source,
+                        receiving: live.is_some()
+                            && arrivals.quiet(channel) < u64::from(section.rate) / GONE,
+                        subscription: received.subscription,
+                        frames: received.frames,
+                        lost: received.lost,
+                        late: received.late,
+                    }
+                })
+                .collect(),
+            transmit: (section.transmit.iter().enumerate())
+                .map(|(channel, asked)| Transmitting {
+                    label: asked.label.clone(),
+                    receivers: live.as_ref().map_or(0, |live| live.receivers(channel)),
+                })
+                .collect(),
+            blocks: live.map(|live| live.blocks).unwrap_or_default(),
+            network,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

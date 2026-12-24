@@ -304,6 +304,25 @@ fn windows_that_contradict_each_other_are_no_answer() {
 }
 
 #[test]
+fn it_is_upside_down_when_more_than_half_of_the_windows_say_so() {
+    for (upside_down, of, told) in [(0, 3, false), (2, 4, false), (3, 5, true)] {
+        let windows: Vec<Window> = (0..of)
+            .map(|n| Window {
+                at: 0,
+                frames: 10,
+                over_next: 2.0,
+                over_rest: 20.0,
+                inverted: n < upside_down,
+            })
+            .collect();
+        let Answer::Offset(found) = answer(&windows, 4) else {
+            panic!("no offset")
+        };
+        assert_eq!(found.inverted, told, "{upside_down} of {of}");
+    }
+}
+
+#[test]
 fn files_that_do_not_fit_together_are_refused() {
     let folder = tempfile::tempdir().unwrap();
     let file = |name: &str| folder.path().join(name);
@@ -428,6 +447,65 @@ fn a_window_fades_in_and_out_and_loses_its_mean() {
         );
     }
     assert_eq!(faded[100], 1.0);
+}
+
+#[test]
+fn the_level_is_the_mean_power_s_root() {
+    assert_eq!(level(&[0.5, -0.5]), 0.5);
+    assert_eq!(level(&[1.0, 0.0, 0.0, 0.0]), 0.5);
+    assert_eq!(level(&[]), 0.0);
+}
+
+#[test]
+fn the_band_around_a_bin_grows_with_it_and_ends_with_the_spectrum() {
+    assert_eq!(around(100, 5, 1000), (85, 116));
+    assert_eq!(around(3, 5, 1000), (0, 9));
+    assert_eq!(around(995, 5, 1000), (891, 1000));
+}
+
+#[test]
+fn a_window_with_nothing_to_compare_says_nothing() {
+    let nothing = |far: usize, first: Vec<f64>| {
+        let correlator = Correlator::new(first.len(), far, f64::from(RATE));
+        let around = vec![0.0; far];
+        let second = [&around[..], &first, &around].concat();
+        let window = correlator.window(first, second).unwrap();
+        assert_eq!((window.over_rest, window.inverted), (0.0, false));
+        assert!(!window.tells(), "{window:?}");
+    };
+    // Silence, and a sound looked for no farther than its peak is wide.
+    nothing(1000, vec![0.0; 8000]);
+    nothing(16, speech(1, 0.5));
+}
+
+/// What a window of two seconds says that is in the second channel at each of
+/// `places` with the level beside it, looked for up to 1000 frames both ways.
+fn window_at(places: &[(i64, f64)]) -> Window {
+    let far = 1000;
+    let first = speech(1, 2.0);
+    let around = vec![0.0; far];
+    let still = [&around[..], &first, &around].concat();
+    let second = (places.iter()).fold(vec![0.0; still.len()], |sum, (frames, level)| {
+        mix(&sum, 1.0, &later(&still, *frames), *level)
+    });
+    let correlator = Correlator::new(first.len(), far, f64::from(RATE));
+    correlator.window(first, second).unwrap()
+}
+
+#[test]
+fn an_offset_as_far_as_is_looked_for_is_found() {
+    for frames in [-1000, 1000] {
+        let window = window_at(&[(frames, 1.0)]);
+        assert_eq!((window.frames, window.tells()), (frames, true));
+    }
+}
+
+#[test]
+fn an_echo_nearly_as_loud_on_either_side_makes_the_best_place_doubtful() {
+    for (best, echo) in [(-300, 300), (300, -300)] {
+        let window = window_at(&[(best, 1.0), (echo, 0.9)]);
+        assert_eq!((window.frames, window.tells()), (best, false));
+    }
 }
 
 #[test]

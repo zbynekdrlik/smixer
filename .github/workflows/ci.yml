@@ -212,7 +212,7 @@ jobs:
       fail-fast: false
       matrix:
         # From 0 on; as many as the command below divides by.
-        shard: [0, 1, 2, 3, 4, 5, 6, 7]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -229,6 +229,9 @@ jobs:
       - name: The tests notice every change of the lines this pull request touches
         env:
           SHARD: ${{ matrix.shard }}
+          # rust-cache turns it off for the job, and every mutant would build
+          # its whole crate anew: 30 s instead of 5.
+          CARGO_INCREMENTAL: 1
         run: |
           set -euo pipefail
           git diff "origin/$GITHUB_BASE_REF...HEAD" -- '*.rs' > "$RUNNER_TEMP/pr.diff"
@@ -236,7 +239,7 @@ jobs:
             echo "no Rust code changed"
             exit 0
           fi
-          cargo mutants --in-diff "$RUNNER_TEMP/pr.diff" --shard "$SHARD/8" --baseline=skip --timeout 60 --jobs 2 --no-shuffle || status=$?
+          cargo mutants --in-diff "$RUNNER_TEMP/pr.diff" --shard "$SHARD/12" --baseline=skip --timeout 30 --jobs 2 --no-shuffle || status=$?
           # 3: the tests hung on some mutants, which is noticing them. It is given
           # also when others were missed, so the list of those decides. 2 is a
           # mutant nobody noticed, 1 and 4 are a fault of the run.

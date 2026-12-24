@@ -13,16 +13,13 @@ mod status;
 
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
-use dlink::{Block, HostError, Kept, Link, Map, Media, Phase, Process, Stopped, slots};
+use dlink::{Block, HostError, Kept, Link, Map, Media, Process, Stopped, slots};
 
 pub(crate) use arrivals::Arrivals;
+use status::Live;
 pub use status::{Blocks, Clock, NetworkTime, Receiving, State, Status, Transmitting};
-use status::{Live, Received};
 
 use crate::site::{Place, Section};
-
-/// A source is taken as gone after this part of a second without a frame.
-const GONE: u64 = 10;
 
 /// A running device ([`start`]). Dropped, it stops.
 pub struct Device {
@@ -119,49 +116,7 @@ impl Device {
     pub fn status(&self) -> Status {
         let kept = self.kept.state();
         let live = self.kept.with(Live::read);
-        let network = self.network();
-        Status {
-            name: self.section.name.clone(),
-            rate: self.section.rate,
-            state: match kept.phase {
-                Phase::Waiting => State::Waiting,
-                Phase::Running => State::Running,
-                Phase::Retrying => State::Retrying,
-            },
-            starts: kept.starts,
-            error: kept.last_error,
-            clock: live.as_ref().map(|live| live.clock.clone()),
-            receive: (self.section.receive.iter().enumerate())
-                .map(|(channel, asked)| {
-                    // Until it runs, it will subscribe to what the section says.
-                    let received = match &live {
-                        Some(live) => live.received.get(channel).cloned().unwrap_or_default(),
-                        None => Received {
-                            source: asked.source.clone(),
-                            ..Received::default()
-                        },
-                    };
-                    Receiving {
-                        label: asked.label.clone(),
-                        source: received.source,
-                        receiving: live.is_some()
-                            && self.arrivals.quiet(channel) < u64::from(self.section.rate) / GONE,
-                        subscription: received.subscription,
-                        frames: received.frames,
-                        lost: received.lost,
-                        late: received.late,
-                    }
-                })
-                .collect(),
-            transmit: (self.section.transmit.iter().enumerate())
-                .map(|(channel, asked)| Transmitting {
-                    label: asked.label.clone(),
-                    receivers: live.as_ref().map_or(0, |live| live.receivers(channel)),
-                })
-                .collect(),
-            blocks: live.map(|live| live.blocks).unwrap_or_default(),
-            network,
-        }
+        Status::of(&self.section, kept, live, &self.arrivals, self.network())
     }
 
     /// The time the network takes now; `None` while the device does not run.
