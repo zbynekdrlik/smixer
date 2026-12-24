@@ -9,6 +9,7 @@ mod client;
 mod mixer;
 mod port;
 mod program;
+mod render;
 mod stage;
 
 use std::path::Path;
@@ -21,6 +22,9 @@ const BOUND: Duration = Duration::from_secs(60);
 /// The devices of all tests meet on one address: one test at a time.
 fn hold() -> MutexGuard<'static, ()> {
     static ONE: Mutex<()> = Mutex::new(());
+    // What the engine logs is shown with a test that fails. The first test
+    // starts it for all.
+    let _ = tracing_subscriber::fmt().with_test_writer().try_init();
     ONE.lock().unwrap_or_else(PoisonError::into_inner)
 }
 

@@ -55,7 +55,7 @@ fn a_voice_is_heard_in_the_stream_when_and_as_loud_as_it_was_set() {
     let site = write_site(folder.path(), &mixer, &stage, "");
     let stage = Stage::start(folder.path(), &stage, &mixer);
     let engine = Engine::start(&site, &data);
-    let mut client = Client::greeted(engine.address);
+    let mut client = Client::listening(engine.address);
 
     // Who connects is told everything at once.
     let desk = client.wait(|message| match message {
@@ -104,12 +104,15 @@ fn a_voice_is_heard_in_the_stream_when_and_as_loud_as_it_was_set() {
     let [left, _] = stage.next();
     assert!(near(left.2, PLAYED / 10.0), "{left:?}");
     assert_eq!(left.1, RATE / 2);
-    let peak = client.wait(|message| match message {
-        FromEngine::Values(values) => (values.stream.sound.peak[0] > -60.0).then_some(values),
+    // The levels told come to say the same; those of before are still on their way.
+    let expected = 20.0 * (PLAYED / 10.0).log10();
+    client.wait(|message| match message {
+        FromEngine::Values(values) => {
+            let told = f64::from(values.stream.sound.peak[0]);
+            ((told - expected).abs() < 0.2).then_some(())
+        }
         _ => None,
     });
-    let expected = 20.0 * (PLAYED / 10.0).log10();
-    assert!((f64::from(peak.stream.sound.peak[0]) - expected).abs() < 0.2);
 
     // Switched off, and on again: as it was.
     client.ask(Command::Power { on: false }).unwrap();
@@ -132,7 +135,7 @@ fn a_voice_is_heard_in_the_stream_when_and_as_loud_as_it_was_set() {
 
     // A new run has everything that was set.
     let engine = Engine::start(&site, &data);
-    let mut client = Client::greeted(engine.address);
+    let mut client = Client::listening(engine.address);
     client.wait(|message| matches!(message, FromEngine::State(_)).then_some(()));
     let state = client.state.unwrap();
     let voice = &state.strips["voice"];
@@ -153,7 +156,7 @@ fn plug_ins_that_do_not_start_are_told_and_the_sound_goes_past_them() {
     let site = write_site(folder.path(), &mixer, &stage, insert);
     let stage = Stage::start(folder.path(), &stage, &mixer);
     let engine = Engine::start(&site, &data);
-    let mut client = Client::greeted(engine.address);
+    let mut client = Client::listening(engine.address);
     let status = client.status(|status| {
         let dante = status.dante.as_ref();
         dante.is_some_and(|d| d.receive[0].receiving)
@@ -202,7 +205,7 @@ fn plug_ins_are_heard_at_the_same_moment_and_can_be_taken_out() {
     let site = write_site(folder.path(), &mixer, &stage, insert);
     let stage = Stage::start(folder.path(), &stage, &mixer);
     let engine = Engine::start(&site, &data);
-    let mut client = Client::greeted(engine.address);
+    let mut client = Client::listening(engine.address);
     let status = client.status(|status| {
         let dante = status.dante.as_ref();
         dante.is_some_and(|d| d.receive[0].receiving) && !status.waits_ms.is_empty()
@@ -241,7 +244,7 @@ fn plug_ins_are_heard_at_the_same_moment_and_can_be_taken_out() {
 
     // They stay out over a restart, and come back when they are asked to.
     let engine = Engine::start(&site, &data);
-    let mut client = Client::greeted(engine.address);
+    let mut client = Client::listening(engine.address);
     client.status(|status| (status.chains.first()).is_some_and(|c| c.state == ChainState::Off));
     heard(PLAYED);
     client.ask(switch(true)).unwrap();

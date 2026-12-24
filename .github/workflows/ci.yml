@@ -41,9 +41,13 @@ jobs:
           persist-credentials: false
       - name: Rust toolchain (rust-toolchain.toml)
         run: rustup toolchain install
+      # The rig's contract of sx-server is in a crate that also plays sound.
+      - name: ALSA's headers
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -qq && sudo apt-get install -qq --no-install-recommends libasound2-dev
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
-      - run: cargo test --locked --workspace
+      - run: cargo test --locked --workspace --no-fail-fast
 
   # The page, in a real browser on the whole of smixer.
   page:
@@ -55,6 +59,9 @@ jobs:
           persist-credentials: false
       - name: Rust toolchain (rust-toolchain.toml)
         run: rustup toolchain install
+      # The rig's contract of sx-server is in a crate that also plays sound.
+      - name: ALSA's headers
+        run: sudo apt-get update -qq && sudo apt-get install -qq --no-install-recommends libasound2-dev
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
       - uses: taiki-e/install-action@7623a79cdfecb99d681017af368ca353d9f49bb5 # v2.87.19
         with:
@@ -133,7 +140,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
           New-Item -ItemType Directory package | Out-Null
-          foreach ($name in 'smixer-engine', 'smixer-server', 'smixer-tray', 'sx-probe', 'sx-record') {
+          foreach ($name in 'smixer-engine', 'smixer-server', 'smixer-tray', 'sx-probe', 'sx-record', 'sx-render') {
             Copy-Item "target/release/$name.exe" package
           }
           Copy-Item installer/*.ps1, installer/*.psm1 package
@@ -240,7 +247,7 @@ jobs:
       fail-fast: false
       matrix:
         # From 0 on; as many as the command below divides by.
-        shard: [0, 1, 2, 3, 4, 5, 6, 7]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -248,6 +255,9 @@ jobs:
           persist-credentials: false
       - name: Rust toolchain (rust-toolchain.toml)
         run: rustup toolchain install
+      # The rig's contract of sx-server is in a crate that also plays sound.
+      - name: ALSA's headers
+        run: sudo apt-get update -qq && sudo apt-get install -qq --no-install-recommends libasound2-dev
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           shared-key: mutation
@@ -257,6 +267,9 @@ jobs:
       - name: The tests notice every change of the lines this pull request touches
         env:
           SHARD: ${{ matrix.shard }}
+          # rust-cache turns it off for the job, and every mutant would build
+          # its whole crate anew: 30 s instead of 5.
+          CARGO_INCREMENTAL: 1
         run: |
           set -euo pipefail
           git diff "origin/$GITHUB_BASE_REF...HEAD" -- '*.rs' > "$RUNNER_TEMP/pr.diff"
@@ -264,7 +277,7 @@ jobs:
             echo "no Rust code changed"
             exit 0
           fi
-          cargo mutants --in-diff "$RUNNER_TEMP/pr.diff" --shard "$SHARD/8" --baseline=skip --timeout 60 --jobs 2 --no-shuffle || status=$?
+          cargo mutants --in-diff "$RUNNER_TEMP/pr.diff" --shard "$SHARD/12" --baseline=skip --timeout 30 --jobs 2 --no-shuffle || status=$?
           # 3: the tests hung on some mutants, which is noticing them. It is given
           # also when others were missed, so the list of those decides. 2 is a
           # mutant nobody noticed, 1 and 4 are a fault of the run.

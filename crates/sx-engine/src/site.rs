@@ -385,6 +385,7 @@ impl Site {
 
 #[cfg(test)]
 mod tests {
+
     use super::*;
 
     const TEXT: &str = r#"

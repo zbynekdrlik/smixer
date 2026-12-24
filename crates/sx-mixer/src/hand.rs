@@ -64,7 +64,31 @@ fn kept(folder: &Path, id: &InsertId, plugin: usize, site: Option<&SavedState>) 
     folder.join(format!("{hash:016x}.state"))
 }
 
-/// Starts the plug-ins of `site`. `folder` has the settings changed before.
+/// The plug-ins of `site` as they were set last, each with the file its
+/// settings are kept in. `folder` has the settings changed before.
+pub fn plugins(
+    id: &InsertId,
+    site: &PluginsSite,
+    folder: &Path,
+) -> Result<Vec<(PathBuf, Plugin)>, String> {
+    let read = |file: &PathBuf| match std::fs::read(file) {
+        Ok(bytes) => Ok(SavedState::raw(bytes)),
+        Err(error) => Err(format!("{}: {error}", file.display())),
+    };
+    let plugins = site.plugins.iter().enumerate().map(|(place, plugin)| {
+        let settings = plugin.settings.as_ref().map(read).transpose()?;
+        let file = kept(folder, id, place, settings.as_ref());
+        let changed = file.exists().then(|| read(&file)).transpose()?;
+        let plugin = Plugin {
+            file: plugin.file.clone(),
+            state: changed.or(settings),
+        };
+        Ok((file, plugin))
+    });
+    plugins.collect()
+}
+
+/// Starts the plug-ins of `site` ([`plugins`]).
 pub fn open(
     id: InsertId,
     site: &PluginsSite,
@@ -72,22 +96,7 @@ pub fn open(
     folder: &Path,
     application: &Path,
 ) -> Result<(LiveChain, Hand), String> {
-    let mut files = Vec::with_capacity(site.plugins.len());
-    let mut plugins = Vec::with_capacity(site.plugins.len());
-    for (place, plugin) in site.plugins.iter().enumerate() {
-        let read = |file: &PathBuf| match std::fs::read(file) {
-            Ok(bytes) => Ok(SavedState::raw(bytes)),
-            Err(error) => Err(format!("{}: {error}", file.display())),
-        };
-        let settings = plugin.settings.as_ref().map(read).transpose()?;
-        let file = kept(folder, &id, place, settings.as_ref());
-        let changed = file.exists().then(|| read(&file)).transpose()?;
-        plugins.push(Plugin {
-            file: plugin.file.clone(),
-            state: changed.or(settings),
-        });
-        files.push(file);
-    }
+    let (files, plugins): (Vec<_>, Vec<_>) = plugins(&id, site, folder)?.into_iter().unzip();
     let (sound, keeper) =
         LiveChain::open(application, &plugins, rate, QUANTUM).map_err(|e| e.to_string())?;
     let known = Arc::new(Mutex::new(Known {

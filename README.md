@@ -46,6 +46,41 @@ the first, how many parts of the recording agree on it and whether it stays the
 same, also when the second one carries other sources as well. Where nothing can
 be told it says so and ends with an error.
 
+## The mixer
+
+Two programs and an icon run on the mixing computer, in the session of the user
+of the desktop, because plug-ins have windows:
+
+- `smixer-engine` mixes. It is a Dante device of its own, keeps what was set, and
+  plays on whatever happens to the others.
+- `smixer-server` has the page, the PIN and the status for other programs.
+- `smixer-tray` shows by its colour how the mixer does and opens the page.
+
+All three read one site file: `[mixer]`, `[dante]` and `[server]`.
+`crates/sx-mixer/examples/rehearsal.rs` writes a whole one with invented sources
+and runs everything on this computer alone:
+
+```
+(cd crates/sx-ui && trunk build --release)
+cargo build -p sx-mixer -p sx-server --bins --example rehearsal
+cargo run -p sx-mixer --example rehearsal -- 8490 39301     # PIN 2468
+```
+
+### Installing it
+
+Every push to `main` makes a release with `smixer-windows-<version>.zip`. Unpacked
+on the computer, with the site file at `C:\ProgramData\smixer\site\site.toml`, as
+an administrator:
+
+```
+powershell -ExecutionPolicy Bypass -File install.ps1 -User <user of the desktop>
+```
+
+From then on it looks for a newer release by itself and installs it between 3 and
+5 in the morning; `C:\ProgramData\smixer\update.off` stops that. An engine that
+runs is never touched: its new version begins with its next start, which the page
+offers. A version that does not answer is taken back.
+
 ## In the place of Ableton Live, for fohmixer
 
 fohmixer's hub talks to a control script inside Ableton Live. smixer's server
@@ -72,3 +107,16 @@ that nobody is there.
 
 `crates/sx-conformance/run.sh` runs smixer against fohmixer's own hub, at the
 tag `Cargo.toml` names, and against its simulator of Live.
+
+## The stream from a recording
+
+`sx-render` mixes a recording of `sx-record` as the mixer would have done it live,
+with the same site, settings and plug-ins, so that both can be compared with a
+recording of the stream itself:
+
+```
+sx-render --site site.toml --recording recordings/2026-01-31_19-45-00 --data data --out rendered
+```
+
+A frame of the result stands for the same moment as in the recording. A plug-in
+that fails on the way ends the run.

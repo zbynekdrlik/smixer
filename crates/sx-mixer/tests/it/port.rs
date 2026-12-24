@@ -88,6 +88,22 @@ fn a_peer_is_greeted_and_what_it_asks_arrives() {
     assert!(matches!(next(&events), Event::Gone(id) if id == peer.id));
 }
 
+/// The server says nothing while nobody changes anything.
+#[test]
+fn who_was_greeted_may_be_quiet_for_as_long_as_it_likes() {
+    let (tell, events) = channel();
+    let address = listen(0, "", &tell, |event| event).unwrap();
+    let mut client = Client::greeted(address);
+    let peer = came(&events);
+    // Longer than it would have had for its greeting.
+    let quiet = events.recv_timeout(Duration::from_secs(6));
+    assert!(quiet.is_err(), "it was left");
+    let asker = std::thread::spawn(move || client.ask(Command::MeasureAgain));
+    assert!(matches!(next(&events), Event::Asked { .. }));
+    assert!(peer.send(&frame(&FromEngine::Done { id: 1, error: None }).unwrap()));
+    asker.join().unwrap().unwrap();
+}
+
 #[test]
 fn who_speaks_a_version_too_old_or_none_is_left() {
     let (tell, events) = channel();

@@ -11,6 +11,7 @@ pub mod desk;
 mod hand;
 mod health;
 mod keep;
+pub mod render;
 mod running;
 pub mod serve;
 mod site;

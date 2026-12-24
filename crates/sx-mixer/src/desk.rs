@@ -21,6 +21,11 @@ use crate::serve::{self, Peer};
 use crate::site::SiteFile;
 use crate::view;
 
+/// What was set, in the folder for the settings.
+pub(crate) const STATE: &str = "state.json";
+/// The settings of plug-ins changed in their windows, in the same folder.
+pub(crate) const PLUGINS: &str = "plugins";
+
 /// How often levels and loudness are told.
 const VALUES: Duration = Duration::from_millis(66);
 /// How often the status is told, in rounds of values.
@@ -97,9 +102,9 @@ impl Mixer {
     ///
     /// Fails when the data folder cannot be used and when the port is taken.
     pub fn open(site: SiteFile, options: &Options) -> io::Result<Self> {
-        let plugins = options.data.join("plugins");
+        let plugins = options.data.join(PLUGINS);
         std::fs::create_dir_all(&plugins)?;
-        let (mut keep, unread) = Keep::open(options.data.join("state.json"))?;
+        let (mut keep, unread) = Keep::open(options.data.join(STATE))?;
         if let Some(problem) = &unread {
             tracing::error!(problem);
         }

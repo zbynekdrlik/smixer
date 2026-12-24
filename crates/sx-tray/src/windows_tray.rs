@@ -88,6 +88,7 @@ fn run(site: &Path) -> Result<(), Fault> {
     let program = std::env::current_exe()?.display().to_string();
     let answers = ask(place.status());
     let mut shown = Some(shown);
+    let mut refused = false;
     let mut looked: Option<Instant> = None;
     loop {
         pump();
@@ -113,12 +114,23 @@ fn run(site: &Path) -> Result<(), Fault> {
         }
         while let Ok(answer) = answers.try_recv() {
             let now = view(answer.as_ref());
-            if shown.as_ref() != Some(&now) {
-                tracing::info!(line = now.line, "it changed");
-                tray.set_icon(Some(icon(now.light)?))?;
-                tray.set_tooltip(Some(&now.line))?;
-                state.set_text(&now.line);
-                shown = Some(now);
+            if shown.as_ref() == Some(&now) && !refused {
+                continue;
+            }
+            state.set_text(&now.line);
+            match change(&tray, &now) {
+                Ok(()) => {
+                    tracing::info!(line = now.line, "it changed");
+                    (shown, refused) = (Some(now), false);
+                }
+                // There is no taskbar while Windows' desktop starts again. The
+                // next answer tries it again.
+                Err(error) => {
+                    if !refused {
+                        tracing::warn!(%error, line = now.line, "Windows does not take the change yet");
+                    }
+                    refused = true;
+                }
             }
         }
         if looked.is_none_or(|at| at.elapsed() >= LOOK) {
@@ -135,6 +147,12 @@ fn run(site: &Path) -> Result<(), Fault> {
 
 fn icon(light: Light) -> Result<tray_icon::Icon, Fault> {
     Ok(tray_icon::Icon::from_rgba(picture(light), SIZE, SIZE)?)
+}
+
+fn change(tray: &TrayIcon, now: &View) -> Result<(), Fault> {
+    tray.set_icon(Some(icon(now.light)?))?;
+    tray.set_tooltip(Some(&now.line))?;
+    Ok(())
 }
 
 /// Puts the icon into the taskbar once there is one.

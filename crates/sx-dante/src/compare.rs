@@ -400,8 +400,7 @@ impl Correlator {
         }
         let bins = spectrum.len();
         let mean = |bin: usize| {
-            let half = bin / 10 + self.band;
-            let (from, to) = (bin.saturating_sub(half), (bin + half + 1).min(bins));
+            let (from, to) = around(bin, self.band, bins);
             ((sums[to] - sums[from]) / (to - from) as f64).max(0.0)
         };
         let loudest = (0..bins).map(mean).fold(0.0, f64::max);
@@ -412,6 +411,14 @@ impl Correlator {
         }
         Ok(spectrum)
     }
+}
+
+/// The band whose mean is the level at `bin`: from the first bin to the one
+/// after the last, `least` and a tenth of `bin` to both sides, as far as there
+/// are `bins`.
+fn around(bin: usize, least: usize, bins: usize) -> (usize, usize) {
+    let half = bin / 10 + least;
+    (bin.saturating_sub(half), (bin + half + 1).min(bins))
 }
 
 /// `samples` without their mean, faded in and out over a fiftieth of their

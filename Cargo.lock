@@ -3713,7 +3713,7 @@ checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 
 [[package]]
 name = "sx-conformance"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "fohmixer-proto",
  "serde_json",
@@ -3724,7 +3724,7 @@ dependencies = [
 
 [[package]]
 name = "sx-dante"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "assert_no_alloc",
  "chrono",
@@ -3749,7 +3749,7 @@ dependencies = [
 
 [[package]]
 name = "sx-dsp"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "assert_no_alloc",
  "ebur128",
@@ -3761,7 +3761,7 @@ dependencies = [
 
 [[package]]
 name = "sx-engine"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "assert_no_alloc",
  "dstack-audio-io",
@@ -3778,7 +3778,7 @@ dependencies = [
 
 [[package]]
 name = "sx-host"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "assert_no_alloc",
  "clap",
@@ -3793,7 +3793,7 @@ dependencies = [
 
 [[package]]
 name = "sx-log"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "tempfile",
  "tracing",
@@ -3803,11 +3803,13 @@ dependencies = [
 
 [[package]]
 name = "sx-mixer"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "clap",
  "ctrlc",
+ "ebur128",
  "fohmixer-proto",
+ "hound",
  "iem-engine-proto",
  "serde",
  "serde_json",
@@ -3822,11 +3824,12 @@ dependencies = [
  "thiserror 2.0.24",
  "toml 1.2.3+spec-1.1.0",
  "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]
 name = "sx-proto"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -3834,7 +3837,7 @@ dependencies = [
 
 [[package]]
 name = "sx-server"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "argon2",
  "axum",
@@ -3862,14 +3865,14 @@ dependencies = [
 
 [[package]]
 name = "sx-testplug"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "vst3",
 ]
 
 [[package]]
 name = "sx-tray"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "arboard",
  "clap",
@@ -3886,7 +3889,7 @@ dependencies = [
 
 [[package]]
 name = "sx-ui"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "console_error_panic_hook",
  "futures-channel",

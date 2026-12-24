@@ -3,7 +3,7 @@ members = ["crates/*"]
 resolver = "2"
 
 [workspace.package]
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
 authors = ["smixer contributors"]
 license = "MIT OR Apache-2.0"
@@ -22,8 +22,9 @@ iem-engine-proto = { git = "https://github.com/zbynekdrlik/iemmixer", tag = "v3.
 fohmixer-proto = { git = "https://github.com/zbynekdrlik/fohmixer", tag = "v1.66.3" }
 assert_no_alloc = { version = "1.1.2", default-features = false, features = ["warn_debug", "warn_release"] }
 
-# The tests compute minutes of sound.
-[profile.test]
+# Sound is computed in time also while it is tried here, and the tests, which
+# take this over, compute minutes of it.
+[profile.dev]
 opt-level = 2
 
 [profile.mutants]
