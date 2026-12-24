@@ -182,6 +182,25 @@ fn an_offset_that_changes_on_the_way_is_told() {
 }
 
 #[test]
+fn an_offset_that_creeps_does_not_stay_the_same() {
+    // Two clocks that run apart: each window is near the next, the last far
+    // from the first.
+    let windows: Vec<Window> = (0..10)
+        .map(|n| Window {
+            at: n * 1000,
+            frames: 100 + 3 * n as i64,
+            over_next: 5.0,
+            over_rest: 20.0,
+            inverted: false,
+        })
+        .collect();
+    let Answer::Offset(found) = answer(&windows, 4) else {
+        panic!("no offset")
+    };
+    assert_eq!((found.agree, found.spread, found.steady), (10, 27, false));
+}
+
+#[test]
 fn where_nothing_can_be_told_it_says_so() {
     let source = speech(1, 60.0);
     let silence = vec![0.0; source.len()];
