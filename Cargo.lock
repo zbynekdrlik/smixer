@@ -1180,6 +1180,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "fohmixer-proto"
+version = "1.66.3"
+source = "git+https://github.com/zbynekdrlik/fohmixer?tag=v1.66.3#93325d2e2fe226f1990cf589b1f4b62cf12c665a"
+dependencies = [
+ "serde",
+ "serde_json",
+ "time",
+]
+
+[[package]]
 name = "form_urlencoded"
 version = "1.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3702,6 +3712,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 
 [[package]]
+name = "sx-conformance"
+version = "0.3.0"
+dependencies = [
+ "fohmixer-proto",
+ "serde_json",
+ "sx-proto",
+ "tempfile",
+ "tokio-tungstenite 0.28.0",
+]
+
+[[package]]
 name = "sx-dante"
 version = "0.3.0"
 dependencies = [
@@ -3786,6 +3807,7 @@ version = "0.3.0"
 dependencies = [
  "clap",
  "ctrlc",
+ "fohmixer-proto",
  "iem-engine-proto",
  "serde",
  "serde_json",
@@ -3819,6 +3841,7 @@ dependencies = [
  "clap",
  "dstack",
  "dstack-endpoint",
+ "fohmixer-proto",
  "futures-util",
  "iem-engine-proto",
  "mime_guess",

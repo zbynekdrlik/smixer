@@ -6,6 +6,7 @@
 
 mod engine;
 mod http;
+mod live;
 mod page;
 mod rig;
 
@@ -61,8 +62,8 @@ fn set_pin(data: &Path, pin: &str) -> bool {
 }
 
 impl Server {
-    /// Starts it for an engine on `engine_port`; `more` is added to its
-    /// section of the site file.
+    /// Starts it for an engine on `engine_port`; `more` is added to the site
+    /// file, after its section.
     fn start(engine_port: u16, more: &str) -> Self {
         let folder = tempfile::tempdir().unwrap();
         assert!(set_pin(&folder.path().join("data"), PIN));

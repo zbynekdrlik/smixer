@@ -271,8 +271,14 @@ mod tests {
         near(after(-20.0, 300, 0), -20.0);
         // The voice lasts as long as it is in the last 400 ms.
         near(after(-20.0, 100, 0), -20.0);
-        near(after(-20.0, 100, 39), -20.0 + 10.0 * (100.0_f64 / 139.0).log10());
-        near(after(-20.0, 100, 100), -20.0 + 10.0 * (100.0_f64 / 139.0).log10());
+        near(
+            after(-20.0, 100, 39),
+            -20.0 + 10.0 * (100.0_f64 / 139.0).log10(),
+        );
+        near(
+            after(-20.0, 100, 100),
+            -20.0 + 10.0 * (100.0_f64 / 139.0).log10(),
+        );
         near(after(-20.0, 61, 39), -20.0 + 10.0 * 0.61_f64.log10());
         assert_eq!(after(-20.0, 60, 39), None, "less than a third");
         assert_eq!(after(-20.0, 100, 250), None, "it was too long ago");

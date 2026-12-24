@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
-use sx_server::{Section, Server, set_pin};
+use sx_server::{Server, Site, set_pin};
 
 /// smixer's page, and what the rig asks of the mixer.
 #[derive(Parser)]
@@ -72,10 +72,10 @@ fn pin(data: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
 
 fn run(site: &std::path::Path, data: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
     tracing::info!(version = env!("CARGO_PKG_VERSION"), "smixer-server");
-    let section = Section::read(site)?;
+    let site = Site::read(site)?;
     let runtime = tokio::runtime::Runtime::new()?;
     runtime.block_on(async {
-        let server = Server::open(section, data).await?;
+        let server = Server::open(site, data).await?;
         server.run(ended()).await?;
         Ok(())
     })

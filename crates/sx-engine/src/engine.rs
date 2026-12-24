@@ -8,13 +8,9 @@ use rtrb::Producer;
 use sx_dsp::ramp::{GAIN_MS, Ramp, samples};
 use sx_dsp::sanitize::sanitize;
 use sx_dsp::{Delay, Insert, Limiter};
+use sx_proto::{LISTEN_OUTPUTS, STREAM_OUTPUTS};
 
 use crate::shared::Shared;
-
-/// The outputs the stream goes to, left and right.
-pub const STREAM_OUTPUTS: [usize; 2] = [0, 1];
-/// The outputs the operator's headphones hang on, left and right.
-pub const LISTEN_OUTPUTS: [usize; 2] = [2, 3];
 
 /// How long the headphones take to go out and to come in again.
 const PHONES_MS: f64 = 10.0;

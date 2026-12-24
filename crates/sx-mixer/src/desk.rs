@@ -479,9 +479,7 @@ fn values(running: &mut Running) -> Values {
             })
             .collect(),
         submasters: (peaks.submasters.into_iter().zip(peaks.submasters_before))
-            .map(|(peak, before)| {
-                sound(peak, Some(before), submasters.next().unwrap_or_default())
-            })
+            .map(|(peak, before)| sound(peak, Some(before), submasters.next().unwrap_or_default()))
             .collect(),
         stream: StreamValues {
             sound: sound(peaks.stream, None, loud.stream.now),
