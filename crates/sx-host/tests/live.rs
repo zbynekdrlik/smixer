@@ -687,6 +687,12 @@ fn without_its_keeper_the_chain_goes_on_dry() {
 }
 
 #[test]
+fn a_keeper_can_be_shared_between_threads() {
+    fn shared<T: Send + Sync>() {}
+    shared::<Keeper>();
+}
+
+#[test]
 fn a_plug_in_without_a_window_says_so_and_plays_on() {
     let mut run = Run::open(&[QUARTER]);
     run.until_plugins();

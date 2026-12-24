@@ -146,7 +146,8 @@ pub struct Keeper {
     names: Vec<String>,
     shared: Arc<Shared>,
     commands: Sender<Command>,
-    events: Receiver<Event>,
+    /// Behind a lock, so that the keeper can be shared between threads.
+    events: Mutex<Receiver<Event>>,
     status: Arc<Mutex<Status>>,
     start: Arc<Mutex<Start>>,
     thread: Option<JoinHandle<()>>,
@@ -217,7 +218,7 @@ impl Keeper {
             names,
             shared,
             commands,
-            events,
+            events: Mutex::new(events),
             status,
             start,
             thread: Some(thread),
@@ -251,7 +252,8 @@ impl Keeper {
 
     /// What happened since the last call.
     pub fn events(&self) -> impl Iterator<Item = Event> + '_ {
-        self.events.try_iter()
+        let events: Vec<_> = lock(&self.events).try_iter().collect();
+        events.into_iter()
     }
 
     /// Saves the settings of every plug-in as they are now, in the chain's
