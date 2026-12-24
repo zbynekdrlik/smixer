@@ -367,6 +367,7 @@ fn what_is_not_there_is_refused_in_the_words_of_the_script() {
         ("live_set name 0", "PathError", "not found: name 0"),
         ("live_set _x", "PathError", "forbidden: _x"),
         ("elsewhere", "PathError", "bad root: elsewhere"),
+        ("", "PathError", "syntax"),
     ] {
         assert_eq!(asked.error(&path.into()), (class, text.into()), "{path}");
     }
@@ -402,17 +403,13 @@ fn faders_pans_and_mutes_say_what_the_engine_says() {
         let path = format!("live_set tracks[name={track}] mixer_device volume");
         (asked.number(&path, "value"), asked.text(&path))
     };
-    let near = |(is, text): (f64, String), wanted: f64, said: &str| {
-        assert!((is - wanted).abs() < 1e-4, "{is}, not {wanted}");
-        assert_eq!(text, said);
-    };
-    near(volume("Hand1sync #"), 0.85, "0.00 dB");
-    near(volume("HAND 2"), 0.7, "-6.00 dB");
-    near(volume("Band st"), 0.0, "-inf dB");
-    near(volume("Music grp"), 0.55, "-12.0 dB");
+    assert_eq!(volume("Hand1sync #"), (0.85, "0.00 dB".into()));
+    assert_eq!(volume("HAND 2"), (0.7, "-6.00 dB".into()));
+    assert_eq!(volume("Band st"), (0.0, "-inf dB".into()));
+    assert_eq!(volume("Music grp"), (0.55, "-12.0 dB".into()));
     // What smixer has no fader for lets the sound through as it is.
-    near(volume(BUS), 0.85, "0.00 dB");
-    near(volume(STREAM_TRACK), 0.85, "0.00 dB");
+    assert_eq!(volume(BUS), (0.85, "0.00 dB".into()));
+    assert_eq!(volume(STREAM_TRACK), (0.85, "0.00 dB".into()));
     let pan = |track: &str| {
         let path = format!("live_set tracks[name={track}] mixer_device panning");
         (asked.number(&path, "value"), asked.text(&path))
@@ -435,10 +432,10 @@ fn a_muted_track_shows_the_sound_it_holds_back() {
     let heard = asked(told.clone());
     let (low, high) = (live_value(-20.0), live_value(-10.0));
     assert_eq!(level(&heard, "Hand1sync #"), [low, high, high]);
-    let (left, right) = post_fader(-300, -400, volume_of(-6.0), 0.5);
+    let (left, right) = post_fader(-300, -400, 0.7, 0.5);
     assert!(left > 0.0 && right > 0.0);
     assert_eq!(level(&heard, "HAND 2"), [left, right, left.max(right)]);
-    let (left, _) = post_fader(-80, -80, volume_of(-12.0), 0.0);
+    let (left, _) = post_fader(-80, -80, 0.55, 0.0);
     assert_eq!(level(&heard, "Music grp"), [left; 3]);
     let (left, right) = (live_value(-3.0), live_value(-4.0));
     for track in [BUS, STREAM_TRACK] {
@@ -459,7 +456,7 @@ fn a_written_volume_comes_back_as_it_was_written() {
         strip.fader_db = db;
         asked.number(path, "value")
     };
-    for volume in [0.421_234_567_891_234, 0.61, 0.0, 1.0] {
+    for volume in [0.421_234_567_891_234, 0.3, 0.0, 1.0] {
         let change = change("value", asked.is(path, "value"), &volume.into()).unwrap();
         let (of, written, db) = change.volume.unwrap();
         assert_eq!((&of, written), (&fader, volume));
@@ -469,20 +466,17 @@ fn a_written_volume_comes_back_as_it_was_written() {
         assert_eq!(stands(&mut asked, db), volume);
     }
     // Written long ago, and not by the last one: still the same place.
-    assert_eq!(stands(&mut asked, value2db(0.61)), 0.61);
+    assert_eq!(stands(&mut asked, value2db(0.3)), 0.3);
     // Somebody else moved it.
-    assert_eq!(stands(&mut asked, -7.0), volume_of(-7.0));
+    assert_eq!(stands(&mut asked, -7.0), 0.675);
     // Only so many are kept.
     for _ in 0..8 {
         asked.written.remember(fader.clone(), 0.5, value2db(0.5));
     }
-    assert_eq!(
-        stands(&mut asked, value2db(0.61)),
-        volume_of(value2db(0.61))
-    );
+    assert_eq!(stands(&mut asked, value2db(0.3)), volume_of(value2db(0.3)));
     let other = Fader::Submaster("hand-1".into());
     asked.written.remember(other, 0.123, -7.0);
-    assert_eq!(stands(&mut asked, -7.0), volume_of(-7.0));
+    assert_eq!(stands(&mut asked, -7.0), 0.675);
 }
 
 #[test]

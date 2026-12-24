@@ -48,7 +48,7 @@ impl Written {
     fn volume(&self, fader: &Fader, db: f64) -> f64 {
         let mut last = self.0.get(fader).into_iter().flatten();
         let written = last.find(|(_, is)| (is - db).abs() < SAME_DB);
-        written.map_or_else(|| volume_of(db), |(volume, _)| *volume)
+        written.map_or_else(|| place(db), |(volume, _)| *volume)
     }
 }
 
@@ -109,7 +109,7 @@ impl Moment {
             Some((fader, (db, true))) => {
                 let pan = self.pan(strip(fader));
                 let [left, right] = sound.before.unwrap_or(SILENT.peak).map(tenths);
-                post_fader(left, right, volume_of(db), pan)
+                post_fader(left, right, place(db), pan)
             }
             _ => sound.peak.map(|db| live_value(db.into())).into(),
         };
@@ -177,6 +177,17 @@ const SILENT: SoundValues = SoundValues {
         voice: None,
     },
 };
+
+/// Where a fader stands at `db`. From -18 dB up its way is a straight one, so
+/// there the place is exact and 0 dB is where Live has it; below, fohmixer
+/// looks for the place in steps.
+fn place(db: f64) -> f64 {
+    if db >= -18.0 {
+        ((db + 34.0) / 40.0).min(1.0)
+    } else {
+        volume_of(db)
+    }
+}
 
 fn strip(fader: &Fader) -> Option<&String> {
     match fader {

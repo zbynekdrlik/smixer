@@ -150,7 +150,10 @@ impl From<PathError> for Failure {
 
 impl fmt::Display for Failure {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}: {}", self.kind, self.detail)
+        match self.detail.as_str() {
+            "" => f.write_str(self.kind),
+            detail => write!(f, "{}: {detail}", self.kind),
+        }
     }
 }
 
