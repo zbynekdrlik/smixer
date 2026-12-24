@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use chrono::{DateTime, Days, Local, NaiveTime, TimeZone};
 use clap::{Args, Parser, Subcommand};
+use sx_dante::compare::difference::difference;
 use sx_dante::compare::{Answer, FARTHEST, compare};
 use sx_dante::device::State;
 use sx_dante::record::{End, Plan, Progress, Recorder, Recording, clock_time};
@@ -35,6 +36,8 @@ enum Command {
     Record(RecordArgs),
     /// Tells how much later the second recorded channel is than the first
     Compare(CompareArgs),
+    /// Tells how the second recording of a mix differs from the first: in level, in every octave, and when only one has sound
+    Difference(DifferenceArgs),
 }
 
 #[derive(Args)]
@@ -70,6 +73,15 @@ struct CompareArgs {
     farthest: f64,
 }
 
+#[derive(Args)]
+struct DifferenceArgs {
+    #[command(flatten)]
+    both: CompareArgs,
+    /// So many frames the second is behind the first; without it, it is looked for
+    #[arg(long, value_name = "FRAMES", allow_negative_numbers = true)]
+    later: Option<i64>,
+}
+
 fn time_of_day(text: &str) -> Result<NaiveTime, String> {
     NaiveTime::parse_from_str(text, "%H:%M").map_err(|_| "not a time such as 21:30".to_string())
 }
@@ -82,7 +94,11 @@ fn main() -> ExitCode {
         .init();
     let done = match Cli::parse().command {
         Command::Record(args) => record(&args),
-        Command::Compare(args) => compare_channels(&args),
+        Command::Compare(args) => compare_channels(&args).map(|offset| match offset {
+            Some(_) => ExitCode::SUCCESS,
+            None => ExitCode::FAILURE,
+        }),
+        Command::Difference(args) => differ(&args),
     };
     done.unwrap_or_else(|error| {
         eprintln!("{error}");
@@ -226,23 +242,40 @@ fn ended(recording: &Recording) -> String {
     format!("{} recorded, {why}{channels}", clock_time(length))
 }
 
-fn compare_channels(args: &CompareArgs) -> Result<ExitCode, Box<dyn Error>> {
-    let (first, second) = match &args.folder {
-        Some(folder) => {
-            let list = Recording::read(folder)?;
-            (
-                folder.join(&list.channel(&args.first)?.file),
-                folder.join(&list.channel(&args.second)?.file),
-            )
-        }
-        None => (PathBuf::from(&args.first), PathBuf::from(&args.second)),
+/// The two files that are asked for.
+fn files(args: &CompareArgs) -> Result<(PathBuf, PathBuf), Box<dyn Error>> {
+    let Some(folder) = &args.folder else {
+        return Ok((PathBuf::from(&args.first), PathBuf::from(&args.second)));
     };
+    let list = Recording::read(folder)?;
+    Ok((
+        folder.join(&list.channel(&args.first)?.file),
+        folder.join(&list.channel(&args.second)?.file),
+    ))
+}
+
+/// Tells how far the second is behind the first, and gives it when it is known.
+fn compare_channels(args: &CompareArgs) -> Result<Option<i64>, Box<dyn Error>> {
+    let (first, second) = files(args)?;
     let comparison = compare(&first, &second, args.farthest)?;
     say(&comparison.to_string());
     Ok(match comparison.answer {
-        Answer::Offset(_) => ExitCode::SUCCESS,
-        Answer::Unknown(_) => ExitCode::FAILURE,
+        Answer::Offset(offset) => Some(offset.frames),
+        Answer::Unknown(_) => None,
     })
+}
+
+fn differ(args: &DifferenceArgs) -> Result<ExitCode, Box<dyn Error>> {
+    let later = match args.later {
+        Some(frames) => Some(frames),
+        None => compare_channels(&args.both)?,
+    };
+    let Some(later) = later else {
+        return Ok(ExitCode::FAILURE);
+    };
+    let (first, second) = files(&args.both)?;
+    say(&difference(&first, &second, later)?.to_string());
+    Ok(ExitCode::SUCCESS)
 }
 
 #[cfg(test)]

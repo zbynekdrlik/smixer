@@ -30,6 +30,7 @@ source = "Main L@mixing-computer"
 sx-record record --site site.toml --out recordings --for "1h 30m"
 sx-record record --site site.toml --out recordings --until 21:30
 sx-record compare --in recordings/2026-01-31_19-45-00 "Speech 1" "Stream L"
+sx-record difference --in recordings/2026-01-31_19-45-00 "Old stream L" "New stream L"
 ```
 
 It ends after its time, with Ctrl-C, or before the disk is full; a WAV file
@@ -45,6 +46,10 @@ nothing and says so.
 the first, how many parts of the recording agree on it and whether it stays the
 same, also when the second one carries other sources as well. Where nothing can
 be told it says so and ends with an error.
+
+`difference` is for two recordings of the same mix, such as the streams of two
+mixers. It lays them on each other and tells how their levels differ, in all, in
+every octave and from moment to moment, and when only one of them had sound.
 
 ## The mixer
 

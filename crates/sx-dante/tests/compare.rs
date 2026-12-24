@@ -11,8 +11,12 @@ use sx_dante::record::{Channel, End, Recording};
 const RATE: u32 = 48_000;
 
 fn compare(words: &[&str]) -> Output {
+    record("compare", words)
+}
+
+fn record(what: &str, words: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_sx-record"))
-        .arg("compare")
+        .arg(what)
         .args(words)
         .output()
         .unwrap()
@@ -110,4 +114,34 @@ fn where_there_is_no_answer_the_program_fails() {
     assert!(!wrong.status.success());
     let text = String::from_utf8(wrong.stderr).unwrap();
     assert!(text.contains("no channel `Speech 3`"), "{text}");
+}
+
+#[test]
+fn the_difference_is_told_with_the_offset_that_is_found_or_given() {
+    let folder = tempfile::tempdir().unwrap();
+    recording(folder.path());
+    let all = folder.path().to_str().unwrap();
+    let (one, two) = ("Speech 1", "Stream L");
+    let same = "They are never more than 6 dB apart.";
+    for (words, begins) in [
+        (["--in", all, one, two].as_slice(), "  "),
+        (&["--in", all, one, two, "--later", "4800"], "      octave"),
+        (&["--in", all, two, one, "--later", "-4800"], "      octave"),
+    ] {
+        let told = record("difference", words);
+        let text = String::from_utf8(told.stdout).unwrap();
+        assert!(told.status.success(), "{text}");
+        assert!(text.starts_with(begins), "{text}");
+        assert!(text.contains("the second +0.00 dB."), "{text}");
+        assert!(text.trim_end().ends_with(same), "{text}");
+    }
+    // The stream begins with a tenth of a second of silence.
+    let beside = record("difference", &["--in", all, one, two, "--later", "0"]);
+    let text = String::from_utf8(beside.stdout).unwrap();
+    assert!(text.contains("  at 0:00:00.0 for 0."), "{text}");
+
+    let silent = record("difference", &["--in", all, one, "Speech 2"]);
+    assert!(!silent.status.success());
+    let text = String::from_utf8(silent.stdout).unwrap();
+    assert!(text.trim_end().ends_with("have sound in both."), "{text}");
 }
