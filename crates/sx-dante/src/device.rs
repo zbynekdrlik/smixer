@@ -529,7 +529,8 @@ impl<P: Process> Process for Shell<P> {
             let counts = ring.counters();
             let holes = counts.holes + counts.start_holes;
             let missing = if block.start().is_some() && media.rx.routed(channel) {
-                holes.saturating_sub(*before)
+                // The first look finds the holes of all blocks before it too.
+                holes.saturating_sub(*before).min(frames)
             } else {
                 frames
             };

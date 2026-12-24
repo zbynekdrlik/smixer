@@ -159,9 +159,9 @@ fn follow(recorder: &Recorder, stopped: &Receiver<()>, until: Option<&DateTime<L
             return;
         }
         let (status, progress) = recorder.status();
-        let state = status.as_ref().map(state);
+        let state = Some(state(&status));
         if second == TELL - 1 || state != last {
-            say(&line(status.as_ref(), &progress));
+            say(&line(&status, &progress));
             last = state;
         }
     }
@@ -177,10 +177,7 @@ fn state(status: &Status) -> (State, bool, Vec<bool>) {
     )
 }
 
-fn line(status: Option<&Status>, progress: &Progress) -> String {
-    let Some(status) = status else {
-        return "the device is gone".to_string();
-    };
+fn line(status: &Status, progress: &Progress) -> String {
     let clock = match (&status.state, &status.clock) {
         (State::Running, Some(clock)) if clock.ready => String::new(),
         (State::Running, _) => ", no clock on the network yet".to_string(),

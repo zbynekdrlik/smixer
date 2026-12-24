@@ -74,7 +74,7 @@ fn recorder(folder: &Path, sources: &[String], latency: &str) -> Recorder {
 }
 
 fn receiving(recorder: &Recorder) -> Vec<bool> {
-    let status = recorder.status().0.unwrap();
+    let status = recorder.status().0;
     status.receive.iter().map(|c| c.receiving).collect()
 }
 
@@ -93,7 +93,7 @@ fn every_sample_arrives_bit_for_bit_at_its_media_time() {
     let recorder = recorder(folder.path(), &sources, latency);
     until("all channels come in", || receiving(&recorder) == [true; 3]);
     std::thread::sleep(Duration::from_secs(3));
-    let network = recorder.status().0.unwrap().network.unwrap();
+    let network = recorder.status().0.network.unwrap();
     println!("{network:?}");
     assert!(network.later[1] > 0 && network.later[0] == 0);
     let list = recorder.stop().unwrap();

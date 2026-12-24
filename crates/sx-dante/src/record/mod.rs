@@ -89,7 +89,8 @@ type Free = Box<dyn FnMut() -> io::Result<u64> + Send>;
 
 /// A running recording. Dropped, it stops, and its files are whole.
 pub struct Recorder {
-    device: Option<Device>,
+    device: Device,
+    /// `None` once it has been waited for.
     writer: Option<JoinHandle<Result<Recording, RecordError>>>,
     shared: Arc<Shared>,
 }
@@ -151,20 +152,18 @@ impl Recorder {
             .spawn(move || writer.run(taps))
             .map_err(|_| RecordError::Writer)?;
         Ok(Recorder {
-            device: Some(device),
+            device,
             writer: Some(writer),
             shared,
         })
     }
 
     /// The device and its channels, and how far the files are.
-    pub fn status(&self) -> (Option<Status>, Progress) {
-        let status = self.device.as_ref().map(Device::status);
-        if let Some(status) = &status {
-            *lock(&self.shared.sources) = (status.receive.iter())
-                .map(|channel| channel.source.clone())
-                .collect();
-        }
+    pub fn status(&self) -> (Status, Progress) {
+        let status = self.device.status();
+        *lock(&self.shared.sources) = (status.receive.iter())
+            .map(|channel| channel.source.clone())
+            .collect();
         (status, lock(&self.shared.progress).clone())
     }
 
@@ -181,16 +180,12 @@ impl Recorder {
     fn end(&mut self) -> Result<Recording, RecordError> {
         self.shared.stop.store(true, Ordering::Release);
         let writer = self.writer.take().ok_or(RecordError::Writer)?;
-        let recording = writer.join().unwrap_or(Err(RecordError::Writer));
-        // The files are whole; what is wrong with the goodbyes only the log says.
-        if let Some(Err(why)) = self.device.take().map(Device::stop) {
-            tracing::warn!(why, "the recorder's device did not stop as it should");
-        }
-        recording
+        writer.join().unwrap_or(Err(RecordError::Writer))
     }
 }
 
 impl Drop for Recorder {
+    /// The device stops with it.
     fn drop(&mut self) {
         if self.writer.is_some()
             && let Err(error) = self.end()
