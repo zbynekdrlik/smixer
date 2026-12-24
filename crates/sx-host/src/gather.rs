@@ -3,6 +3,23 @@
 /// One quantum, left and right.
 pub(crate) type Quantum = [Vec<f64>; 2];
 
+/// The same as the plug-ins get and give it.
+pub(crate) type Single = [Vec<f32>; 2];
+
+pub(crate) fn to_single(from: &Quantum, to: &mut Single) {
+    for (to, from) in to.iter_mut().zip(from) {
+        for (to, from) in to.iter_mut().zip(from) {
+            *to = *from as f32;
+        }
+    }
+}
+
+/// Whether every sample is a number. One that is not would stay in the mix for
+/// good.
+pub(crate) fn is_sound(samples: &Single) -> bool {
+    samples.iter().flatten().all(|sample| sample.is_finite())
+}
+
 /// Gathers the mixer's blocks into quanta, and gives back meanwhile what was
 /// made of an earlier one. A sample so comes back one quantum later than it
 /// went in, whatever the blocks are.

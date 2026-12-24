@@ -2546,6 +2546,7 @@ version = "0.3.0"
 dependencies = [
  "assert_no_alloc",
  "clap",
+ "hound",
  "plughost",
  "plughost-helper",
  "sx-dsp",

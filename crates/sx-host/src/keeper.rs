@@ -1,6 +1,5 @@
 //! The half of a live chain that looks after its process.
 
-use std::fmt;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, SyncSender, channel, sync_channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -11,6 +10,7 @@ use plughost::{ChainCanceller, ChainSlot, RealtimeStatus, Timeouts};
 
 use crate::SavedState;
 use crate::chain::{Chain, HostError, whole};
+use crate::events::{Event, Failure, Status};
 use crate::live::Shared;
 use crate::retries::Retries;
 
@@ -33,107 +33,6 @@ pub(crate) fn timeouts() -> Timeouts {
     timeouts.load = Duration::from_secs(60);
     timeouts.control = Duration::from_secs(10);
     timeouts
-}
-
-/// What happened to a live chain.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Event {
-    /// The process runs and gets the sound.
-    Started { process: u32, latency: usize },
-    /// The plug-ins were not done in time with so many quanta since the last
-    /// report. The dry sound was heard instead.
-    Missed { quanta: u64 },
-    /// The chain goes on without its plug-ins, and its process is started again
-    /// after `again_in`.
-    Failed {
-        how: Failure,
-        /// The plug-in it happened in, when that is known.
-        plugin: Option<String>,
-        reason: String,
-        again_in: Duration,
-    },
-    /// The process was started again, with the settings saved last. The
-    /// plug-ins are heard as soon as their own delays are full.
-    Back { process: u32 },
-    /// A plug-in announced another delay: the way through the chain takes
-    /// `frames` from now on. The plug-ins started from the beginning for it.
-    LatencyChanged { frames: usize },
-}
-
-/// Why a chain has to do without its plug-ins.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Failure {
-    /// The process ended by itself.
-    Crashed,
-    /// The process does not come back from its work.
-    Hung,
-    /// A plug-in refused the sound, or gave back what cannot be heard.
-    Unusable,
-    /// The process did not start again.
-    NotStarted,
-}
-
-impl fmt::Display for Event {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Started { process, latency } => {
-                write!(f, "started, process {process}, {latency} frames of delay")
-            }
-            Self::Missed { quanta } => write!(f, "missed {quanta} quanta"),
-            Self::Failed {
-                how,
-                plugin,
-                reason,
-                again_in,
-            } => {
-                f.write_str(match how {
-                    Failure::Crashed => "crashed",
-                    Failure::Hung => "hangs",
-                    Failure::Unusable => "gives no sound that can be used",
-                    Failure::NotStarted => "did not start again",
-                })?;
-                if let Some(plugin) = plugin {
-                    write!(f, " in {plugin}")?;
-                }
-                write!(f, " ({reason}), starts again ")?;
-                match again_in.as_secs() {
-                    0 => f.write_str("at once"),
-                    seconds => write!(f, "in {seconds} s"),
-                }
-            }
-            Self::Back { process } => write!(f, "back, process {process}"),
-            Self::LatencyChanged { frames } => write!(f, "{frames} frames of delay from now on"),
-        }
-    }
-}
-
-/// A live chain in numbers. The counts begin when it was opened and go on when
-/// its process is started again.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Status {
-    /// The process the plug-ins run in; `None` while there is none.
-    pub process: Option<u32>,
-    /// The way through the chain, in frames.
-    pub latency: usize,
-    /// Quanta of sound that came in.
-    pub quanta: u64,
-    /// Quanta the plug-ins finished.
-    pub done: u64,
-    /// Quanta they had not finished when they were to be heard.
-    pub missed: u64,
-    /// Quanta they finished, but later than that.
-    pub late: u64,
-    /// Quanta heard without the plug-ins, for whatever reason, although they
-    /// were not switched off.
-    pub dry: u64,
-    /// How much of one processor's time the plug-ins took in the last second:
-    /// 1 is all of it.
-    pub load: f64,
-    /// The longest they worked on one quantum.
-    pub longest: Duration,
-    /// The processor time of the whole process, windows included, and of those
-    /// before it.
-    pub cpu: Duration,
 }
 
 /// The half of a [`LiveChain`](crate::LiveChain) that looks after its process,
@@ -197,6 +96,11 @@ impl Keeper {
             tell,
             retries: Retries::default(),
             again: None,
+            announced: Retries::default(),
+            quiet: Instant::now(),
+            overruns: Retries::default(),
+            overflows: 0,
+            resume: Instant::now(),
             looked: Instant::now(),
             stuck: Duration::ZERO,
             done: 0,
@@ -258,10 +162,14 @@ impl Keeper {
     /// order. A process started again gets these. `None` is a plug-in that saves
     /// none.
     ///
+    /// It waits for the keeper, which may be starting a process: that can take
+    /// as long as the plug-ins need to load.
+    ///
     /// # Errors
     ///
     /// Fails while the plug-ins do not run, and when one of them cannot save;
-    /// the settings saved before then stay the last ones.
+    /// the settings saved before then stay the last ones. One that takes longer
+    /// than ten seconds has its process ended and started again.
     pub fn save(&self) -> Result<Vec<Option<SavedState>>, HostError> {
         self.ask(Command::Save)
     }
@@ -330,6 +238,18 @@ struct Watch {
     retries: Retries,
     /// When the process is started again; `None` while it runs.
     again: Option<Instant>,
+    /// How often the plug-ins announced another delay. It takes a start from
+    /// the beginning to know it, and some announce one with every start.
+    announced: Retries,
+    /// Until then no announcement is followed.
+    quiet: Instant,
+    /// How often the plug-ins were so slow that they have to start from the
+    /// beginning, and how many quanta were given up by then.
+    overruns: Retries,
+    overflows: u64,
+    /// Until then they are left out: heard for a moment only, dropped and heard
+    /// again, they do more harm than good.
+    resume: Instant,
     /// When the process was looked at last.
     looked: Instant,
     /// How long it has had work without finishing any.
@@ -434,12 +354,12 @@ impl Watch {
         match self.again {
             Some(at) if now >= at => self.start_again(),
             Some(_) => {}
-            None => self.check(passed),
+            None => self.check(now, passed),
         }
         self.report(now);
     }
 
-    fn check(&mut self, passed: Duration) {
+    fn check(&mut self, now: Instant, passed: Duration) {
         let Some(status) = self.chain.inner.realtime_status() else {
             return;
         };
@@ -454,6 +374,7 @@ impl Watch {
         }
         self.done = status.completions;
         let unusable = unusable(&status);
+        let announced = status.latency_changed && now >= self.quiet;
 
         if self.chain.inner.helper_monitor().exit_status().is_some() {
             let (plugin, reason) = self.last_words();
@@ -468,14 +389,45 @@ impl Watch {
             self.unusable = unusable;
             let (plugin, reason) = self.refusal(&status);
             self.fail(Failure::Unusable, plugin, reason);
-        } else if (status.resync || status.latency_changed) && !waiting {
-            self.shared.unsettled.store(true, Ordering::Release);
-            match self.chain.inner.resync_realtime() {
-                Ok(latency) => self.settle(latency, status.latency_changed),
-                Err(error) => {
-                    let plugin = self.plugin(slot(&error));
-                    self.fail(Failure::Unusable, plugin, whole(&error));
+        } else if (status.resync || announced) && !waiting {
+            if status.overflows > self.overflows {
+                self.overflows = status.overflows;
+                self.overrun(now);
+            }
+            if now >= self.resume {
+                if announced {
+                    self.quiet = self.announced.answered(now);
                 }
+                self.resynchronise(announced);
+            }
+        }
+    }
+
+    /// The plug-ins did not keep up: from when on they get the sound again.
+    fn overrun(&mut self, now: Instant) {
+        let again_in = self.overruns.failed(now);
+        self.resume = now + again_in;
+        if !again_in.is_zero() {
+            self.tell(Event::Failed {
+                how: Failure::TooSlow,
+                plugin: None,
+                reason: "it was too late again and again".into(),
+                again_in,
+            });
+        }
+    }
+
+    /// Lets the plug-ins start from the beginning, in the same process.
+    fn resynchronise(&mut self, announced: bool) {
+        self.shared.unsettled.store(true, Ordering::Release);
+        match self.chain.inner.resync_realtime() {
+            Ok(latency) => {
+                self.overruns.started(Instant::now());
+                self.settle(latency, announced);
+            }
+            Err(error) => {
+                let plugin = self.plugin(slot(&error));
+                self.fail(kind(&error), plugin, whole(&error));
             }
         }
     }
@@ -538,6 +490,7 @@ impl Watch {
                 if let Some(status) = self.chain.inner.realtime_status() {
                     // Sound of the old process may have come in until now.
                     self.unusable = unusable(&status);
+                    self.overflows = status.overflows;
                     self.settle(status.latency, false);
                 }
             }
@@ -617,6 +570,15 @@ fn unusable(status: &RealtimeStatus) -> u64 {
     status.failures + status.non_finite_outputs
 }
 
+/// What an error in a running process means for its chain.
+fn kind(error: &plughost::Error) -> Failure {
+    match error {
+        plughost::Error::Crashed { .. } => Failure::Crashed,
+        plughost::Error::TimedOut { .. } => Failure::Hung,
+        _ => Failure::Unusable,
+    }
+}
+
 /// The plug-in an error happened in.
 fn slot(error: &plughost::Error) -> Option<usize> {
     match error {
@@ -625,5 +587,22 @@ fn slot(error: &plughost::Error) -> Option<usize> {
         | plughost::Error::Cancelled { slot }
         | plughost::Error::Operation { slot, .. } => *slot,
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_error_is_called_what_it_is() {
+        let crashed = plughost::Error::Crashed {
+            slot: Some(0),
+            status: None,
+        };
+        assert_eq!(kind(&crashed), Failure::Crashed);
+        let hung = plughost::Error::TimedOut { slot: Some(0) };
+        assert_eq!(kind(&hung), Failure::Hung);
+        assert_eq!(kind(&plughost::Error::Protocol), Failure::Unusable);
     }
 }

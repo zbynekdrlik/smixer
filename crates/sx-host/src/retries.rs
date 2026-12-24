@@ -1,4 +1,4 @@
-//! How soon a chain that failed is started again.
+//! How soon something that goes wrong again and again is answered.
 
 use std::time::{Duration, Instant};
 
@@ -13,7 +13,8 @@ const WAIT: Duration = Duration::from_secs(10);
 
 /// Remembers a chain's failures. A plug-in that dies now and then is started
 /// again at once; one that dies as soon as it runs does not keep the computer
-/// busy with starting it.
+/// busy with starting it. The same holds for whatever else takes the plug-ins
+/// out for a moment and may come at once again.
 #[derive(Default)]
 pub(crate) struct Retries {
     /// The failures of the last minute.
@@ -46,6 +47,15 @@ impl Retries {
         };
         self.wait = Some(wait);
         wait
+    }
+
+    /// Something came that is over as soon as it is answered, but may come
+    /// again at once: from when on the next of it is answered.
+    pub(crate) fn answered(&mut self, now: Instant) -> Instant {
+        let next = now + self.failed(now);
+        // The wait is no time in which all was well.
+        self.started(next);
+        next
     }
 }
 
@@ -101,5 +111,28 @@ mod tests {
         retries.started(now);
         now += 61 * SECOND;
         assert_eq!(retries.failed(now), Duration::ZERO);
+    }
+
+    #[test]
+    fn what_never_stops_is_answered_once_a_minute_for_good() {
+        let mut retries = Retries::default();
+        let mut now = Instant::now();
+        let mut waits = Vec::new();
+        for _ in 0..12 {
+            let next = retries.answered(now);
+            waits.push(next.duration_since(now).as_secs());
+            now = next + SECOND / 20;
+        }
+        assert_eq!(waits, [0, 0, 0, 10, 20, 40, 60, 60, 60, 60, 60, 60]);
+    }
+
+    #[test]
+    fn a_failure_a_minute_ago_is_none_of_the_last_minute() {
+        let mut retries = Retries::default();
+        let start = Instant::now();
+        for seconds in [0, 20, 40, 60, 80] {
+            let wait = retries.failed(start + seconds * SECOND);
+            assert_eq!(wait, Duration::ZERO, "{seconds}");
+        }
     }
 }

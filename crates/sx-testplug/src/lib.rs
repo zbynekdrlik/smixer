@@ -3,7 +3,7 @@
 //! It is a stereo effect with a gain and a delay that it really adds and
 //! reports, both kept in its state. What a test needs it to do in the middle of
 //! the sound, it does at a sample of a level that no sound has: [`CRASH`],
-//! [`HANG`], [`SPOIL`], [`LONGER`], [`stall`]. So the test knows the exact frame, and the
+//! [`HANG`], [`SPOIL`], [`LONGER`], [`RESTLESS`], [`stall`]. So the test knows the exact frame, and the
 //! host needs no switch that only a test would throw.
 //!
 //! [`install`] puts it where a host finds it.
@@ -25,6 +25,9 @@ pub const SPOIL: f64 = 3000.0;
 /// from its next start on.
 pub const LONGER: f64 = 4000.0;
 
+/// A sample from which on the plug-in announces another delay in every call,
+/// although it stays the same.
+pub const RESTLESS: f64 = 6000.0;
 const STALL: f64 = 5000.0;
 
 /// A sample at which the plug-in takes `milliseconds` longer, up to 999.
@@ -134,7 +137,7 @@ mod tests {
     #[test]
     fn only_a_stall_stalls() {
         assert_eq!(stalled(stall(45)), Some(Duration::from_millis(45)));
-        for level in [0.0, 1.0, CRASH, HANG, SPOIL, LONGER, 6000.0] {
+        for level in [0.0, 1.0, CRASH, HANG, SPOIL, LONGER, RESTLESS] {
             assert_eq!(stalled(level), None);
         }
     }

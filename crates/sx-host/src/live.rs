@@ -12,7 +12,7 @@ use sx_dsp::Insert;
 
 use crate::chain::{Chain, HostError, Plugin, Sound};
 use crate::cover::Cover;
-use crate::gather::{Gather, Quantum};
+use crate::gather::{Gather, Quantum, Single, is_sound, to_single};
 use crate::keeper::{self, Keeper};
 
 /// Frames handed to the plug-ins at once, unless there is a reason for another
@@ -157,8 +157,8 @@ struct Player {
     endpoint: RealtimeEndpoint,
     shared: Arc<Shared>,
     cover: Cover,
-    coming: [Vec<f32>; 2],
-    played: [Vec<f32>; 2],
+    coming: Single,
+    played: Single,
     events: Events,
     produced: Events,
     latency: usize,
@@ -170,11 +170,7 @@ struct Player {
 impl Player {
     /// Hands over the quantum that came in and says what is heard next.
     fn next(&mut self, coming: &Quantum, heard: &mut Quantum) {
-        for (to, from) in self.coming.iter_mut().zip(coming) {
-            for (to, from) in to.iter_mut().zip(from) {
-                *to = *from as f32;
-            }
-        }
+        to_single(coming, &mut self.coming);
         let frames = heard[0].len();
         let [left, right] = &mut self.played;
         let outcome = self.endpoint.process_audio_f32(
@@ -224,8 +220,7 @@ impl Player {
                         (*quanta - 1) * frames >= own
                     }
                 };
-                // One sample that is no number would stay in the mix for good.
-                filled && !faded && self.played.iter().flatten().all(|s| s.is_finite())
+                filled && !faded && is_sound(&self.played)
             }
             Ok(RealtimeOutput::Fallback(FallbackReason::Priming))
                 if matches!(self.since, Since::Opened) =>

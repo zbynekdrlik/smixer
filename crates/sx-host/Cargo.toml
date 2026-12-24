@@ -13,6 +13,7 @@ workspace = true
 
 [dependencies]
 clap = { version = "4.5", features = ["derive"] }
+hound = "3.5"
 # Young and still 0.x: pinned exactly, and kept behind this crate's own types (#1).
 # The library and its helper must be the same version.
 plughost = { version = "=0.6.2", features = ["file"] }
@@ -21,6 +22,6 @@ sx-dsp = { path = "../sx-dsp" }
 thiserror = "2"
 
 [dev-dependencies]
-assert_no_alloc = "1.1"
+assert_no_alloc.workspace = true
 sx-testplug = { path = "../sx-testplug" }
 tempfile = "3"

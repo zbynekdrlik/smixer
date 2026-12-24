@@ -1,7 +1,7 @@
 //! What is heard of a chain: the plug-ins' sound while it is there, and while
 //! it is not, the dry sound from the same place in time.
 
-use crate::gather::Quantum;
+use crate::gather::{Quantum, Single};
 
 /// The past of one channel, to play it later. Before it there is silence.
 struct Line {
@@ -74,7 +74,7 @@ impl Cover {
     pub(crate) fn play(
         &mut self,
         coming: &Quantum,
-        plugins: Option<&[Vec<f32>; 2]>,
+        plugins: Option<&Single>,
         wanted: bool,
         latency: usize,
         heard: &mut Quantum,

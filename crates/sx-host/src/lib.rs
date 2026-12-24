@@ -13,6 +13,7 @@
 
 mod chain;
 mod cover;
+mod events;
 mod gather;
 mod keeper;
 mod live;
@@ -21,7 +22,8 @@ mod state;
 mod steady;
 
 pub use chain::{Chain, HostError, Parameter, Plugin, Rendered, Sound};
-pub use keeper::{Event, Failure, Keeper, Status};
+pub use events::{Event, Failure, Status};
+pub use keeper::Keeper;
 pub use live::{LiveChain, QUANTUM};
 pub use state::{SavedState, StateError};
 pub use steady::SteadyChain;
