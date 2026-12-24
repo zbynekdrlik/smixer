@@ -525,6 +525,34 @@ mod tests {
         insert.clone()
     }
 
+    #[test]
+    fn every_insert_is_known_by_its_place() {
+        let mut site = site();
+        let wall = site.submasters[1].inserts[1].clone();
+        site.strips[1].inserts.push(wall);
+        let source = |strip: &str, source: &str| Place::Source {
+            strip: strip.into(),
+            source: source.into(),
+        };
+        let places: Vec<_> = site.inserts().map(|(id, _)| (id.at, id.nth)).collect();
+        // The way of the sound: the sources, their strip, the submasters.
+        let expected = [
+            (source("hall", "hall"), 0),
+            (source("hall", "hall"), 1),
+            (Place::Strip("hall".into()), 0),
+            (Place::Submaster("speech".into()), 0),
+            (Place::Submaster("speech".into()), 1),
+        ];
+        assert_eq!(places, expected);
+        for plugin in site.plugins_mut() {
+            plugin.file = PathBuf::from("plug-ins").join(&plugin.file);
+        }
+        let mut plugins = site.plugins_mut().map(|plugin| plugin.file.clone());
+        let first = plugins.next().unwrap();
+        assert_eq!(first, PathBuf::from("plug-ins/compressor.vst3"));
+        assert_eq!(plugins.count(), 1);
+    }
+
     /// The same insert with a look-ahead.
     fn ahead(mut insert: InsertSite) -> InsertSite {
         match &mut insert {

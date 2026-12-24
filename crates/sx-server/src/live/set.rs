@@ -227,8 +227,7 @@ impl Set {
     }
 
     fn step(&self, from: Option<Id>, step: &Step) -> Result<Option<Id>, Failure> {
-        let text = || steps_text(std::slice::from_ref(step));
-        let not_found = || Failure::path("not found", text());
+        let not_found = || Failure::path("not found", steps_text(std::slice::from_ref(step)));
         let property = from
             .and_then(|id| self.object(id))
             .and_then(|object| object.property(&step.attr))
@@ -247,13 +246,13 @@ impl Set {
                 _ => None,
             });
         };
+        // No two in a list have the same name.
         let named = |id: &&Id| self.object(**id).and_then(Object::name) == Some(name);
-        let mut found = list.iter().filter(named);
-        match (found.next(), found.next()) {
-            (Some(id), None) => Ok(Some(*id)),
-            (None, _) => Err(not_found()),
-            (Some(_), Some(_)) => Err(Failure::path("ambiguous", text())),
-        }
+        list.iter()
+            .find(named)
+            .copied()
+            .map(Some)
+            .ok_or_else(not_found)
     }
 }
 

@@ -21,7 +21,7 @@ mod talk;
 mod tests;
 
 use std::net::Ipv4Addr;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::Router;
@@ -33,6 +33,7 @@ use tokio::net::TcpListener;
 use tokio::sync::watch;
 
 use crate::engine::Engine;
+use crate::lock;
 use moment::{Moment, Written};
 use set::Set;
 pub use site::{Section, SiteError};
@@ -58,7 +59,7 @@ impl Live {
     /// The set and what it says now; nothing while the mixer does not play.
     fn now(&self) -> Option<(Arc<Set>, Moment)> {
         let (desk, moment) = Moment::of(self.engine.told())?;
-        let mut set = self.set.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut set = lock(&self.set);
         let made = match set.take().filter(|(of, _)| *of == desk) {
             Some((_, made)) => made,
             None => {

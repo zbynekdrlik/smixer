@@ -183,7 +183,11 @@ impl Engine {
     /// Something changes by itself, or by somebody else.
     pub fn change(&self, change: impl FnOnce(&mut Now)) {
         let mut now = self.lock();
+        let desk = now.desk.clone();
         change(&mut now);
+        if now.desk != desk {
+            now.tell(&FromEngine::Desk(now.desk.clone()));
+        }
         now.tell(&FromEngine::State(now.state.clone()));
         now.tell(&now.status());
     }

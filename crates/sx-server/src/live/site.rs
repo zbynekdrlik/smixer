@@ -9,6 +9,10 @@ use fohmixer_proto::stream_proof::{BUS, STREAM_TRACK};
 use serde::Deserialize;
 use sx_proto::Fader;
 
+/// Names that mean something else to fohmixer: the group and the track of the
+/// stream, and what a device says that is on no track.
+pub(super) const RESERVED: [&str; 4] = [BUS, STREAM_TRACK, NO_PARENT, ""];
+
 /// How smixer stands in for Ableton Live towards fohmixer. Without the section
 /// it does not.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -113,7 +117,7 @@ impl Section {
         let mut labels = HashSet::new();
         for track in &self.tracks {
             let name = &track.name;
-            if [BUS, STREAM_TRACK, NO_PARENT, ""].contains(&name.as_str()) {
+            if RESERVED.contains(&name.as_str()) {
                 return Err(SiteError::Reserved(name.clone()));
             }
             if !names.insert(name) {

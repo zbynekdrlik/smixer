@@ -4,7 +4,7 @@ use fohmixer_proto::meter::{live_value, post_fader};
 use fohmixer_proto::stream_proof::{BUS, HAND1_SYNC, STREAM_TRACK};
 use fohmixer_proto::volume::{value2db, volume_of};
 use serde_json::{Value, json};
-use sx_proto::{Command, Fader};
+use sx_proto::{Command, Fader, StripView};
 
 use super::super::moment::{Moment, change};
 use super::{Asked, Told, asked, told};
@@ -308,4 +308,29 @@ fn it_is_there_only_while_the_mixer_plays() {
         take(&mut told);
         assert!(Moment::of(told).is_none());
     }
+}
+
+/// The proof is there to find what should not be heard: what nobody knows
+/// anything of is not silent.
+#[test]
+fn what_is_unknown_counts_as_open() {
+    let mut told = told();
+    let state = told.state.as_mut().unwrap();
+    for strip in state.strips.values_mut() {
+        strip.muted = true;
+    }
+    let open = |told: &Told| asked(told.clone()).proof().unwrap().open;
+    assert_eq!(open(&told), [""; 0]);
+    // A strip that goes to a submaster the engine does not name.
+    let strip = StripView {
+        id: "more".into(),
+        name: "MORE".into(),
+        submaster: "elsewhere".into(),
+        ..StripView::default()
+    };
+    told.desk.as_mut().unwrap().strips.push(strip);
+    assert_eq!(open(&told), ["MORE"]);
+    // One without a word about its fader.
+    told.state.as_mut().unwrap().strips.remove("hand-2");
+    assert_eq!(open(&told), ["HAND 2", "MORE"]);
 }

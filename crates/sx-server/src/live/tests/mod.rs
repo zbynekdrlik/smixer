@@ -155,9 +155,13 @@ struct Asked {
 }
 
 fn asked(told: Told) -> Asked {
+    asked_by(told, &section())
+}
+
+fn asked_by(told: Told, section: &Section) -> Asked {
     let (desk, moment) = Moment::of(told).unwrap();
     Asked {
-        set: Set::new(&desk, &section()),
+        set: Set::new(&desk, section),
         moment,
         written: Written::default(),
     }

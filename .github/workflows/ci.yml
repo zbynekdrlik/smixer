@@ -98,12 +98,12 @@ jobs:
         id: fohmixer
         run: |
           set -euo pipefail
-          tag="$(crates/sx-conformance/run.sh --tag)"
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          revision="$(crates/sx-conformance/run.sh --revision)"
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/fohmixer
-          key: fohmixer-${{ steps.fohmixer.outputs.tag }}-${{ hashFiles('crates/sx-conformance/run.sh') }}
+          key: fohmixer-${{ steps.fohmixer.outputs.revision }}-${{ hashFiles('crates/sx-conformance/run.sh') }}
       - run: cargo clippy --locked -p sx-conformance --all-targets --features fohmixer -- -D warnings
       - run: FOHMIXER="$HOME/fohmixer" crates/sx-conformance/run.sh
 

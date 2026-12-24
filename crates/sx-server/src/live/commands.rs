@@ -2,13 +2,15 @@
 //! and answers them with these words.
 
 use std::collections::BTreeMap;
-use std::sync::{Mutex, PoisonError};
+use std::sync::Mutex;
+use std::time::Duration;
 
 use serde_json::{Map, Value, json};
 
 use super::moment::{Change, Moment, Written, change};
 use super::set::{Failure, Id, Property, Set, reference};
 use crate::engine::Engine;
+use crate::lock;
 
 /// Who moves a fader, in the engine's log.
 const WHO: &str = "fohmixer";
@@ -29,10 +31,6 @@ pub(super) struct Desk<'a> {
     pub set: &'a Set,
     pub written: &'a Mutex<Written>,
     pub listeners: &'a Mutex<Listeners>,
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 fn failed(kind: &'static str, detail: impl Into<String>) -> Failure {
@@ -81,9 +79,20 @@ impl<'a> Arguments<'a> {
 }
 
 impl Desk<'_> {
+    /// Waits as long as the engine hangs. Live answers nothing either then, and
+    /// the hub gives up by itself: what the engine said before may no longer be
+    /// so, and camera-box would take it for a proof.
+    async fn awake(&self) {
+        let told = || Moment::of(self.engine.told());
+        while told().is_some_and(|(_, moment)| moment.hangs()) {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+
     /// Carries out one command. The answer is what the script puts in its
     /// place in the result.
     pub async fn answer(&self, command: &Value) -> Value {
+        self.awake().await;
         match self.carry_out(command).await {
             Ok(data) => json!({ "ok": true, "data": data }),
             Err(failure) => json!({

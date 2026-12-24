@@ -21,14 +21,18 @@ fn the_hub_is_greeted_and_kept_informed() {
     assert_eq!(hub.get("live_set", "name"), "smixer");
     // Ten heartbeats a second, each soon after the engine was heard.
     let begun = Instant::now();
+    let mut youngest = f64::INFINITY;
     for _ in 0..10 {
         let age = hub.wait("a heartbeat", |message| {
             assert!(message["ts"].as_u64().unwrap() > 1_700_000_000_000);
             let is_one = message["event"] == "heartbeat";
             is_one.then(|| message["data"]["main_tick_age_ms"].as_f64().unwrap())
         });
-        assert!((0.0..5_000.0).contains(&age), "{age}");
+        youngest = youngest.min(age);
     }
+    // The engine tells the levels every 66 ms. This computer may be slow, but
+    // not ten times in a row.
+    assert!((0.0..100.0).contains(&youngest), "{youngest}");
     let took = begun.elapsed();
     assert!(took > Duration::from_millis(800), "{took:?}");
     // A page of a browser on the same computer must not move the faders.
@@ -37,18 +41,38 @@ fn the_hub_is_greeted_and_kept_informed() {
 }
 
 #[test]
-fn an_engine_that_hangs_makes_the_heartbeats_say_so() {
-    let (engine, _server, port) = begin("");
+fn nothing_is_answered_for_an_engine_that_hangs() {
+    let hub_takes_loudness = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let to = hub_takes_loudness.local_addr().unwrap();
+    let (engine, _server, port) = begin(&format!("loudness = \"{to}\"\nsend_loudness = true"));
     let (mut hub, _) = Hub::there(port);
     engine.change(|now| now.silent = true);
-    let mut last = 0.0;
+    let silent = Instant::now();
     hub.wait("a heartbeat that says so", |message| {
-        if message["event"] != "heartbeat" {
-            return None;
-        }
-        last = message["data"]["main_tick_age_ms"].as_f64().unwrap();
-        (last > 1_000.0).then_some(())
+        let age = message["data"]["main_tick_age_ms"].as_f64()?;
+        (age > 1_000.0).then_some(())
     });
+    // What it said last may be wrong by now: neither a proof nor a reading.
+    let get = json!({ "target": VOLUME, "name": "get_prop", "args": { "prop": "value" } });
+    hub.say(json!({ "uuid": "late", "commands": [get] }).to_string());
+    hub_takes_loudness.set_nonblocking(true).unwrap();
+    let readings = || std::iter::from_fn(|| hub_takes_loudness.recv(&mut [0; 1024]).ok());
+    assert!(readings().count() > 0);
+    for _ in 0..5 {
+        assert_eq!(hub.next()["event"], "heartbeat");
+    }
+    assert_eq!(readings().count(), 0);
+    // After five seconds the server gives it up, and there is nobody to ask.
+    assert!(
+        silent.elapsed() < Duration::from_secs(4),
+        "too slow to tell"
+    );
+    engine.change(|now| now.silent = false);
+    let answer = hub.wait("the answer", |message| {
+        (message["uuid"] == "late").then(|| message["data"][0].clone())
+    });
+    assert_eq!(answer, json!({ "ok": true, "data": 0.85 }));
+    until("the loudness", || (readings().count() > 0).then_some(()));
 }
 
 #[test]
@@ -83,14 +107,20 @@ fn it_is_there_while_the_mixer_plays() {
     let (hub, _) = Hub::there(port);
     engine.cut();
     hub.says_goodbye();
-    // It comes back by itself. Another mixer has other tracks: whoever knows
-    // the old ones has to ask anew.
-    let (hub, _) = Hub::there(port);
-    engine.change(|now| now.desk.strips[0].name = "Another".into());
-    engine.cut();
+    // It comes back by itself.
+    let (mut hub, _) = Hub::there(port);
+    // Another mixer has other tracks: whoever knows the old ones has to ask
+    // anew.
+    let last = "live_set tracks 3";
+    assert_eq!(hub.get(last, "name"), STREAM_TRACK);
+    engine.change(|now| {
+        let mut strip = now.desk.strips[0].clone();
+        (strip.id, strip.name) = ("another".into(), "ANOTHER".into());
+        now.desk.strips.push(strip);
+    });
     hub.says_goodbye();
-    let (_hub, _) = Hub::there(port);
-    drop(engine);
+    let (mut hub, _) = Hub::there(port);
+    assert_eq!(hub.get(last, "name"), "ANOTHER");
 }
 
 #[test]

@@ -36,6 +36,6 @@ fn free_port() -> u16 {
 
 /// The folder with fohmixer's sources and its hub.
 fn fohmixer() -> PathBuf {
-    let folder = std::env::var_os("FOHMIXER");
+    let folder = std::env::var_os("FOHMIXER_BUILT");
     folder.expect("run.sh says where fohmixer is").into()
 }

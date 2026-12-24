@@ -1,7 +1,7 @@
 //! How loud everything is, sent to fohmixer's hub as its loudness device in
 //! Live sends it: one datagram for each sound, five times a second.
 
-use std::net::{Ipv4Addr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::time::Duration;
 
 use fohmixer_proto::lufs::wire::{
@@ -33,19 +33,30 @@ fn reading(meter: &Meter, loud: Loud) -> Reading {
     }
 }
 
+/// The address to send from to `hub`: of its kind, and of this computer alone
+/// when the hub is on it.
+fn own_address(hub: IpAddr) -> IpAddr {
+    match hub {
+        hub if hub.is_loopback() => hub,
+        IpAddr::V4(_) => Ipv4Addr::UNSPECIFIED.into(),
+        IpAddr::V6(_) => Ipv6Addr::UNSPECIFIED.into(),
+    }
+}
+
 /// Sends the loudness to `hub` as long as the mixer plays.
 ///
 /// # Errors
 ///
 /// Fails when there is no socket to send from.
 pub(super) async fn send(live: &Live, hub: SocketAddr) -> std::io::Result<()> {
-    let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).await?;
+    let socket = UdpSocket::bind((own_address(hub.ip()), 0)).await?;
     let mut round = interval(Duration::from_millis(LUFS_POLL_EVERY_MS));
     round.set_missed_tick_behavior(MissedTickBehavior::Delay);
     let mut lost = false;
     loop {
         round.tick().await;
-        let Some((set, moment)) = live.now() else {
+        // An old reading is worse than none: the hub shows that it is missing.
+        let Some((set, moment)) = live.now().filter(|(_, moment)| !moment.hangs()) else {
             continue;
         };
         let mut failed = None;
@@ -90,6 +101,18 @@ mod tests {
         assert_eq!((read.kind, read.device), (DeviceKind::Lufs, 41));
         assert_eq!((read.first, read.second, read.port), (-180, -142, None));
         assert!(read.version.starts_with('v'));
+    }
+
+    #[test]
+    fn it_is_sent_from_an_address_that_reaches_the_hub() {
+        for (hub, own) in [
+            ("127.0.0.1", "127.0.0.1"),
+            ("::1", "::1"),
+            ("192.0.2.1", "0.0.0.0"),
+            ("2001:db8::1", "::"),
+        ] {
+            assert_eq!(own_address(hub.parse().unwrap()).to_string(), own);
+        }
     }
 
     #[test]

@@ -1,6 +1,9 @@
 //! The evening of an operator: the hub beside the mixer, the hub in the hall
 //! linked to it, and smixer where Live was.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use fohmixer_proto::client::ServerMsg;
 use fohmixer_proto::stream_proof::HAND1_SYNC;
 use serde_json::json;
@@ -27,6 +30,27 @@ fn track(name: &str) -> String {
 
 fn volume(name: &str) -> String {
     format!("live_set tracks[name={name}] mixer_device volume")
+}
+
+/// Work for half of the processors, as long as it is there.
+struct Load(Arc<AtomicBool>);
+
+impl Load {
+    fn begin() -> Self {
+        let goes_on = Arc::new(AtomicBool::new(true));
+        let processors = std::thread::available_parallelism().unwrap().get();
+        for _ in 0..processors.div_ceil(2) {
+            let goes_on = Arc::clone(&goes_on);
+            std::thread::spawn(move || while goes_on.load(Ordering::Relaxed) {});
+        }
+        Self(goes_on)
+    }
+}
+
+impl Drop for Load {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Relaxed);
+    }
 }
 
 /// Smixer and both hubs, each of which sees it.
@@ -107,6 +131,16 @@ fn the_faders_of_both_hubs_move_smixer() {
             });
         }
     }
+
+    // The hub says when smixer is slow to answer. It is not, also when both
+    // faders are on the move and half of the computer has other work.
+    let load = Load::begin();
+    for step in 0..60 {
+        let value = json!(0.5 + f64::from(step) / 200.0);
+        at_beside.set(&hand, "value", &value);
+        at_hall.set(&volume("CG st"), "value", &value);
+    }
+    drop(load);
     assert!(!at_beside.saw_busy && !at_hall.saw_busy);
 }
 

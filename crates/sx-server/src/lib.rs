@@ -13,6 +13,14 @@ mod rig;
 mod site;
 mod web;
 
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
 pub use login::{PinError, set_pin};
 pub use site::{Section, SectionError, Site};
 pub use web::{Server, StartError};
+
+/// What is behind the lock, also after somebody broke off while holding it:
+/// every change made under a lock here is whole at any moment.
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}

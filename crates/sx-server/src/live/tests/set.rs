@@ -2,11 +2,12 @@
 
 use std::collections::HashSet;
 
-use fohmixer_proto::stream_proof::{BUS, STREAM_TRACK};
+use fohmixer_proto::stream_proof::{BUS, HAND1_SYNC, STREAM_TRACK};
 use serde_json::{Value, json};
+use sx_proto::{Fader, StripView};
 
 use super::super::set::Sound;
-use super::{asked, told};
+use super::{asked, asked_by, section, told};
 
 #[test]
 fn every_fader_is_a_track_in_its_group() {
@@ -43,6 +44,43 @@ fn every_fader_is_a_track_in_its_group() {
     let foldable = |nth: usize| asked.get(&format!("live_set tracks {nth}"), "is_foldable");
     let foldable: Vec<_> = (0..7).map(foldable).collect();
     assert_eq!(foldable, [true, true, false, false, true, false, false]);
+}
+
+#[test]
+fn no_two_tracks_have_the_same_name() {
+    let mut told = told();
+    let desk = told.desk.as_mut().unwrap();
+    // The first hand is who the site file says, and nobody else.
+    desk.submasters[1].name = BUS.into();
+    desk.strips[2].name = HAND1_SYNC.into();
+    let more = |id: &str, name: &str| StripView {
+        id: id.into(),
+        name: name.into(),
+        submaster: "hands".into(),
+        ..StripView::default()
+    };
+    desk.strips
+        .extend([more("a", ""), more("b", "HANDS"), more("c", "HANDS")]);
+    let mut section = section();
+    section
+        .tracks
+        .retain(|track| track.of != Fader::Submaster("music".into()));
+    let asked = asked_by(told, &section);
+    assert_eq!(
+        asked.names("live_set", "tracks"),
+        [
+            BUS,
+            "HANDS",
+            HAND1_SYNC,
+            "Hand1sync # (hand-2)",
+            " (a)",
+            "HANDS (b)",
+            "HANDS (c)",
+            "ToStream 1s sync # (music)",
+            "Band st",
+            STREAM_TRACK,
+        ]
+    );
 }
 
 #[test]
@@ -123,21 +161,13 @@ fn a_marked_track_has_the_devices_fohmixer_looks_for() {
 
 #[test]
 fn what_is_not_there_is_refused_in_the_words_of_the_script() {
-    let mut told = told();
-    // Two tracks of one name cannot be told apart.
-    told.desk.as_mut().unwrap().strips[2].name = "HANDS".into();
-    let asked = asked(told);
+    let asked = asked(told());
     for (path, class, text) in [
         ("live_set tracks 99", "PathError", "not found: tracks 99"),
         (
             "live_set tracks[name=No]",
             "PathError",
             "not found: tracks[name=No]",
-        ),
-        (
-            "live_set tracks[name=HANDS]",
-            "PathError",
-            "ambiguous: tracks[name=HANDS]",
         ),
         ("live_set nothing", "PathError", "not found: nothing"),
         (

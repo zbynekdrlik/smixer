@@ -73,6 +73,12 @@ impl Moment {
         Some((told.desk?, moment))
     }
 
+    /// Whether the engine has said nothing for a second, where it tells the
+    /// levels 15 times. It is given up after five.
+    pub fn hangs(&self) -> bool {
+        self.heard.elapsed().as_secs() >= 1
+    }
+
     /// A fader's level, and whether it is muted.
     fn fader(&self, fader: &Fader) -> (f64, bool) {
         let found = match fader {
