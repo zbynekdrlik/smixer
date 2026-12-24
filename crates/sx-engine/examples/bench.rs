@@ -1,5 +1,7 @@
 //! How long the mixer takes for a block, without plug-ins. Fails when half of
-//! the blocks need more than a quarter of the time a block lasts.
+//! the blocks need more than a quarter of the time a block lasts, when a block
+//! after a loss takes longer than the network can wait, or when measuring the
+//! loudness takes more than a tenth of a CPU.
 
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
@@ -73,10 +75,20 @@ fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
     let period = Duration::from_secs_f64(FRAMES as f64 / f64::from(RATE));
     let mut at = 0;
     let mut good = true;
-    for busy in [false, true] {
+    for (what, busy, lost) in [
+        ("at rest", false, 0),
+        ("everything moves", true, 0),
+        ("after a short loss", false, 2_048),
+        ("after a long loss", false, 100_000),
+    ] {
         let mut took = Vec::with_capacity(BLOCKS);
         let mut measuring = Duration::ZERO;
-        for round in 0..BLOCKS {
+        // A loss every 50 blocks; the block after it is the one that counts.
+        let blocks = if lost == 0 { BLOCKS } else { BLOCKS / 10 };
+        let limit = if lost == 0 { 25.0 } else { 300.0 };
+        for round in 0..blocks {
+            let hit = lost > 0 && round % 50 == 49;
+            at += if hit { lost } else { 0 };
             if busy && round % 7 == 0 {
                 // Every fader, trim, wait and choice is on its way all the time.
                 let odd = round % 2;
@@ -92,7 +104,9 @@ fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
             }
             let begin = Instant::now();
             engine.process(&mut Block::new(FRAMES, &input, &mut output).at(at));
-            took.push(begin.elapsed());
+            if lost == 0 || hit {
+                took.push(begin.elapsed());
+            }
             at += FRAMES as u64;
             if round % 32 == 31 {
                 measuring += measure(&mut loudness)?;
@@ -100,14 +114,14 @@ fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
         }
         let (half, most) = typical(took);
         let share = |time: Duration| 100.0 * time.as_secs_f64() / period.as_secs_f64();
+        let loud = share(measuring) / blocks as f64;
         println!(
-            "{}: half of the blocks within {half:?} ({:.1} % of a block's time), 99 of 100 within {most:?} ({:.1} %); loudness {:.1} % of one CPU",
-            if busy { "everything moves" } else { "at rest" },
+            "{what}: half of the blocks within {half:?} ({:.1} % of a block's time), 99 of 100 within {most:?} ({:.1} %); loudness {:.1} % of one CPU",
             share(half),
             share(most),
-            share(measuring) / BLOCKS as f64,
+            loud,
         );
-        good &= share(half) <= 25.0;
+        good &= share(half) <= limit && (lost > 0 || loud <= 10.0);
     }
     if loudness.missed() > 0 {
         println!("{} frames were not measured", loudness.missed());
@@ -116,7 +130,7 @@ fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
     Ok(if good {
         ExitCode::SUCCESS
     } else {
-        println!("too slow: the limit is 25 %");
+        println!("too slow");
         ExitCode::FAILURE
     })
 }

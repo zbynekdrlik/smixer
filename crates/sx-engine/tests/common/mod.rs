@@ -88,6 +88,51 @@ pub fn insert(name: &str) -> InsertSite {
     })
 }
 
+/// Our own inserts, as a site file has them.
+pub fn inserts(text: &str) -> Vec<InsertSite> {
+    #[derive(serde::Deserialize)]
+    struct Inserts {
+        insert: Vec<InsertSite>,
+    }
+    toml::from_str::<Inserts>(text).unwrap().insert
+}
+
+/// Lowers the sound by 5 dB while the key is over -20 dB.
+pub const DUCKING: &str = r#"
+    [[insert]]
+    kind = "gate"
+    threshold_db = -20.0
+    return_db = 6.0
+    attack_ms = 10.0
+    hold_ms = 20.0
+    release_ms = 5.0
+    floor_db = -5.0
+    look_ahead_ms = 1.5
+    flip = true
+    keyed = true
+"#;
+
+/// Lets nothing over -10 dB.
+pub const WALL: &str = r#"
+    [[insert]]
+    kind = "compressor"
+    threshold_db = -10.0
+    ratio = inf
+    attack_ms = 0.016
+    release_ms = 100.0
+    look_ahead_ms = 10.0
+"#;
+
+/// 6 dB more in the middle.
+pub const BELL: &str = r#"
+    [[insert]]
+    kind = "equaliser"
+    [[insert.band]]
+    shape = "bell"
+    hz = 1000.0
+    gain_db = 6.0
+"#;
+
 /// Everything open at 0 dB.
 pub fn open(site: &Site) -> State {
     let mut state = State::for_site(site, &State::default());
@@ -131,6 +176,10 @@ impl Insert for Late {
             side.copy_from_slice(&past[from..from + count]);
         }
     }
+
+    fn restart(&mut self) {
+        self.past.iter_mut().for_each(|past| past.fill(0.0));
+    }
 }
 
 /// Gives the key instead of its own sound.
@@ -146,6 +195,8 @@ impl Insert for Key {
             side.copy_from_slice(key);
         }
     }
+
+    fn restart(&mut self) {}
 }
 
 /// Doubles the sound.
@@ -159,6 +210,8 @@ impl Insert for Double {
     fn process(&mut self, sound: [&mut [f64]; 2], _key: [&[f64]; 2]) {
         sound.into_iter().flatten().for_each(|x| *x *= 2.0);
     }
+
+    fn restart(&mut self) {}
 }
 
 /// Breaks the sound that is over a half.
@@ -173,6 +226,8 @@ impl Insert for Broken {
         let loud = sound.into_iter().flatten().filter(|x| x.abs() > 0.5);
         loud.for_each(|x| *x = f64::NAN);
     }
+
+    fn restart(&mut self) {}
 }
 
 pub struct Rig {
@@ -181,8 +236,11 @@ pub struct Rig {
     pub loudness: Loudness,
     /// The delays of the inserts called `late-<name>`.
     pub late: BTreeMap<String, Arc<AtomicUsize>>,
-    /// The media time of the next block.
+    /// The media time of the next block, and whether the block says it.
     pub at: u64,
+    pub timed: bool,
+    /// The inputs the device has, of those in [`INPUTS`].
+    pub inputs: usize,
     /// Stream left and right, headphones left and right, by media time.
     pub heard: Vec<(u64, [f64; 4])>,
     outputs: usize,
@@ -199,8 +257,7 @@ pub fn try_rig(site: &Site, state: &State, late: &[(&str, usize)]) -> Result<Rig
         .iter()
         .map(|(name, frames)| ((*name).to_owned(), Arc::new(AtomicUsize::new(*frames))))
         .collect();
-    let mut maker = |_: Place<'_>, insert: &InsertSite| -> Result<Box<dyn Insert>, _> {
-        let InsertSite::Plugins(chain) = insert;
+    let mut maker = |_: Place<'_>, chain: &PluginsSite| -> Result<Box<dyn Insert>, _> {
         let name = chain.plugins[0].file.to_str().unwrap();
         Ok(match name {
             "key" => Box::new(Key),
@@ -219,6 +276,8 @@ pub fn try_rig(site: &Site, state: &State, late: &[(&str, usize)]) -> Result<Rig
         loudness,
         late,
         at: 0,
+        timed: true,
+        inputs: INPUTS.len(),
         heard: Vec::new(),
         outputs: 4,
     })
@@ -233,11 +292,14 @@ impl Rig {
     /// input at a media time.
     pub fn block(&mut self, frames: usize, sound: &dyn Fn(&str, u64) -> f64) {
         let mut input = Vec::with_capacity(INPUTS.len() * frames);
-        for name in INPUTS {
+        for name in &INPUTS[..self.inputs] {
             input.extend((0..frames as u64).map(|k| sound(name, self.at + k)));
         }
         let mut output = vec![9.0; self.outputs * frames];
-        let mut block = Block::new(frames, &input, &mut output).at(self.at);
+        let mut block = Block::new(frames, &input, &mut output);
+        if self.timed {
+            block = block.at(self.at);
+        }
         self.engine.process(&mut block);
         for k in 0..frames {
             let heard = [0, 1, 2, 3].map(|side| output[side * frames + k]);
@@ -257,6 +319,12 @@ impl Rig {
     pub fn stream(&self, at: u64) -> [f64; 2] {
         let (_, heard) = self.heard.iter().find(|(t, _)| *t == at).unwrap();
         [heard[0], heard[1]]
+    }
+
+    /// What the headphones got last.
+    pub fn phones(&self) -> [f64; 2] {
+        let heard = self.heard.last().unwrap().1;
+        [heard[2], heard[3]]
     }
 
     /// Every frame of the stream that is not silent.

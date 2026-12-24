@@ -64,8 +64,8 @@ pub fn fader(db: f64) -> f64 {
 
 /// `db` as a fader takes it.
 pub(crate) fn fader_db(who: impl FnOnce() -> String, db: f64) -> Result<f64, SiteError> {
-    let db = if db < FADER_MIN_DB { FADER_MIN_DB } else { db };
-    within(who, "a fader (dB) at", db, (FADER_MIN_DB, FADER_MAX_DB))
+    let range = (f64::NEG_INFINITY, FADER_MAX_DB);
+    Ok(within(who, "a fader (dB) at", db, range)?.max(FADER_MIN_DB))
 }
 
 impl State {

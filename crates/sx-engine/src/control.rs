@@ -8,7 +8,7 @@ use sx_dsp::pan;
 
 use crate::engine::{Settings, SourceSettings, StripSettings, Tap};
 use crate::frames;
-use crate::shared::Shared;
+use crate::shared::{Shared, SourceShared};
 use crate::site::{LATE_MS, Site, SiteError, SourceSite, StripSite, TRIM_DB, within};
 use crate::state::{Listen, State, StripState, SubmasterState, fader, fader_db};
 
@@ -17,6 +17,12 @@ use crate::state::{Listen, State, StripState, SubmasterState, fader, fader_db};
 pub enum ChangeError {
     #[error("there is no {what} {id:?}")]
     Unknown { what: &'static str, id: String },
+    #[error("{who} would need {missing_ms:.1} ms more than the total delay of {total_ms} ms has")]
+    TooLate {
+        who: String,
+        missing_ms: f64,
+        total_ms: f64,
+    },
     #[error(transparent)]
     Site(#[from] SiteError),
 }
@@ -171,6 +177,19 @@ impl Control {
             .ok_or_else(|| unknown("source", id))
     }
 
+    /// Frames that are left for the lateness of a source and its wait.
+    fn room(&self, strip: &str, source: &str) -> Result<i64, ChangeError> {
+        let mut strips = self.site.strips.iter().zip(&self.shared.strips);
+        let (site, said) = strips
+            .find(|(site, _)| site.id == strip)
+            .ok_or_else(|| unknown("strip", strip))?;
+        let mut sources = site.sources.iter().zip(&said.sources);
+        let (_, said) = sources
+            .find(|(site, _)| site.id == source)
+            .ok_or_else(|| unknown("source", source))?;
+        Ok(said.room.load(Relaxed))
+    }
+
     /// Moves a strip's fader to `db`; everything from -90 dB down is closed.
     ///
     /// # Errors
@@ -237,12 +256,20 @@ impl Control {
     ///
     /// # Errors
     ///
-    /// Fails when there is no such source or the value is out of range. A
-    /// source that is too late for the total delay is taken: it is heard as
-    /// early as it can be, and [`Health::waits`] says what is missing.
+    /// Fails when there is no such source, when the value is out of range, and
+    /// when the total delay has no room for it.
     pub fn set_late(&mut self, strip: &str, source: &str, ms: f64) -> Result<(), ChangeError> {
         let who = || format!("the source {source:?} of the strip {strip:?}");
         let ms = within(who, "a lateness (ms) of", ms, LATE_MS)?;
+        let rate = self.site.rate;
+        let missing = frames(ms, rate) - self.room(strip, source)?;
+        if missing > 0 {
+            return Err(ChangeError::TooLate {
+                who: who(),
+                missing_ms: missing as f64 * 1000.0 / f64::from(rate),
+                total_ms: self.site.total_ms,
+            });
+        }
         self.source(strip, source)?.late_ms = ms;
         self.tell();
         Ok(())
@@ -312,16 +339,20 @@ impl Control {
     #[must_use]
     pub fn health(&self) -> Health {
         let shared = &self.shared;
+        let wait = |(site, said): (&SourceSite, &SourceShared)| {
+            said.room.load(Relaxed) - frames(site.late_ms, self.site.rate)
+        };
+        let strips = self.site.strips.iter().zip(&shared.strips);
+        let waits = strips.map(|(site, said)| {
+            let sources = site.sources.iter().zip(&said.sources);
+            sources.map(wait).collect()
+        });
         Health {
             blocks: shared.blocks.load(Relaxed),
             lost_frames: shared.lost_frames.load(Relaxed),
             restarts: shared.restarts.load(Relaxed),
             broken: shared.broken.load(Relaxed),
-            waits: shared
-                .strips
-                .iter()
-                .map(|s| s.sources.iter().map(|s| s.wait.load(Relaxed)).collect())
-                .collect(),
+            waits: waits.collect(),
         }
     }
 }

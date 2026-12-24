@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
+use sx_dsp::{CompressorSettings, EqualiserSettings, GateSettings, SettingError};
 
 /// The mixer of one site. The order of strips and submasters is the order in
 /// which they are shown.
@@ -30,7 +31,8 @@ pub struct Site {
 pub struct SubmasterSite {
     pub id: String,
     pub name: String,
-    /// The submaster whose sound steers this one's inserts (a ducking gate).
+    /// The submaster whose sound steers this one's inserts (a ducking gate). It
+    /// is heard as that one leaves its inserts, before its fader.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
     #[serde(default, rename = "insert", skip_serializing_if = "Vec::is_empty")]
@@ -78,6 +80,35 @@ pub enum InsertSite {
     /// Plug-ins in a row. The engine knows nothing of them; whoever starts it
     /// builds them.
     Plugins(PluginsSite),
+    Gate(GateSettings),
+    Compressor(CompressorSettings),
+    Equaliser(EqualiserSettings),
+}
+
+impl InsertSite {
+    fn check(&self) -> Result<(), SettingError> {
+        match self {
+            Self::Plugins(_) => Ok(()),
+            Self::Gate(settings) => settings.check(),
+            Self::Compressor(settings) => settings.check(),
+            Self::Equaliser(settings) => settings.check(),
+        }
+    }
+
+    /// Whether it may add delay.
+    fn may_wait(&self) -> bool {
+        match self {
+            Self::Plugins(_) => true,
+            Self::Gate(settings) => settings.look_ahead_ms != 0.0,
+            Self::Compressor(settings) => settings.look_ahead_ms != 0.0,
+            Self::Equaliser(_) => false,
+        }
+    }
+
+    /// Whether it goes by the key of its submaster.
+    fn is_keyed(&self) -> bool {
+        matches!(self, Self::Gate(settings) if settings.keyed)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -113,6 +144,12 @@ pub enum SiteError {
     NoSubmaster { who: String, submaster: String },
     #[error("the submaster {0:?} is steered by itself, straight or through others")]
     Circle(String),
+    #[error("{who}: an insert has {error}")]
+    Insert { who: String, error: SettingError },
+    #[error("{0}: an insert goes by a key, and there is none")]
+    NoKey(String),
+    #[error("{0}: behind an insert that goes by a key there is one that adds delay")]
+    KeyTooEarly(String),
     #[error("the strip {0:?} has no source")]
     NoSource(String),
     #[error("{who} has {found} channels; one or two are possible")]
@@ -173,6 +210,29 @@ fn unique<'a>(what: &'static str, ids: impl Iterator<Item = &'a String>) -> Resu
     Ok(())
 }
 
+fn check_inserts(
+    who: impl Fn() -> String,
+    inserts: &[InsertSite],
+    key: bool,
+) -> Result<(), SiteError> {
+    let mut keyed = false;
+    for insert in inserts {
+        // The key is in its place behind all inserts. By what an insert behind
+        // the keyed one adds, the key would come too late.
+        if keyed && insert.may_wait() {
+            return Err(SiteError::KeyTooEarly(who()));
+        }
+        keyed = keyed || insert.is_keyed();
+        insert
+            .check()
+            .map_err(|error| SiteError::Insert { who: who(), error })?;
+        if insert.is_keyed() && !key {
+            return Err(SiteError::NoKey(who()));
+        }
+    }
+    Ok(())
+}
+
 impl SourceSite {
     /// How a message calls this source.
     pub(crate) fn called(&self, strip: &StripSite) -> String {
@@ -196,7 +256,16 @@ impl Site {
         unique("submaster", self.submasters.iter().map(|s| &s.id))?;
         unique("strip", self.strips.iter().map(|s| &s.id))?;
         self.order()?;
+        for submaster in &self.submasters {
+            let who = || format!("the submaster {:?}", submaster.id);
+            check_inserts(who, &submaster.inserts, submaster.key.is_some())?;
+        }
         for strip in &self.strips {
+            check_inserts(
+                || format!("the strip {:?}", strip.id),
+                &strip.inserts,
+                false,
+            )?;
             self.submaster(&strip.submaster, || format!("the strip {:?}", strip.id))?;
             if strip.sources.is_empty() {
                 return Err(SiteError::NoSource(strip.id.clone()));
@@ -216,6 +285,7 @@ impl Site {
                         channel: channel.clone(),
                     });
                 }
+                check_inserts(who, &source.inserts, false)?;
                 within(who, "a trim (dB) of", source.trim_db, TRIM_DB)?;
                 within(who, "a lateness (ms) of", source.late_ms, LATE_MS)?;
             }
@@ -291,6 +361,12 @@ mod tests {
         settings = "speech-compressor.bin"
         [[submaster.insert.plugin]]
         file = "limiter.vst3"
+        [[submaster.insert]]
+        kind = "compressor"
+        threshold_db = -10.0
+        ratio = inf
+        attack_ms = 0.1
+        release_ms = 100.0
 
         [[strip]]
         id = "voice"
@@ -316,6 +392,19 @@ mod tests {
         name = "Hall"
         channels = ["Voice"]
         late_ms = -8.0
+        [[strip.source.insert]]
+        kind = "gate"
+        threshold_db = -40.0
+        attack_ms = 3.5
+        hold_ms = 50.0
+        release_ms = 20.0
+        floor_db = -5.0
+        [[strip.source.insert]]
+        kind = "equaliser"
+        [[strip.source.insert.band]]
+        shape = "low-shelf"
+        hz = 40.0
+        gain_db = 0.5
     "#;
 
     fn site() -> Site {
@@ -336,9 +425,20 @@ mod tests {
     fn a_site_file_is_read_whole_and_fits() {
         let site = site();
         assert_eq!(site.check(&inputs()), Ok(()));
-        let InsertSite::Plugins(chain) = &site.submasters[1].inserts[0];
+        let InsertSite::Plugins(chain) = &site.submasters[1].inserts[0] else {
+            panic!("no plug-ins");
+        };
         assert_eq!(chain.plugins[0].file, PathBuf::from("compressor.vst3"));
         assert_eq!(chain.plugins[1].settings, None);
+        let InsertSite::Compressor(wall) = &site.submasters[1].inserts[1] else {
+            panic!("no compressor");
+        };
+        assert_eq!((wall.ratio, wall.knee_db), (f64::INFINITY, 0.0));
+        let kinds = &site.strips[1].sources[0].inserts;
+        assert!(matches!(
+            kinds[..],
+            [InsertSite::Gate(_), InsertSite::Equaliser(_)]
+        ));
         assert_eq!(site.strips[0].sources[1].late_ms, 169.0);
         assert_eq!(site.strips[0].sources[1].trim_db, 0.0);
         let written = toml::to_string(&site).unwrap();
@@ -353,6 +453,8 @@ mod tests {
             ("settings", "setting"),
             ("\"plugins\"", "\"reverb\""),
             ("key", "keys"),
+            ("floor_db", "floor"),
+            ("\"low-shelf\"", "\"shelf\""),
         ] {
             assert!(
                 toml::from_str::<Site>(&TEXT.replace(from, to)).is_err(),
@@ -367,6 +469,64 @@ mod tests {
         let mut free = site();
         free.submasters[0].key = None;
         assert_eq!(free.order(), Ok(vec![0, 1]));
+    }
+
+    /// Changes the gate of the hall's source.
+    fn gate(site: &mut Site, change: impl FnOnce(&mut GateSettings)) -> InsertSite {
+        let insert = &mut site.strips[1].sources[0].inserts[0];
+        if let InsertSite::Gate(gate) = insert {
+            change(gate);
+        }
+        insert.clone()
+    }
+
+    /// The same insert with a look-ahead.
+    fn ahead(mut insert: InsertSite) -> InsertSite {
+        match &mut insert {
+            InsertSite::Gate(gate) => gate.look_ahead_ms = 1.5,
+            InsertSite::Compressor(compressor) => compressor.look_ahead_ms = 1.5,
+            _ => {}
+        }
+        insert
+    }
+
+    #[test]
+    fn a_key_is_only_where_a_submaster_has_one() {
+        let mut site = site();
+        let keyed = gate(&mut site, |g| g.keyed = true);
+        let said = site.check(&inputs()).unwrap_err().to_string();
+        assert_eq!(
+            said,
+            "the source \"hall\" of the strip \"hall\": an insert goes by a key, and there is none"
+        );
+        gate(&mut site, |g| g.keyed = false);
+        site.submasters[0].inserts = vec![keyed.clone()];
+        assert_eq!(site.check(&inputs()), Ok(()));
+        let behind = |last: InsertSite| {
+            let mut site = site.clone();
+            site.submasters[0].inserts.push(last);
+            site.check(&inputs()).map_err(|e| e.to_string())
+        };
+        let wrong = "the submaster \"room\": behind an insert that goes by a key there is one that adds delay";
+        let [plugins, wall] = [0, 1].map(|k| site.submasters[1].inserts[k].clone());
+        assert_eq!(behind(plugins), Err(wrong.into()));
+        assert_eq!(behind(wall.clone()), Ok(()));
+        assert_eq!(behind(ahead(wall)), Err(wrong.into()));
+        let [gate, equaliser] = [0, 1].map(|k| site.strips[1].sources[0].inserts[k].clone());
+        assert_eq!(behind(gate.clone()), Ok(()));
+        assert_eq!(behind(ahead(gate)), Err(wrong.into()));
+        assert_eq!(behind(equaliser), Ok(()));
+        site.submasters[1].inserts = vec![keyed.clone()];
+        assert_eq!(
+            site.check(&inputs()),
+            Err(SiteError::NoKey("the submaster \"speech\"".into()))
+        );
+        site.submasters[1].inserts.clear();
+        site.strips[0].inserts = vec![keyed];
+        assert_eq!(
+            site.check(&inputs()),
+            Err(SiteError::NoKey("the strip \"voice\"".into()))
+        );
     }
 
     #[test]
@@ -425,6 +585,12 @@ mod tests {
             (
                 refused(|s| s.strips[0].sources[0].trim_db = f64::NAN),
                 "a trim (dB) of NaN",
+            ),
+            (
+                refused(|s| {
+                    gate(s, |g| g.attack_ms = 0.0);
+                }),
+                "\"hall\": an insert has an attack (ms) of 0",
             ),
             (
                 refused(|s| s.strips[0].sources[0].late_ms = -1000.1),

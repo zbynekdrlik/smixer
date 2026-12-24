@@ -92,8 +92,8 @@ jobs:
         run: |
           set -euo pipefail
           cargo llvm-cov --locked -p sx-dsp -p sx-engine --json --summary-only --output-path "$RUNNER_TEMP/coverage.json"
-          pct="$(jq '.data[0].totals.lines.percent' "$RUNNER_TEMP/coverage.json")"
-          floor="$(tr -d '[:space:]' < .github/coverage-floor)"
+          pct="$(jq -e '.data[0].totals.lines.percent | numbers' "$RUNNER_TEMP/coverage.json")"
+          floor="$(jq -e 'numbers' .github/coverage-floor)"
           echo "line coverage: ${pct}% (floor ${floor}%)"
           awk -v p="$pct" -v f="$floor" 'BEGIN { exit !(p >= f) }' \
             || { echo "::error::line coverage ${pct}% is below the floor ${floor}%"; exit 1; }
@@ -108,7 +108,7 @@ jobs:
       - name: Rust toolchain (rust-toolchain.toml)
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-      - name: Half of the mixer's blocks take at most a quarter of a block's time
+      - name: The mixer and its loudness are fast enough
         run: cargo run --locked --release -p sx-engine --example bench
 
   mutation:
@@ -145,4 +145,7 @@ jobs:
             echo "no Rust code changed"
             exit 0
           fi
-          cargo mutants --in-diff "$RUNNER_TEMP/pr.diff" --shard "$SHARD/8" --baseline=skip --timeout 60 --jobs 2 --no-shuffle
+          cargo mutants --in-diff "$RUNNER_TEMP/pr.diff" --shard "$SHARD/8" --baseline=skip --timeout 60 --jobs 2 --no-shuffle || status=$?
+          # 3: every mutant was noticed, some because the tests hung on them.
+          # 2 is a mutant nobody noticed, 1 and 4 are a fault of the run.
+          case "${status:-0}" in 0|3) ;; *) exit "$status" ;; esac

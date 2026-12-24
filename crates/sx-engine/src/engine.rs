@@ -16,8 +16,12 @@ pub const STREAM_OUTPUTS: [usize; 2] = [0, 1];
 /// The outputs the operator's headphones hang on, left and right.
 pub const LISTEN_OUTPUTS: [usize; 2] = [2, 3];
 
-/// How long the stream takes to come in at the start.
-const FADE_IN_MS: f64 = 50.0;
+/// How long the headphones take to go out and to come in again.
+const PHONES_MS: f64 = 10.0;
+/// Frames that never came and are computed all the same, as silence, so that
+/// everything on the way counts on and stays in its place. After a longer loss
+/// that would take the sound thread too long; the inserts start again then.
+const CATCH_UP: u64 = 2_048;
 /// How long a change of a strip's source takes.
 const CHANGE_MS: f64 = 20.0;
 
@@ -111,13 +115,17 @@ pub(crate) struct Submaster {
 
 /// The mixer in the sound thread. It is a [`Process`]: a Dante device, a file
 /// or a test drives it, and gives every block with the media time of its first
-/// frame.
+/// frame. It goes by that time alone; a device that says "discontinuity" tells
+/// it nothing new.
 pub struct Engine {
     pub(crate) block: usize,
     /// Frames between a sample's stamp and the stream that are left for the
     /// sources' lateness, the inserts and the waiting.
     pub(crate) budget: i64,
+    /// The time of the next block, if nothing is lost, and whether the last
+    /// one brought a time of its own.
     pub(crate) next: Option<u64>,
+    pub(crate) timed: bool,
     pub(crate) strips: Vec<Strip>,
     pub(crate) submasters: Vec<Submaster>,
     /// The order the submasters are computed in.
@@ -126,7 +134,9 @@ pub struct Engine {
     pub(crate) stream: Stereo,
     pub(crate) headphones: Stereo,
     pub(crate) listen: Tap,
-    pub(crate) fade_in: Ramp,
+    /// Where the headphones go next, once they are silent.
+    pub(crate) listen_next: Tap,
+    pub(crate) phones: Ramp,
     pub(crate) settings: triple_buffer::Output<Settings>,
     pub(crate) meters: Producer<f32>,
     pub(crate) shared: Arc<Shared>,
@@ -142,11 +152,9 @@ pub(crate) fn change_ramp(rate: u32) -> Ramp {
     Ramp::new(1.0, samples(CHANGE_MS, f64::from(rate)))
 }
 
-/// The way in at the start.
-pub(crate) fn fade_in(rate: u32) -> Ramp {
-    let mut ramp = Ramp::new(0.0, samples(FADE_IN_MS, f64::from(rate)));
-    ramp.set(1.0);
-    ramp
+/// The way of the headphones from one sound to another.
+pub(crate) fn phones_ramp(rate: u32) -> Ramp {
+    Ramp::new(1.0, samples(PHONES_MS, f64::from(rate)))
 }
 
 /// Frames all of `inserts` add.
@@ -270,12 +278,54 @@ impl Engine {
         for (submaster, gain) in self.submasters.iter_mut().zip(&new.submasters) {
             submaster.gain.set(*gain);
         }
-        self.listen = new.listen;
+        self.listen_next = new.listen;
+    }
+
+    /// Everything that holds sound forgets it, except the waits of the
+    /// sources, which know what belongs where.
+    fn restart(&mut self) {
+        for strip in &mut self.strips {
+            let sources = strip.sources.iter_mut().flat_map(|s| &mut s.inserts);
+            for insert in sources.chain(&mut strip.inserts) {
+                insert.restart();
+            }
+        }
+        for insert in self.submasters.iter_mut().flat_map(|s| &mut s.inserts) {
+            insert.restart();
+        }
+        self.limiter.restart();
+    }
+
+    /// Goes to the time `start` of the next block. `given` says whether that
+    /// time came with it.
+    fn follow(&mut self, start: u64, given: bool) {
+        let next = self.next.unwrap_or(start);
+        let known = given && self.timed;
+        self.timed = given;
+        let Some(lost) = start.checked_sub(next) else {
+            Shared::count(&self.shared.restarts, u64::from(known));
+            self.restart();
+            return;
+        };
+        if known {
+            Shared::count(&self.shared.lost_frames, lost);
+        }
+        if lost > CATCH_UP {
+            self.restart();
+            return;
+        }
+        let mut rest = lost as usize;
+        while rest > 0 {
+            let frames = rest.min(self.block);
+            self.compute(None, 0, frames, start - rest as u64);
+            rest -= frames;
+        }
     }
 
     /// Computes `frames` frames whose inputs stand in the block from `from`
-    /// on, and leaves the result in `stream` and `headphones`.
-    fn compute(&mut self, block: &Block<'_>, from: usize, frames: usize, start: u64) {
+    /// on, silent without a block, and leaves the result in `stream` and
+    /// `headphones`.
+    fn compute(&mut self, block: Option<&Block<'_>>, from: usize, frames: usize, start: u64) {
         let shared = Arc::clone(&self.shared);
         for submaster in &mut self.submasters {
             for side in submaster.sound.first_mut(frames) {
@@ -294,17 +344,17 @@ impl Engine {
                     .into_iter()
                     .zip(source.channels)
                 {
-                    let input = block.input(channel).get(from..).unwrap_or_default();
-                    if input.len() < side.len() {
-                        side.fill(0.0);
-                    }
+                    let input = block.and_then(|block| block.input(channel).get(from..));
+                    // An input the device does not have is silent.
+                    let input = input.unwrap_or_default().iter();
+                    let input = input.chain(core::iter::repeat(&0.0));
                     for (to, x) in side.iter_mut().zip(input) {
                         *to = *x;
                     }
                 }
-                let wait = self.budget - source.late - latency(&source.inserts) - after;
-                said.wait.store(wait, Relaxed);
-                source.process(start, wait, frames, &shared);
+                let room = self.budget - latency(&source.inserts) - after;
+                said.room.store(room, Relaxed);
+                source.process(start, room - source.late, frames, &shared);
                 said.peak.add(highest(source.sound.first(frames)));
             }
             strip.choose(frames);
@@ -352,9 +402,9 @@ impl Engine {
         shared
             .limiter
             .add(self.limiter.process(self.stream.first_mut(frames)));
-        amplify(self.stream.first_mut(frames), &mut self.fade_in);
         shared.stream.add(highest(self.stream.first(frames)));
         self.measure(frames);
+        self.turn_phones();
         let heard = match self.listen {
             Tap::Stream => Some(&self.stream),
             Tap::Strip(strip) => self.strips.get(strip).map(|s| &s.sound),
@@ -365,6 +415,19 @@ impl Engine {
             for (to, from) in to.into_iter().zip(heard.first(frames)) {
                 to.copy_from_slice(from);
             }
+            amplify(self.headphones.first_mut(frames), &mut self.phones);
+        }
+    }
+
+    /// Takes the headphones to where they shall listen: down, over, up.
+    fn turn_phones(&mut self) {
+        if self.listen == self.listen_next {
+            self.phones.set(1.0);
+        } else if self.phones.value() == 0.0 {
+            self.listen = self.listen_next;
+            self.phones.set(1.0);
+        } else {
+            self.phones.set(0.0);
         }
     }
 
@@ -396,17 +459,11 @@ impl Process for Engine {
         self.take_settings();
         let frames = block.frames();
         let start = block.start().or(self.next).unwrap_or(0);
-        if let Some(next) = self.next {
-            if start > next {
-                Shared::count(&self.shared.lost_frames, start - next);
-            } else if start < next {
-                Shared::count(&self.shared.restarts, 1);
-            }
-        }
+        self.follow(start, block.start().is_some());
         let mut from = 0;
         while from < frames {
             let now = self.block.min(frames - from);
-            self.compute(block, from, now, start.saturating_add(from as u64));
+            self.compute(Some(block), from, now, start.saturating_add(from as u64));
             for (outputs, sound) in [
                 (STREAM_OUTPUTS, &self.stream),
                 (LISTEN_OUTPUTS, &self.headphones),
@@ -422,10 +479,5 @@ impl Process for Engine {
         }
         self.next = Some(start.saturating_add(frames as u64));
         Shared::count(&self.shared.blocks, 1);
-    }
-
-    fn discontinuity(&mut self) {
-        self.fade_in.jump(0.0);
-        self.fade_in.set(1.0);
     }
 }

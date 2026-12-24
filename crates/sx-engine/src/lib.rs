@@ -20,7 +20,7 @@ mod state;
 
 use std::sync::Arc;
 
-use sx_dsp::{Delay, Insert, Limiter};
+use sx_dsp::{Compressor, Delay, Equaliser, Gate, Insert, Limiter};
 
 pub use control::{ChangeError, Control, Health, Peaks};
 pub use engine::{Engine, LISTEN_OUTPUTS, STREAM_OUTPUTS};
@@ -30,7 +30,7 @@ pub use site::{
 };
 pub use state::{FADER_MAX_DB, FADER_MIN_DB, Listen, State, StripState, SubmasterState, fader};
 
-use engine::{Source, Stereo, Strip, Submaster, change_ramp, fade_in, gain_ramp, latency};
+use engine::{Source, Stereo, Strip, Submaster, change_ramp, gain_ramp, latency, phones_ramp};
 use shared::{Shared, SourceShared, StripShared};
 
 /// What the stream never gets over, in dB of full scale.
@@ -80,12 +80,6 @@ pub enum BuildError {
         place: String,
         source: Box<dyn std::error::Error + Send + Sync>,
     },
-    #[error("{who} needs {missing_ms:.1} ms more than the total delay of {total_ms} ms has")]
-    TooLate {
-        who: String,
-        missing_ms: f64,
-        total_ms: f64,
-    },
     #[error("loudness cannot be measured")]
     Loudness(#[from] ebur128::Error),
 }
@@ -95,33 +89,54 @@ pub(crate) fn frames(ms: f64, rate: u32) -> i64 {
     (ms * f64::from(rate) / 1000.0).round() as i64
 }
 
-/// Makes the inserts of one place.
+/// Makes plug-ins into an insert.
 type Maker<'m> = dyn FnMut(
         Place<'_>,
-        &InsertSite,
+        &PluginsSite,
     ) -> Result<Box<dyn Insert>, Box<dyn std::error::Error + Send + Sync>>
     + 'm;
 
 fn make(
     maker: &mut Maker<'_>,
+    rate: u32,
     place: Place<'_>,
     inserts: &[InsertSite],
 ) -> Result<Vec<Box<dyn Insert>>, BuildError> {
-    let made = inserts.iter().map(|insert| maker(place, insert));
-    made.collect::<Result<_, _>>()
-        .map_err(|source| BuildError::Insert {
+    let mut made: Vec<Box<dyn Insert>> = Vec::with_capacity(inserts.len());
+    for insert in inserts {
+        let insert: Result<Box<dyn Insert>, Box<dyn std::error::Error + Send + Sync>> = match insert
+        {
+            InsertSite::Plugins(plugins) => maker(place, plugins),
+            InsertSite::Gate(settings) => boxed(Gate::new(settings, rate)),
+            InsertSite::Compressor(settings) => boxed(Compressor::new(settings, rate)),
+            InsertSite::Equaliser(settings) => boxed(Equaliser::new(settings, rate)),
+        };
+        made.push(insert.map_err(|source| BuildError::Insert {
             place: place.to_string(),
             source,
-        })
+        })?);
+    }
+    Ok(made)
+}
+
+fn boxed(
+    insert: Result<impl Insert + 'static, sx_dsp::SettingError>,
+) -> Result<Box<dyn Insert>, Box<dyn std::error::Error + Send + Sync>> {
+    match insert {
+        Ok(insert) => Ok(Box::new(insert)),
+        Err(error) => Err(error.into()),
+    }
 }
 
 /// Builds the mixer of `site` in the state `saved` (see [`State::for_site`]).
-/// `maker` makes what an insert of the site file stands for.
+/// `maker` makes the inserts that are plug-ins.
 ///
 /// # Errors
 ///
-/// Fails when the site does not fit together, when an insert cannot be made,
-/// and when a path needs more time than the total delay gives.
+/// Fails when the site does not fit together and when an insert cannot be
+/// made. A path that needs more time than the total delay gives is no reason:
+/// a stream with one sound too late is better than none. It is heard as early
+/// as it can be, and [`Health::waits`] says what is missing.
 pub fn build(
     site: &Site,
     saved: &State,
@@ -146,35 +161,37 @@ pub fn build(
         };
         submasters.push(Submaster {
             key,
-            inserts: make(maker, Place::Submaster(&submaster.id), &submaster.inserts)?,
+            inserts: make(
+                maker,
+                rate,
+                Place::Submaster(&submaster.id),
+                &submaster.inserts,
+            )?,
             gain: gain_ramp(rate, *gain),
             sound: Stereo::new(block),
         });
     }
 
     let mut strips = Vec::with_capacity(site.strips.len());
+    let mut said = Vec::with_capacity(site.strips.len());
     for (strip, set) in site.strips.iter().zip(&settings.strips) {
         let submaster = site.submaster(&strip.submaster, String::new)?;
-        let inserts = make(maker, Place::Strip(&strip.id), &strip.inserts)?;
+        let inserts = make(maker, rate, Place::Strip(&strip.id), &strip.inserts)?;
         let after = latency(&inserts)
             + submasters
                 .get(submaster)
                 .map_or(0, |submaster| latency(&submaster.inserts));
         let mut sources = Vec::with_capacity(strip.sources.len());
+        let mut rooms = Vec::with_capacity(strip.sources.len());
         for (source, set) in strip.sources.iter().zip(&set.sources) {
             let place = Place::Source {
                 strip: &strip.id,
                 source: &source.id,
             };
-            let inserts = make(maker, place, &source.inserts)?;
-            let wait = budget - set.late - after - latency(&inserts);
-            let Ok(waited) = usize::try_from(wait) else {
-                return Err(BuildError::TooLate {
-                    who: source.called(strip),
-                    missing_ms: -wait as f64 * 1000.0 / f64::from(rate),
-                    total_ms: site.total_ms,
-                });
-            };
+            let inserts = make(maker, rate, place, &source.inserts)?;
+            let room = budget - after - latency(&inserts);
+            rooms.push(room);
+            let waited = usize::try_from(room - set.late).unwrap_or(0);
             // A source may turn out to be early by as much as it may be set.
             let longest = budget + frames(-site::LATE_MS.0, rate);
             let channel = |side: usize| {
@@ -191,6 +208,10 @@ pub fn build(
                 sound: Stereo::new(block),
             });
         }
+        said.push(StripShared {
+            sources: rooms.into_iter().map(SourceShared::new).collect(),
+            ..StripShared::default()
+        });
         strips.push(Strip {
             sources,
             chosen: set.source,
@@ -205,18 +226,7 @@ pub fn build(
     }
 
     let shared = Arc::new(Shared {
-        strips: site
-            .strips
-            .iter()
-            .map(|strip| StripShared {
-                sources: strip
-                    .sources
-                    .iter()
-                    .map(|_| SourceShared::default())
-                    .collect(),
-                ..StripShared::default()
-            })
-            .collect(),
+        strips: said,
         submasters: site.submasters.iter().map(|_| Default::default()).collect(),
         ..Shared::default()
     });
@@ -234,6 +244,7 @@ pub fn build(
         block,
         budget,
         next: None,
+        timed: false,
         strips,
         submasters,
         order: site.order()?,
@@ -241,7 +252,8 @@ pub fn build(
         stream: Stereo::new(block),
         headphones: Stereo::new(block),
         listen: settings.listen,
-        fade_in: fade_in(rate),
+        listen_next: settings.listen,
+        phones: phones_ramp(rate),
         settings: output,
         meters,
         shared: Arc::clone(&shared),

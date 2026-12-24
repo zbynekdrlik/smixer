@@ -41,12 +41,21 @@ impl Lowest {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct SourceShared {
     pub peak: Peak,
-    /// Frames the source waits; less than nothing when its path needs more
-    /// time than there is.
-    pub wait: AtomicI64,
+    /// Frames of the total delay that nothing else on the source's path needs:
+    /// what is left for its lateness and its wait.
+    pub room: AtomicI64,
+}
+
+impl SourceShared {
+    pub fn new(room: i64) -> Self {
+        Self {
+            peak: Peak::default(),
+            room: AtomicI64::new(room),
+        }
+    }
 }
 
 #[derive(Debug, Default)]

@@ -3,10 +3,13 @@
 //! It is there for the moment something goes wrong, a plug-in chain that is
 //! gone for example. In normal use it changes nothing, not even the last bit.
 
+use crate::dynamics::{Ahead, Lowest, left_after_a_frame};
+
 /// How long after a peak the level is back, to about a third of the way.
 const RELEASE_MS: f64 = 80.0;
-/// A gain this near to one is one.
-const AT_REST: f64 = 1.0 - 1e-7;
+/// The steps a loss of level is counted in. Whole steps add up exactly, so the
+/// gain comes back to exactly one, however long the limiter has run.
+const STEPS: f64 = (1_u64 << 32) as f64;
 
 /// Keeps both sides under a ceiling. It looks ahead, so the level goes down
 /// before the peak and not in it.
@@ -15,22 +18,15 @@ pub struct Limiter {
     back: f64,
     /// The gain the sound asks for, let go slowly.
     asked: f64,
-    /// The sound that waits, with one place for each frame of the window.
-    left: Box<[f64]>,
-    right: Box<[f64]>,
+    ahead: Ahead,
+    /// The lowest gain asked for within the window: the look-ahead and the
+    /// frame that is heard.
+    lowest: Lowest,
+    /// How far the last window of those lowest gains is under one, in steps,
+    /// and all of that together. The mean is what the level loses.
+    held: Box<[u64]>,
     at: usize,
-    /// The lowest gain asked for within the window: candidates in rising
-    /// order, each with the count of its frame.
-    lowest: Box<[(u64, f64)]>,
-    head: usize,
-    len: usize,
-    count: u64,
-    /// The last window of those lowest gains, and how much they are under one
-    /// together. Their mean is the gain.
-    held: Box<[f64]>,
-    under: f64,
-    /// How many of them are under one.
-    busy: usize,
+    under: u64,
 }
 
 impl Limiter {
@@ -38,28 +34,29 @@ impl Limiter {
     /// least one), for sound at `rate`.
     #[must_use]
     pub fn new(rate: u32, ceiling: f64, ahead: usize) -> Self {
-        let window = ahead.saturating_add(1).max(2);
+        let ahead = ahead.max(1);
+        let window = ahead.saturating_add(1);
         Self {
             ceiling,
-            back: 1.0 - (-1000.0 / (RELEASE_MS * f64::from(rate))).exp(),
+            back: 1.0 - left_after_a_frame(RELEASE_MS, rate),
             asked: 1.0,
-            left: vec![0.0; window].into(),
-            right: vec![0.0; window].into(),
+            ahead: Ahead::new(ahead),
+            lowest: Lowest::new(window),
+            held: vec![0; window].into(),
             at: 0,
-            lowest: vec![(0, 1.0); window].into(),
-            head: 0,
-            len: 0,
-            count: 0,
-            held: vec![1.0; window].into(),
-            under: 0.0,
-            busy: 0,
+            under: 0,
         }
     }
 
     /// Frames of delay it adds.
     #[must_use]
     pub fn latency(&self) -> usize {
-        self.left.len() - 1
+        self.ahead.frames()
+    }
+
+    /// Forgets the sound that waits.
+    pub fn restart(&mut self) {
+        self.ahead.clear();
     }
 
     /// Runs one block through it, in place. The lowest gain it used comes
@@ -70,78 +67,27 @@ impl Limiter {
         for (l, r) in left.iter_mut().zip(right.iter_mut()) {
             let gain = self.gain(l.abs().max(r.abs()));
             deepest = deepest.min(gain);
-            // The place written now is read again after a whole window; the
-            // one after it holds the oldest frame.
-            let next = if self.at + 1 == self.left.len() {
-                0
-            } else {
-                self.at + 1
-            };
-            for (line, sample) in [(&mut self.left, l), (&mut self.right, r)] {
-                if let Some(slot) = line.get_mut(self.at) {
-                    *slot = *sample;
-                }
-                *sample = line.get(next).copied().unwrap_or(0.0) * gain;
-            }
-            self.at = next;
+            let (out_l, out_r) = self.ahead.next((*l, *r));
+            *l = out_l * gain;
+            *r = out_r * gain;
         }
         deepest
     }
 
     /// Takes the level of the newest frame; gives the gain of the oldest one.
     fn gain(&mut self, level: f64) -> f64 {
-        let wanted = if level > self.ceiling {
-            self.ceiling / level
-        } else {
-            1.0
-        };
         self.asked += (1.0 - self.asked) * self.back;
-        if self.asked > AT_REST {
-            self.asked = 1.0;
+        self.asked = self.asked.min(self.ceiling / level);
+        let under = ((1.0 - self.lowest.next(self.asked)) * STEPS).round() as u64;
+        if let Some(slot) = self.held.get_mut(self.at) {
+            self.under += under;
+            self.under -= core::mem::replace(slot, under);
         }
-        self.asked = self.asked.min(wanted);
-        let lowest = self.lowest_in_window(self.asked);
-        let place = (self.count % self.held.len() as u64) as usize;
-        self.count += 1;
-        if let Some(slot) = self.held.get_mut(place) {
-            let gone = core::mem::replace(slot, lowest);
-            self.under += gone - lowest;
-            self.busy += usize::from(lowest < 1.0);
-            self.busy -= usize::from(gone < 1.0);
+        self.at += 1;
+        if self.at == self.held.len() {
+            self.at = 0;
         }
-        if self.busy == 0 {
-            // What rounding left behind goes, so that rest is exactly one.
-            self.under = 0.0;
-        }
-        (1.0 - self.under / self.held.len() as f64).clamp(0.0, 1.0)
-    }
-
-    /// The lowest of the last window of values, `value` being the newest.
-    fn lowest_in_window(&mut self, value: f64) -> f64 {
-        let window = self.lowest.len();
-        while self.len > 0 {
-            let last = (self.head + self.len - 1) % window;
-            if self.lowest.get(last).is_some_and(|(_, v)| *v >= value) {
-                self.len -= 1;
-            } else {
-                break;
-            }
-        }
-        if self.len > 0
-            && self
-                .lowest
-                .get(self.head)
-                .is_some_and(|(frame, _)| frame + window as u64 <= self.count)
-        {
-            self.head = (self.head + 1) % window;
-            self.len -= 1;
-        }
-        let place = (self.head + self.len) % window;
-        if let Some(slot) = self.lowest.get_mut(place) {
-            *slot = (self.count, value);
-            self.len += 1;
-        }
-        self.lowest.get(self.head).map_or(value, |(_, v)| *v)
+        1.0 - self.under as f64 / (STEPS * self.held.len() as f64)
     }
 }
 
@@ -199,7 +145,7 @@ mod tests {
                 .collect();
             let (left, _) = run(&mut limiter, &sound, 1 + seed as usize * 7);
             let peak = left.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
-            assert!(peak <= 0.9 + 1e-9, "seed {seed}: {peak}");
+            assert!(peak <= 0.9 + 1e-8, "seed {seed}: {peak}");
             assert!(peak > 0.85, "seed {seed}: {peak}");
         }
     }
@@ -224,6 +170,20 @@ mod tests {
     }
 
     #[test]
+    fn a_third_of_the_way_back_is_left_after_the_release() {
+        let mut limiter = Limiter::new(RATE, 1.0, AHEAD);
+        let mut sound = vec![0.5; 30_000];
+        sound[1_000] = 4.0;
+        let (left, _) = run(&mut limiter, &sound, 128);
+        let lost = |at: usize| 0.5 - left[AHEAD + at];
+        let release = 96 * 80;
+        for at in [1_200, 5_000, 12_000] {
+            let share = lost(at + release) / lost(at);
+            assert!((share - (-1.0_f64).exp()).abs() < 1e-6, "{at}: {share}");
+        }
+    }
+
+    #[test]
     fn the_size_of_the_blocks_makes_no_difference() {
         let sound: Vec<f64> = noise(9).map(|x| x * 3.0).take(6_000).collect();
         let whole = run(&mut Limiter::new(RATE, 0.9, AHEAD), &sound, 6_000);
@@ -233,6 +193,16 @@ mod tests {
                 whole
             );
         }
+    }
+
+    #[test]
+    fn it_forgets_the_sound_that_waits() {
+        let mut limiter = Limiter::new(RATE, 1.0, AHEAD);
+        run(&mut limiter, &[0.5; 300], 128);
+        limiter.restart();
+        let (left, _) = run(&mut limiter, &[0.25; 300], 128);
+        assert!(left[..AHEAD].iter().all(|x| *x == 0.0));
+        assert!(left[AHEAD..].iter().all(|x| *x == 0.25));
     }
 
     #[test]

@@ -13,6 +13,10 @@ workspace = true
 
 [dependencies]
 iem-dsp.workspace = true
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"
 
 [dev-dependencies]
 assert_no_alloc.workspace = true
+ebur128 = "0.1.11"
+serde_json = "1"
