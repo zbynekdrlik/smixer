@@ -86,8 +86,8 @@ pub struct Offset {
     pub agree: usize,
     /// How far they lie apart, in frames.
     pub spread: u64,
-    /// No other offset was told by several windows: it stayed the same over
-    /// the recording.
+    /// It stayed the same over the recording: no other offset was told by
+    /// several windows, and those that agree do not creep.
     pub steady: bool,
     /// The sound is upside down in the second channel.
     pub inverted: bool,
@@ -189,11 +189,12 @@ fn answer(windows: &[Window], close: u64) -> Answer {
         Some(most) if agreeing * 3 >= telling.len() * 2 => {
             let inverted = most.iter().filter(|window| window.inverted).count();
             let at = |n: usize| most.get(n).map_or(0, |window| window.frames);
+            let spread = at(most.len() - 1).abs_diff(at(0));
             Answer::Offset(Offset {
                 frames: at(most.len() / 2),
                 agree: most.len(),
-                spread: at(most.len() - 1).abs_diff(at(0)),
-                steady: groups.len() == 1,
+                spread,
+                steady: groups.len() == 1 && spread <= close,
                 inverted: inverted * 2 > most.len(),
             })
         }
@@ -466,7 +467,7 @@ impl fmt::Display for Comparison {
                     if offset.steady {
                         "It stays the same over the recording."
                     } else {
-                        "It does NOT stay the same: other windows agree on another offset, see above."
+                        "It does NOT stay the same over the recording, see above."
                     }
                 )
             }
