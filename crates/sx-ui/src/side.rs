@@ -11,7 +11,7 @@ use sx_proto::{
 use crate::app::Shown;
 use crate::control::{Careful, Held, Slider, Stepper};
 use crate::link::Link;
-use crate::list::Meter;
+use crate::list::{Meter, peak};
 use crate::logic::{
     FADER_BOTTOM, arrives, chain, chosen, fader_db, for_time, gain, late_ms, ms, named, number,
     pan, short, trim_db, way,
@@ -75,10 +75,7 @@ fn Engine() -> impl IntoView {
         let db = link.values.with(|values| values.stream.limiter_db);
         format!("{db:.1} dB")
     };
-    let peak = Signal::derive(move || {
-        link.values
-            .with(|values| sounding(values.stream.sound.peak, status.with(Option::is_some)))
-    });
+    let peak = Signal::derive(move || link.values.with(|values| peak(values.stream.sound)));
     view! {
         <h2>"STREAM"</h2>
         <Meter peak=peak />
@@ -124,15 +121,6 @@ fn Engine() -> impl IntoView {
             }
         })}
         <button class="b" on:click=move |_| link.leave()>"LOG OUT"</button>
-    }
-}
-
-/// Before anything was heard there are zeros, which would be full scale.
-fn sounding(peak: [f32; 2], there: bool) -> [f32; 2] {
-    if there {
-        peak
-    } else {
-        [sx_proto::SILENCE_DB; 2]
     }
 }
 

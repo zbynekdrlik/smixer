@@ -165,9 +165,41 @@ test('switching off wants a second press, and on again is on', async ({ page }) 
   await expect(page.getByTestId('state')).not.toHaveText('SWITCHED OFF');
   await page.getByRole('button', { name: /SURE\?/ }).click();
   await expect(page.getByTestId('state')).toHaveText('SWITCHED OFF');
+  // Nothing sounds, so nothing is lit: not the last levels, and not a page
+  // that comes only now.
+  const lit = () =>
+    page.locator('.meter > span').evaluateAll((all) => all.map((one) => (one as HTMLElement).style.transform));
+  const dark = async () => {
+    await expect.poll(async () => (await lit()).filter((one) => one !== 'scaleX(0)')).toEqual([]);
+    await expect(page.getByTestId('integrated')).not.toHaveText(/\d/);
+  };
+  await dark();
+  await page.reload();
+  await expect(page.getByTestId('state')).toHaveText('SWITCHED OFF');
+  await dark();
   await page.getByRole('button', { name: 'SWITCH ON' }).click();
   await expect(page.getByTestId('state')).toHaveText(/ALL IS WELL|LOOK HERE|SOMETHING IS WRONG/, {
     timeout: 30_000,
   });
   await expect(page.getByTestId('integrated')).toHaveText(/^-\d+\.\d$/);
+});
+
+test('a server that says nothing any more is missed, and found again', async ({ page }) => {
+  let frozen = false;
+  await page.routeWebSocket('**/ws', (socket) => {
+    const server = socket.connectToServer();
+    server.onMessage((message) => {
+      if (!frozen) socket.send(message);
+    });
+  });
+  await enter(page);
+  const gone = page.getByRole('alert').filter({ hasText: 'does not answer' });
+  await expect(gone).toBeHidden();
+  // As when the computer hangs: the connection stays, and nothing comes.
+  frozen = true;
+  await expect(gone).toBeVisible();
+  await expect(page.getByTestId('state')).toHaveText('ENGINE DOES NOT RUN');
+  frozen = false;
+  await expect(gone).toBeHidden();
+  await expect(page.getByTestId('state')).toHaveText(/ALL IS WELL|LOOK HERE|SOMETHING IS WRONG/);
 });

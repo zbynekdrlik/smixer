@@ -765,6 +765,7 @@ fn a_chain_that_is_too_slow_again_and_again_is_left_out_for_a_while() {
         });
     }
     assert_eq!(too_slow(&run), Some(Duration::from_secs(10)));
+    assert!(run.status(|status| status.resting).process.is_some());
     // Longer than the plug-ins need to be heard again.
     let from = run.latencies.len() + 4;
     for _ in 0..100 {
@@ -775,7 +776,8 @@ fn a_chain_that_is_too_slow_again_and_again_is_left_out_for_a_while() {
     run.until_plugins();
     run.verdict_as_reported();
     assert!(run.failures().is_empty(), "{:?}", run.events);
-    assert_eq!(run.keeper().status().process, process);
+    let status = run.keeper().status();
+    assert_eq!((status.process, status.resting), (process, false));
 }
 
 #[test]
@@ -806,6 +808,7 @@ fn a_plug_in_without_a_window_says_so_and_plays_on() {
     assert!(run.keeper().open_window(7).is_err());
     let closed = run.keeper().close_window(0);
     assert!(closed.is_ok(), "{closed:?}");
+    assert!(matches!(run.keeper().has_window(), Ok(false)));
     run.until_plugins();
     assert!(run.failures().is_empty(), "{:?}", run.events);
 }

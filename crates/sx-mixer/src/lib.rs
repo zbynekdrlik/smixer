@@ -13,6 +13,7 @@ mod health;
 mod keep;
 pub mod render;
 mod running;
+mod seat;
 pub mod serve;
 mod site;
 mod view;

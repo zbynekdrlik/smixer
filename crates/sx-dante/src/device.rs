@@ -135,6 +135,13 @@ impl Device {
         })
     }
 
+    /// Why the processor is not called any more, once it has panicked: what is
+    /// sent since is silence, and stays so on this device.
+    pub fn failed(&self) -> Option<String> {
+        self.kept
+            .with(|link| link.media().engine_stats()?.stream_stats().fault)?
+    }
+
     /// Stops the device and says its goodbyes on the network.
     pub fn stop(self) -> Result<(), String> {
         match self.kept.stop() {

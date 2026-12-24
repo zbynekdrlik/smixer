@@ -55,6 +55,7 @@ pub struct Keeper {
 enum Command {
     Save(Answer<Vec<Option<SavedState>>>),
     Window(usize, bool, Answer<()>),
+    Windows(Answer<bool>),
     End,
 }
 
@@ -196,6 +197,16 @@ impl Keeper {
         self.ask(|answer| Command::Window(slot, false, answer))
     }
 
+    /// Whether a window of one of the plug-ins is open. Whoever works with it
+    /// may have closed it.
+    ///
+    /// # Errors
+    ///
+    /// Fails while the plug-ins do not run: then none is.
+    pub fn has_window(&self) -> Result<bool, HostError> {
+        self.ask(Command::Windows)
+    }
+
     fn ask<T>(&self, command: impl FnOnce(Answer<T>) -> Command) -> Result<T, HostError> {
         let (answer, answered) = sync_channel(1);
         self.commands
@@ -324,6 +335,16 @@ impl Watch {
                         chain.close_editor(slot)?;
                     }
                     Ok(())
+                }));
+            }
+            Command::Windows(answer) => {
+                let _ = answer.send(self.running().and_then(|watch| {
+                    for slot in 0..watch.chain.names().len() {
+                        if watch.chain.inner.editor_open(slot)? {
+                            return Ok(true);
+                        }
+                    }
+                    Ok(false)
                 }));
             }
             Command::End => {}
@@ -552,6 +573,7 @@ impl Watch {
         }
         *lock(&self.status) = Status {
             process: self.again.is_none().then(|| self.chain.process_id()),
+            resting: now < self.resume,
             latency: self.shared.latency.load(Ordering::Relaxed),
             quanta: status.callbacks,
             done: status.completions,

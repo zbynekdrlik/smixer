@@ -3,7 +3,7 @@
 use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use axum::extract::ws::{Message, Utf8Bytes, WebSocket, WebSocketUpgrade};
 use axum::extract::{ConnectInfo, DefaultBodyLimit, Request, State};
@@ -45,6 +45,9 @@ const RIG: [&str; 5] = [
 ];
 
 const COOKIE: &str = "smixer";
+/// How often an open page is told that the server is there, and its login is
+/// looked at.
+const THERE: Duration = Duration::from_secs(1);
 /// The longest a message of a page may be: a command is some hundred bytes.
 const LONGEST: usize = 16 * 1024;
 
@@ -291,14 +294,25 @@ async fn socket(
     }
     upgrade
         .max_message_size(LONGEST)
-        .on_upgrade(move |socket| talk(socket, shared.engine, format!("page {}", from.ip())))
+        .on_upgrade(move |socket| talk(socket, shared, headers, format!("page {}", from.ip())))
 }
 
-/// Hands on what the engine says and what the page asks.
-async fn talk(socket: WebSocket, engine: Arc<Engine>, who: String) {
+/// Hands on what the engine says and what the page asks, as long as the login
+/// in `headers` lasts.
+async fn talk(socket: WebSocket, shared: Shared, headers: HeaderMap, who: String) {
     tracing::info!(who, "a page is there");
+    let engine = &shared.engine;
     let (mut to_page, mut from_page) = socket.split();
     let (answers, mut answered) = mpsc::unbounded_channel::<Utf8Bytes>();
+    // Apart from what is told: a page may be slow to take it.
+    let logged_in = async {
+        let mut look = tokio::time::interval(THERE);
+        while shared.is_in(&headers) {
+            look.tick().await;
+        }
+        Ok(())
+    };
+    let mut there = tokio::time::interval(THERE);
     let tell = async {
         loop {
             let (now, mut news) = engine.listen();
@@ -316,6 +330,12 @@ async fn talk(socket: WebSocket, engine: Arc<Engine>, who: String) {
                         Err(RecvError::Closed) => return Ok(()),
                     },
                     Some(answer) = answered.recv() => answer,
+                    _ = there.tick() => {
+                        let Some(server) = engine.server_now() else {
+                            continue;
+                        };
+                        server
+                    }
                 };
                 to_page.send(Message::Text(text)).await?;
             }
@@ -356,6 +376,7 @@ async fn talk(socket: WebSocket, engine: Arc<Engine>, who: String) {
     let ended: Result<(), axum::Error> = tokio::select! {
         ended = tell => ended,
         ended = take => ended,
+        ended = logged_in => ended,
     };
     match ended {
         Ok(()) => tracing::info!(who, "a page is gone"),
@@ -367,6 +388,11 @@ async fn talk(socket: WebSocket, engine: Arc<Engine>, who: String) {
 async fn other(State(shared): State<Shared>, request: Request) -> Response {
     let path = request.uri().path();
     if RIG.contains(&path) {
+        // The rig's map is no browser. A page of another site is one, and with
+        // a name that points to this computer the browser takes it for ours.
+        if !request.method().is_safe() && request.headers().contains_key(header::ORIGIN) {
+            return StatusCode::FORBIDDEN.into_response();
+        }
         return match shared.rig.oneshot(request).await {
             Ok(response) => response,
             Err(never) => match never {},

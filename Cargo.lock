@@ -3811,6 +3811,7 @@ dependencies = [
  "fohmixer-proto",
  "hound",
  "iem-engine-proto",
+ "rtrb",
  "serde",
  "serde_json",
  "sx-dante",

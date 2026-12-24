@@ -13,9 +13,8 @@ use std::time::Duration;
 use fohmixer_proto::path::escape_name;
 use futures_util::{SinkExt as _, StreamExt as _};
 use serde_json::{Value, json};
-use sx_proto::{Fader, ToPage};
+use sx_proto::Fader;
 use tokio::net::TcpStream;
-use tokio::sync::broadcast::error::RecvError;
 use tokio::time::timeout;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::{WebSocketStream, client_async};
@@ -159,8 +158,8 @@ async fn listen(
     }
     tracing::info!(port, version, values = keys.len(), "Live is followed");
 
-    let mut news = engine.listen().1;
-    tell_all(engine, followed, &values).await;
+    let mut mixes = engine.mixes();
+    mixes.mark_changed();
     loop {
         tokio::select! {
             message = next(&mut script) => {
@@ -179,14 +178,10 @@ async fn listen(
                     tell(engine, &followed[*nth], &values[*nth]).await;
                 }
             }
-            came = news.recv() => {
-                // An engine that begins knows only what it kept.
-                let begins = match came {
-                    Ok(news) => matches!(&*news.message, ToPage::Server(it) if it.engine.is_some()),
-                    Err(RecvError::Lagged(_)) => true,
-                    Err(RecvError::Closed) => return Err(Ended::Gone),
-                };
-                if begins {
+            changed = mixes.changed() => {
+                changed.map_err(|_| Ended::Gone)?;
+                // One that begins to mix knows only what it kept.
+                if *mixes.borrow_and_update() {
                     tell_all(engine, followed, &values).await;
                 }
             }
@@ -202,8 +197,8 @@ async fn tell_all(engine: &Engine, followed: &[Followed], values: &[Value]) {
     }
 }
 
-/// Has the engine do what was done in Live. While there is none it is told
-/// when it comes.
+/// Has the engine do what was done in Live. While it does not mix it would
+/// refuse it; it is told when it does.
 async fn tell(engine: &Engine, it: &Followed, value: &Value) {
     let command = match change(it.property, &it.is, value) {
         Ok(change) => change.command,
@@ -212,7 +207,7 @@ async fn tell(engine: &Engine, it: &Followed, value: &Value) {
             return;
         }
     };
-    if engine.told().server.engine.is_none() {
+    if !*engine.mixes().borrow() {
         return;
     }
     if let Err(why) = engine.ask(WHO, command).await {

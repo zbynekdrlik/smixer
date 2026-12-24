@@ -153,8 +153,8 @@ fn view_row(place: usize, strip: &StripView) -> impl IntoView + use<> {
     }
 }
 
-fn peak(sound: SoundValues) -> [f32; 2] {
-    // Before the first values come there are zeros, which would be full scale.
+pub fn peak(sound: SoundValues) -> [f32; 2] {
+    // While nothing sounds there are zeros, which would be full scale.
     if sound == SoundValues::default() {
         [sx_proto::SILENCE_DB; 2]
     } else {

@@ -3,6 +3,7 @@
 
 use std::io;
 use std::net::SocketAddr;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -10,10 +11,11 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use sx_dante::device;
 use sx_engine::{Loud, state_for};
 use sx_proto::{
-    ChainStatus, Command, DanteStatus, Desk, DeviceState, Fader, FromEngine, Receiving, Sending,
-    SoundValues, State, Status, StreamValues, StripValues, Values, level,
+    Command, DanteStatus, Desk, DeviceState, Fader, FromEngine, Receiving, Sending, SoundValues,
+    State, Status, StreamValues, StripValues, Values, level,
 };
 
+use crate::hand::Hand;
 use crate::health::Judge;
 use crate::keep::Keep;
 use crate::running::{Places, Running, StartError};
@@ -53,6 +55,8 @@ enum Event {
     },
     Started(Box<Result<Running, StartError>>),
     Stopped,
+    /// The start or the stop broke off.
+    Lost,
     End,
 }
 
@@ -171,8 +175,15 @@ impl Mixer {
         if let Err(error) = self.keep.write() {
             tracing::error!(%error, "what was set last is not saved");
         }
-        if let Phase::On(running) = self.phase {
-            running.stop();
+        match self.phase {
+            Phase::On(running) => running.stop(),
+            // The device says its goodbyes, and what was changed in the
+            // plug-ins' windows is saved.
+            Phase::Stopping => {
+                let over = |event: &Event| matches!(event, Event::Stopped | Event::Lost);
+                let _ = self.events.iter().find(over);
+            }
+            Phase::Off | Phase::Starting | Phase::Failed(_) => {}
         }
         tracing::info!("ended");
     }
@@ -190,7 +201,14 @@ impl Mixer {
                 Phase::Starting
             }
             (Phase::Failed(_), false) => Phase::Off,
-            (Phase::On(_), false) => {
+            (Phase::On(running), power) => {
+                let broken = running.device.failed();
+                if power && broken.is_none() {
+                    return;
+                }
+                if let Some(why) = broken {
+                    tracing::error!(why, "the sound broke off, everything starts anew");
+                }
                 if let Phase::On(running) = std::mem::replace(&mut self.phase, Phase::Stopping) {
                     self.aside("sx-stop", move || {
                         running.stop();
@@ -210,11 +228,14 @@ impl Mixer {
         let tell = self.tell.clone();
         let thread = std::thread::Builder::new().name(name.into());
         let started = thread.spawn(move || {
+            // What it had in hand is gone with it.
+            let done = catch_unwind(AssertUnwindSafe(what));
             // Nobody listens any more when the program ends.
-            let _ = tell.send(what());
+            let _ = tell.send(done.unwrap_or(Event::Lost));
         });
         if let Err(error) = started {
             tracing::error!(%error, name, "no thread");
+            let _ = self.tell.send(Event::Lost);
         }
     }
 
@@ -275,6 +296,13 @@ impl Mixer {
             Event::Stopped => {
                 tracing::info!("the mixer is off");
                 self.phase = Phase::Off;
+                self.tell_status(Instant::now());
+            }
+            Event::Lost => {
+                self.phase = match self.phase {
+                    Phase::Starting => Phase::Failed("it broke off, the log says why".into()),
+                    _ => Phase::Off,
+                };
                 self.tell_status(Instant::now());
             }
             Event::End => {}
@@ -388,7 +416,7 @@ impl Mixer {
                 status.waits_ms = strips.map(in_ms).collect();
             }
             status.dante = Some(dante(running.device.status()));
-            status.chains = chains(running);
+            status.chains = running.chains.iter().map(Hand::status).collect();
         }
         let state: &State = &self.keep.saved.state;
         self.judge.judge(now, &self.desk, state, &mut status);
@@ -443,14 +471,6 @@ impl Mixer {
             Err(error) => tracing::error!(%error, "an answer could not be made"),
         }
     }
-}
-
-fn chains(running: &Running) -> Vec<ChainStatus> {
-    let chains = running.chains.iter().map(|chain| match chain {
-        Ok(hand) => hand.status(),
-        Err(status) => status.clone(),
-    });
-    chains.collect()
 }
 
 fn sound(peak: [f64; 2], before: Option<[f64; 2]>, loud: Loud) -> SoundValues {
@@ -525,5 +545,135 @@ fn dante(status: device::Status) -> DanteStatus {
         lost_blocks: status.blocks.lost,
         overruns: status.blocks.overruns,
         longest_us: status.blocks.longest_us,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use sx_dante::{Block, Process};
+
+    use super::*;
+
+    /// A mixer with nothing in it, on a device called `name`.
+    fn mixer(name: &str, power: bool) -> (tempfile::TempDir, Mixer) {
+        let folder = tempfile::tempdir().unwrap();
+        let name = format!("{name}-{}", std::process::id());
+        let text = format!(
+            r#"
+            [mixer]
+            rate = 96000
+            total_ms = 500.0
+            [[mixer.submaster]]
+            id = "speech"
+            name = "Speech"
+            [[mixer.strip]]
+            id = "voice"
+            name = "Voice"
+            submaster = "speech"
+            [[mixer.strip.source]]
+            id = "cable"
+            name = "Cable"
+            channels = ["Voice"]
+            [dante]
+            name = "{name}"
+            state = "{name}.toml"
+            address = "127.0.0.1"
+            [[dante.receive]]
+            label = "Voice"
+            [[dante.transmit]]
+            label = "Stream L"
+            [[dante.transmit]]
+            label = "Stream R"
+            "#
+        );
+        let file = folder.path().join("site.toml");
+        std::fs::write(&file, text).unwrap();
+        let options = Options {
+            data: folder.path().join("data"),
+            port: 0,
+            application: "none".into(),
+        };
+        let mut mixer = Mixer::open(SiteFile::read(&file).unwrap(), &options).unwrap();
+        mixer.keep.saved.power = power;
+        (folder, mixer)
+    }
+
+    impl Mixer {
+        /// Goes on as [`Mixer::run`] does, until `done`.
+        fn until(&mut self, what: &str, done: impl Fn(&Self) -> bool) {
+            while !done(self) {
+                assert!(
+                    self.begun.elapsed().as_secs() < 30,
+                    "waited in vain: {what}"
+                );
+                if let Ok(event) = self.events.recv_timeout(VALUES) {
+                    self.take(event);
+                }
+                self.round(Instant::now(), true);
+                self.settle();
+            }
+        }
+    }
+
+    struct Broken;
+
+    impl Process for Broken {
+        fn process(&mut self, _: &mut Block<'_>) {
+            panic!("broken on purpose");
+        }
+    }
+
+    #[test]
+    fn a_mixer_whose_sound_broke_off_is_started_again() {
+        let (_folder, mut mixer) = mixer("breaks", true);
+        let runs = |mixer: &Mixer| matches!(mixer.phase, Phase::On(_));
+        mixer.until("it runs", runs);
+        let mut section = mixer.site.dante.clone();
+        section.name.push_str("-off");
+        let Phase::On(running) = &mut mixer.phase else {
+            panic!("it does not run");
+        };
+        let broken = sx_dante::start(&section, Broken).unwrap();
+        std::mem::replace(&mut running.device, broken)
+            .stop()
+            .unwrap();
+        mixer.until("it is noticed", |mixer| !runs(mixer));
+        mixer.until("it runs again", runs);
+        mixer.keep.saved.power = false;
+        mixer.until("it is off", |mixer| matches!(mixer.phase, Phase::Off));
+    }
+
+    #[test]
+    fn the_end_waits_until_the_mixer_has_stopped() {
+        let (_folder, mut mixer) = mixer("ends", false);
+        let stopped = Arc::new(AtomicBool::new(false));
+        mixer.phase = Phase::Stopping;
+        mixer.aside("sx-stop", {
+            let stopped = Arc::clone(&stopped);
+            move || {
+                std::thread::sleep(Duration::from_millis(300));
+                stopped.store(true, Ordering::SeqCst);
+                Event::Stopped
+            }
+        });
+        mixer.end().end();
+        mixer.run();
+        assert!(stopped.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn a_start_or_a_stop_that_breaks_off_is_over_all_the_same() {
+        let (_folder, mut mixer) = mixer("panics", false);
+        mixer.phase = Phase::Starting;
+        mixer.aside("sx-start", || panic!("broken on purpose"));
+        mixer.until("the start failed", |mixer| {
+            matches!(mixer.phase, Phase::Failed(_) | Phase::Off)
+        });
+        mixer.phase = Phase::Stopping;
+        mixer.aside("sx-stop", || panic!("broken on purpose"));
+        mixer.until("it is off", |mixer| matches!(mixer.phase, Phase::Off));
     }
 }

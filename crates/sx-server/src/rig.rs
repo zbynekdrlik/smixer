@@ -110,10 +110,6 @@ fn fields(desk: &Desk, state: &State, status: &Status) -> Vec<Field> {
         }
     }
     for chain in &status.chains {
-        // Chains that did not start cannot be switched.
-        if chain.state == ChainState::Failed && chain.restarts == 0 {
-            continue;
-        }
         let insert = chain.insert.clone();
         fields.push(Field {
             group: "plugins",
@@ -422,7 +418,7 @@ mod tests {
             "source": { "voice": "cable" },
             "trim_db": { "voice/cable": 1.5, "voice/radio": -2.0, "band/band": 1.5 },
             "late_ms": { "voice/cable": 20.0, "voice/radio": 20.0, "band/band": 20.0 },
-            "plugins": { "strip:voice:1": true },
+            "plugins": { "strip:voice:1": true, "strip:voice:2": true },
         })
     }
 

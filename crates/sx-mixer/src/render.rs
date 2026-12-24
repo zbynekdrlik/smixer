@@ -18,7 +18,7 @@ use sx_proto::InsertId;
 
 use crate::hand;
 use crate::keep::Saved;
-use crate::running::Untreated;
+use crate::seat::Seat;
 use crate::site::SiteFile;
 
 /// The block it computes in. The chains gather their own quanta, so another
@@ -194,7 +194,9 @@ pub fn render(
     let mut chains = Vec::new();
     let mut maker = |id: &InsertId, plugins: &PluginsSite| {
         if off.contains(id) {
-            return Ok(Box::new(Untreated) as Box<dyn Insert>);
+            // Nothing ever comes to this place.
+            let (_, empty) = Seat::<Watched>::new(rate);
+            return Ok(Box::new(empty) as Box<dyn Insert>);
         }
         let chain = open(id, plugins, rate, plan)?;
         let chain = Arc::new(Mutex::new(chain));

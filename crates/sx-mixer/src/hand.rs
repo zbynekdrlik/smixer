@@ -1,22 +1,30 @@
 //! The hand on one chain of plug-ins: a thread of its own, because a plug-in
-//! may take seconds to open its window or to say its settings.
+//! may take seconds to start, to open its window or to say its settings.
 
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use rtrb::Producer;
 use sx_engine::PluginsSite;
-use sx_host::{Event, Failure, Keeper, LiveChain, Plugin, QUANTUM, SavedState};
+use sx_host::{Event, Failure, HostError, Keeper, LiveChain, Plugin, QUANTUM, SavedState};
 use sx_proto::{ChainState, ChainStatus, InsertId};
 
 use crate::keep::replace;
+use crate::running::Places;
+use crate::seat::Seat;
 
 /// How often the chain is looked at.
 const LOOK: Duration = Duration::from_millis(100);
-/// How often the settings are saved while a window may be open.
+/// How often the settings are saved while a window is open.
 const SAVE: Duration = Duration::from_secs(30);
+/// Plug-ins that did not start are tried again after this long, and then twice
+/// as long after every further failure, up to [`LONGEST`].
+const AGAIN: Duration = Duration::from_secs(2);
+const LONGEST: Duration = Duration::from_secs(60);
 
 /// Answers whoever asked.
 pub type Answer = Box<dyn FnOnce(Result<(), String>) + Send>;
@@ -30,21 +38,30 @@ enum Ask {
 }
 
 /// What is known of a chain.
-#[derive(Clone, Default)]
+#[derive(Default)]
 struct Known {
+    /// `None` until the plug-ins have started for the first time.
+    keeper: Option<Arc<Keeper>>,
+    /// They are wanted.
+    on: bool,
     status: sx_host::Status,
-    /// It cannot be started; it is tried again.
+    /// They cannot be started; it is tried again.
     failed: bool,
     problem: Option<String>,
     restarts: u64,
 }
 
+fn lock(known: &Mutex<Known>) -> MutexGuard<'_, Known> {
+    known.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 pub struct Hand {
     pub id: InsertId,
     rate: u32,
-    keeper: Arc<Keeper>,
     known: Arc<Mutex<Known>>,
     asks: Option<Sender<Ask>>,
+    /// Ends when the plug-ins were tried for the first time.
+    tried: Receiver<()>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -88,49 +105,62 @@ pub fn plugins(
     plugins.collect()
 }
 
-/// Starts the plug-ins of `site` ([`plugins`]).
+/// Has a thread start the plug-ins of `site` ([`plugins`]) and look after them.
+/// Those that do not start are tried again until they do.
 pub fn open(
     id: InsertId,
     site: &PluginsSite,
+    on: bool,
     rate: u32,
-    folder: &Path,
-    application: &Path,
-) -> Result<(LiveChain, Hand), String> {
-    let (files, plugins): (Vec<_>, Vec<_>) = plugins(&id, site, folder)?.into_iter().unzip();
-    let (sound, keeper) =
-        LiveChain::open(application, &plugins, rate, QUANTUM).map_err(|e| e.to_string())?;
+    places: &Places,
+) -> io::Result<(Seat<LiveChain>, Hand)> {
+    let (way, seat) = Seat::new(rate);
     let known = Arc::new(Mutex::new(Known {
-        status: keeper.status(),
+        on,
         ..Known::default()
     }));
-    let keeper = Arc::new(keeper);
     let (asks, asked) = channel();
+    let (trying, tried) = channel();
     let watch = Watch {
         id: id.clone(),
-        keeper: Arc::clone(&keeper),
-        files,
-        saved: plugins.into_iter().map(|plugin| plugin.state).collect(),
+        site: site.clone(),
+        rate,
+        places: places.clone(),
+        way,
+        keeper: None,
+        files: Vec::new(),
+        saved: Vec::new(),
         touched: None,
         known: Arc::clone(&known),
     };
     let thread = std::thread::Builder::new()
         .name("sx-hand".into())
-        .spawn(move || watch.run(&asked))
-        .map_err(|error| error.to_string())?;
+        .spawn(move || watch.run(&asked, trying))?;
     let hand = Hand {
         id,
         rate,
-        keeper,
         known,
         asks: Some(asks),
+        tried,
         thread: Some(thread),
     };
-    Ok((sound, hand))
+    Ok((seat, hand))
 }
 
 impl Hand {
+    /// Waits until the plug-ins have started, or have failed to for the first
+    /// time.
+    pub fn wait(&self) {
+        // Nothing is ever sent; the other end goes away.
+        let _ = self.tried.recv();
+    }
+
     pub fn set_on(&self, on: bool) {
-        self.keeper.set_on(on);
+        let mut known = lock(&self.known);
+        known.on = on;
+        if let Some(keeper) = &known.keeper {
+            keeper.set_on(on);
+        }
     }
 
     /// Opens or closes a plug-in's window. The answer comes from another
@@ -148,10 +178,10 @@ impl Hand {
     }
 
     pub fn status(&self) -> ChainStatus {
-        let known = self.known.lock().unwrap_or_else(PoisonError::into_inner);
-        let state = if !self.keeper.is_on() {
+        let known = lock(&self.known);
+        let state = if !known.on {
             ChainState::Off
-        } else if known.failed {
+        } else if known.failed || known.status.resting {
             ChainState::Failed
         } else if known.status.process.is_none() {
             ChainState::Starting
@@ -172,7 +202,10 @@ impl Hand {
 impl Drop for Hand {
     fn drop(&mut self) {
         self.asks = None;
-        if let Some(thread) = self.thread.take()
+        // Plug-ins that are just being tried have nothing to save, and may take
+        // a minute: that thread ends by itself.
+        let runs = lock(&self.known).keeper.is_some();
+        if let Some(thread) = self.thread.take().filter(|_| runs)
             && thread.join().is_err()
         {
             tracing::error!(chain = ?self.id, "the thread of a chain panicked");
@@ -182,7 +215,14 @@ impl Drop for Hand {
 
 struct Watch {
     id: InsertId,
-    keeper: Arc<Keeper>,
+    site: PluginsSite,
+    rate: u32,
+    places: Places,
+    /// To the chain's place in the sound.
+    way: Producer<LiveChain>,
+    /// `None` until the plug-ins have started for the first time. After that it
+    /// starts them again by itself.
+    keeper: Option<Arc<Keeper>>,
     files: Vec<PathBuf>,
     saved: Vec<Option<SavedState>>,
     /// Since when a window may have changed something that is not saved.
@@ -191,8 +231,18 @@ struct Watch {
 }
 
 impl Watch {
-    fn run(mut self, asked: &Receiver<Ask>) {
+    fn run(mut self, asked: &Receiver<Ask>, trying: Sender<()>) {
+        let mut trying = Some(trying);
+        let (mut next, mut again) = (Instant::now(), AGAIN);
         loop {
+            if self.keeper.is_none() && Instant::now() >= next {
+                if let Err(problem) = self.start() {
+                    self.failed(problem);
+                    next = Instant::now() + again;
+                    again = (again * 2).min(LONGEST);
+                }
+                trying = None;
+            }
             match asked.recv_timeout(LOOK) {
                 Ok(Ask::Window {
                     plugin,
@@ -204,35 +254,82 @@ impl Watch {
             }
             self.look();
             if self.touched.is_some_and(|since| since.elapsed() >= SAVE) {
-                // The window may still be open, or was closed by its own cross.
-                self.touched = Some(Instant::now());
-                self.save();
+                self.keep();
             }
         }
+        drop(trying);
         if self.touched.is_some() {
             self.save();
         }
     }
 
-    fn window(&mut self, plugin: usize, open: bool) -> Result<(), String> {
-        let done = if open {
-            self.keeper.open_window(plugin)
+    fn start(&mut self) -> Result<(), String> {
+        let plugins = plugins(&self.id, &self.site, &self.places.plugins)?;
+        let (files, plugins): (Vec<_>, Vec<_>) = plugins.into_iter().unzip();
+        let (sound, keeper) =
+            LiveChain::open(&self.places.application, &plugins, self.rate, QUANTUM)
+                .map_err(|error| error.to_string())?;
+        let keeper = Arc::new(keeper);
+        self.files = files;
+        self.saved = plugins.into_iter().map(|plugin| plugin.state).collect();
+        self.keeper = Some(Arc::clone(&keeper));
+        let mut known = lock(&self.known);
+        keeper.set_on(known.on);
+        known.status = keeper.status();
+        known.failed = false;
+        known.keeper = Some(keeper);
+        drop(known);
+        // Nothing came before it, so there is room.
+        let _ = self.way.push(sound);
+        Ok(())
+    }
+
+    fn failed(&self, problem: String) {
+        let mut known = lock(&self.known);
+        // Tried for hours, the same is said once.
+        if known.problem.as_ref() == Some(&problem) {
+            tracing::debug!(chain = ?self.id, problem, "plug-ins did not start again");
         } else {
-            self.keeper.close_window(plugin)
-        };
+            tracing::error!(chain = ?self.id, problem, "plug-ins did not start");
+        }
+        known.failed = true;
+        known.problem = Some(problem);
+    }
+
+    fn window(&mut self, plugin: usize, open: bool) -> Result<(), String> {
+        let keeper = self.keeper.as_ref().ok_or(HostError::Down);
+        let done = keeper.and_then(|keeper| match open {
+            true => keeper.open_window(plugin),
+            false => keeper.close_window(plugin),
+        });
         done.map_err(|error| error.to_string())?;
         if open {
             self.touched = Some(Instant::now());
         } else {
-            self.save();
+            self.keep();
         }
         Ok(())
     }
 
+    /// Saves what was changed, and once more later if a window is still open or
+    /// this did not work.
+    fn keep(&mut self) {
+        // Asked first: what is changed after the save is changed in a window
+        // that was open then. One that is gone was closed by its own cross, or
+        // went with its process.
+        let keeper = self.keeper.as_ref();
+        let open = keeper.is_some_and(|keeper| keeper.has_window().unwrap_or(false));
+        let saved = self.save();
+        self.touched = (open || !saved).then(Instant::now);
+    }
+
     fn look(&self) {
-        let mut known = self.known.lock().unwrap_or_else(PoisonError::into_inner);
-        known.status = self.keeper.status();
-        for event in self.keeper.events() {
+        let Some(keeper) = &self.keeper else {
+            return;
+        };
+        let mut known = lock(&self.known);
+        known.status = keeper.status();
+        for event in keeper.events() {
             match &event {
                 Event::Started { .. } | Event::LatencyChanged { .. } => {
                     tracing::info!(chain = ?self.id, "{event}");
@@ -252,15 +349,20 @@ impl Watch {
         }
     }
 
-    /// Writes the settings that are other ones than before.
-    fn save(&mut self) {
-        let now = match self.keeper.save() {
+    /// Writes the settings that are other ones than before. False: something is
+    /// not saved.
+    fn save(&mut self) -> bool {
+        let Some(keeper) = &self.keeper else {
+            return true;
+        };
+        let now = match keeper.save() {
             Ok(now) => now,
             Err(error) => {
                 tracing::warn!(chain = ?self.id, %error, "the settings were not saved");
-                return;
+                return false;
             }
         };
+        let mut all = true;
         for ((now, saved), file) in now.into_iter().zip(&mut self.saved).zip(&self.files) {
             let Some(state) = now.as_ref().filter(|_| now != *saved) else {
                 continue;
@@ -272,9 +374,11 @@ impl Watch {
                 }
                 Err(error) => {
                     tracing::error!(chain = ?self.id, %error, "changed settings were not saved");
+                    all = false;
                 }
             }
         }
+        all
     }
 }
 
