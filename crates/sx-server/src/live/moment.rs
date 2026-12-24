@@ -34,8 +34,6 @@ pub(super) struct Written(HashMap<Fader, VecDeque<(f64, f64)>>);
 
 /// As many as may be on their way at once.
 const WRITTEN: usize = 8;
-/// Two levels nearer than this are the same one, in dB.
-const SAME_DB: f64 = 1e-9;
 
 impl Written {
     pub fn remember(&mut self, fader: Fader, volume: f64, db: f64) {
@@ -47,7 +45,8 @@ impl Written {
     /// Where a fader stands at `db`, from 0 to 1.
     fn volume(&self, fader: &Fader, db: f64) -> f64 {
         let mut last = self.0.get(fader).into_iter().flatten();
-        let written = last.find(|(_, is)| (is - db).abs() < SAME_DB);
+        // The engine gives back the very number it was given.
+        let written = last.find(|(_, is)| *is == db);
         written.map_or_else(|| place(db), |(volume, _)| *volume)
     }
 }

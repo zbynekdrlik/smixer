@@ -73,13 +73,6 @@ pub(super) enum Is {
     Channels(Output),
 }
 
-impl Is {
-    /// Whether it can say something else later.
-    pub fn moves(&self) -> bool {
-        !matches!(self, Self::Fixed(_) | Self::Object(_) | Self::Objects(_))
-    }
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Property {
     pub name: &'static str,

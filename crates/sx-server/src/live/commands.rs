@@ -268,9 +268,6 @@ pub(super) fn news(
     let written = lock(written);
     let mut news = Vec::new();
     for (key, listener) in listeners.iter_mut() {
-        if !listener.property.is.moves() {
-            continue;
-        }
         let now = say(
             set,
             moment,

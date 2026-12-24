@@ -3,7 +3,7 @@
 
 use fohmixer_proto::client::ServerMsg;
 use fohmixer_proto::stream_proof::HAND1_SYNC;
-use serde_json::{Value, json};
+use serde_json::json;
 use sx_proto::{Command, Fader};
 
 use crate::hub::Hub;

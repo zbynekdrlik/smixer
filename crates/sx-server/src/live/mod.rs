@@ -37,9 +37,9 @@ use moment::{Moment, Written};
 use set::Set;
 pub use site::{Section, SiteError};
 
-/// The longest message, as in Live's control script: a hub asks for hundreds
-/// of things at once.
-const LONGEST: usize = 16 * 1024 * 1024;
+/// The longest message, 16 MiB as in Live's control script: a hub asks for
+/// hundreds of things at once.
+const LONGEST: usize = 16_777_216;
 /// How long the connections have to end.
 const LAST_WORDS: Duration = Duration::from_millis(300);
 

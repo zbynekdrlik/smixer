@@ -45,3 +45,30 @@ nothing and says so.
 the first, how many parts of the recording agree on it and whether it stays the
 same, also when the second one carries other sources as well. Where nothing can
 be told it says so and ends with an error.
+
+## In the place of Ableton Live, for fohmixer
+
+fohmixer's hub talks to a control script inside Ableton Live. smixer's server
+answers it in the same words, so the operators keep their faders: every strip
+and submaster is a track of a set that smixer plays to the hub. This section of
+the site file turns it on:
+
+```toml
+[fohmixer]
+port = 39121                   # where the hub on this computer finds it
+# loudness = "127.0.0.1:39110" # where that hub takes loudness
+# send_loudness = true         # only once Live's own devices are silent
+
+[[fohmixer.track]]
+strip = "hand-1"               # or: submaster = "hands"
+name = "Hand 1 st"             # the track's name in the set
+marker = '"HAND 1" +G:MBC:1 +LUFS:-18'  # what makes a fader of it in fohmixer
+```
+
+A strip without such an entry is there under its own name, for what camera-box
+asks through the hub: which tracks can be heard in the stream. That is answered
+from the state of the engine. While the engine does not play, the hub is told
+that nobody is there.
+
+`crates/sx-conformance/run.sh` runs smixer against fohmixer's own hub, at the
+tag `Cargo.toml` names, and against its simulator of Live.

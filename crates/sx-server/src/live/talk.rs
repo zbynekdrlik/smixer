@@ -203,3 +203,33 @@ async fn take(
     }
     Ok("it closed the connection")
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_heartbeat_says_how_long_ago_the_engine_was_heard() {
+        let us = Duration::from_micros;
+        let mut beat = heartbeat(us(31_249), us(100_050));
+        // Of this century, in ms.
+        let ts = beat["ts"].take().as_u64().unwrap();
+        assert!((1_790_000_000_000..4_000_000_000_000).contains(&ts), "{ts}");
+        let data = json!({ "main_tick_age_ms": 31.2, "gap_ms": 100.1 });
+        let expected = json!({ "event": "heartbeat", "data": data, "ts": null });
+        assert_eq!(beat, expected);
+    }
+
+    #[test]
+    fn a_request_is_commands_and_a_number() {
+        let read = request(r#"{"uuid":"c7","commands":[1,2]}"#);
+        assert_eq!(read, Ok((Some("c7".into()), vec![1.into(), 2.into()])));
+        assert_eq!(request(r#"{"commands":[]}"#), Ok((None, Vec::new())));
+        let refused = request(r#"{"uuid":"c8"}"#).unwrap_err();
+        assert_eq!(
+            (&refused["event"], &refused["uuid"]),
+            (&"error".into(), &"c8".into())
+        );
+        assert_eq!(request("{").unwrap_err().get("uuid"), None);
+    }
+}

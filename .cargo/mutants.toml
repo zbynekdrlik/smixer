@@ -14,6 +14,8 @@ exclude_re = [
   "crates/sx-dante/src/bin/sx-record.rs.* (in|replace) (main|record|follow|say)\\b",
   # The engine's program on its device, and the hand on its plug-ins.
   "crates/sx-mixer/src/(desk|hand|main|running).rs",
+  # Whether a fault of the network is written into the log once or each time.
+  "crates/sx-server/src/live/loudness.rs.* in send",
   # What only a browser shows; e2e/ looks at it there. What the page works out
   # is in logic.rs.
   "crates/sx-ui/src/(app|control|link|list|login|main|side).rs",
