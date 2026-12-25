@@ -123,6 +123,13 @@ impl Recording {
             })
     }
 
+    /// The holes in this `channel`, as far as they are listed.
+    pub fn holes_of(&self, channel: &Channel) -> impl Iterator<Item = &Hole> {
+        let at = self.channels.iter().position(|is| is.file == channel.file);
+        (self.holes.iter())
+            .filter(move |hole| at.is_some_and(|at| hole.channels.contains(&(at + 1))))
+    }
+
     /// Takes over what the tracks have so far.
     pub(super) fn update(&mut self, tracks: &[Track], stretches: &[Stretch]) {
         self.frames = tracks.iter().map(Track::written).min().unwrap_or(0);
@@ -232,6 +239,10 @@ mod tests {
                 },
             ]
         );
+        let of =
+            |channel: usize| -> Vec<&Hole> { list.holes_of(&list.channels[channel]).collect() };
+        assert_eq!(of(1), [&list.holes[0], &list.holes[1]]);
+        assert_eq!(of(2), [&list.holes[1]]);
         let lost: Vec<u64> = list.channels.iter().map(|channel| channel.lost).collect();
         assert_eq!(lost, [2, 4, 2]);
         list.write(folder.path()).unwrap();

@@ -129,7 +129,9 @@ async fn tell(
         now.map(|(_, moment)| moment)
     };
     loop {
-        // A heartbeat first, then answers, then what is new.
+        // A heartbeat first, then what is new, then answers: the hub gives
+        // what it was told last to whoever reads back what was set. A value
+        // that comes before the answer with its key is kept by the hub.
         tokio::select! {
             biased;
             _ = end.changed() => return bye(out, "the server ends").await,
@@ -141,7 +143,6 @@ async fn tell(
                 last = Instant::now();
                 out.say(&heartbeat(moment.heard.elapsed(), since)).await?;
             }
-            Some(answer) = answered.recv() => out.say(&answer).await?,
             told = engine.recv() => {
                 match told {
                     // The latest is asked for in any case.
@@ -156,6 +157,7 @@ async fn tell(
                     out.say(&message("values", &news.into())).await?;
                 }
             }
+            Some(answer) = answered.recv() => out.say(&answer).await?,
         }
     }
 }

@@ -5,7 +5,8 @@
 //! - [`device`]: the device; any [`Process`] runs on it.
 //! - [`record`]: a device that only receives and writes every channel into a
 //!   file of its own, all on one time line.
-//! - [`compare`]: how much later one recorded channel is in another.
+//! - [`compare`]: how much later one recorded channel is in another, and how
+//!   two recordings of the same mix differ.
 //!
 //! The programs log through `tracing`.
 

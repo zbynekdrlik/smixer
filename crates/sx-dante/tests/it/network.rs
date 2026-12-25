@@ -16,12 +16,15 @@ use crate::{RATE, WRAP, decode, hold, sender, site, unique, until};
 /// it gets the block, in frames.
 struct Through {
     handed: Arc<Mutex<Vec<i64>>>,
+    /// A moment and the computer's time at it. The media clock of a test run
+    /// is that time when the device starts and runs on by itself from there,
+    /// while the computer's is corrected all the time.
+    since: (Instant, Duration),
 }
 
 impl Process for Through {
     fn process(&mut self, block: &mut Block<'_>) {
-        // The media clock of a test run is the computer's.
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+        let now = self.since.1 + self.since.0.elapsed();
         let now = now.as_nanos() * u128::from(RATE) / 1_000_000_000;
         if let Some(start) = block.start()
             && let Ok(mut handed) = self.handed.try_lock()
@@ -135,6 +138,10 @@ fn the_network_time_is_what_the_sound_takes_from_stamp_to_stamp() {
     );
     let through = Through {
         handed: Arc::clone(&handed),
+        since: (
+            Instant::now(),
+            SystemTime::now().duration_since(UNIX_EPOCH).unwrap(),
+        ),
     };
     let mixer = start(&Section::parse(&text, folder.path()).unwrap(), through).unwrap();
     until("both sources come in", || {
@@ -155,7 +162,7 @@ fn the_network_time_is_what_the_sound_takes_from_stamp_to_stamp() {
     assert!(network.later[1] > 0, "the far source is read later");
     assert_eq!(measured, [network.total(0), network.total(1)]);
     // A block is due `receive` after its start; the thread wakes a little
-    // later. The two clocks may drift by some frames.
+    // later. The two looks at the computer's time are not quite at one moment.
     let late = first - network.receive as i64;
     assert!((-10..100).contains(&late), "{late} frames after it was due");
 
