@@ -11,8 +11,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use sx_dante::device;
 use sx_engine::{Loud, state_for};
 use sx_proto::{
-    Command, DanteStatus, Desk, DeviceState, FromEngine, InsertValues, Receiving, Sending,
-    SoundValues, State, Status, StreamValues, StripValues, Values, level,
+    Command, DanteStatus, Desk, DeviceState, FromEngine, InsertId, InsertValues, Receiving,
+    Sending, SoundValues, State, Status, StreamValues, StripValues, Values, level,
 };
 
 use crate::hand::Hand;
@@ -92,6 +92,8 @@ pub struct Mixer {
     unread: Option<String>,
     phase: Phase,
     peers: Vec<Peer>,
+    /// The windows that were asked for, and by whom.
+    windows: Vec<(u64, InsertId, usize)>,
     judge: Judge,
     ending: bool,
     begun: Instant,
@@ -131,6 +133,7 @@ impl Mixer {
             unread,
             phase: Phase::Off,
             peers: Vec::new(),
+            windows: Vec::new(),
             judge: Judge::default(),
             ending: false,
             begun: Instant::now(),
@@ -254,7 +257,10 @@ impl Mixer {
                     self.answer(id, &message);
                 }
             }
-            Event::Peers(serve::Event::Gone(peer)) => self.peers.retain(|p| p.id != peer),
+            Event::Peers(serve::Event::Gone(peer)) => {
+                self.peers.retain(|p| p.id != peer);
+                self.close_windows_of(peer);
+            }
             Event::Peers(serve::Event::Unknown { peer, id, why }) => {
                 self.done(peer, id, Err(why));
             }
@@ -279,7 +285,11 @@ impl Mixer {
                     }
                 }
             }
-            Event::Done { peer, id, result } => self.done(peer, id, result),
+            Event::Done { peer, id, result } => {
+                // It says which window is open now, for whoever hears the answer.
+                self.tell_status(Instant::now());
+                self.done(peer, id, result);
+            }
             Event::Started(running) => {
                 self.phase = match *running {
                     Ok(running) => {
@@ -351,8 +361,14 @@ impl Mixer {
                 let answer = move |result| {
                     let _ = tell.send(Event::Done { peer, id, result });
                 };
-                let hand = running.hand(&insert)?;
-                hand.window(plugin, open, Box::new(answer));
+                running
+                    .hand(&insert)?
+                    .window(plugin, open, Box::new(answer));
+                self.windows
+                    .retain(|(_, at, nth)| (at, *nth) != (&insert, plugin));
+                if open {
+                    self.windows.push((peer, insert, plugin));
+                }
                 return Ok(false);
             }
             command => command,
@@ -366,6 +382,22 @@ impl Mixer {
             self.keep.saved.state = control.state().clone();
         }
         Ok(true)
+    }
+
+    /// Nobody sees the windows any more that `peer` had opened.
+    fn close_windows_of(&mut self, peer: u64) {
+        let theirs: Vec<_> = self
+            .windows
+            .extract_if(.., |(of, ..)| *of == peer)
+            .collect();
+        let Phase::On(running) = &self.phase else {
+            return;
+        };
+        for (_, insert, plugin) in theirs {
+            if let Ok(hand) = running.hand(&insert) {
+                hand.window(plugin, false, Box::new(|_| {}));
+            }
+        }
     }
 
     fn round(&mut self, now: Instant, status: bool) {

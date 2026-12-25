@@ -44,7 +44,7 @@ impl Sample {
         let file = sample_file();
         let mut command = Command::new(&file);
         command.arg("asks");
-        command.env(answers::VARIABLE, answers.variable(&file));
+        command.env(answers::VARIABLE, answers.variable([&*file]));
         Self::start(&mut command)
     }
 
@@ -270,7 +270,7 @@ fn a_file_that_is_not_the_plug_in_is_left_alone() {
     let mut command = Command::new(sample_file());
     let other = std::env::current_exe().unwrap();
     command.arg("asks");
-    command.env(answers::VARIABLE, Answers::Hand.variable(&other));
+    command.env(answers::VARIABLE, Answers::Hand.variable([&*other]));
     let sample = Sample::start(&mut command);
     let mut hand = Hand::with_answers(sample.window).unwrap();
     // The wheel is lost: the computer's own pointer is not over the slider.

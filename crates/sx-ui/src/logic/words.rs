@@ -19,6 +19,11 @@ pub const SYNC: [&str; 2] = [
     "Smixer si čakanie počíta sám. Zadáva sa len to, o koľko zdroj mešká.",
 ];
 
+/// What a plug-in's window in the page is.
+pub const WINDOW: &str =
+    "Toto je okno pluginu na mixážnom počítači. Čo v ňom zmeníš, počuť hneď a smixer si to uloží.";
+pub const WINDOW_COMES: &str = "Okno sa otvára…";
+
 /// What the safety limiter is for.
 pub const LIMITER: &str = "Zachytí to, čo by bolo priveľmi hlasné. V bežnej prevádzke nerobí nič.";
 
@@ -271,6 +276,7 @@ mod tests {
             problem: None,
             restarts: 0,
             missed: 0,
+            window: None,
         };
         assert_eq!(health(&chain), "Beží.");
         (chain.missed, chain.restarts) = (3, 1);

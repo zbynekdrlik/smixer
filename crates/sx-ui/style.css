@@ -190,6 +190,15 @@ p { color: var(--soft); }
 .lowers strong { width: 74px; text-align: right; }
 .meter { flex: 1; display: block; height: 8px; border-radius: 4px; background: var(--track); overflow: hidden; }
 .meter span { display: block; height: 100%; background: var(--yellow); transform-origin: right; }
+/* A plug-in's own window over the page */
+.window { position: fixed; inset: 0; z-index: 5; display: flex; flex-direction: column; gap: 8px; padding: 8px; background: var(--bg); }
+.window header, .window footer { display: flex; align-items: center; gap: 10px; min-height: 48px; background: var(--bar); border-radius: 10px; padding: 4px 6px 4px 14px; }
+.window header strong { font: 700 22px/1 var(--display); white-space: nowrap; } .window header p { flex: 1; font-size: 14px; color: var(--muted); }
+.glass { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; background: var(--track); border-radius: 10px; overflow: hidden; }
+.glass img { max-width: 100%; max-height: 100%; touch-action: none; user-select: none; -webkit-user-select: none; } .glass.over img { opacity: .35; }
+.window form { display: flex; align-items: center; gap: 8px; } .window label { font: 700 15px/1 var(--display); letter-spacing: .4px; white-space: nowrap; }
+.window form input { width: 110px; min-height: 38px; margin-left: 8px; padding: 0 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--track); font: 600 16px var(--mono); }
+.window footer p { flex: 1; font-size: 14px; }
 .windows { display: grid; gap: 8px; }
 .windows li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; } .windows strong { flex: 1 1 120px; font: 700 18px/1.2 var(--display); }
 

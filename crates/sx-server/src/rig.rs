@@ -375,6 +375,7 @@ mod tests {
             problem: None,
             restarts: 0,
             missed: 0,
+            window: None,
         };
         Told {
             server: ServerView {

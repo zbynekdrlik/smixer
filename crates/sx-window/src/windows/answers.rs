@@ -56,8 +56,8 @@ fn counters_name(process: u32) -> HSTRING {
 /// What this process answers with.
 struct Service {
     pointer: Pointer,
-    /// The plug-in, until its functions are answered.
-    file: Option<PathBuf>,
+    /// The plug-ins, until their functions are answered.
+    files: Vec<PathBuf>,
     counters: &'static Counters,
 }
 
@@ -72,7 +72,7 @@ static OWN: OnceLock<[usize; NAMES.len()]> = OnceLock::new();
 
 static COUNTERS: OnceLock<&'static Counters> = OnceLock::new();
 
-pub(crate) fn answer(answers: Answers, file: &Path) -> Result<(), WindowError> {
+pub(crate) fn answer(answers: Answers, files: Vec<PathBuf>) -> Result<(), WindowError> {
     message()?;
     OWN.get_or_init(|| NAMES.map(own));
     let counters = match COUNTERS.get() {
@@ -84,7 +84,7 @@ pub(crate) fn answer(answers: Answers, file: &Path) -> Result<(), WindowError> {
     };
     SERVICE.set(Some(Service {
         pointer: Pointer::new(answers),
-        file: Some(file.into()),
+        files,
         counters,
     }));
     // SAFETY: `taken` is such a function, and it is asked on this thread of this
@@ -172,8 +172,8 @@ fn note(taken: &MSG) {
         if is_mouse {
             service.pointer.mouse(own);
         } else if let Some(mark) = Mark::of(taken.wParam.0) {
-            // The plug-in was not loaded yet when the answers began.
-            if let Some(file) = service.file.take() {
+            // No plug-in was loaded yet when the answers began.
+            for file in std::mem::take(&mut service.files) {
                 answer_in_files(&file, service.counters);
             }
             // SAFETY: a plain question about the window.

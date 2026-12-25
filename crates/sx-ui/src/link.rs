@@ -111,7 +111,9 @@ impl Link {
 
     /// Hands messages on in both directions until the server is gone.
     async fn talk(self) {
-        let Some(address) = address() else { return };
+        let Some(address) = address("/ws") else {
+            return;
+        };
         let Ok(socket) = WebSocket::open(&address) else {
             return;
         };
@@ -300,13 +302,13 @@ async fn enter(pin: &str) -> Option<Tried> {
     })
 }
 
-/// Where the server's socket is.
-fn address() -> Option<String> {
+/// Where a socket of the server is.
+pub fn address(path: &str) -> Option<String> {
     let location = window().location();
     let secure = location.protocol().ok()? == "https:";
     let host = location.host().ok()?;
     let scheme = if secure { "wss" } else { "ws" };
-    Some(format!("{scheme}://{host}/ws"))
+    Some(format!("{scheme}://{host}{path}"))
 }
 
 impl Link {

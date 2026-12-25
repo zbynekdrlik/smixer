@@ -17,6 +17,7 @@ mod page;
 mod state;
 mod status;
 mod values;
+mod window;
 
 pub use command::Command;
 pub use desk::{Desk, Fader, InsertId, InsertView, Place, SourceView, StripView, SubmasterView};
@@ -28,7 +29,7 @@ pub use state::{
 };
 pub use status::{
     ChainState, ChainStatus, DanteStatus, DeviceState, Health, LISTEN_OUTPUTS, Receiving,
-    STREAM_OUTPUTS, Sending, Status,
+    STREAM_OUTPUTS, Sending, Status, WindowView,
 };
 pub use sx_dsp::{
     BandSettings, CompressorSettings, DeviceSettings, EqualiserSettings, GateSettings, Shape,
@@ -36,3 +37,4 @@ pub use sx_dsp::{
 pub use values::{
     InsertValues, Loud, SILENCE_DB, SoundValues, StreamValues, StripValues, Values, level,
 };
+pub use window::{FromWindow, PictureHead, ToWindow, WindowKey};

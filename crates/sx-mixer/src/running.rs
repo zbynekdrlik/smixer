@@ -64,6 +64,7 @@ fn chains_of(site: &SiteFile) -> Vec<(InsertId, &PluginsSite, Setting)> {
             quantum: QUANTUM,
             turn: (place, of),
             room: site.computer.plugins.clone(),
+            variables: Vec::new(),
         };
         (id, plugins, setting)
     });
@@ -194,6 +195,7 @@ mod tests {
                 quantum: 1_024,
                 turn: (place, 2),
                 room: Room::new(Some(&[0, 5]), Some(Priority::BelowNormal)).unwrap(),
+                variables: Vec::new(),
             };
             (InsertId { at, nth }, setting)
         };

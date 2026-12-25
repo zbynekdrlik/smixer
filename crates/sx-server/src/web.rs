@@ -5,6 +5,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use axum::body::Bytes;
 use axum::extract::ws::{Message, Utf8Bytes, WebSocket, WebSocketUpgrade};
 use axum::extract::{ConnectInfo, DefaultBodyLimit, Request, State};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
@@ -16,7 +17,8 @@ use dstack_endpoint::contract::{self, Info, machine};
 use futures_util::{SinkExt, StreamExt};
 use rust_embed::RustEmbed;
 use serde::Deserialize;
-use sx_proto::{Ask, ToPage};
+use sx_proto::{Ask, FromWindow, PictureHead, ToPage, ToWindow};
+use sx_window::{Picture, Reader, WindowError};
 use tokio::net::TcpListener;
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::{mpsc, watch};
@@ -27,6 +29,7 @@ use crate::engine::Engine;
 use crate::live::Service;
 use crate::login::{Login, Refusal};
 use crate::rig::Rig;
+use crate::window::{self, Look, Of, Shown, Windows};
 use crate::{Section, Site};
 
 /// The page as Trunk builds it. A build without it serves everything else.
@@ -53,7 +56,7 @@ const LONGEST: usize = 16 * 1024;
 
 /// Trunk starts the page by a script in it, and the page sets styles.
 const POLICY: &str = "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; \
-     style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ws: wss:; \
+     style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' ws: wss:; \
      frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 
 /// Why the server does not start.
@@ -70,6 +73,7 @@ pub enum StartError {
 #[derive(Clone)]
 struct Shared {
     engine: Arc<Engine>,
+    windows: Arc<Windows>,
     login: Arc<Login>,
     rig: Router,
 }
@@ -116,6 +120,7 @@ impl Server {
         };
         let shared = Shared {
             engine: Arc::clone(&engine),
+            windows: Arc::new(Windows::new(Arc::clone(&engine))),
             login,
             rig: contract::router(info, token, Arc::new(service)),
         };
@@ -134,6 +139,7 @@ impl Server {
         let address = listener.local_addr().map_err(taken)?;
         let router = Router::new()
             .route("/ws", get(socket))
+            .route("/ws/window", get(window_socket))
             .route("/api/login", post(enter))
             .route("/api/logout", post(leave))
             .route("/api/session", get(session))
@@ -225,6 +231,26 @@ impl Shared {
     fn is_in(&self, headers: &HeaderMap) -> bool {
         cookie(headers).is_some_and(|value| self.login.is_in(value))
     }
+
+    /// Waits until the login in `headers` is over.
+    async fn logged_out(&self, headers: &HeaderMap) {
+        let mut look = tokio::time::interval(THERE);
+        while self.is_in(headers) {
+            look.tick().await;
+        }
+    }
+
+    /// Why whoever sent `headers` gets no WebSocket.
+    fn refuses(&self, headers: &HeaderMap) -> Option<Response> {
+        let refused = if !from_our_page(headers) {
+            StatusCode::FORBIDDEN
+        } else if !self.is_in(headers) {
+            StatusCode::UNAUTHORIZED
+        } else {
+            return None;
+        };
+        Some(refused.into_response())
+    }
 }
 
 #[derive(Deserialize)]
@@ -286,15 +312,129 @@ async fn socket(
     headers: HeaderMap,
     upgrade: WebSocketUpgrade,
 ) -> Response {
-    if !from_our_page(&headers) {
-        return StatusCode::FORBIDDEN.into_response();
-    }
-    if !shared.is_in(&headers) {
-        return StatusCode::UNAUTHORIZED.into_response();
+    if let Some(refused) = shared.refuses(&headers) {
+        return refused;
     }
     upgrade
         .max_message_size(LONGEST)
         .on_upgrade(move |socket| talk(socket, shared, headers, format!("page {}", from.ip())))
+}
+
+async fn window_socket(
+    State(shared): State<Shared>,
+    ConnectInfo(from): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    upgrade: WebSocketUpgrade,
+) -> Response {
+    if let Some(refused) = shared.refuses(&headers) {
+        return refused;
+    }
+    let who = format!("page {}", from.ip());
+    upgrade
+        .max_message_size(LONGEST)
+        .on_upgrade(move |socket| show_window(socket, shared, headers, who))
+}
+
+/// Shows a plug-in's window to a page and has it worked from there, as long as
+/// the login in `headers` lasts.
+async fn show_window(mut socket: WebSocket, shared: Shared, headers: HeaderMap, who: String) {
+    // It says at once which one.
+    let first = tokio::time::timeout(THERE * 5, socket.recv()).await;
+    let Ok(Some(Ok(Message::Text(first)))) = first else {
+        return;
+    };
+    let Ok(ToWindow::Show { insert, plugin }) = serde_json::from_str(&first) else {
+        tracing::warn!(who, "a page does not say which window it wants");
+        return;
+    };
+    let of = Of { insert, plugin };
+    let ended = match shared.windows.show(&who, &of).await {
+        Ok(shown) => {
+            tracing::info!(who, ?of, "a plug-in's window is shown");
+            let ended = tokio::select! {
+                ended = work_window(&mut socket, &shown) => ended,
+                () = shared.logged_out(&headers) => Ok(Some("nobody is logged in any more".into())),
+            };
+            shared.windows.leave(&who, shown).await;
+            ended
+        }
+        Err(why) => Ok(Some(why)),
+    };
+    match ended {
+        Ok(Some(why)) => {
+            tracing::info!(who, ?of, why, "a plug-in's window is not shown any more");
+            // The page may be gone.
+            let _ = socket.send(text(&FromWindow::Ended { why })).await;
+        }
+        Ok(None) => tracing::info!(who, ?of, "a plug-in's window is left"),
+        Err(error) => tracing::info!(who, ?of, %error, "a plug-in's window is left"),
+    }
+}
+
+fn text(message: &FromWindow) -> Message {
+    // Two kinds of text, which can always be written.
+    Message::Text(serde_json::to_string(message).unwrap_or_default().into())
+}
+
+/// Sends the pictures and does what comes back, until the page goes, which is
+/// nothing, or the pictures end, which is why.
+async fn work_window(socket: &mut WebSocket, shown: &Shown) -> Result<Option<String>, axum::Error> {
+    let mut look = shown.look();
+    let mut reader = Reader::default();
+    loop {
+        // Apart from the sending: the lock is the pictures' too.
+        let now = look.borrow_and_update().clone();
+        match now {
+            Look::Now(picture) if reader.takes(picture.number) => {
+                reader.sent(picture.number);
+                socket.send(Message::Binary(bytes(&picture))).await?;
+            }
+            Look::Ended(why) => return Ok(Some(why)),
+            Look::Now(_) | Look::Coming => {}
+        }
+        let said = tokio::select! {
+            changed = look.changed() => {
+                if changed.is_err() {
+                    return Ok(Some("its pictures ended".into()));
+                }
+                continue;
+            }
+            said = socket.recv() => said,
+        };
+        let said = match said.transpose()? {
+            Some(Message::Text(said)) => said,
+            Some(Message::Close(_)) | None => return Ok(None),
+            Some(_) => continue,
+        };
+        let Ok(said) = serde_json::from_str::<ToWindow>(&said) else {
+            tracing::warn!("a page asks a window what is not known");
+            return Ok(None);
+        };
+        if let ToWindow::Seen { picture } = said {
+            reader.seen(picture);
+        }
+        let done = window::input(&said).map_or(Ok(()), |input| shown.act(&input));
+        match done {
+            Ok(()) => {}
+            Err(error @ (WindowError::Nothing(_) | WindowError::NoField)) => {
+                let why = error.to_string();
+                socket.send(text(&FromWindow::Missed { why })).await?;
+            }
+            Err(error) => return Ok(Some(error.to_string())),
+        }
+    }
+}
+
+/// A picture as it goes to the page.
+fn bytes(picture: &Picture) -> Bytes {
+    let head = PictureHead {
+        number: picture.number,
+        width: picture.width,
+        height: picture.height,
+        left: picture.corner.x,
+        top: picture.corner.y,
+    };
+    [&head.bytes()[..], &picture.jpeg].concat().into()
 }
 
 /// Hands on what the engine says and what the page asks, as long as the login
@@ -306,10 +446,7 @@ async fn talk(socket: WebSocket, shared: Shared, headers: HeaderMap, who: String
     let (answers, mut answered) = mpsc::unbounded_channel::<Utf8Bytes>();
     // Apart from what is told: a page may be slow to take it.
     let logged_in = async {
-        let mut look = tokio::time::interval(THERE);
-        while shared.is_in(&headers) {
-            look.tick().await;
-        }
+        shared.logged_out(&headers).await;
         Ok(())
     };
     let mut there = tokio::time::interval(THERE);

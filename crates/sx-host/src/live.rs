@@ -1,6 +1,7 @@
 //! A chain in step with the sound: the half that lives in the sound thread, and
 //! how the two halves are made.
 
+use std::ffi::OsString;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -76,6 +77,8 @@ pub struct Setting {
     pub turn: (usize, usize),
     /// Where the process runs, also after a new start.
     pub room: Room,
+    /// Environment variables for it, besides those of this process.
+    pub variables: Vec<(OsString, OsString)>,
 }
 
 impl LiveChain {
@@ -100,6 +103,7 @@ impl LiveChain {
             quantum,
             turn: (place, of),
             ref room,
+            ref variables,
         } = setting;
         let mut gather = Gather::new(quantum);
         gather.take_turn(place, of);
@@ -108,7 +112,14 @@ impl LiveChain {
             block: quantum,
             live: true,
         };
-        let mut chain = Chain::start(application, plugins, sound, &keeper::timeouts(), room)?;
+        let mut chain = Chain::start(
+            application,
+            plugins,
+            sound,
+            &keeper::timeouts(),
+            room,
+            variables,
+        )?;
         let snapshot = chain.inner.snapshot()?.slots;
         // The dry sound is ours, not plughost's `Fallback::Dry`: plughost plays
         // the plug-ins as soon as they run again, when their own delays are

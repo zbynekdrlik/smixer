@@ -19,5 +19,6 @@ pub mod logic;
 mod login;
 mod map;
 mod source;
+mod window;
 
 pub use app::App;

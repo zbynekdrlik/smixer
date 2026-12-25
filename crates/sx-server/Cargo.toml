@@ -32,6 +32,7 @@ serde_json = { version = "1", features = ["float_roundtrip"] }
 sha2 = "0.10"
 sx-log = { path = "../sx-log" }
 sx-proto = { path = "../sx-proto" }
+sx-window = { path = "../sx-window" }
 thiserror = "2"
 tokio = { version = "1", features = ["io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
 tokio-tungstenite = { version = "0.29", default-features = false, features = ["handshake"] }

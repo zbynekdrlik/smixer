@@ -55,14 +55,18 @@ impl FromStr for Answers {
 }
 
 impl Answers {
-    /// What [`VARIABLE`] says to the process that loads the plug-in `file`.
+    /// What [`VARIABLE`] says to the process that loads the plug-ins `files`.
     #[must_use]
-    pub fn variable(self, file: &Path) -> OsString {
+    pub fn variable<'a>(self, files: impl IntoIterator<Item = &'a Path>) -> OsString {
         let mut value = OsString::from(match self {
-            Self::Input => "input|",
-            Self::Hand => "hand|",
+            Self::Input => "input",
+            Self::Hand => "hand",
         });
-        value.push(file);
+        for file in files {
+            // No name of a file has it on Windows.
+            value.push("|");
+            value.push(file);
+        }
         value
     }
 }
@@ -77,14 +81,15 @@ pub fn serve() -> Result<(), WindowError> {
     let Some(value) = std::env::var_os(VARIABLE) else {
         return Ok(());
     };
-    let (answers, file) = wish(&value.to_string_lossy())
+    let (answers, files) = wish(&value.to_string_lossy())
         .ok_or_else(|| WindowError::Refused(format!("{VARIABLE} makes no sense")))?;
-    system::answer(answers, &file)
+    system::answer(answers, files)
 }
 
-fn wish(value: &str) -> Option<(Answers, PathBuf)> {
-    let (answers, file) = value.split_once('|')?;
-    Some((answers.parse().ok()?, file.into()))
+fn wish(value: &str) -> Option<(Answers, Vec<PathBuf>)> {
+    let (answers, files) = value.split_once('|')?;
+    let files = files.split('|').map(PathBuf::from).collect();
+    Some((answers.parse().ok()?, files))
 }
 
 /// What the plug-in asked for since its process began.
@@ -334,9 +339,9 @@ mod tests {
     fn the_variable_says_how_long_and_for_which_plug_in() {
         for (text, answers) in [("input", Answers::Input), ("hand", Answers::Hand)] {
             assert_eq!(text.parse(), Ok(answers));
-            let file = Path::new("/plug-ins/one|two.vst3");
-            let value = answers.variable(file).into_string().unwrap();
-            assert_eq!(wish(&value), Some((answers, file.into())));
+            let files = ["/plug-ins/one.vst3", "/plug-ins/two.vst3"].map(Path::new);
+            let value = answers.variable(files).into_string().unwrap();
+            assert_eq!(wish(&value), Some((answers, files.map(Into::into).into())));
         }
         assert!("both".parse::<Answers>().is_err());
         assert_eq!(wish("both|/a.vst3"), None);

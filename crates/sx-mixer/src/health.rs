@@ -354,6 +354,7 @@ mod tests {
             problem: problem.map(str::to_owned),
             restarts: 0,
             missed: 0,
+            window: None,
         };
         let status = Status {
             chains: vec![
@@ -433,6 +434,7 @@ mod tests {
                         problem: None,
                         restarts: 0,
                         missed: n,
+                        window: None,
                     }];
                 },
                 Health::Warn,

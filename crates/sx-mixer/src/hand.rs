@@ -11,7 +11,8 @@ use std::time::{Duration, Instant};
 use rtrb::Producer;
 use sx_engine::PluginsSite;
 use sx_host::{Event, Failure, HostError, Keeper, LiveChain, Plugin, SavedState, Setting};
-use sx_proto::{ChainState, ChainStatus, InsertId};
+use sx_proto::{ChainState, ChainStatus, InsertId, WindowView};
+use sx_window::answers::{self, Answers};
 
 use crate::keep::replace;
 use crate::running::Places;
@@ -25,6 +26,9 @@ const SAVE: Duration = Duration::from_secs(30);
 /// as long after every further failure, up to [`LONGEST`].
 const AGAIN: Duration = Duration::from_secs(2);
 const LONGEST: Duration = Duration::from_secs(60);
+/// What a plug-in hears that asks Windows for the pointer while its window is
+/// worked from the page.
+const ANSWERS: Answers = Answers::Hand;
 
 /// Answers whoever asked.
 pub type Answer = Box<dyn FnOnce(Result<(), String>) + Send>;
@@ -45,6 +49,8 @@ struct Known {
     /// They are wanted.
     on: bool,
     status: sx_host::Status,
+    /// The one that is open.
+    window: Option<WindowView>,
     /// They cannot be started; it is tried again.
     failed: bool,
     problem: Option<String>,
@@ -197,6 +203,7 @@ impl Hand {
             problem: known.problem.clone(),
             restarts: known.restarts,
             missed: known.status.missed,
+            window: known.window,
         }
     }
 }
@@ -268,7 +275,10 @@ impl Watch {
     fn start(&mut self) -> Result<(), String> {
         let plugins = plugins(&self.id, &self.site, &self.places.plugins)?;
         let (files, plugins): (Vec<_>, Vec<_>) = plugins.into_iter().unzip();
-        let (sound, keeper) = LiveChain::open(&self.places.application, &plugins, &self.setting)
+        let answers = ANSWERS.variable(plugins.iter().map(|plugin| &*plugin.file));
+        let mut setting = self.setting.clone();
+        setting.variables = vec![(answers::VARIABLE.into(), answers)];
+        let (sound, keeper) = LiveChain::open(&self.places.application, &plugins, &setting)
             .map_err(|error| error.to_string())?;
         let keeper = Arc::new(keeper);
         self.files = files;
@@ -300,14 +310,19 @@ impl Watch {
     fn window(&mut self, plugin: usize, open: bool) -> Result<(), String> {
         let keeper = self.keeper.as_ref().ok_or(HostError::Down);
         let done = keeper.and_then(|keeper| match open {
-            true => keeper.open_window(plugin),
-            false => keeper.close_window(plugin),
+            true => keeper.open_window(plugin).map(Some),
+            false => keeper.close_window(plugin).map(|()| None),
         });
-        done.map_err(|error| error.to_string())?;
-        if open {
-            self.touched = Some(Instant::now());
-        } else {
-            self.keep();
+        match done.map_err(|error| error.to_string())? {
+            Some(window) => {
+                lock(&self.known).window = Some(WindowView {
+                    plugin,
+                    handle: window.handle,
+                    process: window.process,
+                });
+                self.touched = Some(Instant::now());
+            }
+            None => self.keep(),
         }
         Ok(())
     }
@@ -320,6 +335,9 @@ impl Watch {
         // went with its process.
         let keeper = self.keeper.as_ref();
         let open = keeper.is_some_and(|keeper| keeper.has_window().unwrap_or(false));
+        if !open {
+            lock(&self.known).window = None;
+        }
         let saved = self.save();
         self.touched = (open || !saved).then(Instant::now);
     }
@@ -339,6 +357,7 @@ impl Watch {
                 Event::Failed { how, .. } => {
                     tracing::error!(chain = ?self.id, "{event}");
                     known.failed = *how == Failure::NotStarted;
+                    known.window = None;
                     known.problem = Some(event.to_string());
                 }
                 Event::Back { .. } => {

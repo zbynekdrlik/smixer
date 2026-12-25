@@ -29,7 +29,12 @@ struct Cli {
 }
 
 fn main() -> ExitCode {
-    // The plug-ins run in further processes of this program.
+    // The plug-ins run in further processes of this program. There, on the
+    // thread of their windows and before there is one: without the answers a
+    // plug-in still runs.
+    if let Err(error) = sx_window::answers::serve() {
+        eprintln!("the plug-ins' windows can only be worked in part: {error}");
+    }
     if let Some(ended) = sx_host::run_if_helper() {
         return ended;
     }

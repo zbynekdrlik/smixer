@@ -1,6 +1,6 @@
 //! Other systems than Windows: nothing of it works, and each call says so.
 
-use std::path::Path;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use crate::answers::{Answers, COUNTS};
@@ -21,7 +21,7 @@ pub(crate) fn menus(_: Window) -> Result<Vec<Area>, WindowError> {
     Err(WindowError::System)
 }
 
-pub(crate) fn answer(_: Answers, _: &Path) -> Result<(), WindowError> {
+pub(crate) fn answer(_: Answers, _: Vec<PathBuf>) -> Result<(), WindowError> {
     Err(WindowError::System)
 }
 
