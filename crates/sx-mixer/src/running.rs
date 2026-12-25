@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use sx_dante::{Device, NetworkTime};
 use sx_dsp::Insert;
 use sx_engine::{
-    BuildError, Control, InsertSite, Loudness, PluginsSite, State, Surroundings, build,
+    BuildError, Control, InsertSite, Loudness, PluginsSite, Site, State, Surroundings, build,
 };
 use sx_host::Room;
 use sx_proto::InsertId;
@@ -49,6 +49,28 @@ pub struct Running {
     network: Option<NetworkTime>,
 }
 
+/// The chains of plug-ins, in the order of the site. Each has a turn of its own.
+fn wanted<'a>(site: &'a Site, off: &BTreeSet<InsertId>) -> Vec<(InsertId, &'a PluginsSite, Set)> {
+    let mut wanted: Vec<_> = (site.inserts())
+        .filter_map(|(id, insert)| match insert {
+            InsertSite::Plugins(plugins) => Some((id, plugins)),
+            _ => None,
+        })
+        .enumerate()
+        .map(|(place, (id, plugins))| {
+            let set = Set {
+                on: !off.contains(&id),
+                rate: site.rate,
+                turn: (place, 0),
+            };
+            (id, plugins, set)
+        })
+        .collect();
+    let of = wanted.len();
+    wanted.iter_mut().for_each(|(_, _, set)| set.turn.1 = of);
+    wanted
+}
+
 impl Running {
     pub fn start(
         site: &SiteFile,
@@ -57,19 +79,7 @@ impl Running {
         places: &Places,
     ) -> Result<Self, StartError> {
         let (mut seats, mut chains) = (Vec::new(), Vec::new());
-        let wanted: Vec<_> = (site.mixer.inserts())
-            .filter_map(|(id, insert)| match insert {
-                InsertSite::Plugins(plugins) => Some((id, plugins)),
-                _ => None,
-            })
-            .collect();
-        let of = wanted.len();
-        for (place, (id, plugins)) in wanted.into_iter().enumerate() {
-            let set = Set {
-                on: !off.contains(&id),
-                rate: site.mixer.rate,
-                turn: (place, of),
-            };
+        for (id, plugins, set) in wanted(&site.mixer, off) {
             let (seat, hand) =
                 hand::open(id.clone(), plugins, set, places).map_err(StartError::Thread)?;
             seats.push((id, seat));
@@ -137,5 +147,43 @@ impl Running {
         if let Err(error) = self.device.stop() {
             tracing::error!(error, "the Dante device did not end well");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_chain_has_a_turn_of_its_own() {
+        let plugins = "[[INSERT]]\nkind = \"plugins\"\n[[INSERT.plugin]]\nfile = \"a.vst3\"\n";
+        let strip = |id: &str, inserts: &str| {
+            format!(
+                "[[strip]]\nid = \"{id}\"\nname = \"{id}\"\nsubmaster = \"all\"\n{inserts}\
+                 [[strip.source]]\nid = \"s\"\nname = \"S\"\nchannels = [\"{id}\"]\n"
+            )
+        };
+        let own = plugins.replace("INSERT", "strip.insert");
+        let site: Site = toml::from_str(&format!(
+            "rate = 96000\ntotal_ms = 500.0\n\
+             [[submaster]]\nid = \"all\"\nname = \"All\"\n{}{}{}{}",
+            plugins.replace("INSERT", "submaster.insert"),
+            strip("a", &own),
+            strip("b", ""),
+            strip("c", &own),
+        ))
+        .unwrap();
+        let all: Vec<_> = wanted(&site, &BTreeSet::new())
+            .into_iter()
+            .map(|(id, _, set)| (id, set))
+            .collect();
+        let turns: Vec<_> = all.iter().map(|(_, set)| set.turn).collect();
+        assert_eq!(turns, [(0, 3), (1, 3), (2, 3)]);
+        assert!(all.iter().all(|(_, set)| set.on && set.rate == 96_000));
+        // One that is off keeps its turn, so that the others keep theirs.
+        let off = BTreeSet::from([all[1].0.clone()]);
+        let set = wanted(&site, &off).into_iter().map(|(_, _, set)| set);
+        let set: Vec<_> = set.map(|set| (set.on, set.turn)).collect();
+        assert_eq!(set, [(true, (0, 3)), (false, (1, 3)), (true, (2, 3))]);
     }
 }

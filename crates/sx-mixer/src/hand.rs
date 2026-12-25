@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use rtrb::Producer;
 use sx_engine::PluginsSite;
-use sx_host::{Event, Failure, HostError, Keeper, LiveChain, Plugin, QUANTUM, SavedState};
+use sx_host::{Event, Failure, HostError, Keeper, LiveChain, Plugin, QUANTUM, SavedState, Setting};
 use sx_proto::{ChainState, ChainStatus, InsertId};
 
 use crate::keep::replace;
@@ -282,10 +282,14 @@ impl Watch {
         let Places {
             application, room, ..
         } = &self.places;
-        let (mut sound, keeper) = LiveChain::open(application, &plugins, self.rate, QUANTUM, room)
-            .map_err(|error| error.to_string())?;
-        let (place, of) = self.turn;
-        sound.take_turn(place, of);
+        let setting = Setting {
+            rate: self.rate,
+            quantum: QUANTUM,
+            turn: self.turn,
+            room: room.clone(),
+        };
+        let (sound, keeper) =
+            LiveChain::open(application, &plugins, &setting).map_err(|error| error.to_string())?;
         let keeper = Arc::new(keeper);
         self.files = files;
         self.saved = plugins.into_iter().map(|plugin| plugin.state).collect();

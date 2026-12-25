@@ -1,6 +1,7 @@
 //! How a device is, in words and numbers of our own.
 
 use dlink::{KeptState, Link, Phase};
+use dstack::stream::PumpView;
 use serde::{Deserialize, Serialize};
 
 #[cfg(doc)]
@@ -171,8 +172,8 @@ pub struct Transmitting {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct Blocks {
     pub run: u64,
-    /// Skipped, or done only after they should have been sent, because the
-    /// sound thread came too late.
+    /// Skipped, or done only after they should have been sent: the sound thread
+    /// came too late, or the time it has was made shorter meanwhile.
     pub lost: u64,
     /// How often the schedule started again.
     pub restarts: u64,
@@ -186,6 +187,20 @@ pub struct Blocks {
     /// The processor panicked and is not called any more; everything after is
     /// silence.
     pub failed: Option<String>,
+}
+
+impl Blocks {
+    fn of(pump: &PumpView) -> Self {
+        Self {
+            run: pump.blocks,
+            lost: pump.missed + pump.writes_after_send,
+            restarts: pump.rebootstraps,
+            overruns: pump.overruns,
+            longest_us: pump.max_process_us,
+            behind_us: (pump.wake_behind_minute_max_us).unwrap_or(pump.wake_behind_max_us),
+            failed: None,
+        }
+    }
 }
 
 /// What a running device tells.
@@ -273,15 +288,10 @@ impl Live {
                 .map(|flow| flow.tx_channels.into_iter().flatten().collect())
                 .collect(),
             blocks: Blocks {
-                run: pump.blocks,
-                lost: pump.missed + pump.writes_after_send,
-                restarts: pump.rebootstraps,
-                overruns: pump.overruns,
-                longest_us: pump.max_process_us,
-                behind_us: (pump.wake_behind_minute_max_us).unwrap_or(pump.wake_behind_max_us),
                 failed: media
                     .engine_stats()
                     .and_then(|pump| pump.stream_stats().fault),
+                ..Blocks::of(&pump)
             },
         }
     }
@@ -289,5 +299,38 @@ impl Live {
     pub(super) fn receivers(&self, channel: usize) -> usize {
         let carries = |flow: &&Vec<usize>| flow.contains(&(channel + 1));
         self.flows.iter().filter(carries).count()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_block_sent_too_late_is_lost_as_one_never_made() {
+        let mut pump = PumpView {
+            blocks: 1_000,
+            missed: 20,
+            writes_after_send: 3,
+            rebootstraps: 4,
+            overruns: 5,
+            max_process_us: 600,
+            wake_behind_max_us: 7_000,
+            ..PumpView::default()
+        };
+        let mut blocks = Blocks {
+            run: 1_000,
+            lost: 23,
+            restarts: 4,
+            overruns: 5,
+            longest_us: 600,
+            behind_us: 7_000,
+            failed: None,
+        };
+        assert_eq!(Blocks::of(&pump), blocks);
+        // Once there is a whole minute, only that one counts.
+        pump.wake_behind_minute_max_us = Some(800);
+        blocks.behind_us = 800;
+        assert_eq!(Blocks::of(&pump), blocks);
     }
 }

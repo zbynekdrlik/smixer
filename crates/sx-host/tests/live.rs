@@ -16,7 +16,8 @@ use std::time::{Duration, Instant};
 use assert_no_alloc::{AllocDisabler, violation_count};
 use sx_dsp::Insert;
 use sx_host::{
-    Event, Failure, HostError, Keeper, LiveChain, Plugin, Room, SavedState, Status, SteadyChain,
+    Event, Failure, HostError, Keeper, LiveChain, Plugin, Room, SavedState, Setting, Status,
+    SteadyChain,
 };
 use sx_testplug::{CRASH, HANG, LONGER, RESTLESS, SPOIL, Settings, stall};
 
@@ -37,6 +38,16 @@ const ADDED: usize = 4 * QUANTUM;
 /// The mixer's block.
 const BLOCK: usize = 128;
 const LONGEST_WAIT: Duration = Duration::from_secs(60);
+
+/// A chain alone, that runs anywhere.
+fn setting() -> Setting {
+    Setting {
+        rate: RATE,
+        quantum: QUANTUM,
+        turn: (0, 1),
+        room: Room::default(),
+    }
+}
 
 /// One live chain at a time: they need the computer's time.
 static ALONE: Mutex<()> = Mutex::new(());
@@ -135,15 +146,17 @@ struct Run {
 
 impl Run {
     fn open(settings: &[Settings]) -> Self {
-        Self::open_in(&Room::default(), settings)
+        Self::open_as(&setting(), settings)
     }
 
-    fn open_in(room: &Room, settings: &[Settings]) -> Self {
+    fn open_as(setting: &Setting, settings: &[Settings]) -> Self {
         let alone = ALONE.lock().unwrap_or_else(PoisonError::into_inner);
         let folder = tempfile::tempdir().expect("a folder");
         let plugins = plugins(folder.path(), settings);
         let (chain, keeper) =
-            LiveChain::open(helper(), &plugins, RATE, QUANTUM, room).expect("the chain starts");
+            LiveChain::open(helper(), &plugins, setting).expect("the chain starts");
+        let (place, of) = setting.turn;
+        let begin = QUANTUM * place / of;
         Self {
             plugins,
             chain,
@@ -152,8 +165,8 @@ impl Run {
             sent: Vec::new(),
             heard: Vec::new(),
             quanta: 0,
-            gathered: 0,
-            begin: 0,
+            gathered: begin,
+            begin,
             latencies: Vec::new(),
             events: Vec::new(),
             due: Instant::now(),
@@ -183,14 +196,6 @@ impl Run {
         if let Some(keeper) = &self.keeper {
             self.events.extend(keeper.events());
         }
-    }
-
-    /// Takes one of the turns of several chains, which moves nothing in the
-    /// sound.
-    fn take_turn(&mut self, place: usize, of: usize) {
-        self.chain.take_turn(place, of);
-        self.begin = QUANTUM * place / of;
-        self.gathered = self.begin;
     }
 
     fn restart(&mut self) {
@@ -398,8 +403,12 @@ fn a_live_chain_and_a_steady_one_give_the_same_samples_at_the_delay_they_tell() 
         },
     ];
     let latency = ADDED + 480 + 1000;
-    let mut run = Run::open(&settings);
-    run.take_turn(3, 11);
+    // One of the turns of several chains moves nothing in the sound.
+    let third = Setting {
+        turn: (3, 11),
+        ..setting()
+    };
+    let mut run = Run::open_as(&third, &settings);
     let mut steady =
         SteadyChain::open(helper(), &run.plugins, RATE, QUANTUM).expect("the chain starts");
     assert_eq!(run.chain.latency(), latency);
@@ -576,7 +585,7 @@ fn the_process_runs_where_it_is_told_after_a_crash_too() {
     use sx_host::Priority;
 
     let room = Room::new(Some(&[0]), Some(Priority::BelowNormal)).expect("it can be");
-    let mut run = Run::open_in(&room, &[QUARTER]);
+    let mut run = Run::open_as(&Setting { room, ..setting() }, &[QUARTER]);
     let first = run.keeper().status().process.expect("it runs");
     assert_eq!(runs_where(first), "1 BelowNormal");
     run.until_plugins();
@@ -764,7 +773,7 @@ fn a_delay_too_long_to_make_up_for_is_refused() {
         ..QUARTER
     };
     let plugins = plugins(folder.path(), &[settings]);
-    let opened = LiveChain::open(helper(), &plugins, RATE, QUANTUM, &Room::default());
+    let opened = LiveChain::open(helper(), &plugins, &setting());
     let frames = ADDED + settings.delay as usize;
     assert!(matches!(opened, Err(HostError::TooLong { frames: told }) if told == frames));
 }
