@@ -740,6 +740,19 @@ mod tests {
         assert_eq!((head.left, head.top, jpeg), (3, 4, &b"jpeg"[..]));
     }
 
+    #[tokio::test]
+    async fn a_page_is_gone_when_it_says_nothing_and_there_when_it_does() {
+        let mut pulse = Pulse {
+            beat: tokio::time::interval(Duration::from_millis(1)),
+            ..Pulse::new()
+        };
+        assert!(pulse.beat().await);
+        pulse.heard -= GONE;
+        assert!(!pulse.beat().await);
+        pulse.heard();
+        assert!(pulse.beat().await);
+    }
+
     #[test]
     fn our_cookie_is_found_among_others() {
         let of = |text| headers(&[(header::COOKIE, text)]);
