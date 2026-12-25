@@ -4,7 +4,11 @@ use std::io::ErrorKind;
 use std::net::{SocketAddr, TcpStream};
 use std::time::{Duration, Instant};
 
-use sx_proto::{Ask, Command, ToPage};
+use sx_proto::{
+    Ask, ChainState, ChainStatus, Command, FromWindow, InsertId, Place, ToPage, ToWindow,
+    WindowView,
+};
+use sx_window::WindowError;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::protocol::WebSocket;
 use tokio_tungstenite::tungstenite::{Error, Message, client};
@@ -21,7 +25,11 @@ impl Page {
     /// Opens the socket with the given headers; the HTTP code when it is
     /// refused.
     fn open(to: SocketAddr, headers: &[(&'static str, &str)]) -> Result<Self, u16> {
-        let mut request = format!("ws://{to}/ws").into_client_request().unwrap();
+        Self::open_at(to, "/ws", headers)
+    }
+
+    fn open_at(to: SocketAddr, path: &str, headers: &[(&'static str, &str)]) -> Result<Self, u16> {
+        let mut request = format!("ws://{to}{path}").into_client_request().unwrap();
         for (name, value) in headers {
             request.headers_mut().insert(*name, value.parse().unwrap());
         }
@@ -234,6 +242,96 @@ fn a_page_hears_of_the_server_when_nothing_happens() {
     // A page looks for another one after five seconds without a word.
     let took = begun.elapsed().as_secs_f64();
     assert!((1.0..5.0).contains(&took), "{took} s");
+}
+
+/// Asks for the window of the plug-in `plugin` until it ends, and says why.
+fn window(server: &Server, cookie: &str, plugin: usize) -> String {
+    let mut page = Page::open_at(server.address, "/ws/window", &[("cookie", cookie)]).unwrap();
+    let show = ToWindow::Show {
+        insert: chain(),
+        plugin,
+    };
+    let show = serde_json::to_string(&show).unwrap();
+    page.socket.send(Message::text(show)).unwrap();
+    until("its end", || match page.socket.read().unwrap() {
+        Message::Text(text) => match serde_json::from_str(&text).unwrap() {
+            FromWindow::Ended { why } => Some(why),
+            FromWindow::Missed { why } => panic!("{why}"),
+        },
+        _ => None,
+    })
+}
+
+fn chain() -> InsertId {
+    InsertId {
+        at: Place::Strip("voice".into()),
+        nth: 0,
+    }
+}
+
+#[test]
+fn a_plug_ins_window_is_opened_for_who_looks_and_closed_after_them() {
+    let engine = Engine::start(0);
+    let server = Server::start(engine.port, "");
+    let at = |headers: &[(&'static str, &str)]| {
+        Page::open_at(server.address, "/ws/window", headers).err()
+    };
+    assert_eq!(at(&[]), Some(401));
+    let cookie = log_in(server.address, PIN).cookie();
+    let elsewhere = [("cookie", &*cookie), ("origin", "https://else.where")];
+    assert_eq!(at(&elsewhere), Some(403));
+    until("the engine is there", || {
+        let status = get(server.address, "/api/status").json();
+        (status["health"] == "ok").then_some(())
+    });
+
+    // What the engine says against it is said to the page.
+    assert_eq!(window(&server, &cookie, 1), "it has no window");
+    let asked = |open| {
+        let command = Command::Window {
+            insert: chain(),
+            plugin: 1,
+            open,
+        };
+        ("page 127.0.0.1".to_owned(), command)
+    };
+    assert_eq!(engine.asked(), [asked(true)]);
+
+    // One that does not say where the window is closes it again.
+    let running = |window| ChainStatus {
+        insert: chain(),
+        state: ChainState::Running,
+        latency_ms: 0.0,
+        problem: None,
+        restarts: 0,
+        missed: 0,
+        window,
+    };
+    engine.change(|now| now.chains = vec![running(None)]);
+    let why = window(&server, &cookie, 1);
+    assert!(why.contains("older than this page"), "{why}");
+    assert_eq!(engine.asked()[1..], [asked(true), asked(false)]);
+
+    // There is no such window on this computer.
+    let nowhere = WindowView {
+        plugin: 7,
+        handle: 1,
+        process: 1,
+    };
+    engine.change(|now| now.chains = vec![running(Some(nowhere))]);
+    let why = window(&server, &cookie, 1);
+    let expected = if cfg!(windows) {
+        WindowError::Gone
+    } else {
+        WindowError::System
+    };
+    assert_eq!(why, expected.to_string());
+    assert_eq!(engine.asked()[3..], [asked(true), asked(false)]);
+
+    // Whoever does not say what they want is left.
+    let mut page = Page::open_at(server.address, "/ws/window", &[("cookie", &cookie)]).unwrap();
+    page.socket.send(Message::text("{}")).unwrap();
+    page.is_left();
 }
 
 #[test]

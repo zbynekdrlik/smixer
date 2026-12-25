@@ -272,12 +272,65 @@ test('plug-ins are taken out and put back, and their time stays', async ({ page 
   await chain.click();
   await on.click();
   await expect(chain).toContainText('143 ms');
-  // The test plug-in has no window. That is said, and can be put away.
+});
+
+test('a plug-in without a window says so in the page', async ({ page }) => {
+  await enter(page);
+  await open(page, 'HAND 1');
+  await step(page, /^HAND MICS:/).click();
+  const opens = page.getByRole('button', { name: /^Open the window/ }).first();
+  await opens.click();
+  const window = page.getByRole('dialog', { name: /^The window of/ });
+  // The test plug-in has one on Windows only.
+  await expect(window.getByRole('status')).toContainText('editor');
+  await window.getByRole('button', { name: 'CLOSE' }).click();
+  await expect(window).toBeHidden();
+  await opens.click();
+  await page.keyboard.press('Escape');
+  await expect(window).toBeHidden();
+  // It was the window's key, not the map's.
+  await expect(opens).toBeVisible();
+});
+
+// On a computer with Windows, where the test plug-in's window is a slider for
+// its gain, 200 x 40.
+test("a plug-in's own window is worked in the page @windows", async ({ page }) => {
+  await enter(page);
+  await open(page, 'HAND 1');
+  await step(page, /^HAND MICS:/).click();
   await page.getByRole('button', { name: /^Open the window/ }).first().click();
-  const why = page.getByRole('alert');
-  await expect(why).toBeVisible();
-  await why.click();
-  await expect(why).toBeHidden();
+  const window = page.getByRole('dialog', { name: /^The window of/ });
+  const picture = window.getByRole('img');
+  await expect(picture).toBeVisible();
+  // How far the slider is filled, from 0 to 1.
+  const filled = () =>
+    picture.evaluate((image: HTMLImageElement) => {
+      const canvas = document.createElement('canvas');
+      [canvas.width, canvas.height] = [image.naturalWidth, image.naturalHeight];
+      const pen = canvas.getContext('2d')!;
+      pen.drawImage(image, 0, 0);
+      const row = pen.getImageData(0, canvas.height / 2, canvas.width, 1).data;
+      const first = row.slice(0, 3).join();
+      let wide = 0;
+      const near = (at: number) =>
+        [0, 1, 2].every((part) => Math.abs(row[at * 4 + part] - Number(first.split(',')[part])) < 60);
+      while (wide < canvas.width && near(wide)) wide += 1;
+      return wide / canvas.width;
+    });
+  await expect.poll(filled).toBeCloseTo(0.5, 1);
+  const box = (await picture.boundingBox())!;
+  const at = (part: number) => [box.x + part * box.width, box.y + box.height / 2] as const;
+  await page.mouse.move(...at(0.5));
+  await page.mouse.down();
+  await page.mouse.move(...at(0.7), { steps: 5 });
+  await page.mouse.move(...at(0.8), { steps: 5 });
+  await page.mouse.up();
+  await expect.poll(filled).toBeCloseTo(0.8, 1);
+  // It is the plug-in that changed, not the picture: a new look shows the same.
+  await window.getByRole('button', { name: 'CLOSE' }).click();
+  await page.getByRole('button', { name: /^Open the window/ }).first().click();
+  await expect(picture).toBeVisible();
+  await expect.poll(filled).toBeCloseTo(0.8, 1);
 });
 
 test('switching off wants a second press, and on again is on', async ({ page }) => {

@@ -115,15 +115,18 @@ impl Windows {
         }
         self.engine.ask(who, of.ask(true)).await?;
         let shown = match self.window(of) {
-            Some(window) => spawn_blocking(move || Shown::start(window)).await,
-            None => return Err("the engine does not tell where the window is".into()),
+            Some(window) => spawn_blocking(move || Shown::start(window))
+                .await
+                .map_err(|error| error.to_string())
+                .and_then(|shown| shown.map_err(|error| error.to_string())),
+            // It opened the window, as it always did, and says nothing of it.
+            None => Err("the engine that runs is older than this page: change it in ENGINE".into()),
         };
-        let shown = shown.map_err(|error| error.to_string())?;
         let shown = match shown {
             Ok(shown) => Arc::new(shown),
-            Err(error) => {
+            Err(why) => {
                 self.close(who, of).await;
-                return Err(error.to_string());
+                return Err(why);
             }
         };
         open.push(Open {

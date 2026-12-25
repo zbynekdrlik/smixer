@@ -7,8 +7,8 @@ use std::time::Duration;
 
 use iem_engine_proto::{read_frame, write_frame};
 use sx_proto::{
-    Command, DanteStatus, Desk, Fader, FromEngine, Health, PROTO, Sending, SourceView, State,
-    Status, StripState, StripView, SubmasterState, ToEngine, Values,
+    ChainStatus, Command, DanteStatus, Desk, Fader, FromEngine, Health, PROTO, Sending, SourceView,
+    State, Status, StripState, StripView, SubmasterState, ToEngine, Values,
 };
 
 pub const TOTAL_MS: f64 = 500.0;
@@ -67,6 +67,7 @@ pub struct Now {
     pub state: State,
     /// What it tells 15 times a second.
     pub values: Values,
+    pub chains: Vec<ChainStatus>,
     /// The outputs of its device.
     pub sends: Vec<String>,
     /// Whether it says nothing by itself, as when it hangs.
@@ -112,6 +113,7 @@ impl Now {
             power: self.power,
             health: Health::Ok,
             dante: (self.power || self.ending).then_some(dante),
+            chains: self.chains.clone(),
             ..Status::default()
         })
     }
@@ -135,6 +137,15 @@ impl Now {
                 Fader::Strip(id) => state.strips.get_mut(&id).unwrap().muted = muted,
                 Fader::Submaster(id) => state.submasters.get_mut(&id).unwrap().muted = muted,
             },
+            Command::Window { open: true, .. } if self.chains.is_empty() => {
+                return Err("it has no window".into());
+            }
+            Command::Window { plugin, open, .. } => {
+                // An older engine says nothing of it.
+                if let Some(window) = &mut self.chains[0].window {
+                    window.plugin = if open { plugin } else { usize::MAX };
+                }
+            }
             Command::Pan { strip, pan } => state.strips.get_mut(&strip).unwrap().pan = pan,
             _ => {}
         }
@@ -162,6 +173,7 @@ impl Engine {
                 state: state(&desk),
                 desk,
                 values: Values::default(),
+                chains: Vec::new(),
                 sends: vec!["L".into(), "R".into()],
                 silent: false,
                 deaf: false,

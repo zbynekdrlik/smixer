@@ -19,14 +19,19 @@ export default defineConfig({
   expect: { timeout: 15_000 },
   use: { baseURL: `http://127.0.0.1:${PORT}`, trace: 'retain-on-failure' },
   projects: [
-    { name: 'desktop', use: { ...devices['Desktop Chrome'], viewport: { width: 1500, height: 1000 } } },
+    {
+      name: 'desktop',
+      use: { ...devices['Desktop Chrome'], viewport: { width: 1500, height: 1000 } },
+      // The windows of plug-ins are Windows'.
+      ...(process.platform === 'win32' ? { grep: /@windows/ } : { grepInvert: /@windows/ }),
+    },
     { name: 'phone', use: { ...devices['Pixel 7'] }, grep: /@phone/ },
   ],
   webServer: {
     command: `${BUILD} && exec ${TARGET}/debug/examples/rehearsal ${PORT} ${PORT + 1}`,
     // What cargo runs has it from .cargo/config.toml: no Dante device of a test
     // shows up in the network.
-    env: { DSTACK_TEST_LOOPBACK: '1' },
+    env: { DSTACK_TEST_LOOPBACK: '1', SX_TESTPLUG_WINDOW: '1' },
     url: `http://127.0.0.1:${PORT}/`,
     timeout: 120_000,
     gracefulShutdown: { signal: 'SIGTERM', timeout: 5_000 },
