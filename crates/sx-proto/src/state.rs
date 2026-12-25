@@ -4,6 +4,9 @@
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
+use sx_dsp::DeviceSettings;
+
+use crate::desk::{InsertId, Place, SourceView, StripView};
 
 /// The highest a fader goes, in dB, as in Ableton Live.
 pub const FADER_MAX_DB: f64 = 6.0;
@@ -11,6 +14,8 @@ pub const FADER_MAX_DB: f64 = 6.0;
 pub const FADER_MIN_DB: f64 = -90.0;
 /// What a source's level may be corrected by.
 pub const TRIM_DB: (f64, f64) = (-60.0, 40.0);
+/// What a strip's or a submaster's plug-ins may be tuned for, in LUFS.
+pub const POINT_LUFS: (f64, f64) = (-60.0, 0.0);
 /// How much later or earlier than the others a source may arrive.
 pub const LATE_MS: (f64, f64) = (-1000.0, 5000.0);
 
@@ -22,6 +27,48 @@ pub struct State {
     pub strips: BTreeMap<String, StripState>,
     pub submasters: BTreeMap<String, SubmasterState>,
     pub listen: Listen,
+    /// Our own devices that were set to something else than the site file says.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub devices: Vec<DeviceSet>,
+}
+
+impl State {
+    /// The place of the source that is heard among the strip's sources.
+    #[must_use]
+    pub fn chosen(&self, strip: &StripView) -> usize {
+        let set = self.strips.get(&strip.id);
+        let place = set.and_then(|set| strip.sources.iter().position(|s| s.id == set.source));
+        place.unwrap_or(0)
+    }
+
+    fn source(&self, strip: &str, source: &str) -> Option<&SourceState> {
+        self.strips.get(strip)?.sources.get(source)
+    }
+
+    /// How late a source arrives: what was set, or else what the site says.
+    #[must_use]
+    pub fn late_ms(&self, strip: &str, source: &SourceView) -> f64 {
+        let set = self.source(strip, &source.id);
+        set.and_then(|set| set.late_ms).unwrap_or(source.late_ms)
+    }
+
+    /// A source's trim: what was set, or else what the site says.
+    #[must_use]
+    pub fn trim_db(&self, strip: &str, source: &SourceView) -> f64 {
+        let set = self.source(strip, &source.id);
+        set.and_then(|set| set.trim_db).unwrap_or(source.trim_db)
+    }
+}
+
+/// What a device of ours was set to.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DeviceSet {
+    pub insert: InsertId,
+    /// What the site file said when it was set. Once that is replaced, the new
+    /// settings there count, as with a plug-in's.
+    pub from: DeviceSettings,
+    pub settings: DeviceSettings,
+    pub on: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -37,6 +84,10 @@ pub struct StripState {
     /// file says.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub sources: BTreeMap<String, SourceState>,
+    /// How loud the sound shall come to its inserts, in LUFS: what they were
+    /// tuned for. Nothing: nobody said it yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub point_lufs: Option<f64>,
 }
 
 /// What was set on a source; the site file says the rest.
@@ -56,6 +107,9 @@ pub struct SubmasterState {
     /// In dB, [`FADER_MIN_DB`] being closed.
     pub fader_db: f64,
     pub muted: bool,
+    /// As [`StripState::point_lufs`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub point_lufs: Option<f64>,
 }
 
 /// What the operator's headphones get.
@@ -69,11 +123,55 @@ pub enum Listen {
     Strip(String),
     /// A submaster before its fader.
     Submaster(String),
+    /// The sound at `at` behind the first `behind` of its inserts; 0 is before
+    /// them all. Of a source: also of one that is not chosen.
+    Inside { at: Place, behind: usize },
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_was_set_wins_over_the_site() {
+        let source = |id: &str, late_ms| SourceView {
+            id: id.into(),
+            trim_db: 1.0,
+            late_ms,
+            ..SourceView::default()
+        };
+        let strip = StripView {
+            id: "voice".into(),
+            sources: vec![source("cable", 0.0), source("radio", 169.0)],
+            ..StripView::default()
+        };
+        let radio = SourceState {
+            trim_db: Some(-3.0),
+            late_ms: Some(170.0),
+        };
+        let voice = StripState {
+            fader_db: 0.0,
+            pan: 0.0,
+            muted: false,
+            source: "radio".into(),
+            sources: [("radio".to_owned(), radio)].into(),
+            point_lufs: None,
+        };
+        let state = State {
+            strips: [("voice".to_owned(), voice)].into(),
+            ..State::default()
+        };
+        assert_eq!(state.chosen(&strip), 1);
+        assert_eq!(State::default().chosen(&strip), 0);
+        let of = |source| {
+            (
+                state.late_ms("voice", source),
+                state.trim_db("voice", source),
+            )
+        };
+        let told: Vec<_> = strip.sources.iter().map(of).collect();
+        assert_eq!(told, [(0.0, 1.0), (170.0, -3.0)]);
+    }
 
     #[test]
     fn everything_can_be_moved_both_ways_from_where_it_is() {

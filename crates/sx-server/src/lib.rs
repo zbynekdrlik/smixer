@@ -7,6 +7,7 @@
 //! exchanged at any time.
 
 mod engine;
+mod lately;
 mod live;
 mod login;
 mod regular;

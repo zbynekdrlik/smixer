@@ -16,12 +16,21 @@ fn insert(insert: &InsertSite) -> InsertView {
         InsertSite::Plugins(chain) => InsertView::Plugins {
             names: chain.plugins.iter().map(name).collect(),
         },
-        InsertSite::Gate(gate) => InsertView::Gate { keyed: gate.keyed },
+        InsertSite::Gate(gate) => InsertView::Gate {
+            keyed: gate.keyed,
+            site: Some(*gate),
+        },
         InsertSite::Compressor(compressor) if compressor.ratio.is_infinite() => {
-            InsertView::BrickWall
+            InsertView::BrickWall {
+                site: Some(*compressor),
+            }
         }
-        InsertSite::Compressor(_) => InsertView::Compressor,
-        InsertSite::Equaliser(_) => InsertView::Equaliser,
+        InsertSite::Compressor(compressor) => InsertView::Compressor {
+            site: Some(*compressor),
+        },
+        InsertSite::Equaliser(equaliser) => InsertView::Equaliser {
+            site: Some(equaliser.clone()),
+        },
     }
 }
 
@@ -50,6 +59,7 @@ pub fn desk(site: &Site) -> Desk {
     let submasters = site.submasters.iter().map(|submaster| SubmasterView {
         id: submaster.id.clone(),
         name: submaster.name.clone(),
+        about: submaster.about.clone(),
         key: submaster.key.clone(),
         inserts: inserts(&submaster.inserts),
     });
@@ -73,6 +83,7 @@ mod tests {
             [[submaster]]
             id = "speech"
             name = "Speech"
+            about = "Raw voices."
             [[submaster.insert]]
             kind = "compressor"
             threshold_db = -1.0
@@ -104,8 +115,18 @@ mod tests {
         assert_eq!((desk.rate, desk.total_ms), (96_000, 500.0));
         let (strip, submaster) = (&desk.strips[0], &desk.submasters[0]);
         assert_eq!((&*strip.name, &*submaster.name), ("Voice", "Speech"));
-        assert_eq!(strip.inserts, [InsertView::Compressor]);
-        assert_eq!(submaster.inserts, [InsertView::BrickWall]);
+        assert_eq!(submaster.about, "Raw voices.");
+        assert!(matches!(strip.inserts[..], [InsertView::Compressor { .. }]));
+        assert!(matches!(
+            submaster.inserts[..],
+            [InsertView::BrickWall { .. }]
+        ));
+        for (view, site) in [
+            (&strip.inserts, &site.strips[0].inserts),
+            (&submaster.inserts, &site.submasters[0].inserts),
+        ] {
+            assert!(view[0].site().is_some() && view[0].site() == site[0].device());
+        }
         let source = &strip.sources[0];
         assert_eq!((&*source.name, source.late_ms), ("Cable", 7.0));
         let names = vec!["Warm".to_owned()];

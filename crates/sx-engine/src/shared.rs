@@ -1,6 +1,7 @@
 //! What the sound thread tells the others: numbers in atomics, so that nobody
 //! waits for anybody.
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, AtomicU32, AtomicU64, Ordering::Relaxed};
 
 /// The highest level since it was last read, for both sides.
@@ -41,9 +42,19 @@ impl Lowest {
     }
 }
 
+/// The sound at an insert.
+#[derive(Debug, Default)]
+pub(crate) struct InsertShared {
+    pub before: Peak,
+    pub behind: Peak,
+    /// The lowest gain of a device of ours.
+    pub lowest: Arc<Lowest>,
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct SourceShared {
     pub peak: Peak,
+    pub inserts: Vec<InsertShared>,
     /// Frames its inserts add.
     pub latency: AtomicI64,
 }
@@ -58,6 +69,7 @@ pub(crate) struct Levels {
 #[derive(Debug, Default)]
 pub(crate) struct StripShared {
     pub levels: Levels,
+    pub inserts: Vec<InsertShared>,
     /// Frames its own inserts add.
     pub latency: AtomicI64,
     pub sources: Vec<SourceShared>,
@@ -66,6 +78,7 @@ pub(crate) struct StripShared {
 #[derive(Debug, Default)]
 pub(crate) struct SubmasterShared {
     pub levels: Levels,
+    pub inserts: Vec<InsertShared>,
     /// Frames its inserts add.
     pub latency: AtomicI64,
 }

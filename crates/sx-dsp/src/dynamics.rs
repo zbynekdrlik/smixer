@@ -3,6 +3,8 @@
 
 use core::cmp::Ordering;
 
+use crate::ramp::{GAIN_MS, Ramp, samples};
+
 /// A setting that cannot be.
 #[derive(Clone, Copy, Debug, PartialEq, thiserror::Error)]
 #[error("{what} {value} is not between {from} and {to}")]
@@ -49,6 +51,51 @@ pub(crate) fn left_after_a_frame(ms: f64, rate: u32) -> f64 {
     (-1000.0 / (ms * f64::from(rate))).exp()
 }
 
+/// A setting that glides to its new value, so that nothing clicks.
+pub(crate) fn glide(value: f64, rate: u32) -> Ramp {
+    Ramp::new(value, samples(GAIN_MS, f64::from(rate)))
+}
+
+/// Whether a device works: switched on or off it glides from one to the other,
+/// and remembers the most it lowered the sound.
+pub(crate) struct Share {
+    on: Ramp,
+    lowest: f64,
+}
+
+impl Share {
+    pub fn new(on: bool, rate: u32) -> Self {
+        Self {
+            on: glide(f64::from(u8::from(on)), rate),
+            lowest: 1.0,
+        }
+    }
+
+    pub fn set(&mut self, on: bool) {
+        self.on.set(f64::from(u8::from(on)));
+    }
+
+    /// The gain of this frame when the device lowers the sound by the gain
+    /// `lowers` and changes its level by `after` behind that.
+    pub fn of(&mut self, lowers: f64, after: f64) -> f64 {
+        let on = self.on.tick();
+        if on == 0.0 {
+            return 1.0;
+        }
+        if on == 1.0 {
+            self.lowest = self.lowest.min(lowers);
+            return lowers * after;
+        }
+        self.lowest = self.lowest.min(1.0 + (lowers - 1.0) * on);
+        1.0 + (lowers * after - 1.0) * on
+    }
+
+    /// The lowest gain since the last call; one when nothing was lowered.
+    pub fn take_lowest(&mut self) -> f64 {
+        core::mem::replace(&mut self.lowest, 1.0)
+    }
+}
+
 /// A change of level in dB, that goes up and down at its own speeds.
 pub(crate) struct Level {
     db: f64,
@@ -68,6 +115,12 @@ impl Level {
             up: left_after_a_frame(up_ms, rate),
             down: left_after_a_frame(down_ms, rate),
         }
+    }
+
+    /// Goes on from where it is at other speeds.
+    pub fn set_speeds(&mut self, up_ms: f64, down_ms: f64, rate: u32) {
+        self.up = left_after_a_frame(up_ms, rate);
+        self.down = left_after_a_frame(down_ms, rate);
     }
 
     /// Moves for one frame towards `to` dB; gives the gain of this frame. At

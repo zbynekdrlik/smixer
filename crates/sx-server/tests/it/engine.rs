@@ -44,10 +44,12 @@ fn state(desk: &Desk) -> State {
             .first()
             .map_or_else(String::new, |s| s.id.clone()),
         sources: Default::default(),
+        point_lufs: None,
     };
     let submaster = SubmasterState {
         fader_db: 0.0,
         muted: false,
+        point_lufs: None,
     };
     State {
         strips: (desk.strips.iter())

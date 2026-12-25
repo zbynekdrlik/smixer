@@ -48,7 +48,7 @@ pub enum FromEngine {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Fader, InsertId, Listen, Place, StripState};
+    use crate::{CompressorSettings, DeviceSettings, Fader, InsertId, Listen, Place, StripState};
 
     fn there_and_back<T>(message: &T, text: &str)
     where
@@ -100,6 +100,43 @@ mod tests {
             r#"{"type":"do","id":7,"by":"page","command":{"do":"listen","to":{"what":"strip","id":"voice"}}}"#,
         );
         there_and_back(
+            &ask(Command::Listen {
+                to: Listen::Inside {
+                    at: Place::Strip("voice".into()),
+                    behind: 1,
+                },
+            }),
+            r#"{"type":"do","id":7,"by":"page","command":{"do":"listen","to":{"what":"inside","id":{"at":{"strip":"voice"},"behind":1}}}}"#,
+        );
+        there_and_back(
+            &ask(Command::Device {
+                insert: InsertId {
+                    at: Place::Strip("voice".into()),
+                    nth: 0,
+                },
+                settings: DeviceSettings::Compressor(CompressorSettings {
+                    threshold_db: -9.0,
+                    ratio: f64::INFINITY,
+                    attack_ms: 0.5,
+                    release_ms: 100.0,
+                    knee_db: 1.0,
+                    gain_db: 0.0,
+                    look_ahead_ms: 10.0,
+                }),
+                on: true,
+            }),
+            r#"{"type":"do","id":7,"by":"page","command":{"do":"device","insert":{"at":{"strip":"voice"},"nth":0},"settings":{"kind":"compressor","threshold_db":-9.0,"ratio":null,"attack_ms":0.5,"release_ms":100.0,"knee_db":1.0,"gain_db":0.0,"look_ahead_ms":10.0},"on":true}}"#,
+        );
+        for (lufs, told) in [(Some(-23.5), "-23.5"), (None, "null")] {
+            let of = Fader::Strip("voice".into());
+            there_and_back(
+                &ask(Command::Point { of, lufs }),
+                &format!(
+                    r#"{{"type":"do","id":7,"by":"page","command":{{"do":"point","of":{{"strip":"voice"}},"lufs":{told}}}}}"#
+                ),
+            );
+        }
+        there_and_back(
             &ask(Command::MeasureAgain),
             r#"{"type":"do","id":7,"by":"page","command":{"do":"measure-again"}}"#,
         );
@@ -116,6 +153,7 @@ mod tests {
                 muted: true,
                 source: "cable".into(),
                 sources: Default::default(),
+                point_lufs: None,
             },
         );
         there_and_back(

@@ -19,6 +19,8 @@ hound = "3.5"
 plughost = { version = "=0.6.2", features = ["file"] }
 plughost-helper = "=0.6.2"
 sx-dsp = { path = "../sx-dsp" }
+# For sx-probe alone, as clap and hound are.
+sx-window = { path = "../sx-window" }
 thiserror = "2"
 
 [dev-dependencies]

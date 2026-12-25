@@ -1,11 +1,12 @@
 //! A chain of plug-ins in a process of its own.
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use plughost::file::{FileError, WavFormat, WavOptions, render_wav};
 use plughost::{
-    BundleScan, ChainSlot, HostIdentity, Layout, PluginState, ProcessMode, ScanOutcome, Scanner,
-    SpawnOptions, StatePurpose, Timeouts,
+    BundleScan, ChainSlot, HostIdentity, Layout, ParameterEvent, PluginState, ProcessMode,
+    ScanOutcome, Scanner, SpawnOptions, StatePurpose, Timeouts,
 };
 
 use crate::{Room, SavedState, room};
@@ -31,11 +32,20 @@ pub struct Sound {
 }
 
 /// One setting of a loaded plug-in, as the plug-in itself words it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Parameter {
     pub id: u64,
     pub title: String,
+    /// The value with its unit, if the plug-in writes it there.
     pub value: String,
+    /// Where the value lies in its range, 0 to 1.
+    pub at: f64,
+    /// The unit by itself. Many plug-ins give none, and write it into the value.
+    pub unit: String,
+    /// The steps from the least value to the greatest. 0 is none: any value.
+    pub steps: u32,
+    /// The plug-in lets it be changed while it plays.
+    pub automatic: bool,
 }
 
 /// What [`Chain::render`] wrote.
@@ -65,6 +75,8 @@ pub enum HostError {
     Thread(std::io::Error),
     #[error("the plug-ins do not run just now")]
     Down,
+    #[error("{name} opened no window that this program knows of")]
+    NoWindow { name: String },
 }
 
 impl From<plughost::Error> for HostError {
@@ -137,8 +149,24 @@ impl Chain {
     /// plug-in's, and when a plug-in does not load, refuses its settings or
     /// does not run in stereo at that rate.
     pub fn open(application: &Path, plugins: &[Plugin], sound: Sound) -> Result<Self, HostError> {
-        let times = Timeouts::default();
-        Self::start(application, plugins, sound, &times, &Room::default())
+        Self::open_with(application, plugins, sound, Vec::new())
+    }
+
+    /// [`open`](Self::open), with environment variables for the plug-ins'
+    /// process besides those of this one.
+    ///
+    /// # Errors
+    ///
+    /// As [`open`](Self::open).
+    pub fn open_with(
+        application: &Path,
+        plugins: &[Plugin],
+        sound: Sound,
+        variables: Vec<(OsString, OsString)>,
+    ) -> Result<Self, HostError> {
+        let mut options = SpawnOptions::new(HostIdentity::default(), Timeouts::default());
+        options.environment = variables;
+        Self::spawn(application, plugins, sound, &options)
     }
 
     /// [`open`](Self::open), with the times the plug-ins have for an answer, and
@@ -149,6 +177,20 @@ impl Chain {
         sound: Sound,
         timeouts: &Timeouts,
         room: &Room,
+    ) -> Result<Self, HostError> {
+        let mut options = SpawnOptions::new(HostIdentity::default(), *timeouts);
+        if !room.is_open() {
+            let told = (room::VARIABLE.into(), room.to_variable().into());
+            options.environment.push(told);
+        }
+        Self::spawn(application, plugins, sound, &options)
+    }
+
+    fn spawn(
+        application: &Path,
+        plugins: &[Plugin],
+        sound: Sound,
+        options: &SpawnOptions,
     ) -> Result<Self, HostError> {
         let scanner = Scanner::without_cache(application);
         let mut slots = Vec::with_capacity(plugins.len());
@@ -174,12 +216,7 @@ impl Chain {
             });
             names.push(format!("{} {}", info.name, info.version));
         }
-        let mut options = SpawnOptions::new(HostIdentity::default(), *timeouts);
-        if !room.is_open() {
-            let told = (room::VARIABLE.into(), room.to_variable().into());
-            options.environment.push(told);
-        }
-        let mut inner = plughost::Chain::spawn(application, &slots, &options)?;
+        let mut inner = plughost::Chain::spawn(application, &slots, options)?;
         let outputs = vec![Layout::Stereo; slots.len()];
         let mut config =
             inner.main_bus_config(f64::from(sound.rate), sound.block, Layout::Stereo, &outputs)?;
@@ -235,11 +272,76 @@ impl Chain {
             let Some(value) = value else { continue };
             parameters.push(Parameter {
                 id: info.id,
-                value: self.inner.parameter_text(slot, info.id, value)?,
+                value: self.words(slot, info.id, value)?,
+                at: value,
+                unit: info.units,
+                steps: info.step_count,
+                automatic: info.flags.automatable,
                 title: info.title,
             });
         }
         Ok(parameters)
+    }
+
+    /// The plug-in's words for the value that lies at `at` in the range of the
+    /// setting `id`, 0 to 1.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the plug-in has no words for it, and when its process is gone.
+    pub fn words(&mut self, slot: usize, id: u64, at: f64) -> Result<String, HostError> {
+        Ok(self.inner.parameter_text(slot, id, at)?)
+    }
+
+    /// Changes the setting `id`, as a hand in the plug-in's window would.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the plug-in has no such setting or lets nobody change it, and
+    /// when its process is gone.
+    pub fn set(&mut self, slot: usize, id: u64, at: f64) -> Result<(), HostError> {
+        Ok(self.inner.set_parameter(slot, id, at)?)
+    }
+
+    /// The settings that changed in the plug-in's window since the last call,
+    /// each with its value from 0 to 1. Of two values of one setting only the
+    /// newer one is there.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the plug-in's process is gone.
+    pub fn changes(&mut self, slot: usize) -> Result<Vec<(u64, f64)>, HostError> {
+        let events = self.inner.take_parameter_events(slot)?.events;
+        let values = events.into_iter().filter_map(|event| match event {
+            ParameterEvent::Value { id, normalized } => Some((id, normalized)),
+            _ => None,
+        });
+        Ok(values.collect())
+    }
+
+    /// Opens the window of the plug-in at `slot`, without giving it the
+    /// keyboard, and gives Windows' handle of it. It opens in front of the
+    /// others.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the plug-in has no window, and when its process is gone.
+    pub fn open_window(&mut self, slot: usize) -> Result<u64, HostError> {
+        self.inner.open_editor_without_focus(slot)?;
+        self.inner
+            .editor_window(slot)?
+            .ok_or_else(|| HostError::NoWindow {
+                name: self.names.get(slot).cloned().unwrap_or_default(),
+            })
+    }
+
+    /// Closes it.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the plug-in's process is gone.
+    pub fn close_window(&mut self, slot: usize) -> Result<(), HostError> {
+        Ok(self.inner.close_editor(slot)?)
     }
 
     /// Runs the WAV file `input` through the chain into `output`, as fast as it

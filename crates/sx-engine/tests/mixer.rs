@@ -10,7 +10,8 @@ use common::{
     BELL, DUCKING, Dice, INPUTS, NETWORK, RATE, RECEIVE, SEND, TOTAL, WALL, insert, inserts, open,
     rig, site, try_rig,
 };
-use sx_engine::{ChangeError, Listen, State, StripState};
+use sx_dsp::{CompressorSettings, DeviceSettings};
+use sx_engine::{ChangeError, DeviceSet, Fader, InsertId, Listen, Place, State, StripState};
 
 /// The media time at which a moment is heard: the block it leaves in carries
 /// the time of its inputs.
@@ -382,6 +383,7 @@ fn faders_pans_and_trims_do_what_they_say() {
             muted: false,
             source: "cable".into(),
             sources: Default::default(),
+            point_lufs: None,
         },
     );
     state.submasters.get_mut("speech").unwrap().fader_db = -20.0;
@@ -651,6 +653,137 @@ fn our_own_inserts_work_in_their_places() {
     assert_eq!(waits[2][0] - waits[0][0], 768 - 144);
 }
 
+/// The peak of the stream's side `side` in a period of 1 kHz from `from` on.
+fn peak(rig: &common::Rig, from: u64, side: usize) -> f64 {
+    let period = (from..from + 960).map(|at| rig.stream(at)[side]);
+    period.fold(0.0, |peak: f64, x| peak.max(x.abs()))
+}
+
+fn in_db(gain: f64) -> f64 {
+    20.0 * gain.log10()
+}
+
+#[test]
+fn a_device_is_set_while_it_plays_and_stays_so() {
+    let mut site = site();
+    site.strips[1].inserts = inserts(WALL);
+    site.strips[2].sources[0].inserts = vec![insert("double")];
+    site.strips[2].sources[0].inserts.extend(inserts(BELL));
+    let sound = |input: &str, at: u64| match input {
+        "Band L" => 0.9 * (std::f64::consts::TAU * at as f64 / 96.0).sin(),
+        _ => 0.0,
+    };
+    let mut rig = rig(&site, &[]);
+    let wall = InsertId {
+        at: Place::Strip("band".into()),
+        nth: 0,
+    };
+    let site_file = site.strips[1].inserts[0].device().unwrap();
+    let DeviceSettings::Compressor(settings) = site_file.clone() else {
+        panic!("the wall is a compressor");
+    };
+    let lower = DeviceSettings::Compressor(CompressorSettings {
+        threshold_db: -20.0,
+        ..settings
+    });
+    let waits = rig.control.health().waits;
+    let now = |rig: &mut common::Rig| {
+        let end = rig.at + 96_000;
+        rig.run(end, &sound);
+        in_db(peak(rig, end - 2_000, 0))
+    };
+    let near = |is: f64, wanted: f64| assert!((is - wanted).abs() < 0.02, "{is} dB, not {wanted}");
+    near(now(&mut rig), -10.0);
+
+    rig.control.set_device(&wall, lower.clone(), true).unwrap();
+    near(now(&mut rig), -20.0);
+    let set = |settings: &DeviceSettings, on| DeviceSet {
+        insert: wall.clone(),
+        from: site_file.clone(),
+        settings: settings.clone(),
+        on,
+    };
+    assert_eq!(rig.control.state().devices, [set(&lower, true)]);
+    // A mixer that starts with this state has it from the first sound on.
+    let mut again = try_rig(&site, rig.control.state(), &[]).unwrap();
+    near(now(&mut again), -20.0);
+
+    rig.control.set_device(&wall, lower.clone(), false).unwrap();
+    near(now(&mut rig), in_db(0.9));
+    assert_eq!(rig.control.state().devices, [set(&lower, false)]);
+    let mut again = try_rig(&site, rig.control.state(), &[]).unwrap();
+    near(now(&mut again), in_db(0.9));
+    assert_eq!(rig.control.health().waits, waits, "it keeps its place");
+
+    // The other device is another one, though both are the first of theirs.
+    let bell = InsertId {
+        at: Place::Source {
+            strip: "hall".into(),
+            source: "hall".into(),
+        },
+        nth: 1,
+    };
+    let flat = site.strips[2].sources[0].inserts[1].device().unwrap();
+    rig.control.set_device(&bell, flat, false).unwrap();
+    assert_eq!(rig.control.state().devices.len(), 2);
+    // As the site file has it: nothing is kept.
+    rig.control
+        .set_device(&wall, site_file.clone(), true)
+        .unwrap();
+    near(now(&mut rig), -10.0);
+    let kept = &rig.control.state().devices;
+    assert!(kept.len() == 1 && kept[0].insert == bell);
+}
+
+#[test]
+fn a_device_is_not_set_to_what_it_cannot_be() {
+    let mut site = site();
+    site.strips[1].inserts = inserts(WALL);
+    site.strips[2].inserts = vec![insert("double")];
+    let mut rig = rig(&site, &[]);
+    let at = |strip: &str, nth| InsertId {
+        at: Place::Strip(strip.into()),
+        nth,
+    };
+    let site_file = site.strips[1].inserts[0].device().unwrap();
+    let DeviceSettings::Compressor(settings) = site_file.clone() else {
+        panic!("the wall is a compressor");
+    };
+    let louder = CompressorSettings {
+        threshold_db: 7.0,
+        ..settings
+    };
+    let later = CompressorSettings {
+        look_ahead_ms: 11.0,
+        ..settings
+    };
+    let before = rig.control.state().clone();
+    for (insert, settings, said) in [
+        (at("hall", 0), site_file.clone(), "no device"),
+        (
+            at("band", 1),
+            site_file.clone(),
+            "the insert 1 of the strip",
+        ),
+        (at("gone", 0), site_file, "no device"),
+        (
+            at("band", 0),
+            DeviceSettings::Compressor(louder),
+            "the strip \"band\": an insert has a threshold (dB) of 7",
+        ),
+        (
+            at("band", 0),
+            DeviceSettings::Compressor(later),
+            "are set in the site file",
+        ),
+    ] {
+        let error = rig.control.set_device(&insert, settings, false);
+        let error = error.unwrap_err().to_string();
+        assert!(error.contains(said), "{error:?} does not say {said:?}");
+    }
+    assert_eq!(rig.control.state(), &before);
+}
+
 #[test]
 fn a_broken_insert_is_silenced_and_counted() {
     let mut site = site();
@@ -803,6 +936,85 @@ fn the_headphones_get_what_they_ask_for() {
 }
 
 #[test]
+fn every_place_of_a_path_can_be_heard_and_tells_its_level() {
+    let mut site = site();
+    let double = || insert("double");
+    // The radio is not the chosen one.
+    site.strips[0].sources[1].inserts = vec![double()];
+    site.strips[0].sources[1].inserts.extend(inserts(WALL));
+    site.strips[0].inserts = vec![double(), double()];
+    site.submasters[1].inserts = vec![double()];
+    let mut rig = rig(&site, &[]);
+    rig.control.set_strip_fader("voice", -20.0).unwrap();
+    let sound = |input: &str, _: u64| match input {
+        "Voice" => 0.0625,
+        "Radio" => 0.25,
+        _ => 0.0,
+    };
+    rig.run(60_000, &sound);
+    let radio = || Place::Source {
+        strip: "voice".into(),
+        source: "radio".into(),
+    };
+    let voice = || Place::Strip("voice".into());
+    let speech = || Place::Submaster("speech".into());
+    let wall = 10_f64.powf(-10.0 / 20.0);
+    let room = Place::Submaster("room".into());
+    for (at, behind, wanted) in [
+        (radio(), 0, 0.25),
+        (radio(), 1, 0.5),
+        (radio(), 2, wall),
+        (voice(), 0, 0.0625),
+        (voice(), 1, 0.125),
+        (voice(), 2, 0.25),
+        (speech(), 0, 0.025),
+        (speech(), 1, 0.05),
+        (room, 0, 0.0),
+    ] {
+        let listen = Listen::Inside { at, behind };
+        rig.control.listen(listen.clone()).unwrap();
+        let from = rig.heard.len();
+        let end = rig.at + 2_304;
+        rig.run(end, &sound);
+        let heard = rig.phones();
+        assert!((heard[0] - wanted).abs() < 1e-5, "{listen:?}: {heard:?}");
+        // Down and up again in 10 ms each, without a jump.
+        let left = rig.heard[from - 1..].windows(2);
+        let step = left.map(|w| (w[1].1[2] - w[0].1[2]).abs());
+        assert!(step.fold(0.0, f64::max) < 0.5 / 900.0, "{listen:?}");
+    }
+    let nowhere = Listen::Inside {
+        at: voice(),
+        behind: 3,
+    };
+    let error = rig.control.listen(nowhere).unwrap_err().to_string();
+    assert!(error.contains("behind 3 inserts of the strip \"voice\""));
+
+    let _ = rig.control.take_peaks();
+    let end = rig.at + 9_600;
+    rig.run(end, &sound);
+    let told = rig.control.take_peaks().inserts;
+    let order: Vec<_> = site.inserts().map(|(id, _)| (id.at, id.nth)).collect();
+    let wanted = [
+        (radio(), 0, 0.25, 0.5, 1.0),
+        (radio(), 1, 0.5, wall, wall / 0.5),
+        (voice(), 0, 0.0625, 0.125, 1.0),
+        (voice(), 1, 0.125, 0.25, 1.0),
+        (speech(), 0, 0.025, 0.05, 1.0),
+    ];
+    assert_eq!((told.len(), order.len()), (wanted.len(), wanted.len()));
+    for ((told, order), (at, nth, before, behind, lowest)) in told.iter().zip(&order).zip(wanted) {
+        assert_eq!(*order, (at, nth));
+        let is = [told.before[0], told.behind[1], told.lowest];
+        for (is, wanted) in is.into_iter().zip([before, behind, lowest]) {
+            assert!((is - wanted).abs() < 1e-5, "{order:?}: {told:?}");
+        }
+    }
+    let after = rig.control.take_peaks().inserts;
+    assert_eq!((after[1].behind, after[1].lowest), ([0.0; 2], 1.0));
+}
+
+#[test]
 fn levels_and_loudness_are_told() {
     let site = site();
     let mut state = open(&site);
@@ -871,6 +1083,84 @@ fn levels_and_loudness_are_told() {
     same(peaks.stream[0], level / 10.0);
     same(peaks.limiter, 1.0);
     assert_eq!(rig.control.take_peaks().stream, [0.0; 2]);
+}
+
+#[test]
+fn how_loud_a_sound_comes_to_its_inserts_is_told_too() {
+    let mut site = site();
+    let double = || insert("double");
+    site.strips[0].sources[0].inserts = vec![double()];
+    site.strips[0].sources[0].trim_db = 2.0;
+    site.strips[0].inserts = vec![double()];
+    site.submasters[1].inserts = vec![double()];
+    let mut rig = rig(&site, &[]);
+    rig.control.set_strip_fader("voice", -20.0).unwrap();
+    let sine = |db: f64, at: u64| {
+        10_f64.powf(db / 20.0) * (std::f64::consts::TAU * at as f64 / 96.0).sin()
+    };
+    let sound = |input: &str, at: u64| match input {
+        "Voice" => sine(-22.0, at),
+        "Radio" => sine(-31.0, at),
+        _ => 0.0,
+    };
+    let told = |rig: &mut common::Rig| {
+        let mut loud = rig.loudness.update().unwrap();
+        for _ in 0..40 {
+            let end = rig.at + 9_600;
+            rig.run(end, &sound);
+            loud = rig.loudness.update().unwrap();
+        }
+        let loud = [
+            loud.strip_inputs[0],
+            loud.strips[0],
+            loud.submaster_inputs[1],
+            loud.submasters[1],
+        ];
+        loud.map(|loud| loud.short_term.map(f64::round))
+    };
+    // Behind the trim and before the first of the inserts, of the strip and of
+    // the submaster; behind the last of them.
+    assert_eq!(told(&mut rig), [-20.0, -8.0, -28.0, -22.0].map(Some));
+    // A muted strip tells it too, and always of the source that is heard.
+    rig.control.mute_strip("voice", true).unwrap();
+    rig.control.choose("voice", "radio").unwrap();
+    assert_eq!(told(&mut rig), [Some(-31.0), Some(-25.0), None, None]);
+}
+
+#[test]
+fn what_the_inserts_are_tuned_for_is_kept_and_moves_nothing() {
+    let mut rig = rig(&site(), &[]);
+    rig.run(200_000, &|_, _| 0.125);
+    let before = rig.stream(199_000);
+    assert!(before[0] > 0.1, "{before:?}");
+    let (voice, room) = (
+        Fader::Strip("voice".into()),
+        Fader::Submaster("room".into()),
+    );
+    rig.control.set_point(&voice, Some(-23.5)).unwrap();
+    rig.control.set_point(&room, Some(-60.0)).unwrap();
+    for (of, lufs, said) in [
+        (&voice, Some(0.1), "at the inserts of 0.1"),
+        (&room, Some(-60.1), "the submaster \"room\""),
+        (&voice, Some(f64::NAN), "the strip \"voice\""),
+        (&Fader::Strip("room".into()), None, "there is no strip"),
+        (
+            &Fader::Submaster("voice".into()),
+            Some(-20.0),
+            "there is no submaster",
+        ),
+    ] {
+        let error = rig.control.set_point(of, lufs).unwrap_err().to_string();
+        assert!(error.contains(said), "{error:?} does not say {said:?}");
+    }
+    let state = rig.control.state();
+    assert_eq!(state.strips["voice"].point_lufs, Some(-23.5));
+    assert_eq!(state.submasters["room"].point_lufs, Some(-60.0));
+    assert_eq!(state.strips["band"].point_lufs, None);
+    rig.run(210_000, &|_, _| 0.125);
+    assert_eq!(rig.stream(209_000), before);
+    rig.control.set_point(&voice, None).unwrap();
+    assert_eq!(rig.control.state().strips["voice"].point_lufs, None);
 }
 
 #[test]

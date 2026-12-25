@@ -1,0 +1,275 @@
+//! What the page explains, in Slovak: what is done to a sound and why, for a
+//! sound engineer who did not build the mixer. The keys are in English, as in
+//! fohmixer.
+
+use sx_proto::{ChainState, ChainStatus, InsertView, Place};
+
+use super::input::{Input, number};
+use super::{Way, short};
+
+/// Why the strength at the input matters.
+pub const INPUT: [&str; 2] = [
+    "Efekty za vstupom sú vyladené na určitú silu. Keď zdroj príde slabší, kompresor nezaberie a hlas sa stratí. Keď príde silnejší, efekt ho pritlačí viac, než má.",
+    "Preto sa tu nemieša fadrom, ale vráti sa vstup na jeho bod. Vyváženie medzi zdrojmi robí fohmixer.",
+];
+
+/// Why the sounds wait for each other.
+pub const SYNC: [&str; 2] = [
+    "Každý zdroj prichádza inokedy: kábel hneď, Wi-Fi neskôr, hotový mix z iného počítača ešte neskôr. Skoršie počkajú na najneskorší, aby v streame zazneli spolu.",
+    "Smixer si čakanie počíta sám. Zadáva sa len to, o koľko zdroj mešká.",
+];
+
+/// What the safety limiter is for.
+pub const LIMITER: &str = "Zachytí to, čo by bolo priveľmi hlasné. V bežnej prevádzke nerobí nič.";
+
+/// How far the sound at the input is from its point, in a sentence.
+#[must_use]
+pub fn strength(input: &Input) -> String {
+    let Some(point) = input.point else {
+        return "LUFS. Bod ešte nie je určený: keď efekty hrajú dobre, stlač THIS IS THE POINT."
+            .into();
+    };
+    let point = number(point);
+    match input.off() {
+        None => format!("LUFS, vyladené na {point}. Teraz je tu ticho."),
+        Some(_) if !input.is_off() => {
+            format!("LUFS, na vyladenom bode {point}. Efekty dostávajú, čo majú.")
+        }
+        Some(off) => {
+            let how = if off < 0.0 { "slabšie" } else { "silnejšie" };
+            let by = number(off.abs());
+            format!("LUFS, vyladené na {point}. Do efektov ide o {by} dB {how}, než majú dostať.")
+        }
+    }
+}
+
+/// When a source comes and how long it waits.
+#[must_use]
+pub fn sync(way: &Way) -> String {
+    let comes = if way.late.abs() < 0.05 {
+        "Tento zdroj prichádza medzi prvými".to_owned()
+    } else {
+        format!(
+            "Tento zdroj prichádza o {} ms neskôr než tie prvé",
+            number(way.late)
+        )
+    };
+    if way.is_too_late() {
+        let by = number(-way.before);
+        format!("{comes}, a to je o {by} ms priveľa: v streame zaznie neskôr než ostatné.")
+    } else {
+        format!(
+            "{comes}. Pred efektmi preto čaká {} ms.",
+            number(way.before)
+        )
+    }
+}
+
+/// What an insert does and why it is there.
+#[must_use]
+pub fn purpose(insert: &InsertView, key: Option<&str>) -> Vec<String> {
+    match insert {
+        InsertView::Plugins { names } => {
+            let mut said: Vec<_> = names.iter().map(|name| plugin(short(name)).into()).collect();
+            // Two of the same kind are explained once.
+            said.dedup();
+            said
+        }
+        InsertView::Gate { keyed: false, .. } => vec![
+            "Keď nikto nehovorí, stíši mikrofón, aby do streamu nešiel ruch z pódia. Keď zaznie hlas, otvorí sa."
+                .into(),
+        ],
+        InsertView::Gate { keyed: true, .. } => {
+            let key = key.unwrap_or("iná skupina");
+            vec![format!(
+                "Keď hrá {key}, táto skupina ustúpi, aby bolo rozumieť. Keď {key} stíchne, vráti sa."
+            )]
+        }
+        InsertView::Compressor { .. } => vec![
+            "Nad prahom zvuk pritlačí, aby rozdiel medzi tichým a hlasným nebol taký veľký.".into(),
+        ],
+        InsertView::BrickWall { .. } => vec![
+            "Strop, nad ktorý sa zvuk nedostane: zachytí tlesknutie alebo výkrik tesne pri mikrofóne."
+                .into(),
+        ],
+        InsertView::Equaliser { .. } => {
+            vec!["Pevne nastavená farba zvuku: uberie alebo pridá v daných pásmach.".into()]
+        }
+    }
+}
+
+/// What a plug-in does that the stream is known to use.
+fn plugin(name: &str) -> &'static str {
+    let name = name.to_lowercase();
+    if name.contains("deess") {
+        "Uberá ostré sykavky, len keď zaznejú."
+    } else if name.contains("limit") {
+        "Dotiahne hlasitosť a zachytí špičky, aby nič nebolo priveľmi hlasné."
+    } else if name.contains("comp") {
+        "Vyrovnáva hlasitosť: silné miesta pritlačí v tých pásmach, kde vyčnievajú."
+    } else if name.contains("eq") {
+        "Priebežne vyrovnáva farbu zvuku podľa naučeného profilu."
+    } else {
+        "Plugin v ceste zvuku."
+    }
+}
+
+/// Whom a change concerns.
+#[must_use]
+pub fn whose(at: &Place, name: &str) -> String {
+    match at {
+        Place::Submaster(_) => {
+            format!("Je spoločný pre celú skupinu {name}. Zmena platí pre všetky jej zdroje.")
+        }
+        Place::Source { .. } | Place::Strip(_) => format!("Má ho {name} len pre seba."),
+    }
+}
+
+/// What a device costs in time.
+#[must_use]
+pub fn takes(ms: f64) -> String {
+    if ms > 0.05 {
+        format!(
+            "Potrebuje na prácu {} ms. Ostatné zdroje o to dlhšie čakajú, takže súlad ostáva aj po vypnutí.",
+            number(ms)
+        )
+    } else {
+        "Nepotrebuje žiadny čas navyše.".into()
+    }
+}
+
+/// How a chain of plug-ins is.
+#[must_use]
+pub fn health(chain: &ChainStatus) -> String {
+    let state = match chain.state {
+        ChainState::Running => "Beží.",
+        ChainState::Off => "Je vypnutý, zvuk ide popri ňom.",
+        ChainState::Starting => "Štartuje, zvuk ide zatiaľ popri ňom.",
+        ChainState::Failed => "Nedá sa spustiť, zvuk ide popri ňom.",
+    };
+    let mut said = state.to_owned();
+    if chain.missed > 0 {
+        said += &format!(" Nestihol {}×.", chain.missed);
+    }
+    if chain.restarts > 0 {
+        said += &format!(" Reštartovaný {}×.", chain.restarts);
+    }
+    if let Some(problem) = &chain.problem {
+        said += &format!(" Naposledy: {problem}");
+    }
+    said
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sx_proto::InsertId;
+
+    fn input(lately: Option<f64>, point: Option<f64>) -> String {
+        strength(&Input {
+            now: None,
+            lately,
+            point,
+        })
+    }
+
+    #[test]
+    fn the_strength_is_a_sentence() {
+        let minus = '\u{2212}';
+        assert_eq!(
+            input(Some(-29.4), Some(-23.0)),
+            format!(
+                "LUFS, vyladené na {minus}23.0. Do efektov ide o 6.4 dB slabšie, než majú dostať."
+            )
+        );
+        assert!(input(Some(-19.0), Some(-23.0)).contains("4.0 dB silnejšie"));
+        assert!(input(Some(-23.5), Some(-23.0)).contains("na vyladenom bode"));
+        assert!(input(None, Some(-23.0)).ends_with("Teraz je tu ticho."));
+        assert!(input(Some(-23.0), None).contains("nie je určený"));
+    }
+
+    #[test]
+    fn a_late_source_is_told_as_such() {
+        let way = |late, before| Way {
+            late,
+            before,
+            ..Way::default()
+        };
+        assert_eq!(
+            sync(&way(0.0, 401.25)),
+            "Tento zdroj prichádza medzi prvými. Pred efektmi preto čaká 401.3 ms."
+        );
+        assert_eq!(
+            sync(&way(199.0, 0.0)),
+            "Tento zdroj prichádza o 199.0 ms neskôr než tie prvé. Pred efektmi preto čaká 0.0 ms."
+        );
+        assert!(sync(&way(600.0, -12.0)).contains("o 12.0 ms priveľa"));
+    }
+
+    #[test]
+    fn everything_in_the_way_says_why_it_is_there() {
+        let plugins = |names: &[&str]| InsertView::Plugins {
+            names: names.iter().map(|name| (*name).to_owned()).collect(),
+        };
+        let of = |name| purpose(&plugins(&[name]), None).remove(0);
+        for (name, word) in [
+            ("smart:comp 2", "Vyrovnáva hlasitosť"),
+            ("smart:limit", "špičky"),
+            ("smart:EQ 4", "profilu"),
+            ("smart:deess", "sykavky"),
+            ("sx-testplug", "Plugin"),
+        ] {
+            assert!(of(name).contains(word), "{name}");
+        }
+        assert_eq!(purpose(&plugins(&["a:comp", "a:limit"]), None).len(), 2);
+        let gate = |keyed| InsertView::Gate { keyed, site: None };
+        assert!(purpose(&gate(false), None)[0].contains("nikto nehovorí"));
+        assert!(purpose(&gate(true), Some("HANDS"))[0].starts_with("Keď hrá HANDS,"));
+        assert!(purpose(&gate(true), None)[0].contains("iná skupina"));
+        for (ours, word) in [
+            (InsertView::Compressor { site: None }, "pritlačí"),
+            (InsertView::BrickWall { site: None }, "Strop"),
+            (InsertView::Equaliser { site: None }, "farba"),
+        ] {
+            assert!(purpose(&ours, None)[0].contains(word));
+        }
+    }
+
+    #[test]
+    fn whom_it_concerns_and_what_it_takes() {
+        let group = Place::Submaster("speech".into());
+        assert!(whose(&group, "SPEECH").contains("celú skupinu SPEECH"));
+        let strip = Place::Strip("voice".into());
+        assert_eq!(whose(&strip, "VOICE"), "Má ho VOICE len pre seba.");
+        assert!(takes(142.7).contains("142.7 ms"));
+        assert!(takes(0.0).contains("žiadny"));
+    }
+
+    #[test]
+    fn a_chain_says_how_it_is() {
+        let mut chain = ChainStatus {
+            insert: InsertId {
+                at: Place::Strip("voice".into()),
+                nth: 0,
+            },
+            state: ChainState::Running,
+            latency_ms: 50.0,
+            problem: None,
+            restarts: 0,
+            missed: 0,
+        };
+        assert_eq!(health(&chain), "Beží.");
+        (chain.missed, chain.restarts) = (3, 1);
+        chain.problem = Some("it crashed".into());
+        let said = "Beží. Nestihol 3×. Reštartovaný 1×. Naposledy: it crashed";
+        assert_eq!(health(&chain), said);
+        for (state, word) in [
+            (ChainState::Off, "vypnutý"),
+            (ChainState::Starting, "Štartuje"),
+            (ChainState::Failed, "Nedá sa spustiť"),
+        ] {
+            chain.state = state;
+            assert!(health(&chain).contains(word));
+        }
+    }
+}

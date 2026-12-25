@@ -19,6 +19,20 @@ pub struct Values {
     pub strips: Vec<StripValues>,
     pub submasters: Vec<SoundValues>,
     pub stream: StreamValues,
+    /// In the order of [`crate::Desk::all_inserts`].
+    pub inserts: Vec<InsertValues>,
+}
+
+/// The sound at an insert: the highest levels since the values before, left
+/// and right, in dB.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct InsertValues {
+    pub before: [f32; 2],
+    pub behind: [f32; 2],
+    /// The most a device of ours lowered it by, in dB: nothing or less. A
+    /// plug-in does not tell.
+    pub lowers_db: f32,
 }
 
 /// A sound: the highest level since the values before, left and right, in dB,
@@ -30,7 +44,12 @@ pub struct SoundValues {
     /// The same before the fader, pan and mute; nothing from an engine that
     /// does not tell it yet, and for the stream, which has no fader.
     pub before: Option<[f32; 2]>,
+    /// Before the fader, behind the inserts.
     pub loud: Loud,
+    /// As it comes to the inserts: of a strip the chosen source behind its
+    /// trim, of a submaster the sum of its strips. Nothing for the stream, and
+    /// from an engine older than 0.9.
+    pub input: Loud,
 }
 
 /// Loudness in LUFS; nothing for silence and before enough was heard.

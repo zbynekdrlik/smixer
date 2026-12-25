@@ -1,0 +1,290 @@
+//! How strongly a sound comes to its devices, against what they were tuned for.
+
+use std::collections::VecDeque;
+
+use sx_proto::{HEARD_S, HISTORY_S, POINT_LUFS, SILENCE_DB, TRIM_DB};
+
+/// So near to its point a sound is as it should be, in LU, as in fohmixer.
+pub const FINE: f64 = 1.0;
+/// The spring's room below the point and above it, in LU.
+pub const ROOM: (f64, f64) = (-13.0, 9.0);
+/// What is judged: so many values, and none of them older than so many.
+const JUDGED: usize = 10;
+const RECENT: usize = 45;
+/// Fewer say nothing.
+const LEAST: usize = 3;
+
+/// Where a sound lies.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Input {
+    /// The last three seconds, without the pauses of a voice; nothing in
+    /// silence.
+    pub now: Option<f64>,
+    /// What it was in the last while: the one that a decision rests on.
+    pub lately: Option<f64>,
+    /// What its devices were tuned for; nothing until somebody says it.
+    pub point: Option<f64>,
+}
+
+impl Input {
+    /// How far it was from the point lately, in LU: above nothing is too strong.
+    #[must_use]
+    pub fn off(&self) -> Option<f64> {
+        Some(self.lately? - self.point?)
+    }
+
+    /// Whether somebody should do something.
+    #[must_use]
+    pub fn is_off(&self) -> bool {
+        self.off().is_some_and(|off| off.abs() > FINE)
+    }
+
+    /// How far it is right now.
+    #[must_use]
+    pub fn off_now(&self) -> Option<f64> {
+        Some(self.now? - self.point?)
+    }
+
+    /// The trim that brings it to the point, when it has `trim` now.
+    #[must_use]
+    pub fn mended(&self, trim: f64) -> Option<f64> {
+        let trim = tenth(trim - self.off()?);
+        Some(trim.clamp(TRIM_DB.0, TRIM_DB.1))
+    }
+}
+
+/// To a tenth: nobody hears less.
+#[must_use]
+pub fn tenth(value: f64) -> f64 {
+    (value * 10.0).round() / 10.0
+}
+
+/// The loudness that a point can be: what it was lately.
+#[must_use]
+pub fn as_point(lufs: f64) -> f64 {
+    tenth(lufs).clamp(POINT_LUFS.0, POINT_LUFS.1)
+}
+
+/// How loud a sound was in the last while, in the middle of what was heard:
+/// a shout or a wrong word does not move it. Nothing after a long silence.
+#[must_use]
+pub fn lately(history: &VecDeque<Option<f32>>) -> Option<f64> {
+    let heard = history.iter().rev().take(RECENT).flatten();
+    let mut heard: Vec<f64> = heard.take(JUDGED).copied().map(f64::from).collect();
+    if heard.len() < LEAST {
+        return None;
+    }
+    heard.sort_by(f64::total_cmp);
+    let half = heard.len() / 2;
+    Some(if heard.len().is_multiple_of(2) {
+        f64::midpoint(heard[half - 1], heard[half])
+    } else {
+        heard[half]
+    })
+}
+
+/// Whether nothing was heard in all of it.
+#[must_use]
+pub fn is_silent(history: &VecDeque<Option<f32>>) -> bool {
+    history.iter().all(Option::is_none)
+}
+
+/// A loudness as it is told; nothing for silence.
+#[must_use]
+pub fn told(lufs: Option<f32>) -> Option<f64> {
+    lufs.filter(|lufs| *lufs > SILENCE_DB).map(f64::from)
+}
+
+/// A loudness or a gain in words, with a real minus.
+#[must_use]
+pub fn number(value: f64) -> String {
+    let value = tenth(value) + 0.0;
+    let sign = if value < 0.0 { "\u{2212}" } else { "" };
+    format!("{sign}{:.1}", value.abs())
+}
+
+/// The same with a plus.
+#[must_use]
+pub fn signed(value: f64) -> String {
+    let words = number(value);
+    if tenth(value) > 0.0 {
+        format!("+{words}")
+    } else {
+        words
+    }
+}
+
+/// Where something that is `off` LU from the point is on the spring's picture,
+/// in percent from the left. What is further away stays at the edge.
+#[must_use]
+pub fn along(off: f64) -> f64 {
+    (off.clamp(ROOM.0, ROOM.1) - ROOM.0) / (ROOM.1 - ROOM.0) * 100.0
+}
+
+/// The spring from the point to `off` LU, for a picture of 100 by 100.
+#[must_use]
+pub fn spring(off: f64) -> String {
+    /// A turn of it for so much, in percent.
+    const TURN: f64 = 4.5;
+    let (from, to) = (along(0.0), along(off));
+    let turns = ((to - from).abs() / TURN).floor();
+    let mut line = format!("{from:.2},50");
+    let mut nth = 1.0;
+    // The first and the last piece are half a turn long.
+    while nth <= turns {
+        let x = from + (to - from) * (nth - 0.5) / turns;
+        let y = if nth % 2.0 == 1.0 { 30 } else { 70 };
+        line += &format!(" {x:.2},{y}");
+        nth += 1.0;
+    }
+    line + &format!(" {to:.2},50")
+}
+
+/// How much of the picture of a history lies above its point, in LU.
+pub const ABOVE: f64 = 12.0;
+/// The same below.
+pub const BELOW: f64 = 18.0;
+
+/// Where a loudness is in the picture of a history around `middle`, from the top
+/// in percent.
+#[must_use]
+pub fn down(lufs: f64, middle: f64) -> f64 {
+    ((middle + ABOVE - lufs) / (ABOVE + BELOW) * 100.0).clamp(0.0, 100.0)
+}
+
+/// The lines of a history around `middle` with `trim` added to it, for a picture
+/// of 100 by 100: the newest value is at the right edge, and a silence is a gap.
+#[must_use]
+pub fn lines(history: &VecDeque<Option<f32>>, trim: f64, middle: f64) -> String {
+    let steps = f64::from(HISTORY_S / HEARD_S - 1);
+    let mut path = String::new();
+    let mut open = false;
+    for (age, value) in history.iter().rev().enumerate() {
+        let Some(value) = value else {
+            open = false;
+            continue;
+        };
+        let x = 100.0 - age as f64 / steps * 100.0;
+        let y = down(f64::from(*value) + trim, middle);
+        let to = if open { 'L' } else { 'M' };
+        path += &format!("{to}{x:.2} {y:.2}");
+        // A lone value is a dot.
+        if !open {
+            path += "h0";
+        }
+        open = true;
+    }
+    path
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn input(lately: f64, point: Option<f64>) -> Input {
+        Input {
+            now: Some(-20.0),
+            lately: Some(lately),
+            point,
+        }
+    }
+
+    #[test]
+    fn what_is_off_the_point_can_be_mended() {
+        let weak = input(-29.4, Some(-23.0));
+        assert!((weak.off().unwrap() + 6.4).abs() < 1e-9);
+        assert!(weak.is_off());
+        assert_eq!(weak.off_now(), Some(3.0));
+        assert_eq!(weak.mended(14.0), Some(20.4));
+        assert_eq!(weak.mended(38.0), Some(40.0));
+        for (lately, off) in [(-24.0, false), (-22.0, false), (-21.9, true), (-24.1, true)] {
+            assert_eq!(input(lately, Some(-23.0)).is_off(), off, "{lately}");
+        }
+        // Nobody knows where it should be, or it says nothing.
+        let unknown = input(-29.4, None);
+        assert_eq!((unknown.off(), unknown.mended(0.0)), (None, None));
+        assert!(!unknown.is_off());
+        assert_eq!(unknown.off_now(), None);
+        let silent = Input {
+            lately: None,
+            ..weak
+        };
+        assert!(!silent.is_off());
+    }
+
+    #[test]
+    fn a_point_can_be_kept_as_it_is_heard() {
+        assert_eq!([-23.04, 3.0, -99.0].map(as_point), [-23.0, 0.0, -60.0]);
+    }
+
+    #[test]
+    fn a_single_shout_does_not_count_and_a_long_silence_says_nothing() {
+        let of = |values: &[Option<f32>]| lately(&values.iter().copied().collect());
+        let some = |value: f32| Some(value);
+        assert_eq!(of(&[]), None);
+        assert!(is_silent(&[None, None].into()));
+        assert!(!is_silent(&[None, some(-60.0)].into()));
+        assert_eq!(of(&[some(-20.0), None, some(-22.0)]), None);
+        assert_eq!(
+            of(&[some(-20.0), None, some(-2.0), some(-22.0)]),
+            Some(-20.0)
+        );
+        assert_eq!(
+            of(&[some(-20.0), some(-22.0), some(-23.0), some(-2.0)]),
+            Some(-21.0)
+        );
+        // The last ten that were heard.
+        let mut long: Vec<_> = (0..20).map(|nth| some(-(nth as f32))).collect();
+        assert_eq!(of(&long), Some(-14.5));
+        long.extend([None; 35]);
+        assert_eq!(of(&long), Some(-14.5));
+        long.extend([None; 7]);
+        assert_eq!(of(&long), Some(-18.0));
+        long.push(None);
+        assert_eq!(of(&long), None);
+    }
+
+    #[test]
+    fn silence_is_no_number() {
+        assert_eq!(told(Some(-23.5)), Some(-23.5));
+        assert_eq!([told(Some(-120.0)), told(None)], [None, None]);
+        let numbers = [-23.04, 0.0, -0.04, 5.55].map(number);
+        assert_eq!(numbers, ["\u{2212}23.0", "0.0", "0.0", "5.6"]);
+        let signed = [6.4, -3.8, 0.04, -0.04].map(signed);
+        assert_eq!(signed, ["+6.4", "\u{2212}3.8", "0.0", "0.0"]);
+    }
+
+    #[test]
+    fn a_spring_reaches_from_the_point_to_the_sound() {
+        assert_eq!(
+            [-13.0, 9.0, -40.0, 40.0].map(along),
+            [0.0, 100.0, 0.0, 100.0]
+        );
+        assert!((along(0.0) - 59.09).abs() < 0.01);
+        assert_eq!(spring(0.0), "59.09,50 59.09,50");
+        // Three turns of 4.5 % for 3 LU, which are 13.6 %.
+        assert_eq!(spring(-3.0), "59.09,50 56.82,30 52.27,70 47.73,30 45.45,50");
+        assert_eq!(spring(1.5), "59.09,50 62.50,30 65.91,50");
+    }
+
+    #[test]
+    fn a_history_is_drawn_from_its_newest_value_back() {
+        assert_eq!(
+            [-11.0, -23.0, -41.0].map(|l| down(l, -23.0)),
+            [0.0, 40.0, 100.0]
+        );
+        assert_eq!([0.0, -90.0].map(|l| down(l, -23.0)), [0.0, 100.0]);
+        let history = [Some(-30.0), None, Some(-26.0), Some(-23.0)].into();
+        assert_eq!(
+            lines(&history, 0.0, -23.0),
+            "M100.00 40.00h0L99.67 50.00M99.00 63.33h0"
+        );
+        assert_eq!(
+            lines(&history, 3.0, -23.0),
+            "M100.00 30.00h0L99.67 40.00M99.00 53.33h0"
+        );
+        assert_eq!(lines(&VecDeque::new(), 0.0, -23.0), "");
+        let whole = [Some(-23.0); 300].into();
+        assert!(lines(&whole, 0.0, -23.0).ends_with("L0.00 40.00"));
+    }
+}
