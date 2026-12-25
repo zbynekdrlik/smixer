@@ -501,6 +501,12 @@ test('switching off wants a second press, and on again is on', async ({ page }) 
   await page.reload();
   await expect(page.getByTestId('state')).toHaveText('SWITCHED OFF');
   await dark();
+  // A plug-in of it says why there is nothing to see.
+  await row(page, 'HAND 1').locator('..').getByRole('button', { name: /SX-TESTPLUG/ }).first().click();
+  await expect(page.getByTestId('health')).toHaveText('Mixér je vypnutý. Pluginy sa spustia s ním.');
+  await expect(page.getByText('Koľko času potrebuje, sa ukáže, keď beží.')).toBeVisible();
+  await expect(page.getByText('Nepotrebuje žiadny čas')).toHaveCount(0);
+  await toMap(page);
   await engine.click();
   await page.getByRole('button', { name: 'SWITCH ON' }).click();
   await expect(page.getByTestId('state')).toHaveText(/ALL IS WELL|LOOK HERE|SOMETHING IS WRONG/, {

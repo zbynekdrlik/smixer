@@ -314,7 +314,9 @@ mod tests {
         for wrong in ["123", "1234567890123", "12a4", "", "１２３４"] {
             assert!(matches!(set_pin(&data, wrong), Err(PinError::Digits)));
         }
-        set_pin(&data, "123456").unwrap();
+        // As Windows PowerShell hands it over: a mark before it, a line's end
+        // behind it.
+        set_pin(&data, "\u{feff}123456\r\n").unwrap();
         assert!(login.has_pin());
         // As OWASP wants it at least.
         let kept = std::fs::read_to_string(data.join("pin")).unwrap();
