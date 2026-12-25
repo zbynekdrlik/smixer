@@ -129,6 +129,20 @@ fn at_a_limit_there_is_sound_and_a_fault() {
 }
 
 #[test]
+fn one_high_sample_is_a_fault_though_it_has_little_power() {
+    let one = [0.5; 8];
+    for (height, faults) in [(1.0, 1), (0.9, 0)] {
+        let (mut two, mut rest) = (one, [0.0; 8]);
+        two[3] = height;
+        rest[3] = height - 0.5;
+        assert!(power(&rest) < 0.1 * power(&two));
+        let mut found = Found::default();
+        found.moment(0, 1, [&one, &two, &rest]);
+        assert_eq!(found.faults.len(), faults, "{height}");
+    }
+}
+
+#[test]
 fn faults_near_each_other_are_one() {
     let at = |at: u64| (at, 1.0, 0.0);
     assert_eq!(found(&[at(10), at(11), at(14)]), [(10, 15)]);
@@ -225,6 +239,9 @@ fn only_the_heaviest_faults_are_written() {
     let told = is.to_string();
     assert_eq!(told.matches(" of the first").count(), WRITTEN);
     assert!(told.ends_with("\n  and 3 lighter ones"), "{told}");
+    let faults = is.faults[..WRITTEN].to_vec();
+    let all_written = Difference { faults, ..is };
+    assert!(all_written.to_string().ends_with(" dB are left"));
 }
 
 #[test]
