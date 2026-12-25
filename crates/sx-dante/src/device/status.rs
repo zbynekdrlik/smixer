@@ -24,9 +24,9 @@ const GONE: u64 = 10;
 /// - what the processor puts out for it is stamped
 ///   `t + later[c] + receive + send`.
 ///
-/// So [`NetworkTime::total`] is what a mixer takes off the delay it is to have
-/// from stamp to stamp. A receiver of our output adds its own latency, as it
-/// would for any sender.
+/// So [`NetworkTime::received`] and `send` are what a mixer takes off the delay
+/// it is to have from stamp to stamp. A receiver of our output adds its own
+/// latency, as it would for any sender.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct NetworkTime {
     /// From a block's start to the block in the processor's hands.
@@ -39,9 +39,9 @@ pub struct NetworkTime {
 }
 
 impl NetworkTime {
-    /// From channel `channel`'s stamp to the stamp of the output made from it.
-    pub fn total(&self, channel: usize) -> u64 {
-        self.later.get(channel).copied().unwrap_or(0) + self.receive + self.send
+    /// Per receive channel, from its stamp to the processor's hands.
+    pub fn received(&self) -> impl Iterator<Item = u64> {
+        self.later.iter().map(|later| later + self.receive)
     }
 }
 

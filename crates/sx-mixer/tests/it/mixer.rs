@@ -80,9 +80,12 @@ fn a_voice_is_heard_in_the_stream_when_and_as_loud_as_it_was_set() {
     assert_eq!(dante.in_hand_us, 40_000);
     // A thread never wakes in the very microsecond.
     assert!(dante.behind_us > 0);
-    // What is left of the 500 ms after the network's part.
+    // The faders stand 250 ms before the stream: the 40 ms, the limiter's 1.5
+    // and what is held. The rest waits before them, after the network's part.
+    let held = status.held_ms[0];
+    assert!((held - 208.5).abs() < 1e-6, "{held} ms");
     let wait = status.waits_ms[0][0];
-    assert!((300.0..460.0).contains(&wait), "{wait} ms");
+    assert!((90.0..250.0).contains(&wait), "{wait} ms");
 
     assert!(
         stage.silent(),

@@ -67,7 +67,7 @@ New here: the bus graph, the delay lines, the simple dynamics of 5.4, the page.
 - **Separate processes:** the engine, the server with the page, and one process per plug-in chain. The engine plays on when any other of them fails or is updated.
 - **It runs in the signed-in desktop session**, as Live does today, because the plug-ins open windows.
 - **The graph is fixed by a site file:** sources, strips, submasters, outputs. The file with real names stays outside this repository.
-- **Delay.** One value for the whole mixer. Per source only its lateness. The engine takes the lateness, the network legs and the latency the plug-ins report from the total and waits the rest. Changing a plug-in can then never shift the sound.
+- **Delay.** One value for the whole mixer. Per source only its lateness. The engine takes the lateness, the network legs and the latency the plug-ins report from the total and waits the rest. Changing a plug-in can then never shift the sound. A part of the wait lies behind the strips' faders (`faders_ahead_ms`), as in Live's set, so that a mute meets the same sound there and here (#9).
 - **Two venues.** A strip has one source per venue and one per way it arrives (cable, Wi-Fi), and exactly one is chosen. Both at once is not possible.
 - **Rig contract.** Status, settings and on/off for dcontroller's map, version 2. dcontroller gives the Dante names.
 - **Security.** The page and the API need a login, as fohmixer does.

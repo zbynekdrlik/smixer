@@ -41,21 +41,11 @@ impl Lowest {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub(crate) struct SourceShared {
     pub peak: Peak,
-    /// Frames of the total delay that nothing else on the source's path needs:
-    /// what is left for its lateness and its wait.
-    pub room: AtomicI64,
-}
-
-impl SourceShared {
-    pub fn new(room: i64) -> Self {
-        Self {
-            peak: Peak::default(),
-            room: AtomicI64::new(room),
-        }
-    }
+    /// Frames its inserts add.
+    pub latency: AtomicI64,
 }
 
 /// The levels of a sound before its fader and after it.
@@ -68,13 +58,22 @@ pub(crate) struct Levels {
 #[derive(Debug, Default)]
 pub(crate) struct StripShared {
     pub levels: Levels,
+    /// Frames its own inserts add.
+    pub latency: AtomicI64,
     pub sources: Vec<SourceShared>,
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct SubmasterShared {
+    pub levels: Levels,
+    /// Frames its inserts add.
+    pub latency: AtomicI64,
 }
 
 #[derive(Debug, Default)]
 pub(crate) struct Shared {
     pub strips: Vec<StripShared>,
-    pub submasters: Vec<Levels>,
+    pub submasters: Vec<SubmasterShared>,
     pub stream: Peak,
     pub limiter: Lowest,
     pub blocks: AtomicU64,

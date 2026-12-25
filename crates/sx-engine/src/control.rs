@@ -6,11 +6,11 @@ use std::sync::atomic::Ordering::Relaxed;
 
 use sx_dsp::pan;
 
-use crate::engine::{Settings, SourceSettings, StripSettings, Tap};
+use crate::engine::{Plan, Settings, SourceSettings, StripSettings, Tap};
 use crate::shared::Shared;
-use crate::site::{Site, SiteError, SourceSite, within};
+use crate::site::{Site, SiteError, SourceSite, StripSite, within};
 use crate::state::{as_set, fader, fader_db};
-use crate::{Surroundings, frames};
+use crate::{Surroundings, frames, look_ahead};
 use sx_proto::{LATE_MS, Listen, SourceState, State, StripState, SubmasterState, TRIM_DB};
 
 /// Why something was not changed.
@@ -18,7 +18,9 @@ use sx_proto::{LATE_MS, Listen, SourceState, State, StripState, SubmasterState, 
 pub enum ChangeError {
     #[error("there is no {what} {id:?}")]
     Unknown { what: &'static str, id: String },
-    #[error("{who} would need {missing_ms:.1} ms more than the total delay of {total_ms} ms has")]
+    #[error(
+        "{who} would need {missing_ms:.1} ms more than the total delay of {total_ms} ms has before the faders"
+    )]
     TooLate {
         who: String,
         missing_ms: f64,
@@ -59,20 +61,24 @@ pub struct Health {
     pub restarts: u64,
     /// Blocks an insert returned broken and that were silenced.
     pub broken: u64,
-    /// What each source of each strip waits, in frames. Less than nothing: its
-    /// path needs that much more time than there is, and it is heard late.
+    /// What each source of each strip waits before the strip's fader, in
+    /// frames. Less than nothing: its way there needs that much more time than
+    /// there is, and it is heard late.
     pub waits: Vec<Vec<i64>>,
+    /// What the sound of each strip waits behind its fader, in frames.
+    pub held: Vec<i64>,
 }
 
-/// How long the network takes for each source, against what the mixer was
-/// built for.
+/// How long the network takes, in frames.
 pub(crate) struct Network {
-    /// Frames the mixer was built for.
-    built: i64,
     /// The input channels of every source of every strip.
     inputs: Vec<Vec<[usize; 2]>>,
-    /// Frames its sound comes later than that.
-    later: Vec<Vec<i64>>,
+    /// From the stamps of its sound to the mixer.
+    receive: Vec<Vec<i64>>,
+    /// The same for channels nobody told of.
+    built: i64,
+    /// From the end of the mixer to the stream's stamp.
+    send: i64,
 }
 
 impl Network {
@@ -82,18 +88,28 @@ impl Network {
             .map(|strip| strip.sources.iter().map(|s| s.inputs(on.inputs)).collect())
             .collect();
         Self {
-            built: on.network as i64,
-            later: inputs
+            receive: inputs
                 .iter()
-                .map(|sources| vec![0; sources.len()])
+                .map(|sources| vec![on.receive as i64; sources.len()])
                 .collect(),
+            built: on.receive as i64,
+            send: on.send as i64,
             inputs,
         }
     }
 
-    fn later(&self, strip: usize, source: usize) -> i64 {
-        let later = self.later.get(strip).and_then(|strip| strip.get(source));
-        later.copied().unwrap_or(0)
+    fn receive(&self, strip: usize, source: usize) -> i64 {
+        let receive = self.receive.get(strip).and_then(|s| s.get(source));
+        receive.copied().unwrap_or(self.built)
+    }
+
+    /// What it leaves of the times that end at the stream's stamp.
+    fn plan(&self, site: &Site) -> Plan {
+        let after = self.send + look_ahead(site.rate);
+        Plan {
+            total: frames(site.total_ms, site.rate) - after,
+            faders_ahead: frames(site.faders_ahead_ms, site.rate) - after,
+        }
     }
 }
 
@@ -128,7 +144,7 @@ pub(crate) fn settings(site: &Site, state: &State, network: &Network) -> Setting
                     let (trim_db, late_ms) = as_set(source, set);
                     SourceSettings {
                         trim: 10_f64.powf(trim_db / 20.0),
-                        late: frames(late_ms, site.rate) + network.later(place, nth),
+                        late: frames(late_ms, site.rate) + network.receive(place, nth),
                     }
                 })
                 .collect(),
@@ -153,6 +169,7 @@ pub(crate) fn settings(site: &Site, state: &State, network: &Network) -> Setting
         strips: strips.collect(),
         submasters: submasters.collect(),
         listen: listen.unwrap_or_default(),
+        plan: network.plan(site),
     }
 }
 
@@ -239,22 +256,42 @@ impl Control {
         Ok(())
     }
 
-    /// Frames that are left for the lateness of a source and its wait.
-    fn room(&self, strip: usize, source: usize) -> i64 {
-        let strips = &self.shared.strips;
-        let said = strips.get(strip).and_then(|s| s.sources.get(source));
-        said.map_or(0, |said| said.room.load(Relaxed)) - self.network.later(strip, source)
+    /// Frames the inserts of a strip's submaster add.
+    fn behind(&self, strip: &StripSite) -> i64 {
+        let submasters = self.site.submasters.iter().zip(&self.shared.submasters);
+        let mut submasters = submasters.filter(|(site, _)| site.id == strip.submaster);
+        let submaster = submasters.next();
+        submaster.map_or(0, |(_, said)| said.latency.load(Relaxed))
     }
 
-    /// Says how many frames the network takes for each input channel, from a
-    /// sample's stamp at its sender to the stamp of the stream made of it at
-    /// once. The waits take it up, so the total delay stays what it is.
-    pub fn set_network(&mut self, takes: &[usize]) {
+    /// Frames that are left before the fader for the lateness of a source and
+    /// its wait.
+    fn room(&self, place: usize, nth: usize) -> i64 {
+        let strip = self.site.strips.get(place);
+        let after = strip.map_or(0, |strip| self.behind(strip));
+        let before = self.shared.strips.get(place).map_or(0, |strip| {
+            let source = strip.sources.get(nth);
+            let source = source.map_or(0, |source| source.latency.load(Relaxed));
+            source + strip.latency.load(Relaxed)
+        });
+        let plan = self.network.plan(&self.site);
+        plan.room(before, after) - self.network.receive(place, nth)
+    }
+
+    /// Says how many frames the network takes: for each input channel from a
+    /// sample's stamp at its sender to the block it comes in, and from the
+    /// block the stream leaves in to its stamp. The waits take it up, so the
+    /// total delay stays what it is, and the strips' faders where they are.
+    /// Sound that is behind the faders already went there by what was known
+    /// then: after a change of `receive` for all channels it is heard off by
+    /// that change, until it is over.
+    pub fn set_network(&mut self, receive: &[usize], send: usize) {
         let network = &mut self.network;
-        let sources = network.inputs.iter().zip(&mut network.later);
-        for (inputs, later) in sources.flat_map(|(i, l)| i.iter().zip(l)) {
-            let takes = inputs.iter().filter_map(|input| takes.get(*input)).max();
-            *later = takes.map_or(0, |takes| *takes as i64 - network.built);
+        network.send = send as i64;
+        let sources = network.inputs.iter().zip(&mut network.receive);
+        for (inputs, kept) in sources.flat_map(|(i, k)| i.iter().zip(k)) {
+            let takes = inputs.iter().filter_map(|input| receive.get(*input)).max();
+            *kept = takes.map_or(network.built, |takes| *takes as i64);
         }
         self.tell();
     }
@@ -326,7 +363,7 @@ impl Control {
     /// # Errors
     ///
     /// Fails when there is no such source, when the value is out of range, and
-    /// when the total delay has no room for it.
+    /// when the total delay has no room for it before the strip's fader.
     pub fn set_late(&mut self, strip: &str, source: &str, ms: f64) -> Result<(), ChangeError> {
         let who = || format!("the source {source:?} of the strip {strip:?}");
         let ms = within(who, "a lateness (ms) of", ms, LATE_MS)?;
@@ -401,8 +438,8 @@ impl Control {
                 .iter()
                 .map(|s| s.sources.iter().map(|s| s.peak.take()).collect())
                 .collect(),
-            submasters: submasters.iter().map(|s| s.after.take()).collect(),
-            submasters_before: submasters.iter().map(|s| s.before.take()).collect(),
+            submasters: submasters.iter().map(|s| s.levels.after.take()).collect(),
+            submasters_before: submasters.iter().map(|s| s.levels.before.take()).collect(),
             stream: self.shared.stream.take(),
             limiter: self.shared.limiter.take(),
         }
@@ -420,12 +457,16 @@ impl Control {
             });
             sources.collect()
         });
+        let plan = self.network.plan(&self.site);
+        let held = self.site.strips.iter();
+        let held = held.map(|strip| plan.held(self.behind(strip)));
         Health {
             blocks: shared.blocks.load(Relaxed),
             lost_frames: shared.lost_frames.load(Relaxed),
             restarts: shared.restarts.load(Relaxed),
             broken: shared.broken.load(Relaxed),
             waits: waits.collect(),
+            held: held.collect(),
         }
     }
 }

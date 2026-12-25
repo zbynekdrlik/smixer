@@ -72,8 +72,8 @@ fn the_network_takes_its_time_and_a_late_source_s_too() {
         later: vec![0, 256],
         send: 30,
     };
-    let totals: Vec<u64> = (0..3).map(|channel| network.total(channel)).collect();
-    assert_eq!(totals, [130, 386, 130]);
+    let received: Vec<u64> = network.received().collect();
+    assert_eq!(received, [100, 356]);
 }
 
 fn kept(phase: Phase) -> KeptState {

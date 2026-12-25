@@ -7,8 +7,8 @@ mod common;
 use std::sync::atomic::Ordering::Relaxed;
 
 use common::{
-    BELL, DUCKING, Dice, INPUTS, NETWORK, RATE, TOTAL, WALL, insert, inserts, open, rig, site,
-    try_rig,
+    BELL, DUCKING, Dice, INPUTS, NETWORK, RATE, RECEIVE, SEND, TOTAL, WALL, insert, inserts, open,
+    rig, site, try_rig,
 };
 use sx_engine::{ChangeError, Listen, State, StripState};
 
@@ -85,6 +85,98 @@ fn a_delay_that_changes_moves_the_wait_with_it() {
     assert!(near(rig.stream(heard(100_000)), [0.375; 2]));
 }
 
+/// The voice alone, always the same.
+fn voice(input: &str, _: u64) -> f64 {
+    if input == "Voice" { 0.1 } else { 0.0 }
+}
+
+/// The first frame in which the stream is not what it was at `from`.
+fn changes(rig: &common::Rig, from: u64) -> Option<u64> {
+    let was = rig.stream(from);
+    let after = rig.heard.iter().filter(|(at, _)| *at > from);
+    let mut after = after.filter(|(_, h)| (h[0] - was[0]).abs() > 1e-7);
+    after.next().map(|(at, _)| *at)
+}
+
+#[test]
+fn a_strip_s_fader_meets_the_sound_a_set_time_before_the_stream() {
+    let mut site = site();
+    site.strips[0].inserts = vec![insert("b")];
+    site.submasters[1].inserts = vec![insert("d")];
+    site.submasters[0].inserts = vec![insert("e")];
+    let late = [("b", 4_096), ("d", 9_440), ("e", 30_000)];
+    let without = rig(&site, &late).control.health();
+    assert_eq!(without.held, [0; 3]);
+    site.faders_ahead_ms = 250.0;
+    let mut rig = rig(&site, &late);
+    // All that is waited is the same, and everything is heard when it was.
+    let health = rig.control.health();
+    let ahead = 24_000 - SEND as i64 - 144;
+    assert_eq!(health.held, [ahead - 9_440, ahead, 0]);
+    for ((waits, held), before) in health.waits.iter().zip(&health.held).zip(&without.waits) {
+        let together: Vec<i64> = waits.iter().map(|wait| wait + held).collect();
+        assert_eq!(&together, before);
+    }
+    rig.run(80_000, &impulse(20_000));
+    let sounds = rig.sounds();
+    assert_eq!(sounds.len(), 1, "{sounds:?}");
+    assert_eq!(sounds[0].0, heard(20_000));
+
+    // The limiter's look-ahead is a part of it, and what the network takes
+    // behind the mixer. The hall's submaster needs longer by itself.
+    let inside = 24_000 - SEND as u64;
+    for (strip, ahead) in [("voice", inside), ("band", inside), ("hall", 30_144)] {
+        let mut rig = common::rig(&site, &late);
+        rig.run(99_968, &|_, _| 0.1);
+        rig.control.mute_strip(strip, true).unwrap();
+        rig.run(150_016, &|_, _| 0.1);
+        assert_eq!(changes(&rig, 99_967), Some(99_968 + ahead), "{strip}");
+        // Behind the submasters nothing waits.
+        rig.control.mute_submaster("music", true).unwrap();
+        rig.control.mute_submaster("speech", true).unwrap();
+        rig.run(152_064, &|_, _| 0.1);
+        assert_eq!(changes(&rig, 150_015), Some(150_016 + 144));
+    }
+
+    // A chain that becomes slower takes from what is held, not from the wait.
+    rig.late["d"].store(12_000, Relaxed);
+    rig.run(99_968, &|_, _| 0.0);
+    let now = rig.control.health();
+    assert_eq!(now.waits, health.waits);
+    assert_eq!(now.held, [ahead - 12_000, ahead, 0]);
+    rig.run(260_000, &impulse(200_000));
+    assert_eq!(rig.sounds().last().unwrap().0, heard(200_000));
+    rig.run(rig.at + 60_032, &voice);
+    rig.control.mute_strip("voice", true).unwrap();
+    let from = rig.at;
+    rig.run(from + 40_064, &voice);
+    assert_eq!(changes(&rig, from - 1), Some(from + inside));
+
+    // So is it when the network takes longer than it was thought to. What is
+    // told of that is so at once, not after the next block.
+    let receive = [RECEIVE; INPUTS.len()];
+    rig.control.set_network(&receive, 3_000);
+    let now = rig.control.health();
+    let less = 3_000 - SEND as i64;
+    assert_eq!(now.waits[..2], health.waits[..2]);
+    // Nothing is held for the hall: its source waits less.
+    assert_eq!(now.waits[2], [health.waits[2][0] - less]);
+    assert_eq!(now.held, [ahead - 12_000 - less, ahead - less, 0]);
+    let room = health.waits[0][0];
+    let most = |frames: i64| frames as f64 / 96.0;
+    let set = |control: &mut sx_engine::Control, frames: i64| {
+        control.set_late("voice", "cable", most(frames)).is_ok()
+    };
+    assert!(!set(&mut rig.control, room + 1) && set(&mut rig.control, room));
+    assert!(set(&mut rig.control, 0));
+    rig.control.mute_strip("voice", false).unwrap();
+    rig.run(rig.at + 100_096, &voice);
+    rig.control.mute_strip("voice", true).unwrap();
+    let from = rig.at;
+    rig.run(from + 40_064, &voice);
+    assert_eq!(changes(&rig, from - 1), Some(from + 24_000 - 3_000));
+}
+
 /// Sound that is different in every frame of every input.
 fn noise(input: &str, at: u64) -> f64 {
     let place = INPUTS.iter().position(|i| *i == input).unwrap() as u64;
@@ -94,6 +186,7 @@ fn noise(input: &str, at: u64) -> f64 {
 /// The site with something on every path: plug-ins, a key and our own devices.
 fn full_site() -> sx_engine::Site {
     let mut site = site();
+    site.faders_ahead_ms = 100.0;
     site.strips[0].sources[0].inserts = vec![insert("a")];
     site.strips[0].inserts = vec![insert("b")];
     site.strips[1].inserts = inserts(WALL);
@@ -187,6 +280,24 @@ fn after_a_long_loss_or_a_step_back_everything_is_in_its_place_again() {
 }
 
 #[test]
+fn sound_that_waits_outlives_a_step_back() {
+    for (ahead, back) in [(0.0, 128), (0.0, 60_000), (250.0, 128), (250.0, 60_000)] {
+        let mut site = site();
+        site.faders_ahead_ms = ahead;
+        let mut rig = rig(&site, &[]);
+        rig.run(150_016, &voice);
+        let before = rig.heard.len();
+        rig.at -= back;
+        rig.run(200_000, &voice);
+        // Only the limiter begins anew.
+        let (silent, after) = rig.heard[before..].split_at(144);
+        assert!(silent.iter().all(|(_, heard)| heard[0] == 0.0));
+        let whole = after.iter().all(|(_, h)| near([h[0], h[1]], [0.1; 2]));
+        assert!(whole, "{back} frames back, {ahead} ms");
+    }
+}
+
+#[test]
 fn sound_that_waits_outlives_a_long_loss() {
     let mut rig = rig(&site(), &[]);
     rig.run(100_096, &|_, _| 0.1);
@@ -199,6 +310,30 @@ fn sound_that_waits_outlives_a_long_loss() {
     assert!(near([voice(heard(100_096) - 10_000); 2], [0.3; 2]));
     assert!(near([voice(heard(110_000)); 2], [0.0; 2]));
     assert!(near([voice(heard(130_000)); 2], [0.3; 2]));
+}
+
+#[test]
+fn sound_behind_the_faders_outlives_a_long_loss_too() {
+    let mut site = site();
+    site.faders_ahead_ms = 250.0;
+    let mut rig = rig(&site, &[]);
+    rig.run(100_096, &voice);
+    rig.at += 10_000;
+    rig.run(200_000, &voice);
+    // What was before the faders and what was behind them is heard at its
+    // time. Nothing went through the faders during the loss, so there is a
+    // second gap for it.
+    for (at, level) in [
+        (110_240, 0.1),
+        (100_000 + 24_000 - SEND as u64, 0.1),
+        (105_096 + 24_000 - SEND as u64, 0.0),
+        (110_096 + 24_000 - SEND as u64 + 4_800, 0.1),
+        (heard(100_096) - 2_000, 0.1),
+        (heard(105_096), 0.0),
+        (heard(120_000), 0.1),
+    ] {
+        assert!(near(rig.stream(at), [level; 2]), "at {at}");
+    }
 }
 
 #[test]
@@ -373,8 +508,8 @@ fn the_waits_take_up_what_the_network_really_takes() {
     let room = waits[0][0];
     // The rig was built for 1500 frames. One source comes 700 later, one 100
     // earlier; a channel nobody told of is as it was.
-    let takes = [2_200, 1_400, 1_500];
-    rig.control.set_network(&takes);
+    let takes = [1_800, 1_000, 1_100];
+    rig.control.set_network(&takes, 400);
     let now = rig.control.health().waits;
     assert_eq!(now[0][0], room - 700);
     assert_eq!(now[0][1], waits[0][1] + 100);
@@ -399,6 +534,11 @@ fn the_waits_take_up_what_the_network_really_takes() {
         _ => 0.0,
     });
     assert!(near(rig.stream(heard(20_000) - 700), [0.125; 2]));
+    // What it takes behind the mixer, it takes for all of them.
+    rig.control.set_network(&takes[..2], 500);
+    let now = rig.control.health().waits;
+    assert_eq!(now[0], [room - 800, waits[0][1]]);
+    assert_eq!(now[1], [waits[1][0] - 100]);
 }
 
 #[test]
@@ -411,11 +551,30 @@ fn a_source_that_is_too_late_is_refused_or_heard_as_early_as_it_can_be() {
     let room = 46_500 - 144 - 111;
     let mut rig = rig(&site, &[("a", 10), ("b", 100), ("c", 1)]);
     assert_eq!(rig.control.health().waits[0], [room + 10, room - 16_224]);
+    // What is held behind the faders is not there for a late source.
+    let mut held = site.clone();
+    held.faders_ahead_ms = 400.0;
+    let names = [("a", 10), ("b", 100), ("c", 1)];
+    let mut tight = common::rig(&held, &names);
+    // The network's 400 behind the mixer are a part of the 400 ms.
+    let left = 46_500 + 400 - 38_400 - 110;
+    let health = tight.control.health();
+    assert_eq!(health.waits[0], [left + 10, left - 16_224]);
+    assert_eq!(health.held[0], 38_400 - 400 - 144 - 1);
+    let most = left as f64 / 96.0;
+    tight.control.set_late("voice", "radio", most).unwrap();
+    assert_eq!(tight.control.health().waits[0][1], 0);
+    assert!(
+        tight
+            .control
+            .set_late("voice", "radio", most + 0.02)
+            .is_err()
+    );
     let before = rig.control.state().clone();
     let error = rig.control.set_late("voice", "radio", 700.0).unwrap_err();
     assert_eq!(
         error.to_string(),
-        "the source \"radio\" of the strip \"voice\" would need 218.3 ms more than the total delay of 500 ms has"
+        "the source \"radio\" of the strip \"voice\" would need 218.3 ms more than the total delay of 500 ms has before the faders"
     );
     assert_eq!(rig.control.state(), &before);
     let most = room as f64 / 96.0;
@@ -444,12 +603,17 @@ fn a_submaster_is_steered_by_the_other_before_its_fader() {
     let mut state = open(&site);
     state.submasters.get_mut("speech").unwrap().fader_db = -90.0;
     state.submasters.get_mut("music").unwrap().muted = true;
-    let mut rig = try_rig(&site, &state, &[]).unwrap();
-    rig.run(80_000, &impulse(20_000));
-    // The room's own sound is gone; it gives the doubled voice.
-    let sounds = rig.sounds();
-    assert_eq!(sounds.len(), 1, "{sounds:?}");
-    assert!(near(sounds[0].1, [0.25; 2]), "{sounds:?}");
+    // The key has waited behind the faders as long as what it steers.
+    for ahead in [0.0, 250.0] {
+        site.faders_ahead_ms = ahead;
+        let mut rig = try_rig(&site, &state, &[]).unwrap();
+        rig.run(80_000, &impulse(20_000));
+        // The room's own sound is gone; it gives the doubled voice.
+        let sounds = rig.sounds();
+        assert_eq!(sounds.len(), 1, "{sounds:?}");
+        assert_eq!(sounds[0].0, heard(20_000));
+        assert!(near(sounds[0].1, [0.25; 2]), "{sounds:?}");
+    }
 }
 
 #[test]
