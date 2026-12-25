@@ -7,8 +7,8 @@ mod common;
 use std::sync::atomic::Ordering::Relaxed;
 
 use common::{
-    BELL, DUCKING, Dice, INPUTS, NETWORK, RATE, TOTAL, WALL, insert, inserts, open, rig, site,
-    try_rig,
+    BELL, DUCKING, Dice, INPUTS, NETWORK, RATE, RECEIVE, SEND, TOTAL, WALL, insert, inserts, open,
+    rig, site, try_rig,
 };
 use sx_engine::{ChangeError, Listen, State, StripState};
 
@@ -115,9 +115,10 @@ fn a_strip_s_fader_meets_the_sound_a_set_time_before_the_stream() {
     assert_eq!(sounds.len(), 1, "{sounds:?}");
     assert_eq!(sounds[0].0, heard(20_000));
 
-    // The limiter's look-ahead is a part of it. The hall's submaster needs
-    // longer than that by itself.
-    for (strip, ahead) in [("voice", 24_000), ("band", 24_000), ("hall", 30_144)] {
+    // The limiter's look-ahead is a part of it, and what the network takes
+    // behind the mixer. The hall's submaster needs longer by itself.
+    let inside = 24_000 - SEND as u64;
+    for (strip, ahead) in [("voice", inside), ("band", inside), ("hall", 30_144)] {
         let mut rig = common::rig(&site, &late);
         rig.run(99_968, &|_, _| 0.1);
         rig.control.mute_strip(strip, true).unwrap();
@@ -141,7 +142,17 @@ fn a_strip_s_fader_meets_the_sound_a_set_time_before_the_stream() {
     rig.control.mute_strip("voice", true).unwrap();
     let from = rig.at;
     rig.run(from + 40_064, &voice);
-    assert_eq!(changes(&rig, from - 1), Some(from + 24_000));
+    assert_eq!(changes(&rig, from - 1), Some(from + inside));
+
+    // So is it when the network takes longer than it was thought to.
+    let receive = [RECEIVE; INPUTS.len()];
+    rig.control.set_network(&receive, 3_000);
+    rig.control.mute_strip("voice", false).unwrap();
+    rig.run(rig.at + 100_096, &voice);
+    rig.control.mute_strip("voice", true).unwrap();
+    let from = rig.at;
+    rig.run(from + 40_064, &voice);
+    assert_eq!(changes(&rig, from - 1), Some(from + 24_000 - 3_000));
 }
 
 /// Sound that is different in every frame of every input.
@@ -273,8 +284,8 @@ fn sound_behind_the_faders_outlives_a_long_loss_too() {
     // time. Nothing went through the faders during the loss.
     for (at, level) in [
         (110_240, 0.1),
-        (100_000 + 24_000, 0.1),
-        (105_096 + 24_000, 0.0),
+        (100_000 + 24_000 - SEND as u64, 0.1),
+        (105_096 + 24_000 - SEND as u64, 0.0),
         (heard(100_096) - 2_000, 0.1),
         (heard(105_096), 0.0),
         (heard(120_000), 0.1),
@@ -455,8 +466,8 @@ fn the_waits_take_up_what_the_network_really_takes() {
     let room = waits[0][0];
     // The rig was built for 1500 frames. One source comes 700 later, one 100
     // earlier; a channel nobody told of is as it was.
-    let takes = [2_200, 1_400, 1_500];
-    rig.control.set_network(&takes);
+    let takes = [1_800, 1_000, 1_100];
+    rig.control.set_network(&takes, 400);
     let now = rig.control.health().waits;
     assert_eq!(now[0][0], room - 700);
     assert_eq!(now[0][1], waits[0][1] + 100);
@@ -481,6 +492,11 @@ fn the_waits_take_up_what_the_network_really_takes() {
         _ => 0.0,
     });
     assert!(near(rig.stream(heard(20_000) - 700), [0.125; 2]));
+    // What it takes behind the mixer, it takes for all of them.
+    rig.control.set_network(&takes[..2], 500);
+    let now = rig.control.health().waits;
+    assert_eq!(now[0], [room - 800, waits[0][1]]);
+    assert_eq!(now[1], [waits[1][0] - 100]);
 }
 
 #[test]
@@ -498,11 +514,12 @@ fn a_source_that_is_too_late_is_refused_or_heard_as_early_as_it_can_be() {
     held.faders_ahead_ms = 400.0;
     let names = [("a", 10), ("b", 100), ("c", 1)];
     let mut tight = common::rig(&held, &names);
-    let left = 46_500 - 38_400 - 110;
+    // The network's 400 behind the mixer are a part of the 400 ms.
+    let left = 46_500 + 400 - 38_400 - 110;
     assert_eq!(tight.control.health().waits[0], [room + 10, left - 16_224]);
     let most = left as f64 / 96.0;
     tight.control.set_late("voice", "radio", most).unwrap();
-    assert_eq!(tight.control.health().waits[0][1], 38_400 - 144 - 1);
+    assert_eq!(tight.control.health().waits[0][1], 38_400 - 400 - 144 - 1);
     assert!(
         tight
             .control

@@ -61,7 +61,8 @@ fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
     let on = Surroundings {
         inputs: &inputs,
         block: FRAMES,
-        network: 1_000,
+        receive: 500,
+        send: 500,
     };
     let mut state = sx_engine::state_for(&site, &State::default());
     state.strips.values_mut().for_each(|s| s.muted = false);

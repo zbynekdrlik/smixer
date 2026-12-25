@@ -197,7 +197,8 @@ mod tests {
         let on = Surroundings {
             inputs: &["Voice".into()],
             block: 128,
-            network: 0,
+            receive: 0,
+            send: 0,
         };
         let state = State::default();
         let none = &mut |_: &_, _: &_| Err("there are no plug-ins".into());

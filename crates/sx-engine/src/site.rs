@@ -20,11 +20,11 @@ pub struct Site {
     /// in milliseconds. One value for the whole mixer; the picture is lined up
     /// to it.
     pub total_ms: f64,
-    /// How long before the stream leaves the mixer the sound passes the strips'
-    /// faders, in milliseconds. A move reaches the stream that much later, and
-    /// meets sound that is that much younger: who mutes a voice after its last
-    /// word does not cut the word. Submasters whose inserts need longer have
-    /// their strips' faders earlier.
+    /// How long before its moment in the stream a sound passes the strips'
+    /// faders, in milliseconds of the total delay. A move reaches the stream
+    /// that much later, and meets sound that is that much younger: who mutes a
+    /// voice after its last word does not cut the word. Where the inserts of a
+    /// submaster and the network need longer, it is as long as they need.
     #[serde(default)]
     pub faders_ahead_ms: f64,
     #[serde(rename = "submaster")]

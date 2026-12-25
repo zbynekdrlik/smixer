@@ -96,7 +96,8 @@ impl Running {
             block: BLOCK,
             // Told by the device as soon as it runs, long before a sound that
             // came in is heard.
-            network: 0,
+            receive: 0,
+            send: 0,
         };
         // The engine asks for the inserts in another order than the site's.
         let mut maker = |id: &InsertId, _: &PluginsSite| {
@@ -124,11 +125,10 @@ impl Running {
             return;
         };
         if self.network.as_ref() != Some(&now) {
-            let takes: Vec<usize> = (0..now.later.len())
-                .map(|channel| usize::try_from(now.total(channel)).unwrap_or(usize::MAX))
-                .collect();
+            let receive = now.later.iter().map(|later| (later + now.receive) as usize);
+            let receive: Vec<_> = receive.collect();
             tracing::info!(?now, "the network takes");
-            self.control.set_network(&takes);
+            self.control.set_network(&receive, now.send as usize);
             self.network = Some(now);
         }
     }

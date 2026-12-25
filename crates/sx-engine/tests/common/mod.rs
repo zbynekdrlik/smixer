@@ -15,8 +15,11 @@ use sx_engine::{
 };
 
 pub const RATE: u32 = 96_000;
-/// What the network takes in these tests, in frames.
-pub const NETWORK: usize = 1_500;
+/// What the network takes in these tests before and behind the mixer, in
+/// frames.
+pub const RECEIVE: usize = 1_100;
+pub const SEND: usize = 400;
+pub const NETWORK: usize = RECEIVE + SEND;
 /// The total delay of the site below, in frames.
 pub const TOTAL: u64 = 48_000;
 
@@ -251,7 +254,8 @@ pub fn try_rig(site: &Site, state: &State, late: &[(&str, usize)]) -> Result<Rig
     let on = Surroundings {
         inputs: &inputs,
         block: 128,
-        network: NETWORK,
+        receive: RECEIVE,
+        send: SEND,
     };
     let late: BTreeMap<String, Arc<AtomicUsize>> = late
         .iter()

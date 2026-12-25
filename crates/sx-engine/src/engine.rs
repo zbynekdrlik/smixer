@@ -37,6 +37,16 @@ pub(crate) struct Settings {
     pub strips: Vec<StripSettings>,
     pub submasters: Vec<f64>,
     pub listen: Tap,
+    /// Frames from the strips' faders to the end of the mixer. Not above 0
+    /// when the network needs all of them.
+    pub faders_ahead: i64,
+}
+
+impl Settings {
+    /// Frames from the strips' faders to the limiter.
+    pub fn faders_ahead(&self, limiter: &Limiter) -> i64 {
+        (self.faders_ahead - limiter.latency() as i64).max(0)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -286,6 +296,7 @@ impl Engine {
             submaster.gain.set(*gain);
         }
         self.listen_next = new.listen;
+        self.faders_ahead = new.faders_ahead(&self.limiter);
     }
 
     /// Everything that holds sound forgets it, except the lines of the sources

@@ -51,10 +51,12 @@ pub struct Surroundings<'a> {
     pub inputs: &'a [String],
     /// The longest block it computes at once; a longer one is split.
     pub block: usize,
-    /// Frames the network takes, from a sample's stamp at its sender to the
-    /// block it comes in, and from the block the stream leaves in to its
-    /// stamp. [`Control::set_network`] corrects it when it is known better.
-    pub network: usize,
+    /// Frames the network takes from a sample's stamp at its sender to the
+    /// block it comes in. [`Control::set_network`] corrects both when they are
+    /// known better.
+    pub receive: usize,
+    /// Frames from the block the stream leaves in to its stamp.
+    pub send: usize,
 }
 
 /// Why there is no mixer.
@@ -143,9 +145,9 @@ pub fn build(
     let ahead = usize::try_from(frames(LOOK_AHEAD_MS, rate)).unwrap_or(0);
     let limiter = Limiter::new(rate, 10_f64.powf(CEILING_DB / 20.0), ahead);
     let total = frames(site.total_ms, rate);
-    let budget = total - on.network as i64 - limiter.latency() as i64;
-    let faders_ahead = frames(site.faders_ahead_ms, rate) - limiter.latency() as i64;
-    let faders_ahead = faders_ahead.max(0);
+    let budget = total - (on.receive + on.send) as i64 - limiter.latency() as i64;
+    let faders_ahead = settings.faders_ahead(&limiter);
+    let longest = usize::try_from(frames(site.faders_ahead_ms, rate)).unwrap_or(0);
 
     let mut submasters = Vec::with_capacity(site.submasters.len());
     for (submaster, gain) in site.submasters.iter().zip(&settings.submasters) {
@@ -155,7 +157,7 @@ pub fn build(
         };
         submasters.push(Submaster {
             key,
-            line: Delay::new(rate, usize::try_from(faders_ahead).unwrap_or(0), block),
+            line: Delay::new(rate, longest, block),
             inserts: make(
                 maker,
                 rate,

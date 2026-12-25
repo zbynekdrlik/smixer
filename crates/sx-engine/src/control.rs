@@ -68,12 +68,15 @@ pub struct Health {
 /// How long the network takes for each source, against what the mixer was
 /// built for.
 pub(crate) struct Network {
-    /// Frames the mixer was built for.
+    /// Frames the mixer was built for, before it and in all.
+    receive: i64,
     built: i64,
     /// The input channels of every source of every strip.
     inputs: Vec<Vec<[usize; 2]>>,
     /// Frames its sound comes later than that.
     later: Vec<Vec<i64>>,
+    /// Frames from the end of the mixer to the stream's stamp.
+    send: i64,
 }
 
 impl Network {
@@ -83,7 +86,9 @@ impl Network {
             .map(|strip| strip.sources.iter().map(|s| s.inputs(on.inputs)).collect())
             .collect();
         Self {
-            built: on.network as i64,
+            receive: on.receive as i64,
+            built: (on.receive + on.send) as i64,
+            send: on.send as i64,
             later: inputs
                 .iter()
                 .map(|sources| vec![0; sources.len()])
@@ -154,6 +159,7 @@ pub(crate) fn settings(site: &Site, state: &State, network: &Network) -> Setting
         strips: strips.collect(),
         submasters: submasters.collect(),
         listen: listen.unwrap_or_default(),
+        faders_ahead: frames(site.faders_ahead_ms, site.rate) - network.send,
     }
 }
 
@@ -247,15 +253,18 @@ impl Control {
         said.map_or(0, |said| said.room.load(Relaxed)) - self.network.later(strip, source)
     }
 
-    /// Says how many frames the network takes for each input channel, from a
-    /// sample's stamp at its sender to the stamp of the stream made of it at
-    /// once. The waits take it up, so the total delay stays what it is.
-    pub fn set_network(&mut self, takes: &[usize]) {
+    /// Says how many frames the network takes: for each input channel from a
+    /// sample's stamp at its sender to the block it comes in, and from the
+    /// block the stream leaves in to its stamp. The waits take it up, so the
+    /// total delay stays what it is, and the strips' faders where they are.
+    pub fn set_network(&mut self, receive: &[usize], send: usize) {
         let network = &mut self.network;
+        network.send = send as i64;
         let sources = network.inputs.iter().zip(&mut network.later);
         for (inputs, later) in sources.flat_map(|(i, l)| i.iter().zip(l)) {
-            let takes = inputs.iter().filter_map(|input| takes.get(*input)).max();
-            *later = takes.map_or(0, |takes| *takes as i64 - network.built);
+            let takes = inputs.iter().filter_map(|input| receive.get(*input)).max();
+            let takes = takes.map_or(network.receive, |takes| *takes as i64);
+            *later = takes + network.send - network.built;
         }
         self.tell();
     }
