@@ -59,6 +59,7 @@ pub fn desk(site: &Site) -> Desk {
     let submasters = site.submasters.iter().map(|submaster| SubmasterView {
         id: submaster.id.clone(),
         name: submaster.name.clone(),
+        about: submaster.about.clone(),
         key: submaster.key.clone(),
         inserts: inserts(&submaster.inserts),
     });
@@ -82,6 +83,7 @@ mod tests {
             [[submaster]]
             id = "speech"
             name = "Speech"
+            about = "Raw voices."
             [[submaster.insert]]
             kind = "compressor"
             threshold_db = -1.0
@@ -113,6 +115,7 @@ mod tests {
         assert_eq!((desk.rate, desk.total_ms), (96_000, 500.0));
         let (strip, submaster) = (&desk.strips[0], &desk.submasters[0]);
         assert_eq!((&*strip.name, &*submaster.name), ("Voice", "Speech"));
+        assert_eq!(submaster.about, "Raw voices.");
         assert!(matches!(strip.inserts[..], [InsertView::Compressor { .. }]));
         assert!(matches!(
             submaster.inserts[..],

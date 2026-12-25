@@ -21,7 +21,7 @@ mod values;
 pub use command::Command;
 pub use desk::{Desk, Fader, InsertId, InsertView, Place, SourceView, StripView, SubmasterView};
 pub use message::{FromEngine, PROTO, ToEngine};
-pub use page::{Ask, EngineView, ServerView, ToPage};
+pub use page::{Ask, EngineView, HEARD_S, HISTORY_S, Heard, History, ServerView, ToPage};
 pub use state::{
     DeviceSet, FADER_MAX_DB, FADER_MIN_DB, LATE_MS, Listen, POINT_LUFS, SourceState, State,
     StripState, SubmasterState, TRIM_DB,

@@ -158,6 +158,7 @@ mod tests {
             submasters: vec![SubmasterSite {
                 id: "speech".into(),
                 name: "Speech".into(),
+                about: String::new(),
                 key: None,
                 inserts: Vec::new(),
             }],

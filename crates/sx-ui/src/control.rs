@@ -75,37 +75,6 @@ impl<T: Clone + PartialEq + Send + Sync> Held<T> {
     }
 }
 
-/// A slider with its value in words above it.
-#[component]
-pub fn Slider(
-    label: &'static str,
-    held: Held<f64>,
-    range: (f64, f64),
-    step: f64,
-    words: fn(f64) -> String,
-) -> impl IntoView {
-    let moved = move |text: String| {
-        if let Ok(value) = text.parse() {
-            held.set(value);
-        }
-    };
-    view! {
-        <label class="slide">
-            <span class="line">{label} <strong>{move || words(held.shown())}</strong></span>
-            <input
-                type="range"
-                aria-label=label
-                min=range.0
-                max=range.1
-                step=step
-                prop:value=move || held.shown().to_string()
-                aria-valuetext=move || words(held.shown())
-                on:input:target=move |event| moved(event.target().value())
-            />
-        </label>
-    }
-}
-
 /// A setting of a device: a slider, and its value to be typed. The arrow keys
 /// go in small steps.
 #[component]
@@ -168,8 +137,8 @@ pub fn Stepper(
     let shown = move || format!("{:.1}", held.shown() + 0.0);
     let by = move |by: f64| held.set(step_from(held.now(), by, range));
     view! {
-        <div class="steps">
-            <button class="b" aria-label=format!("{label}: less") on:click=move |_| by(-step)>"-"</button>
+        <div class="steps2">
+            <button class="key" aria-label=format!("{label}: less") on:click=move |_| by(-step)>"-"</button>
             <input
                 type="text"
                 inputmode="decimal"
@@ -182,7 +151,7 @@ pub fn Stepper(
                     }
                 }
             />
-            <button class="b" aria-label=format!("{label}: more") on:click=move |_| by(step)>"+"</button>
+            <button class="key" aria-label=format!("{label}: more") on:click=move |_| by(step)>"+"</button>
         </div>
     }
 }
@@ -202,23 +171,6 @@ pub fn listening(to: Listen) -> (Memo<bool>, impl Fn(leptos::ev::MouseEvent) + '
         link.ask(Command::Listen { to });
     };
     (on, press)
-}
-
-/// Puts something on the headphones.
-#[component]
-pub fn Listening(to: Listen, #[prop(into)] of: String) -> impl IntoView {
-    let (on, press) = listening(to);
-    view! {
-        <button
-            class="b"
-            class:on=on
-            aria-pressed=move || on.get().to_string()
-            aria-label=format!("Listen to {of}")
-            on:click=press
-        >
-            <Headphones />
-        </button>
-    }
 }
 
 #[component]
@@ -255,7 +207,7 @@ pub fn Careful(
         }
     };
     view! {
-        <button class="b mute" class:on=asked on:click=pressed>
+        <button class="key careful" class:on=asked on:click=pressed>
             {move || if asked.get() { sure } else { label }}
         </button>
     }

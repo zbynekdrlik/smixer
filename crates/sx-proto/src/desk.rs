@@ -20,6 +20,9 @@ pub struct Desk {
 pub struct SubmasterView {
     pub id: String,
     pub name: String,
+    /// In what state its sounds come, and what is done for them here, in a
+    /// sentence for whoever does not know the mixer.
+    pub about: String,
     /// The submaster whose sound steers this one's inserts.
     pub key: Option<String>,
     pub inserts: Vec<InsertView>,

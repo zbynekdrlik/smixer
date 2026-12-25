@@ -18,6 +18,7 @@ fn site() -> Site {
     let submaster = |place: usize| SubmasterSite {
         id: format!("group {place}"),
         name: String::new(),
+        about: String::new(),
         key: (place == 0).then(|| "group 1".to_owned()),
         inserts: Vec::new(),
     };

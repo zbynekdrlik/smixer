@@ -1,0 +1,162 @@
+//! How strongly a sound comes to its devices: the spring between the point they
+//! were tuned for and what comes, as fohmixer draws it for the loudness.
+
+use leptos::prelude::*;
+use sx_proto::{Command, StripView};
+
+use crate::link::Link;
+use crate::logic::input::{FINE, Input, along, lately, number, signed, spring, told};
+
+/// The trim of the source that a strip is heard from.
+pub fn trim_of(link: Link, strip: &StripView) -> f64 {
+    link.state.with(|state| {
+        let source = strip.sources.get(state.chosen(strip));
+        source.map_or(0.0, |source| state.trim_db(&strip.id, source))
+    })
+}
+
+/// What a decision about the strip `nth` rests on. It changes every other
+/// second.
+pub fn strip_lately(link: Link, nth: usize, strip: &StripView) -> Input {
+    let was = link
+        .history
+        .with(|history| history.strips.get(nth).and_then(lately));
+    let point = link
+        .state
+        .with(|state| state.strips.get(&strip.id)?.point_lufs);
+    Input {
+        now: None,
+        lately: was.map(|was| was + trim_of(link, strip)),
+        point,
+    }
+}
+
+/// The strip `nth` as it is heard now.
+pub fn strip_input(link: Link, nth: usize, strip: &StripView) -> Signal<Input> {
+    let strip = strip.clone();
+    let was = Memo::new(move |_| strip_lately(link, nth, &strip));
+    Signal::derive(move || {
+        let voice = link
+            .values
+            .with(|values| values.strips.get(nth).and_then(|s| s.sound.input.voice));
+        Input {
+            now: told(voice),
+            ..was.get()
+        }
+    })
+}
+
+/// The submaster `nth` with the id `id`, as all of it comes to its devices.
+pub fn group_input(link: Link, nth: usize, id: String) -> Signal<Input> {
+    let was = Memo::new(move |_| Input {
+        now: None,
+        lately: link
+            .history
+            .with(|history| history.submasters.get(nth).and_then(lately)),
+        point: link
+            .state
+            .with(|state| state.submasters.get(&id)?.point_lufs),
+    });
+    Signal::derive(move || {
+        let voice = link
+            .values
+            .with(|values| values.submasters.get(nth).and_then(|s| s.input.voice));
+        Input {
+            now: told(voice),
+            ..was.get()
+        }
+    })
+}
+
+/// Whether what comes now is at its point.
+pub fn is_fine(input: &Input) -> bool {
+    input.off_now().is_some_and(|off| off.abs() <= FINE)
+}
+
+/// What comes now, in words.
+pub fn now(input: &Input) -> String {
+    input.now.map_or("\u{2212}\u{221e}".into(), number)
+}
+
+/// The spring. Without a point there is none.
+#[component]
+pub fn Spring(input: Signal<Input>) -> impl IntoView {
+    let known = Memo::new(move |_| input.with(|input| input.point.is_some()));
+    let off = move || input.with(Input::off_now);
+    let coil = move || off().map(spring).unwrap_or_default();
+    let mark = move || off().map_or_else(|| "0".into(), |off| format!("{:.2}", along(off)));
+    let line = |at: f64, class: &'static str| {
+        let at = format!("{:.2}", along(at));
+        view! { <line class=class x1=at.clone() x2=at y1="0" y2="100"></line> }
+    };
+    view! {
+        <svg
+            class="spring"
+            class:fine=move || input.with(is_fine)
+            viewBox="0 0 100 100"
+            preserveAspectRatio="none"
+            aria-hidden="true"
+        >
+            <Show when=move || known.get()>
+                <rect class="zone" x=along(-FINE) width=along(FINE) - along(-FINE) y="0" height="100"></rect>
+                {line(-12.0, "grid")}
+                {line(-6.0, "grid")}
+                {line(6.0, "grid")}
+                {line(0.0, "point")}
+                <Show when=move || off().is_some()>
+                    <polyline class="coil" points=coil></polyline>
+                    <line class="mark" x1=mark x2=mark y1="24" y2="76"></line>
+                </Show>
+            </Show>
+        </svg>
+    }
+}
+
+/// Brings the sound to its point, when it was off it lately.
+#[component]
+pub fn Mend(strip: StripView, input: Signal<Input>, #[prop(optional)] long: bool) -> impl IntoView {
+    let link = expect_context::<Link>();
+    let strip = StoredValue::new(strip);
+    let by = Memo::new(move |_| {
+        let input = input.get();
+        if !input.is_off() {
+            return None;
+        }
+        let trim = strip.with_value(|strip| trim_of(link, strip));
+        let mended = input.mended(trim)?;
+        // At the end of what can be trimmed there is nothing left to do.
+        ((mended - trim).abs() >= 0.1).then_some((mended, mended - trim))
+    });
+    let press = move |_| {
+        let Some((db, _)) = by.get_untracked() else {
+            return;
+        };
+        let source = strip.with_value(|strip| {
+            let nth = link.state.with_untracked(|state| state.chosen(strip));
+            let source = strip.sources.get(nth)?.id.clone();
+            Some((strip.id.clone(), source))
+        });
+        if let Some((strip, source)) = source {
+            link.ask(Command::Trim { strip, source, db });
+        }
+    };
+    let name = strip.with_value(|strip| strip.name.clone());
+    move || {
+        by.get().map(|(_, by)| {
+            let words = if long {
+                format!("SET INPUT {} dB", signed(by))
+            } else {
+                signed(by)
+            };
+            view! {
+                <button
+                    class=if long { "key go" } else { "fix" }
+                    aria-label=format!("Set the input of {name} by {} dB", signed(by))
+                    on:click=press
+                >
+                    {words}
+                </button>
+            }
+        })
+    }
+}

@@ -39,6 +39,10 @@ pub struct Site {
 pub struct SubmasterSite {
     pub id: String,
     pub name: String,
+    /// In what state its sounds come, and what is done for them here, in a
+    /// sentence for whoever does not know the mixer. The page shows it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub about: String,
     /// The submaster whose sound steers this one's inserts (a ducking gate). It
     /// is heard as that one leaves its inserts, before its fader.
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -1,28 +1,61 @@
-//! The page as a whole: the door, the headline and what is below it.
+//! The page as a whole: the door, the bar at the top, and what is chosen below
+//! it.
 
 use leptos::prelude::*;
-use sx_proto::Fader;
+use sx_proto::{Command, InsertId, Listen};
 
-use crate::below::Below;
+use crate::engine::Engine;
 use crate::link::{Entry, Link};
-use crate::logic::{headline, heard, ms, number, plugins};
+use crate::logic::input::told;
+use crate::logic::{headline, heard};
 use crate::login::Login;
-use crate::tracks::Tracks;
+use crate::map::Map;
+use crate::source::Source;
 
-/// The track whose way is shown.
+/// What is shown.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub enum Shown {
-    /// What goes out, with the engine itself and what is wrong.
+pub enum View {
+    /// Every sound's way.
     #[default]
-    Stream,
-    Of(Fader),
+    Map,
+    /// The way of the strip with this id.
+    Source(String),
+    /// The program itself, and what is wrong.
+    Engine,
+}
+
+/// The step of a sound's way that is looked at.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Step {
+    #[default]
+    Input,
+    Sync,
+    Device(InsertId),
+}
+
+/// Where somebody is on the page.
+#[derive(Clone, Copy)]
+pub struct Place {
+    pub view: RwSignal<View>,
+    pub step: RwSignal<Step>,
+}
+
+impl Place {
+    /// Goes to `step` of the strip `id`.
+    pub fn open(self, id: &str, step: Step) {
+        self.step.set(step);
+        self.view.set(View::Source(id.to_owned()));
+    }
 }
 
 #[component]
 pub fn App() -> impl IntoView {
     let link = Link::start();
     provide_context(link);
-    provide_context(RwSignal::new(Shown::default()));
+    provide_context(Place {
+        view: RwSignal::default(),
+        step: RwSignal::default(),
+    });
     move || match link.entry.get() {
         Entry::Unknown => ().into_any(),
         Entry::Out => view! { <Login /> }.into_any(),
@@ -33,90 +66,174 @@ pub fn App() -> impl IntoView {
 #[component]
 fn Desk() -> impl IntoView {
     let link = expect_context::<Link>();
+    let place = expect_context::<Place>();
     let refused = move || {
         let why = link.refused.get()?;
         let close = move |_| link.refused.set(None);
         Some(view! { <button class="toast" role="alert" on:click=close>{why}</button> })
     };
+    let escape = window_event_listener(leptos::ev::keydown, move |event| {
+        if event.key() == "Escape" {
+            place.view.set(View::Map);
+        }
+    });
+    on_cleanup(move || escape.remove());
     view! {
         <main class="app">
             <Top />
             <Show when=move || !link.there.get()>
                 <div class="gone" role="alert">"The server does not answer. Looking for it."</div>
             </Show>
-            <Tracks />
-            <Below />
+            {move || match place.view.get() {
+                View::Map => view! { <Map /> }.into_any(),
+                View::Source(id) => view! { <Source id=id /> }.into_any(),
+                View::Engine => view! { <Engine /> }.into_any(),
+            }}
             {refused}
         </main>
     }
 }
 
-#[component]
-fn Fact(#[prop(into)] name: String, #[prop(into)] value: Signal<String>) -> impl IntoView {
-    view! {
-        <div class="fact">
-            <span>{name}</span>
-            <strong>{value}</strong>
-        </div>
-    }
-}
-
-/// How the whole is, in one line.
+/// The bar at the top: where one is, what the headphones get, and how the whole
+/// is.
 #[component]
 fn Top() -> impl IntoView {
     let link = expect_context::<Link>();
-    let shown = expect_context::<RwSignal<Shown>>();
-    let head = Memo::new(move |_| {
-        link.server
-            .with(|server| link.status.with(|status| headline(server, status.as_ref())))
-    });
-    let engine = move |_| shown.set(Shown::Stream);
+    let place = expect_context::<Place>();
+    let key = move |view: View, name: &'static str| {
+        let this = view.clone();
+        let on = Memo::new(move |_| place.view.with(|view| *view == this));
+        view! {
+            <button
+                class="key"
+                class:on=on
+                aria-pressed=move || on.get().to_string()
+                on:click=move |_| place.view.set(view.clone())
+            >
+                {name}
+            </button>
+        }
+    };
+    let left = move || {
+        match place.view.get() {
+        View::Source(id) => view! { <Name id=id /> }.into_any(),
+        _ => view! {
+            <span class="brand">
+                "SMIXER"<small data-testid="version">{concat!("v", env!("CARGO_PKG_VERSION"))}</small>
+            </span>
+            {key(View::Map, "MAP")}
+            {key(View::Engine, "ENGINE")}
+        }
+        .into_any(),
+    }
+    };
     let ears = move || {
         link.state
             .with(|state| link.desk.with(|desk| heard(desk, &state.listen)))
     };
-    let clock = move || {
-        let there = link
-            .status
-            .with(|s| s.as_ref()?.dante.as_ref().map(|dante| dante.clock));
-        match there {
-            Some(true) => "locked",
-            Some(false) => "missing",
-            None => "-",
-        }
-        .to_owned()
+    let elsewhere = move || link.state.with(|state| state.listen != Listen::Stream);
+    let head = Memo::new(move |_| {
+        link.server
+            .with(|server| link.status.with(|status| headline(server, status.as_ref())))
+    });
+    // Beside the program itself: what somebody has to do on the map.
+    let off = inputs_off(link);
+    let said = move || match (head.get(), off.get()) {
+        (("ok", _), 1) => ("warn", "1 INPUT OFF ITS POINT".to_owned()),
+        (("ok", _), off) if off > 1 => ("warn", format!("{off} INPUTS OFF THEIR POINT")),
+        ((class, words), _) => (class, words.to_owned()),
     };
-    let total = move || ms(link.desk.with(|desk| desk.total_ms));
-    let running = move || {
-        link.status.with(|status| match status {
-            Some(status) => {
-                let (run, all) = link.desk.with(|desk| plugins(desk, status));
-                format!("{run} of {all} run")
-            }
-            None => "-".into(),
-        })
-    };
-    let stream = move |pick: fn(&sx_proto::StreamValues) -> Option<f32>| {
-        number(link.values.with(|values| pick(&values.stream)))
+    let go = move |_| {
+        let well = head.get_untracked().0 == "ok";
+        place.view.set(if well { View::Map } else { View::Engine });
     };
     view! {
         <header class="top">
-            <button class="brand" on:click=engine>
-                "SMIXER"<small data-testid="version">{concat!("v", env!("CARGO_PKG_VERSION"))}</small>
+            {left}
+            <button
+                class="key"
+                disabled=move || link.undo.with(crate::logic::undo::Undo::is_empty)
+                on:click=move |_| link.take_back()
+            >
+                "UNDO"
             </button>
-            <button class=move || format!("state {}", head.get().0) data-testid="state" on:click=engine>
-                {move || head.get().1}
+            <button
+                class="ears"
+                class:elsewhere=elsewhere
+                title="Back to the stream"
+                on:click=move |_| {
+                    if elsewhere() {
+                        link.ask(Command::Listen { to: Listen::Stream });
+                    }
+                }
+            >
+                "Headphones: "<b>{ears}</b>
             </button>
-            <Fact name="Headphones get" value=Signal::derive(ears) />
-            <Fact name="Clock" value=Signal::derive(clock) />
-            <Fact name="Total delay" value=Signal::derive(total) />
-            <Fact name="Plug-ins" value=Signal::derive(running) />
-            <Fact name="True peak, dBTP" value=Signal::derive(move || stream(|s| s.true_peak)) />
-            <Fact name="Last 3 s, LUFS" value=Signal::derive(move || stream(|s| s.sound.loud.short_term)) />
-            <div class="fact lufs">
-                <span>"STREAM, LUFS"</span>
-                <strong data-testid="integrated">{move || stream(|s| s.integrated)}</strong>
-            </div>
+            <button
+                class=move || format!("well {}", said().0)
+                data-testid="state"
+                on:click=go
+            >
+                {move || said().1}
+            </button>
         </header>
     }
+}
+
+/// The chosen sound, the way back, and the ones beside it.
+#[component]
+fn Name(id: String) -> impl IntoView {
+    let link = expect_context::<Link>();
+    let place = expect_context::<Place>();
+    let of = link.desk.with_untracked(|desk| {
+        let nth = desk.strips.iter().position(|strip| strip.id == id)?;
+        let strip = &desk.strips[nth];
+        let mut groups = desk.submasters.iter();
+        let group = groups.position(|group| group.id == strip.submaster)?;
+        // In the order of the map.
+        let order = desk.submasters.iter().flat_map(|group| {
+            let strips = desk.strips.iter();
+            strips.filter(|strip| strip.submaster == group.id)
+        });
+        let order: Vec<_> = order.map(|strip| strip.id.clone()).collect();
+        let at = order.iter().position(|other| *other == id)?;
+        let beside = |by: usize| order[(at + by) % order.len()].clone();
+        let sides = (beside(order.len() - 1), beside(1));
+        let about = desk.submasters[group].about.clone();
+        Some((strip.name.clone(), group, about, sides))
+    });
+    let (name, group, about, (before, behind)) = of.unwrap_or_default();
+    let go = move |id: String| move |_| place.open(&id, Step::Input);
+    view! {
+        <button class="key go" on:click=move |_| place.view.set(View::Map)>"← BACK TO MAP"</button>
+        <h2 class=format!("pill c{}", group % 6)>{name}</h2>
+        <span class="about">{about}</span>
+        <button class="key" on:click=go(before)>"PREVIOUS"</button>
+        <button class="key" on:click=go(behind)>"NEXT"</button>
+    }
+}
+
+/// How many sounds that are heard do not come as strong as they should.
+fn inputs_off(link: Link) -> Memo<usize> {
+    Memo::new(move |_| {
+        link.desk.with(|desk| {
+            let strips = desk.strips.iter().enumerate();
+            let off = strips.filter(|(nth, strip)| {
+                let muted = link.state.with(|state| {
+                    let set = state.strips.get(&strip.id);
+                    set.is_none_or(|set| set.muted)
+                });
+                !muted && crate::gauge::strip_lately(link, *nth, strip).is_off()
+            });
+            off.count()
+        })
+    })
+}
+
+/// The stream's loudness over the last three seconds.
+pub fn stream_loud(link: Link) -> Option<f64> {
+    told(
+        link.values
+            .with(|values| values.stream.sound.loud.short_term),
+    )
 }

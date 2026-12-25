@@ -1,16 +1,16 @@
 //! What the page says, worked out from what the engine tells. Nothing here
 //! needs a browser.
 
+pub mod input;
 pub mod knobs;
+pub mod map;
+pub mod undo;
+pub mod words;
 
 use sx_proto::{
-    ChainState, ChainStatus, Desk, DeviceSettings, FADER_MAX_DB, FADER_MIN_DB, Health, InsertId,
-    InsertView, Listen, Place, SILENCE_DB, ServerView, SourceView, State, Status, StripView,
-    Values,
+    ChainState, ChainStatus, Desk, DeviceSettings, Health, InsertId, InsertView, Listen, Place,
+    SILENCE_DB, ServerView, SourceView, State, Status, StripView, Values,
 };
-
-/// The lowest place of a fader on the page; there it is closed.
-pub const FADER_BOTTOM: f64 = -60.0;
 
 /// The parts of the time from a source to the stream, in milliseconds.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -19,9 +19,12 @@ pub struct Way {
     pub late: f64,
     /// The network and our own devices.
     pub net: f64,
-    /// What smixer adds, before the strip's fader and behind it. Less than
-    /// nothing: it is heard too late by that.
-    pub wait: f64,
+    /// What smixer adds before the source's devices. Less than nothing: it is
+    /// heard too late by that.
+    pub before: f64,
+    /// What smixer adds behind the strip's fader, so that all faders act at the
+    /// same moment.
+    pub held: f64,
     /// The plug-ins.
     pub plugins: f64,
     /// All of it together, as it is to be.
@@ -41,32 +44,15 @@ impl Way {
 
     #[must_use]
     pub fn is_too_late(&self) -> bool {
-        self.wait < 0.0
+        self.before < 0.0
     }
 }
 
-/// How late a source arrives: what was set, or else what the site says.
+/// How late the source `nth` of a strip arrives.
 #[must_use]
-pub fn late_ms(state: &State, strip: &str, source: &SourceView) -> f64 {
-    let set = state.strips.get(strip);
-    let set = set.and_then(|strip| strip.sources.get(&source.id));
-    set.and_then(|set| set.late_ms).unwrap_or(source.late_ms)
-}
-
-/// A source's trim: what was set, or else what the site says.
-#[must_use]
-pub fn trim_db(state: &State, strip: &str, source: &SourceView) -> f64 {
-    let set = state.strips.get(strip);
-    let set = set.and_then(|strip| strip.sources.get(&source.id));
-    set.and_then(|set| set.trim_db).unwrap_or(source.trim_db)
-}
-
-/// The place of the source that is heard among the strip's sources.
-#[must_use]
-pub fn chosen(state: &State, strip: &StripView) -> usize {
-    let set = state.strips.get(&strip.id);
-    let place = set.and_then(|set| strip.sources.iter().position(|s| s.id == set.source));
-    place.unwrap_or(0)
+pub fn late_ms_of(state: &State, strip: &StripView, nth: usize) -> f64 {
+    let source = strip.sources.get(nth);
+    source.map_or(0.0, |source| state.late_ms(&strip.id, source))
 }
 
 /// The way of the source `nth` of the strip `place`; `None` while the engine
@@ -91,12 +77,12 @@ pub fn way(desk: &Desk, state: &State, status: &Status, place: usize, nth: usize
         .filter(|chain| on_the_way(&chain.insert.at))
         .map(|chain| chain.latency_ms)
         .sum();
-    let late = late_ms(state, &strip.id, source);
+    let late = state.late_ms(&strip.id, source);
     Some(Way {
         late,
         net: (desk.total_ms - late - before - held - plugins).max(0.0),
-        // What waits behind the fader makes nobody punctual.
-        wait: if before < 0.0 { before } else { before + held },
+        before,
+        held,
         plugins,
         total: desk.total_ms,
     })
@@ -121,7 +107,26 @@ pub fn named(insert: &InsertView) -> &'static str {
     }
 }
 
-/// How a device is doing, for its mark on a track.
+/// The name of an insert where there is little room.
+#[must_use]
+pub fn brief(insert: &InsertView) -> String {
+    match insert {
+        InsertView::Plugins { names } => {
+            let names: Vec<_> = names
+                .iter()
+                .map(|name| short(name).to_uppercase())
+                .collect();
+            names.join(" + ")
+        }
+        InsertView::Gate { keyed: false, .. } => "GATE".into(),
+        InsertView::Gate { keyed: true, .. } => "DUCK".into(),
+        InsertView::Compressor { .. } => "COMP".into(),
+        InsertView::BrickWall { .. } => "WALL".into(),
+        InsertView::Equaliser { .. } => "EQ".into(),
+    }
+}
+
+/// How a device is doing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Doing {
     Works,
@@ -129,36 +134,6 @@ pub enum Doing {
     Out,
     /// A plug-in that does not run, or not yet.
     Fails,
-}
-
-/// Every device at `place`, plug-ins one by one: its name, and how it is doing.
-#[must_use]
-pub fn devices(
-    desk: &Desk,
-    state: &State,
-    status: Option<&Status>,
-    place: &Place,
-) -> Vec<(String, Doing)> {
-    let inserts = desk.inserts(place).iter().enumerate();
-    let of = inserts.map(|(nth, insert)| {
-        let id = InsertId {
-            at: place.clone(),
-            nth,
-        };
-        let InsertView::Plugins { names } = insert else {
-            let on = device(state, &id, insert).is_none_or(|(_, on)| on);
-            let doing = if on { Doing::Works } else { Doing::Out };
-            return vec![(named(insert).to_owned(), doing)];
-        };
-        let doing = match status.and_then(|status| chain(status, &id)) {
-            Some(chain) if chain.state == ChainState::Running => Doing::Works,
-            Some(chain) if chain.state == ChainState::Off => Doing::Out,
-            _ => Doing::Fails,
-        };
-        let names = names.iter();
-        names.map(|name| (short(name).to_owned(), doing)).collect()
-    });
-    of.flatten().collect()
 }
 
 /// What a device of ours is set to, and whether it is in the sound; `None` for
@@ -288,9 +263,6 @@ pub fn ms(value: f64) -> String {
 /// A gain in dB as it is written, with its sign.
 #[must_use]
 pub fn gain(db: f64) -> String {
-    if db <= FADER_MIN_DB {
-        return "off".into();
-    }
     let db = (db * 10.0).round() / 10.0 + 0.0;
     if db > 0.0 {
         format!("+{db:.1} dB")
@@ -320,16 +292,6 @@ pub fn pan(value: f64) -> String {
             percent.abs(),
             if percent < 0.0 { "L" } else { "R" }
         )
-    }
-}
-
-/// The fader of a slider's place.
-#[must_use]
-pub fn fader_db(slider: f64) -> f64 {
-    if slider <= FADER_BOTTOM {
-        FADER_MIN_DB
-    } else {
-        slider.min(FADER_MAX_DB)
     }
 }
 
@@ -411,7 +373,7 @@ pub fn plugins(desk: &Desk, status: &Status) -> (usize, usize) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use sx_proto::{DanteStatus, EngineView, Receiving, SourceState, StripState, SubmasterView};
 
@@ -434,7 +396,7 @@ mod tests {
     }
 
     /// One strip with a cable and a radio, plug-ins everywhere.
-    fn desk() -> Desk {
+    pub(crate) fn desk() -> Desk {
         let plugins = |names: &[&str]| {
             vec![InsertView::Plugins {
                 names: names.iter().map(|n| (*n).to_owned()).collect(),
@@ -469,7 +431,7 @@ mod tests {
         }
     }
 
-    fn state() -> State {
+    pub(crate) fn state() -> State {
         let mut state = State::default();
         let changed = SourceState {
             trim_db: Some(-3.0),
@@ -487,7 +449,7 @@ mod tests {
         state
     }
 
-    fn status() -> Status {
+    pub(crate) fn status() -> Status {
         let strip = Place::Strip("voice".into());
         let elsewhere = Place::Strip("choir".into());
         let speech = Place::Submaster("speech".into());
@@ -524,7 +486,8 @@ mod tests {
             Some(Way {
                 late: 170.0,
                 net: 50.0,
-                wait: 60.0,
+                before: 40.0,
+                held: 20.0,
                 plugins: 220.0,
                 total: 500.0
             })
@@ -533,29 +496,26 @@ mod tests {
         assert_eq!(of(0).map(|way| (way.plugins, way.net)), Some((150.0, 50.0)));
         assert_eq!(of(2), None);
         assert_eq!(way(&desk, &state, &Status::default(), 0, 0), None);
-        // The network takes no more because a source comes too late, and one
-        // that is just in time still waits behind the fader.
-        for (before, held, wait) in [(-30.0, 90.0, -30.0), (0.0, 60.0, 60.0)] {
-            let mut late = status.clone();
-            late.waits_ms = vec![vec![280.0, before]];
-            late.held_ms = vec![held];
-            let radio = way(&desk, &state, &late, 0, 1);
-            let radio = radio.map(|way| (way.net, way.wait));
-            assert_eq!(radio, Some((50.0, wait)));
-        }
+        // The network takes no more because a source comes too late.
+        let mut late = status.clone();
+        late.waits_ms = vec![vec![280.0, -30.0]];
+        late.held_ms = vec![90.0];
+        let radio = way(&desk, &state, &late, 0, 1);
+        let radio = radio.map(|way| (way.net, way.is_too_late()));
+        assert_eq!(radio, Some((50.0, true)));
         // The engine of a version before 0.8.0.
         let mut old = status;
         old.waits_ms = vec![vec![300.0, 60.0]];
         old.held_ms.clear();
         let radio = way(&desk, &state, &old, 0, 1);
-        let radio = radio.map(|way| (way.net, way.wait));
-        assert_eq!(radio, Some((50.0, 60.0)));
+        let radio = radio.map(|way| (way.net, way.before, way.held));
+        assert_eq!(radio, Some((50.0, 60.0, 0.0)));
     }
 
     #[test]
     fn parts_are_shown_in_percent_of_the_whole() {
         let way = Way {
-            wait: -1.0,
+            before: -1.0,
             total: 500.0,
             ..Way::default()
         };
@@ -564,24 +524,6 @@ mod tests {
         let percent = [50.0, -5.0, 900.0].map(|part| way.percent(part));
         assert_eq!(percent, [10.0, 0.0, 100.0]);
         assert_eq!(Way::default().percent(5.0), 0.0);
-    }
-
-    #[test]
-    fn what_was_set_wins_over_the_site() {
-        let (desk, state) = (desk(), state());
-        let strip = &desk.strips[0];
-        let [cable, radio] = &strip.sources[..] else {
-            panic!("two sources");
-        };
-        assert_eq!(chosen(&state, strip), 1);
-        assert_eq!(chosen(&State::default(), strip), 0);
-        let of = |source| {
-            (
-                late_ms(&state, "voice", source),
-                trim_db(&state, "voice", source),
-            )
-        };
-        assert_eq!((of(cable), of(radio)), ((0.0, 1.0), (170.0, -3.0)));
     }
 
     #[test]
@@ -600,8 +542,8 @@ mod tests {
             ["12.3 ms", "0.0 ms", "500.0 ms"]
         );
         assert_eq!(
-            [gain(1.25), gain(0.0), gain(-0.04), gain(-6.0), gain(-90.0)],
-            ["+1.3 dB", "0.0 dB", "0.0 dB", "-6.0 dB", "off"]
+            [gain(1.25), gain(0.0), gain(-0.04), gain(-6.0)],
+            ["+1.3 dB", "0.0 dB", "0.0 dB", "-6.0 dB"]
         );
         assert_eq!(
             [number(Some(-14.32)), number(Some(-120.0)), number(None)],
@@ -610,14 +552,6 @@ mod tests {
         assert_eq!(
             [pan(0.0), pan(-1.0), pan(0.5), pan(0.004)],
             ["centre", "50 L", "25 R", "centre"]
-        );
-    }
-
-    #[test]
-    fn a_slider_at_its_end_closes_the_fader() {
-        assert_eq!(
-            [-60.0, -59.9, 0.0, 6.0, 7.0].map(fader_db),
-            [-90.0, -59.9, 0.0, 6.0, 6.0]
         );
     }
 
@@ -716,6 +650,17 @@ mod tests {
             "behind comp 2 and limit"
         );
         assert_eq!(short("Plain"), "Plain");
+        assert_eq!(brief(speech), "COMP 2 + LIMIT");
+        let gate = |keyed| InsertView::Gate { keyed, site: None };
+        let ours = [
+            gate(false),
+            gate(true),
+            InsertView::Compressor { site: None },
+            InsertView::BrickWall { site: None },
+            InsertView::Equaliser { site: None },
+        ];
+        let ours = ours.each_ref().map(brief);
+        assert_eq!(ours, ["GATE", "DUCK", "COMP", "WALL", "EQ"]);
         let found = chain(
             &status(),
             &InsertId {

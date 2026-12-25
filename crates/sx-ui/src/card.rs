@@ -2,30 +2,27 @@
 //! its settings.
 
 use leptos::prelude::*;
-use sx_proto::{Command, Desk, DeviceSettings, InsertId, InsertView};
+use sx_proto::{Command, DeviceSettings, InsertId, InsertView};
 
-use crate::below::Lowers;
 use crate::control::{Held, Turn};
 use crate::link::Link;
 use crate::logic::knobs::{PICTURE, across, curve, knobs, turned};
 use crate::logic::{device, named};
+use crate::source::Power;
 
-/// The device `insert`; `key` is the name of what steers it, if something
-/// does.
-pub fn view_device(desk: &Desk, id: InsertId, insert: &InsertView, key: Option<String>) -> AnyView {
+/// The device `insert`, the `nth` of all inserts.
+#[component]
+pub fn Device(id: InsertId, insert: InsertView, nth: Option<usize>, rate: u32) -> impl IntoView {
     let link = expect_context::<Link>();
-    let name = named(insert);
+    let name = named(&insert);
     let Some(site) = insert.site() else {
         // An engine before 0.9.
         return view! {
-            <div class="card">
-                <h3>{name}</h3>
-                <p>"The engine that runs is older than the page and does not tell its settings."</p>
-            </div>
+            <h3>{name}</h3>
+            <p>"The engine that runs is older than the page and does not tell its settings."</p>
         }
         .into_any();
     };
-    let nth = desk.all_inserts().position(|(at, _)| at == id);
     let values = Memo::new(move |_| link.values.with(|values| values.inserts.get(nth?).copied()));
     let told = {
         let (id, insert, site) = (id.clone(), insert.clone(), site.clone());
@@ -40,7 +37,7 @@ pub fn view_device(desk: &Desk, id: InsertId, insert: &InsertView, key: Option<S
         on,
     });
     let on = Memo::new(move |_| held.shown().1);
-    let switch = move |_| {
+    let switch = move || {
         let (settings, on) = held.now();
         held.set((settings, !on));
     };
@@ -59,7 +56,6 @@ pub fn view_device(desk: &Desk, id: InsertId, insert: &InsertView, key: Option<S
         view! { <Lowers db=db /> }
     });
 
-    let rate = desk.rate;
     let picture = Memo::new(move |_| curve(&held.shown().0, rate));
     // Where the sound is right now, for a device that goes by its own level.
     let by_level = match &site {
@@ -82,35 +78,37 @@ pub fn view_device(desk: &Desk, id: InsertId, insert: &InsertView, key: Option<S
         let (_, on) = held.now();
         held.set((site.clone(), on));
     };
-    let steered = key.filter(|_| matches!(insert, InsertView::Gate { keyed: true, .. }));
     view! {
-        <div class="card" class:off=move || !on.get() data-testid="device">
-            <h3>
-                {name}
-                <button
-                    class="power"
-                    class:on=on
-                    aria-pressed=move || on.get().to_string()
-                    aria-label=format!("{name} on")
-                    on:click=switch
-                >
-                    "I/O"
+        <h3 data-testid="device">
+            {name}
+            <Show when=move || changed.get()>
+                <button class="key" title="Back to what the site file says" on:click=reset.clone()>
+                    "RESET"
                 </button>
-            </h3>
+            </Show>
+            <Power on=on name=name press=switch />
+        </h3>
+        <div class="set" class:off=move || !on.get()>
             <svg class="curve" viewBox=format!("0 0 {} {}", PICTURE.0, PICTURE.1) preserveAspectRatio="none" aria-hidden="true">
                 <path class="rest" d=move || picture.get().rest></path>
                 {now}
                 <path class="line" d=move || picture.get().line></path>
             </svg>
             {lowers}
-            {turns}
-            {steered.map(|key| view! { <p>{format!("{key} steers it.")}</p> })}
-            <Show when=move || changed.get()>
-                <button class="b" title="Back to what the site file says" on:click=reset.clone()>
-                    "RESET"
-                </button>
-            </Show>
+            <div class="turns">{turns}</div>
         </div>
     }
     .into_any()
+}
+
+/// How much a device lowers the sound.
+#[component]
+fn Lowers(db: Signal<f32>) -> impl IntoView {
+    let wide = move || format!("scaleX({:.3})", (-db.get() / 24.0).clamp(0.0, 1.0));
+    view! {
+        <div class="line lowers">
+            "Lowers" <span class="meter"><span style:transform=wide></span></span>
+            <strong>{move || format!("{:.1} dB", -db.get() + 0.0)}</strong>
+        </div>
+    }
 }
