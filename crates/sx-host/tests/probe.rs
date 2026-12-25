@@ -67,6 +67,15 @@ fn the_settings_are_told_in_the_plug_ins_own_words() {
     assert!(said.contains("0\t0\tGain\ttimes 0.500"), "{said}");
 }
 
+#[test]
+fn settings_that_nobody_touched_are_the_same_again() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let plugin = sx_testplug::install(folder.path()).expect("the test plug-in was built");
+    let said = success(&["same", text(&plugin)]);
+    assert!(said.contains("saved again the same"), "{said}");
+    assert!(said.contains("from a new one the same"), "{said}");
+}
+
 /// Checks the level of chain `number` in the last report of `sx-probe live`: as
 /// many decibels as `gain` under `input`, as far as the plug-ins were heard.
 fn check_level(said: &str, number: &str, input: f64, gain: f64) {
