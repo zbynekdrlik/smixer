@@ -82,7 +82,7 @@ impl Smixer {
     pub fn page(&self) -> Page {
         let pin = json!({ "pin": PIN }).to_string();
         let entered = until("smixer's page", || {
-            ask(self.page, "POST /api/login", &[], &pin).filter(|(code, ..)| *code == 204)
+            ask(self.page, "POST /api/login", &[], &pin).filter(|(code, ..)| *code == 200)
         });
         let mut head = entered.1.lines();
         let cookie = head.find_map(|line| line.strip_prefix("set-cookie: "));

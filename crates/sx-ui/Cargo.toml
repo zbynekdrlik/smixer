@@ -22,4 +22,5 @@ serde_json = "1"
 sx-proto = { path = "../sx-proto" }
 wasm-bindgen-futures = "0.4"
 wstack-listen = { workspace = true, features = ["play"] }
+wstack-login = { workspace = true, features = ["page"] }
 web-sys = { version = "0.3", features = ["Blob", "BlobPropertyBag", "HtmlImageElement", "KeyboardEvent", "Location", "Performance", "PointerEvent", "Storage", "Url", "WheelEvent", "Window"] }

@@ -6,12 +6,12 @@ use std::collections::HashMap;
 use futures_channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use futures_util::future::Either;
 use futures_util::{SinkExt, Stream, StreamExt, future, pin_mut};
-use gloo_net::http::Request;
 use gloo_net::websocket::{Message, WebSocketError, futures::WebSocket};
 use gloo_timers::future::TimeoutFuture;
 use leptos::prelude::*;
 use sx_proto::{Ask, Command, Desk, History, ServerView, State, Status, ToPage, Values};
 use wasm_bindgen_futures::spawn_local;
+use wstack_login::{Tried, page};
 
 use crate::logic::undo::{Undo, back};
 
@@ -26,18 +26,6 @@ pub enum Entry {
     Unknown,
     Out,
     In,
-}
-
-/// What became of a try to log in.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Tried {
-    In,
-    Wrong,
-    /// No PIN was set yet.
-    NoPin,
-    /// Too many mistakes: so many seconds to wait.
-    Wait(u32),
-    NoServer,
 }
 
 type Then = Box<dyn FnOnce(bool)>;
@@ -93,17 +81,17 @@ impl Link {
 
     async fn keep(self) {
         loop {
-            match is_in().await {
-                Some(true) => {
+            match page::who().await {
+                Ok(Some(_)) => {
                     self.entry.set(Entry::In);
                     self.talk().await;
                     self.gone();
                 }
-                Some(false) => {
+                Ok(None) => {
                     self.there.set(true);
                     return self.entry.set(Entry::Out);
                 }
-                None => self.there.set(false),
+                Err(_) => self.there.set(false),
             }
             TimeoutFuture::new(AGAIN_MS).await;
         }
@@ -268,8 +256,8 @@ impl Link {
 
     /// Tries to log in with `pin`.
     pub async fn enter(self, pin: String) -> Tried {
-        let tried = enter(&pin).await.unwrap_or(Tried::NoServer);
-        if tried == Tried::In {
+        let tried = page::enter(None, &pin).await;
+        if matches!(tried, Tried::In(_)) {
             spawn_local(self.keep());
         }
         tried
@@ -278,32 +266,11 @@ impl Link {
     /// Logs out, and starts the page anew.
     pub fn leave(self) {
         spawn_local(async {
-            if Request::post("/api/logout").send().await.is_ok() {
+            if page::leave().await {
                 reload();
             }
         });
     }
-}
-
-async fn is_in() -> Option<bool> {
-    let answer = Request::get("/api/session").send().await.ok()?;
-    answer.json().await.ok()
-}
-
-async fn enter(pin: &str) -> Option<Tried> {
-    let body = serde_json::json!({ "pin": pin });
-    let request = Request::post("/api/login").json(&body).ok()?;
-    let answer = request.send().await.ok()?;
-    Some(match answer.status() {
-        204 => Tried::In,
-        401 => Tried::Wrong,
-        409 => Tried::NoPin,
-        429 => {
-            let seconds = answer.headers().get("retry-after");
-            Tried::Wait(seconds.and_then(|s| s.parse().ok()).unwrap_or(1))
-        }
-        _ => return None,
-    })
 }
 
 /// The next message of the server; nothing when it is gone. A connection that

@@ -140,7 +140,7 @@ start_engine = ["schtasks", "/run", "/tn", '\smixer\engine']
     '2468' | & "$root\app\$version\smixer-server.exe" pin --data "$root\data" | Out-Host
     Assert ($LASTEXITCODE -eq 0) 'the PIN is taken'
     $entered = Invoke-WebRequest "$api/login" -Method Post -Body '{"pin":"2468"}' -ContentType 'application/json' -UseBasicParsing
-    Assert ($entered.StatusCode -eq 204) 'and opens the page'
+    Assert ($entered.StatusCode -eq 200) 'and opens the page'
 
     Write-Host '=== An engine that ends is started again'
     $engine = Get-One 'smixer-engine'
