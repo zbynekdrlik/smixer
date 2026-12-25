@@ -48,7 +48,8 @@ impl Judge {
             if self.blocks.rose(now, dante.lost_blocks) {
                 say(
                     Health::Bad,
-                    "the sound thread came too late in the last minute, and sound was lost".into(),
+                    "blocks of the stream were not ready in time in the last minute, and sound was lost"
+                        .into(),
                 );
             }
             // A block that takes long is no fault as long as there is time in
@@ -406,7 +407,7 @@ mod tests {
             (
                 |status, n| status.dante.as_mut().unwrap().lost_blocks = n,
                 Health::Bad,
-                "the sound thread came too late",
+                "blocks of the stream were not ready in time",
             ),
             (
                 |status, n| status.lost_frames = n,

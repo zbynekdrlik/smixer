@@ -59,26 +59,50 @@ pub struct LiveChain {
     player: Player,
 }
 
+/// How a chain is given its sound, and where it runs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Setting {
+    /// Frames a second.
+    pub rate: u32,
+    /// The plug-ins are handed the sound in pieces of so many frames
+    /// ([`QUANTUM`](crate::QUANTUM)). The blocks given to
+    /// [`process`](Insert::process) should not be longer than that: the plug-ins
+    /// would get several quanta at once and have less time for each.
+    pub quantum: usize,
+    /// Which one it is, from 0, and of how many. The processes of chains that
+    /// begin with the same block then do not all begin to compute at once. One
+    /// that begins later has its turn at some other moment. The delay is the
+    /// same for all of them.
+    pub turn: (usize, usize),
+    /// Where the process runs, also after a new start.
+    pub room: Room,
+}
+
 impl LiveChain {
-    /// Starts a process with `plugins` in it, stereo, at `rate` frames a second,
-    /// and hands it the sound in quanta of `quantum` frames ([`QUANTUM`]). The
-    /// blocks given to [`process`](Insert::process) should not be longer than
-    /// that: the plug-ins would get several quanta at once and have less time
-    /// for each. `application` is the executable that calls
-    /// [`run_if_helper`](crate::run_if_helper), and `room` is where the process
-    /// runs, also after a new start.
+    /// Starts a process with `plugins` in it, stereo. `application` is the
+    /// executable that calls [`run_if_helper`](crate::run_if_helper).
     ///
     /// # Errors
     ///
     /// As [`Chain::open`](crate::Chain::open), and for plug-ins that delay the
     /// sound by more than a second.
+    ///
+    /// # Panics
+    ///
+    /// Without such a [`turn`](Setting::turn).
     pub fn open(
         application: &Path,
         plugins: &[Plugin],
-        rate: u32,
-        quantum: usize,
-        room: &Room,
+        setting: &Setting,
     ) -> Result<(Self, Keeper), HostError> {
+        let &Setting {
+            rate,
+            quantum,
+            turn: (place, of),
+            ref room,
+        } = setting;
+        let mut gather = Gather::new(quantum);
+        gather.take_turn(place, of);
         let sound = Sound {
             rate,
             block: quantum,
@@ -115,23 +139,7 @@ impl LiveChain {
             missed: false,
         };
         let keeper = Keeper::start(chain, snapshot, shared, longest)?;
-        let sound = Self {
-            gather: Gather::new(quantum),
-            player,
-        };
-        Ok((sound, keeper))
-    }
-
-    /// Has the chain take the turn `place`, from 0, of `of` chains, before its
-    /// first sound: the processes of chains that begin with the same block then
-    /// do not all begin to compute at once. One that begins later has its turn
-    /// at some other moment. The delay stays the same.
-    ///
-    /// # Panics
-    ///
-    /// Without such a turn.
-    pub fn take_turn(&mut self, place: usize, of: usize) {
-        self.gather.take_turn(place, of);
+        Ok((Self { gather, player }, keeper))
     }
 }
 

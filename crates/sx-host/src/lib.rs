@@ -25,7 +25,7 @@ mod steady;
 pub use chain::{Chain, HostError, Parameter, Plugin, Rendered, Sound};
 pub use events::{Event, Failure, Status};
 pub use keeper::Keeper;
-pub use live::{LiveChain, QUANTUM};
+pub use live::{LiveChain, QUANTUM, Setting};
 pub use room::{Priority, Room, RoomError};
 pub use state::{SavedState, StateError};
 pub use steady::SteadyChain;

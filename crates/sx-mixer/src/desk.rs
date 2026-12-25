@@ -119,14 +119,12 @@ impl Mixer {
         let run = format!("{:x}", started.unwrap_or_default().as_nanos());
         let address = serve::listen(options.port, &run, &tell, Event::Peers)?;
         tracing::info!(%address, run, "listening");
-        let room = site.computer.plugins.clone();
         Ok(Self {
             desk: view::desk(&site.mixer),
             site,
             places: Places {
                 plugins,
                 application: options.application.clone(),
-                room,
             },
             keep,
             unread,
@@ -681,5 +679,37 @@ mod tests {
         mixer.phase = Phase::Stopping;
         mixer.aside("sx-stop", || panic!("broken on purpose"));
         mixer.until("it is off", |mixer| matches!(mixer.phase, Phase::Off));
+    }
+
+    #[test]
+    fn what_was_lost_and_how_far_behind_it_was_comes_from_the_device() {
+        let mut status = device::Status {
+            name: "mixer".into(),
+            rate: 96_000,
+            state: device::State::Running,
+            starts: 1,
+            error: None,
+            clock: None,
+            receive: Vec::new(),
+            transmit: Vec::new(),
+            blocks: device::Blocks {
+                lost: 1,
+                overruns: 2,
+                longest_us: 3,
+                behind_us: 4,
+                ..device::Blocks::default()
+            },
+            network: None,
+        };
+        let told = dante(status.clone());
+        assert_eq!((told.lost_blocks, told.overruns), (1, 2));
+        assert_eq!((told.longest_us, told.behind_us), (3, 4));
+        assert_eq!(told.in_hand_us, 0, "not known yet");
+        status.network = Some(device::NetworkTime {
+            receive: 1,
+            later: Vec::new(),
+            send: 3_840,
+        });
+        assert_eq!(dante(status).in_hand_us, 40_000);
     }
 }

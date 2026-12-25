@@ -78,6 +78,8 @@ fn a_voice_is_heard_in_the_stream_when_and_as_loud_as_it_was_set() {
     assert!(dante.clock);
     // The device is given 40 ms, and says so.
     assert_eq!(dante.in_hand_us, 40_000);
+    // A thread never wakes in the very microsecond.
+    assert!(dante.behind_us > 0);
     // What is left of the 500 ms after the network's part.
     let wait = status.waits_ms[0][0];
     assert!((300.0..460.0).contains(&wait), "{wait} ms");
@@ -242,6 +244,45 @@ fn plug_ins_that_did_not_start_are_tried_again_until_they_do() {
     });
     engine.stop();
     stage.stop();
+}
+
+/// The processors, one bit each, and the priority of the processes this one has
+/// started from the engine's program, as Windows itself says it.
+#[cfg(windows)]
+fn processes_with_plug_ins() -> Vec<String> {
+    let ask = format!(
+        "Get-CimInstance Win32_Process -Filter \"ParentProcessId={} AND Name='smixer-engine.exe'\" | \
+         ForEach-Object {{ $p = Get-Process -Id $_.ProcessId; \
+         \"$($p.ProcessorAffinity) $($p.PriorityClass)\" }}",
+        std::process::id()
+    );
+    let told = std::process::Command::new("powershell.exe")
+        .args(["-NoProfile", "-Command", &ask])
+        .output()
+        .unwrap();
+    assert!(told.status.success(), "{told:?}");
+    let told = String::from_utf8_lossy(&told.stdout).into_owned();
+    told.lines().map(|line| line.trim().to_string()).collect()
+}
+
+#[cfg(windows)]
+#[test]
+fn the_plug_ins_run_where_the_site_says() {
+    let _one = hold();
+    let folder = tempfile::tempdir().unwrap();
+    sx_testplug::install(folder.path()).unwrap();
+    let insert = "[[mixer.strip.insert]]\nkind = \"plugins\"\n\
+                  [[mixer.strip.insert.plugin]]\nfile = \"sx-testplug.vst3\"";
+    let names = (unique("room-mixer"), unique("room-stage"));
+    let site = write_site(folder.path(), &names.0, &names.1, insert);
+    let mut text = std::fs::read_to_string(&site).unwrap();
+    text += "\n[computer]\nplugins = { processors = [0], priority = \"below normal\" }\n";
+    std::fs::write(&site, text).unwrap();
+    let engine = Engine::start(&site, &folder.path().join("data"));
+    let mut client = Client::listening(engine.address);
+    client.status(|status| (status.chains.iter()).any(|c| c.state == ChainState::Running));
+    assert_eq!(processes_with_plug_ins(), ["1 BelowNormal"]);
+    engine.stop();
 }
 
 #[test]
