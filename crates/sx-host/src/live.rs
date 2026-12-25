@@ -122,9 +122,14 @@ impl LiveChain {
         Ok((sound, keeper))
     }
 
-    /// Has the chain take the turn `place` of `of` that began together, before
-    /// the first sound: the processes of a mixer's chains then do not all begin
-    /// to compute at once. The delay stays the same.
+    /// Has the chain take the turn `place`, from 0, of `of` chains, before its
+    /// first sound: the processes of chains that begin with the same block then
+    /// do not all begin to compute at once. One that begins later has its turn
+    /// at some other moment. The delay stays the same.
+    ///
+    /// # Panics
+    ///
+    /// Without such a turn.
     pub fn take_turn(&mut self, place: usize, of: usize) {
         self.gather.take_turn(place, of);
     }
@@ -144,8 +149,8 @@ impl Insert for LiveChain {
     /// The plug-ins are not started again, which would take them out for
     /// longer: what they still have from before is not heard.
     fn restart(&mut self) {
-        self.gather.restart();
-        self.player.cover.restart();
+        let empty = self.gather.restart();
+        self.player.cover.restart(empty);
     }
 }
 

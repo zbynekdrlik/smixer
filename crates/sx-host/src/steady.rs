@@ -13,8 +13,9 @@ use crate::live::{AHEAD, added};
 
 /// The same chain as a [`LiveChain`](crate::LiveChain), but every quantum waits
 /// for the plug-ins: nothing is ever missing, however long they take. It adds
-/// the same delay and hands the plug-ins the same quanta, so a render lines up
-/// with a live run. After a plug-in failed it gives the dry sound. Not for the
+/// the same delay, so a render lines up with a live run. Its quanta begin with
+/// the sound, those of a live chain with its turn, which only a plug-in can tell
+/// that goes by the blocks it is given. After a plug-in failed it gives the dry sound. Not for the
 /// sound thread.
 ///
 /// [`process`](Insert::process) cannot fail. Whoever uses the sound asks
@@ -106,10 +107,10 @@ impl Insert for SteadyChain {
             .run(sound, |coming, heard| steps.next(coming, heard));
     }
 
-    /// As a [`LiveChain`](crate::LiveChain) does it, to the sample.
+    /// As a [`LiveChain`](crate::LiveChain) does it.
     fn restart(&mut self) {
-        self.gather.restart();
-        self.steps.cover.restart();
+        let empty = self.gather.restart();
+        self.steps.cover.restart(empty);
     }
 }
 

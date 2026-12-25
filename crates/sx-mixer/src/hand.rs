@@ -111,8 +111,8 @@ pub struct Set {
     pub on: bool,
     /// Frames a second.
     pub rate: u32,
-    /// Which of the mixer's chains it is, and how many there are: they take
-    /// turns with their sound.
+    /// Which of the mixer's chains it is, and how many there are: those that are
+    /// there when the sound begins take turns with it.
     pub turn: (usize, usize),
 }
 

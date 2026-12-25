@@ -48,16 +48,19 @@ impl Gather {
     /// take turns: their quanta are full one after the other. The delay is the
     /// same for all of them.
     pub(crate) fn take_turn(&mut self, place: usize, of: usize) {
-        self.begin = self.coming[0].len() * (place % of.max(1)) / of.max(1);
+        assert!(place < of, "there is no turn {place} of {of}");
+        self.begin = self.coming[0].len() * place / of;
         self.restart();
     }
 
-    /// Begins again with silence.
-    pub(crate) fn restart(&mut self) {
+    /// Begins again with silence, and says how much of it is in the first
+    /// quantum.
+    pub(crate) fn restart(&mut self) -> usize {
         self.filled = self.begin;
         for channel in self.coming.iter_mut().chain(&mut self.playing) {
             channel.fill(0.0);
         }
+        self.begin
     }
 
     /// Runs one block through, in place. `next` gets every quantum that is full
@@ -140,7 +143,7 @@ mod tests {
             assert_eq!(left[..4], [0.0; 4]);
             assert_eq!(left[4..], sent[..5]);
             // The next time nothing of this is left.
-            gather.restart();
+            assert_eq!(gather.restart(), 2);
         }
     }
 
@@ -165,15 +168,6 @@ mod tests {
             .collect();
         assert_eq!(full.iter().sum::<usize>(), 4 * chains);
         assert!(full.iter().all(|full| (1..=2).contains(full)), "{full:?}");
-    }
-
-    #[test]
-    fn a_turn_that_is_not_there_is_the_first_one() {
-        let mut gather = Gather::new(8);
-        for (place, of, begin) in [(0, 0, 0), (3, 0, 0), (2, 2, 0), (3, 4, 6), (7, 4, 6)] {
-            gather.take_turn(place, of);
-            assert_eq!(gather.filled, begin, "{place} of {of}");
-        }
     }
 
     #[test]

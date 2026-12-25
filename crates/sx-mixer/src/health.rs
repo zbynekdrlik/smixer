@@ -57,7 +57,7 @@ impl Judge {
                 say(
                     Health::Warn,
                     format!(
-                        "the sound thread was {} ms behind in the last minute; from {} ms on sound is lost",
+                        "the sound thread was {} ms behind within a minute; from {} ms on sound is lost",
                         dante.behind_us / 1_000,
                         dante.in_hand_us / 1_000
                     ),
@@ -391,7 +391,7 @@ mod tests {
             (
                 Health::Warn,
                 vec![
-                    "the sound thread was 23 ms behind in the last minute; \
+                    "the sound thread was 23 ms behind within a minute; \
                      from 40 ms on sound is lost"
                         .to_string()
                 ]

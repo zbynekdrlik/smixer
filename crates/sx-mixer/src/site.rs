@@ -55,6 +55,8 @@ pub enum SiteFileError {
         who: &'static str,
         source: RoomError,
     },
+    #[error("[computer]: the plug-ins need processors too, or they run on the mixer's")]
+    NoRoom,
     #[error("[mixer] has {mixer} frames a second and [dante] {dante}")]
     Rates { mixer: u32, dante: u32 },
     #[error("[dante] sends {0} channels; the stream needs two, and two more are the headphones")]
@@ -110,10 +112,18 @@ impl SiteFile {
     fn parse(text: &str, folder: &Path) -> Result<Self, SiteFileError> {
         let file = toml::from_str::<File>(text)?;
         let mut mixer = file.mixer.ok_or(SiteFileError::NoMixer)?;
+        let Rooms {
+            mixer: own,
+            plugins,
+        } = file.computer;
         let computer = Computer {
-            mixer: file.computer.mixer.room("mixer")?,
-            plugins: file.computer.plugins.room("plugins")?,
+            mixer: own.room("mixer")?,
+            plugins: plugins.room("plugins")?,
         };
+        // Windows gives a new process the processors of the one that starts it.
+        if own.processors.is_some() && plugins.processors.is_none() {
+            return Err(SiteFileError::NoRoom);
+        }
         let dante = Section::parse(text, folder)?;
         if mixer.rate != dante.rate {
             return Err(SiteFileError::Rates {
@@ -204,11 +214,17 @@ mod tests {
             2,
             "[computer]\n\
              mixer = { processors = [0, 1], priority = \"high\" }\n\
-             plugins = { priority = \"below normal\" }\n",
+             plugins = { processors = [0, 5], priority = \"below normal\" }\n",
         );
         let expected = Computer {
             mixer: Room::new(Some(&[0, 1]), Some(Priority::High)).unwrap(),
-            plugins: Room::new(None, Some(Priority::BelowNormal)).unwrap(),
+            plugins: Room::new(Some(&[0, 5]), Some(Priority::BelowNormal)).unwrap(),
+        };
+        assert_eq!(told.unwrap().computer, expected);
+        let told = read(2, "[computer]\nplugins = { priority = \"normal\" }\n");
+        let expected = Computer {
+            plugins: Room::new(None, Some(Priority::Normal)).unwrap(),
+            ..Computer::default()
         };
         assert_eq!(told.unwrap().computer, expected);
     }
@@ -230,6 +246,10 @@ mod tests {
             ),
             ("plugins = { processor = [1] }", "unknown field `processor`"),
             ("server = {}", "unknown field `server`"),
+            (
+                "mixer = { processors = [1] }\nplugins = { priority = \"normal\" }",
+                "the plug-ins need processors too",
+            ),
         ] {
             let error = read(2, &format!("[computer]\n{wrong}\n")).unwrap_err();
             assert!(error.to_string().contains(why), "{wrong}: {error}");

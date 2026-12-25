@@ -4,6 +4,9 @@
 //! processors are its own. Its plug-ins run in processes of their own, which are
 //! told in their environment, so that every new start has it from the first
 //! moment on.
+//!
+//! Where Windows' own service for sound runs (MMCSS), the threads that compute
+//! have their priority from it instead, whatever is said here.
 
 use std::fmt;
 use std::str::FromStr;

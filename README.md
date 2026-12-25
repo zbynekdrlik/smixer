@@ -69,9 +69,10 @@ of the desktop, because plug-ins have windows:
 
 All three read one site file: `[mixer]`, `[dante]` and `[server]`.
 On a computer that other sound programs use too, `[computer]` says what the mixer
-and the processes with its plug-ins may take of it (Windows only so far), and
-`work_margin_ns` in `[dante]` how long the sound thread may be held up before
-sound is lost; the mixer takes that time off its total delay:
+and the processes with its plug-ins may take of it. That works on Windows only so
+far; with its MMCSS service running, the threads that compute have their priority
+from that. `work_margin_ns` in `[dante]` says how long the sound thread may be held
+up before sound is lost; the mixer takes that time off its total delay:
 
 ```toml
 [computer]
