@@ -1,3 +1,4 @@
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -79,7 +80,19 @@ impl Stage {
 
     /// Runs the program; what it said, and whether it did it.
     fn render(&self) -> (bool, String) {
+        self.render_with(&[])
+    }
+
+    /// The same with the faders moved as `moves` say, a line each.
+    fn render_moved(&self, moves: &str) -> (bool, String) {
+        let file = self.at("moves");
+        std::fs::write(&file, moves).unwrap();
+        self.render_with(&["--moves".as_ref(), file.as_ref()])
+    }
+
+    fn render_with(&self, more: &[&OsStr]) -> (bool, String) {
         let done = Command::new(env!("CARGO_BIN_EXE_sx-render"))
+            .args(more)
             .arg("--site")
             .arg(&self.site)
             .arg("--recording")
@@ -249,4 +262,67 @@ fn what_is_missing_is_said() {
     let (done, said) = stage.render();
     assert!(!done);
     assert!(said.contains("01 Voice.wav: "), "{said}");
+}
+
+#[test]
+fn the_faders_move_when_they_were_moved() {
+    let sound = sound();
+    let stage = Stage::new("", &sound, RATE);
+    // Muted 0.64 seconds after the recording began, at the very begin of a block
+    // of 1024 frames, and heard half as loud again from 0.8 seconds on.
+    let half = -20.0 * 2.0_f64.log10();
+    let moves = format!(
+        "{{\"second\":0,\"do\":\"fader\",\"of\":{{\"strip\":\"voice\"}},\"db\":0}}\n\
+         {{\"second\":0.64,\"do\":\"mute\",\"of\":{{\"submaster\":\"speech\"}},\"muted\":true}}\n\
+         {{\"second\":0.7,\"do\":\"fader\",\"of\":{{\"strip\":\"voice\"}},\"db\":{half}}}\n\
+         {{\"second\":0.8,\"do\":\"mute\",\"of\":{{\"submaster\":\"speech\"}},\"muted\":false}}\n"
+    );
+    let (done, said) = stage.render_moved(&moves);
+    assert!(done, "{said}");
+    let frame = |second: f64| (second * f64::from(RATE)) as usize;
+    // A move takes effect at the next block, and then fades.
+    let done = 1_024 + FADE;
+    for side in stage.stream() {
+        let near = |from: usize, to: usize, gain: f64| {
+            for at in from..to {
+                let expected = f64::from(sound[at - HALF_A_SECOND]) * gain;
+                let off = f64::from(side[at]) - expected;
+                assert!(off.abs() <= 1.0, "frame {at}: {}, not {expected}", side[at]);
+            }
+        };
+        let muted = frame(0.64);
+        near(HALF_A_SECOND + FADE, muted, 1.0);
+        let mut block = muted..muted + 1_024;
+        assert!(block.any(|at| (side[at] - sound[at - HALF_A_SECOND]).abs() > 1));
+        near(muted + done, frame(0.8), 0.0);
+        near(frame(0.8) + done, FRAMES, 0.5);
+    }
+}
+
+#[test]
+fn a_list_that_cannot_be_followed_ends_it_with_the_line() {
+    let stage = Stage::new("", &sound()[..2_000], RATE);
+    let mute = "{\"second\":0.01,\"do\":\"mute\",\"of\":{\"strip\":\"voice\"},\"muted\":true}\n";
+    for (line, why) in [
+        ("{\"second\":0.01}", "missing field `do`"),
+        (
+            "{\"second\":-1,\"do\":\"end\"}",
+            "-1 is no time in a recording",
+        ),
+        (
+            &mute.replace("0.01", "0"),
+            "it is earlier than the line before",
+        ),
+        ("{\"second\":0.01,\"do\":\"end\"}", "that moves no fader"),
+        (
+            &mute.replace("voice", "nobody"),
+            "there is no strip \"nobody\"",
+        ),
+    ] {
+        let (done, said) = stage.render_moved(&format!("{mute}{line}"));
+        assert!(!done, "{line}: {said}");
+        assert!(said.contains(&format!(", line 2: {why}")), "{line}: {said}");
+    }
+    let (done, said) = stage.render_with(&["--moves".as_ref(), stage.at("none").as_ref()]);
+    assert!(!done && said.contains("none: "), "{said}");
 }

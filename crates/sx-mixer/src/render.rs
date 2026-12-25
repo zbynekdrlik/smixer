@@ -18,6 +18,7 @@ use sx_proto::InsertId;
 
 use crate::hand;
 use crate::keep::Saved;
+use crate::moves::{Moves, MovesError};
 use crate::seat::Seat;
 use crate::site::SiteFile;
 
@@ -35,6 +36,9 @@ pub struct Plan {
     /// The folder with what was set (`state.json`) and the changed settings of
     /// the plug-ins, as the engine keeps it.
     pub data: PathBuf,
+    /// A file with what was moved during the recording, a command of `sx-proto`
+    /// a line, with the `second` it was given in.
+    pub moves: Option<PathBuf>,
     /// The folder the stream is written into, a file for each side.
     pub out: PathBuf,
     /// The program itself: the plug-ins run in further processes of it.
@@ -64,6 +68,8 @@ pub enum RenderError {
     Rates { recorded: u32, site: u32 },
     #[error(transparent)]
     Build(#[from] BuildError),
+    #[error(transparent)]
+    Moves(#[from] MovesError),
     #[error("the plug-ins at {} ({}) from the frame {frame} on: {source}", .insert.at, .insert.nth)]
     Plugins {
         insert: InsertId,
@@ -116,6 +122,14 @@ fn saved(data: &Path) -> Result<Saved, RenderError> {
         }
         Err(source) => Err(RenderError::Read { path, source }),
     }
+}
+
+fn moves(path: &Path, rate: u32) -> Result<Moves, RenderError> {
+    let text = std::fs::read_to_string(path).map_err(|source| RenderError::Read {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    Ok(Moves::parse(&text, path, rate)?)
 }
 
 type Samples = hound::WavIntoSamples<BufReader<File>, i32>;
@@ -183,6 +197,11 @@ pub fn render(
 ) -> Result<Rendered, RenderError> {
     let rate = site.mixer.rate;
     let Saved { state, off, .. } = saved(&plan.data)?;
+    let mut moves = plan
+        .moves
+        .as_deref()
+        .map(|path| moves(path, rate))
+        .transpose()?;
     let (frames, mut sources) = sources(site, plan)?;
     let inputs = site.inputs();
     let on = Surroundings {
@@ -203,7 +222,7 @@ pub fn render(
         chains.push((id.clone(), Arc::clone(&chain)));
         Ok(Box::new(Watched(chain)) as Box<dyn Insert>)
     };
-    let (mut engine, _control, mut loudness) = build(&site.mixer, &state, on, &mut maker)?;
+    let (mut engine, mut control, mut loudness) = build(&site.mixer, &state, on, &mut maker)?;
 
     let mut files = Vec::new();
     let mut writers = Vec::new();
@@ -238,6 +257,9 @@ pub fn render(
                     }
                 }
             }
+        }
+        if let Some(moves) = &mut moves {
+            moves.until(done, &mut control)?;
         }
         let count = sources.len() * now;
         let mut block = Block::new(now, &coming[..count], &mut leaving[..outputs * now]).at(done);

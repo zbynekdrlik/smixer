@@ -147,4 +147,10 @@ sx-render --site site.toml --recording recordings/2026-01-31_19-45-00 --data dat
 ```
 
 A frame of the result stands for the same moment as in the recording. A plug-in
-that fails on the way ends the run.
+that fails on the way ends the run. `--moves` names a file with what was moved
+meanwhile, in the order of time, a command of `sx-proto` a line:
+
+```
+{"second":0,"do":"fader","of":{"strip":"hand-1"},"db":-3.5}
+{"second":12.5,"do":"mute","of":{"submaster":"hands"},"muted":true}
+```
