@@ -40,9 +40,6 @@ impl Drop for Open {
 /// Has the threads of a device that has just started go first. It returns when
 /// they do.
 pub(super) fn go_first() {
-    if SOUND.len() == 3 {
-        return;
-    }
     let mut before = BTreeMap::new();
     for _ in 0..LOOKS {
         let threads = match sound() {
