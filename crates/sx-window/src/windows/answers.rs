@@ -1,4 +1,4 @@
-//! The five functions inside the plug-in's process, and their counters.
+//! The six functions inside the plug-in's process, and their counters.
 
 use std::cell::RefCell;
 use std::ffi::c_void;
@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Instant;
 
 use windows::Win32::Foundation::{
-    CloseHandle, HMODULE, HWND, INVALID_HANDLE_VALUE, LPARAM, LRESULT, POINT, WPARAM,
+    CloseHandle, HMODULE, HWND, INVALID_HANDLE_VALUE, LPARAM, LRESULT, POINT, RECT, WPARAM,
 };
 use windows::Win32::System::Diagnostics::Debug::ReadProcessMemory;
 use windows::Win32::System::LibraryLoader::{GetModuleFileNameW, GetModuleHandleW, GetProcAddress};
@@ -24,12 +24,12 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     TME_CANCEL, TME_LEAVE, TME_QUERY, TRACKMOUSEEVENT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, GA_ROOT, GetAncestor, MSG, PM_REMOVE, RegisterWindowMessageW,
+    CallNextHookEx, GA_ROOT, GetAncestor, GetWindowRect, MSG, PM_REMOVE, RegisterWindowMessageW,
     SetWindowsHookExW, WH_GETMESSAGE, WM_MOUSEFIRST, WM_MOUSELAST,
 };
 use windows::core::{BOOL, HSTRING, PCSTR, w};
 
-use super::{handle, number, refused};
+use super::{Desk, area_of, handle, number, refused};
 use crate::answers::{Answers, COUNTS, Mark, NAMES, Pointer};
 use crate::input::{packed, unpacked};
 use crate::{Spot, WindowError, imports};
@@ -230,6 +230,7 @@ fn answer_in(module: HMODULE, counters: &Counters) {
         set_cursor_pos as *const () as usize,
         track_mouse_event as *const () as usize,
         foreground_window as *const () as usize,
+        window_from_point as *const () as usize,
     ];
     let mut size = MODULEINFO::default();
     // SAFETY: Windows fills the structure, whose size is given.
@@ -389,5 +390,28 @@ unsafe extern "system" fn foreground_window() -> HWND {
     unsafe {
         let own: unsafe extern "system" fn() -> HWND = std::mem::transmute(windows_own(4));
         own()
+    }
+}
+
+/// The plug-in's window is on top wherever it is: the hand reaches it under the
+/// windows of others too.
+unsafe extern "system" fn window_from_point(place: POINT) -> HWND {
+    let spot = Spot {
+        x: place.x,
+        y: place.y,
+    };
+    if let Some((_, window)) = hand(5) {
+        let window = handle(window);
+        let mut whole = RECT::default();
+        // SAFETY: Windows itself checks the handle, and fills the structure.
+        let known = unsafe { GetWindowRect(window, &raw mut whole) }.is_ok();
+        if known && area_of(whole).has(spot) {
+            return Desk::innermost(window, spot);
+        }
+    }
+    // SAFETY: the address is that of the function with this form.
+    unsafe {
+        let own: unsafe extern "system" fn(POINT) -> HWND = std::mem::transmute(windows_own(5));
+        own(place)
     }
 }

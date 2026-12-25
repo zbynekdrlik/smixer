@@ -6,9 +6,10 @@
 //! place when a wheel turns, when the pointer left the window (which Windows
 //! says after every posted move, because its pointer never was there), and
 //! twenty times a second while a menu is open. A menu closes when the process is
-//! not the one in front.
+//! not the one in front. And before it gives an input to a knob it asks which
+//! window is on top there: under another program's window it does nothing.
 //!
-//! So five functions of Windows are answered for the plug-in: in its own
+//! So six functions of Windows are answered for the plug-in: in its own
 //! process, in the import table of its own file only, on the thread of its
 //! windows, and only while the hand works. Nothing else is touched. A plug-in
 //! whose table does not name them is left as it is, and the [`Report`] says so.
@@ -24,12 +25,13 @@ use crate::{Spot, WindowError, system};
 pub const VARIABLE: &str = "SMIXER_ANSWERS";
 
 /// The functions, all of them in `user32.dll`.
-pub(crate) const NAMES: [&str; 5] = [
+pub(crate) const NAMES: [&str; 6] = [
     "GetMessagePos",
     "GetCursorPos",
     "SetCursorPos",
     "TrackMouseEvent",
     "GetForegroundWindow",
+    "WindowFromPoint",
 ];
 
 /// How long the plug-in is answered with the place of the hand.
@@ -359,7 +361,7 @@ mod tests {
         let counts = std::array::from_fn(|index| u32::try_from(index).unwrap());
         let report = Report::new(&counts);
         assert_eq!(report.files, 0);
-        assert_eq!(report.functions.len(), 5);
+        assert_eq!(report.functions.len(), 6);
         assert_eq!(
             report.functions[0],
             Function {
@@ -370,12 +372,12 @@ mod tests {
             }
         );
         assert_eq!(
-            report.functions[4],
+            report.functions[5],
             Function {
-                name: "GetForegroundWindow",
-                answered_in: 13,
-                asked: 14,
-                answered: 15,
+                name: "WindowFromPoint",
+                answered_in: 16,
+                asked: 17,
+                answered: 18,
             }
         );
     }

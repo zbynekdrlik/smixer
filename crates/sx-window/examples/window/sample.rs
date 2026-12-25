@@ -4,8 +4,8 @@ use std::cell::Cell;
 
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    BeginPaint, CreateSolidBrush, DeleteObject, EndPaint, FillRect, InvalidateRect, PAINTSTRUCT,
-    ScreenToClient,
+    BeginPaint, ClientToScreen, CreateSolidBrush, DeleteObject, EndPaint, FillRect, InvalidateRect,
+    PAINTSTRUCT, ScreenToClient,
 };
 use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::HiDpi::{
@@ -21,7 +21,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SW_SHOWNOACTIVATE, SetTimer, ShowWindow, TranslateMessage, WINDOW_EX_STYLE, WINDOW_STYLE,
     WM_COMMAND, WM_DESTROY, WM_ERASEBKGND, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
     WM_MOUSEWHEEL, WM_PAINT, WM_TIMER, WNDCLASSW, WNDPROC, WS_CAPTION, WS_CHILD, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_SYSMENU, WS_VISIBLE,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_SYSMENU, WS_VISIBLE, WindowFromPoint,
 };
 use windows::core::{PCWSTR, Result, w};
 
@@ -140,6 +140,17 @@ fn place(value: isize) -> POINT {
     }
 }
 
+/// As JUCE does: an input at `inside` is none when another window is on top
+/// there.
+fn is_covered(window: HWND, inside: POINT) -> bool {
+    let mut there = inside;
+    // SAFETY: plain questions.
+    unsafe {
+        let _ = ClientToScreen(window, &raw mut there);
+        ASKS.get() && WindowFromPoint(there) != window
+    }
+}
+
 /// Where Windows says the pointer is, in the window.
 fn asked(window: HWND) -> POINT {
     // SAFETY: plain questions.
@@ -204,7 +215,7 @@ extern "system" fn slider(window: HWND, kind: u32, first: WPARAM, second: LPARAM
             paint(window, &[(RED, 0, value), (BLUE, value, i32::MAX)]);
         }
         WM_ERASEBKGND => return LRESULT(1),
-        WM_LBUTTONDOWN => {
+        WM_LBUTTONDOWN if !is_covered(window, place(second.0)) => {
             HELD.set(true);
             // SAFETY: the window is ours.
             unsafe { SetCapture(window) };
@@ -247,7 +258,8 @@ extern "system" fn slider(window: HWND, kind: u32, first: WPARAM, second: LPARAM
                 let _ = unsafe { ScreenToClient(window, &raw mut there) };
                 there
             };
-            if (0..SLIDER.2).contains(&there.x) && (0..SLIDER.3).contains(&there.y) {
+            let inside = (0..SLIDER.2).contains(&there.x) && (0..SLIDER.3).contains(&there.y);
+            if inside && !is_covered(window, there) {
                 let turn = i32::from((first.0 >> 16) as i16);
                 set(VALUE.get() + turn / 120);
             }
@@ -270,7 +282,7 @@ extern "system" fn button(window: HWND, kind: u32, first: WPARAM, second: LPARAM
                     y: MENU.1,
                 };
                 if let Ok(outer) = GetParent(window) {
-                    let _ = windows::Win32::Graphics::Gdi::ClientToScreen(outer, &raw mut corner);
+                    let _ = ClientToScreen(outer, &raw mut corner);
                 }
                 let place = (corner.x, corner.y, MENU.2, MENU.3);
                 if let Ok(menu) = make(w!("sample.menu"), more, WS_POPUP, place, None) {
