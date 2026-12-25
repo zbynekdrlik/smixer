@@ -156,8 +156,13 @@ pub enum Doing {
     Works,
     /// Taken out of the sound.
     Out,
-    /// A plug-in that does not run, or not yet.
+    /// Plug-ins that are being loaded; the sound goes past them.
+    Starts,
+    /// Plug-ins that do not run, though they should.
     Fails,
+    /// Nobody tells anything of the plug-ins: the mixer is off or does not
+    /// answer.
+    Rests,
 }
 
 /// What a device of ours is set to, and whether it is in the sound; `None` for
