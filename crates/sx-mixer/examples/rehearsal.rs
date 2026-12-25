@@ -161,7 +161,7 @@ fn fohmixer(port: u16, loudness: u16, follow: Option<u16>) -> Result<String, std
 
 /// The site file for the mixer `name` with the stage `stage`.
 fn site(name: &str, stage: &str, port: u16, engine: u16) -> Result<String, std::fmt::Error> {
-    let mut mixer = "[mixer]\nrate = 96000\ntotal_ms = 500.0\n".to_owned();
+    let mut mixer = "[mixer]\nrate = 96000\ntotal_ms = 500.0\nfaders_ahead_ms = 200.0\n".to_owned();
     let mut dante = format!(
         "[dante]\nname = \"{name}\"\nstate = \"{name}.toml\"\naddress = \"127.0.0.1\"\n\
          work_margin_ns = 40_000_000\n"

@@ -297,7 +297,9 @@ fn the_faders_move_when_they_were_moved() {
         let mut block = muted..muted + 1_024;
         assert!(block.any(|at| (side[at] - sound[at - HALF_A_SECOND] / 2).abs() > 1));
         near(muted + done, frame(0.8), 0.0);
-        near(frame(0.8) + done, FRAMES, 1.0);
+        // The strip's fader stands a quarter of a second before the stream.
+        near(frame(0.8) + done, frame(0.95), 0.5);
+        near(frame(0.95) + done, FRAMES, 1.0);
     }
 }
 

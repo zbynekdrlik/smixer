@@ -26,6 +26,7 @@ required-features = ["fohmixer"]
 [dev-dependencies]
 fohmixer-proto.workspace = true
 serde_json = { version = "1", features = ["float_roundtrip"] }
+socket2 = "0.6"
 sx-proto = { path = "../sx-proto" }
 tempfile = "3"
 tokio-tungstenite = "0.29"

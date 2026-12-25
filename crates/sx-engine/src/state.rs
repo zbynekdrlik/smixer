@@ -133,6 +133,7 @@ mod tests {
         Site {
             rate: 96_000,
             total_ms: 1000.0,
+            faders_ahead_ms: 0.0,
             submasters: vec![SubmasterSite {
                 id: "speech".into(),
                 name: "Speech".into(),

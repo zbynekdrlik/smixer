@@ -160,7 +160,8 @@ fn the_network_time_is_what_the_sound_takes_from_stamp_to_stamp() {
     println!("{network:?}, measured {measured:?}, handed over after {first} ({median}) frames");
     assert_eq!(network.later[0], 0);
     assert!(network.later[1] > 0, "the far source is read later");
-    assert_eq!(measured, [network.total(0), network.total(1)]);
+    let whole: Vec<u64> = network.received().map(|r| r + network.send).collect();
+    assert_eq!(measured, whole[..]);
     // A block is due `receive` after its start; the thread wakes a little
     // later. The two looks at the computer's time are not quite at one moment.
     let late = first - network.receive as i64;

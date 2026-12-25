@@ -16,7 +16,8 @@ pub struct Way {
     pub late: f64,
     /// The network and our own devices.
     pub net: f64,
-    /// What smixer adds. Less than nothing: it is heard too late by that.
+    /// What smixer adds, before the strip's fader and behind it. Less than
+    /// nothing: it is heard too late by that.
     pub wait: f64,
     /// The plug-ins.
     pub plugins: f64,
@@ -71,7 +72,9 @@ pub fn chosen(state: &State, strip: &StripView) -> usize {
 pub fn way(desk: &Desk, state: &State, status: &Status, place: usize, nth: usize) -> Option<Way> {
     let strip = desk.strips.get(place)?;
     let source = strip.sources.get(nth)?;
-    let wait = *status.waits_ms.get(place)?.get(nth)?;
+    let before = *status.waits_ms.get(place)?.get(nth)?;
+    // An engine before 0.8.0 holds nothing and says nothing of it.
+    let held = status.held_ms.get(place).copied().unwrap_or(0.0);
     let on_the_way = |at: &Place| match at {
         Place::Source {
             strip: s,
@@ -88,8 +91,9 @@ pub fn way(desk: &Desk, state: &State, status: &Status, place: usize, nth: usize
     let late = late_ms(state, &strip.id, source);
     Some(Way {
         late,
-        net: (desk.total_ms - late - wait - plugins).max(0.0),
-        wait,
+        net: (desk.total_ms - late - before - held - plugins).max(0.0),
+        // What waits behind the fader makes nobody punctual.
+        wait: if before < 0.0 { before } else { before + held },
         plugins,
         total: desk.total_ms,
     })
@@ -346,7 +350,8 @@ mod tests {
         let speech = Place::Submaster("speech".into());
         Status {
             power: true,
-            waits_ms: vec![vec![300.0, 60.0]],
+            waits_ms: vec![vec![280.0, 40.0]],
+            held_ms: vec![20.0],
             chains: vec![
                 chain_at(radio(), ChainState::Running, 70.0),
                 chain_at(strip, ChainState::Off, 50.0),
@@ -385,6 +390,23 @@ mod tests {
         assert_eq!(of(0).map(|way| (way.plugins, way.net)), Some((150.0, 50.0)));
         assert_eq!(of(2), None);
         assert_eq!(way(&desk, &state, &Status::default(), 0, 0), None);
+        // The network takes no more because a source comes too late, and one
+        // that is just in time still waits behind the fader.
+        for (before, held, wait) in [(-30.0, 90.0, -30.0), (0.0, 60.0, 60.0)] {
+            let mut late = status.clone();
+            late.waits_ms = vec![vec![280.0, before]];
+            late.held_ms = vec![held];
+            let radio = way(&desk, &state, &late, 0, 1);
+            let radio = radio.map(|way| (way.net, way.wait));
+            assert_eq!(radio, Some((50.0, wait)));
+        }
+        // The engine of a version before 0.8.0.
+        let mut old = status;
+        old.waits_ms = vec![vec![300.0, 60.0]];
+        old.held_ms.clear();
+        let radio = way(&desk, &state, &old, 0, 1);
+        let radio = radio.map(|way| (way.net, way.wait));
+        assert_eq!(radio, Some((50.0, 60.0)));
     }
 
     #[test]

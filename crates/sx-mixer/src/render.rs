@@ -224,7 +224,8 @@ pub fn render(
         inputs: &inputs,
         block: BLOCK,
         // The files hold every sample at its stamp.
-        network: 0,
+        receive: 0,
+        send: 0,
     };
     let moved = plan.moves.as_deref();
     let moved = moved.map(|path| moves(path, &site.mixer, &state, on, frames));

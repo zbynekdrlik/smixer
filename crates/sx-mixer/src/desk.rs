@@ -398,6 +398,7 @@ impl Mixer {
                 let strips = health.waits.into_iter();
                 let in_ms = |waits: Vec<i64>| waits.into_iter().map(|w| w as f64 * ms).collect();
                 status.waits_ms = strips.map(in_ms).collect();
+                status.held_ms = in_ms(health.held);
             }
             status.dante = Some(dante(running.device.status()));
             status.chains = running.chains.iter().map(Hand::status).collect();
