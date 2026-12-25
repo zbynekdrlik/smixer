@@ -390,13 +390,16 @@ mod tests {
         assert_eq!(of(0).map(|way| (way.plugins, way.net)), Some((150.0, 50.0)));
         assert_eq!(of(2), None);
         assert_eq!(way(&desk, &state, &Status::default(), 0, 0), None);
-        // The network takes no more because a source comes too late.
-        let mut late = status;
-        late.waits_ms = vec![vec![280.0, -30.0]];
-        late.held_ms = vec![90.0];
-        let radio = way(&desk, &state, &late, 0, 1);
-        let radio = radio.map(|way| (way.net, way.wait));
-        assert_eq!(radio, Some((50.0, -30.0)));
+        // The network takes no more because a source comes too late, and one
+        // that is just in time still waits behind the fader.
+        for (before, held, wait) in [(-30.0, 90.0, -30.0), (0.0, 60.0, 60.0)] {
+            let mut late = status.clone();
+            late.waits_ms = vec![vec![280.0, before]];
+            late.held_ms = vec![held];
+            let radio = way(&desk, &state, &late, 0, 1);
+            let radio = radio.map(|way| (way.net, way.wait));
+            assert_eq!(radio, Some((50.0, wait)));
+        }
     }
 
     #[test]
