@@ -11,8 +11,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use sx_dante::device;
 use sx_engine::{Loud, state_for};
 use sx_proto::{
-    Command, DanteStatus, Desk, DeviceState, FromEngine, Receiving, Sending, SoundValues, State,
-    Status, StreamValues, StripValues, Values, level,
+    Command, DanteStatus, Desk, DeviceState, FromEngine, InsertValues, Receiving, Sending,
+    SoundValues, State, Status, StreamValues, StripValues, Values, level,
 };
 
 use crate::hand::Hand;
@@ -497,6 +497,13 @@ fn values(running: &mut Running) -> Values {
             true_peak: tenth(loud.stream.true_peak),
             limiter_db: level(peaks.limiter).min(0.0),
         },
+        inserts: (peaks.inserts.into_iter())
+            .map(|insert| InsertValues {
+                before: insert.before.map(level),
+                behind: insert.behind.map(level),
+                lowers_db: level(insert.lowest).min(0.0),
+            })
+            .collect(),
     }
 }
 

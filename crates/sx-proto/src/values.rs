@@ -19,6 +19,20 @@ pub struct Values {
     pub strips: Vec<StripValues>,
     pub submasters: Vec<SoundValues>,
     pub stream: StreamValues,
+    /// In the order of [`crate::Desk::all_inserts`].
+    pub inserts: Vec<InsertValues>,
+}
+
+/// The sound at an insert: the highest levels since the values before, left
+/// and right, in dB.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct InsertValues {
+    pub before: [f32; 2],
+    pub behind: [f32; 2],
+    /// The most a device of ours lowered it by, in dB: nothing or less. A
+    /// plug-in does not tell.
+    pub lowers_db: f32,
 }
 
 /// A sound: the highest level since the values before, left and right, in dB,

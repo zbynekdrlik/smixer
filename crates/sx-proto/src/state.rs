@@ -4,6 +4,9 @@
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
+use sx_dsp::DeviceSettings;
+
+use crate::desk::{InsertId, Place};
 
 /// The highest a fader goes, in dB, as in Ableton Live.
 pub const FADER_MAX_DB: f64 = 6.0;
@@ -22,6 +25,20 @@ pub struct State {
     pub strips: BTreeMap<String, StripState>,
     pub submasters: BTreeMap<String, SubmasterState>,
     pub listen: Listen,
+    /// Our own devices that were set to something else than the site file says.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub devices: Vec<DeviceSet>,
+}
+
+/// What a device of ours was set to.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DeviceSet {
+    pub insert: InsertId,
+    /// What the site file said when it was set. Once that is replaced, the new
+    /// settings there count, as with a plug-in's.
+    pub from: DeviceSettings,
+    pub settings: DeviceSettings,
+    pub on: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -69,6 +86,9 @@ pub enum Listen {
     Strip(String),
     /// A submaster before its fader.
     Submaster(String),
+    /// The sound at `at` behind the first `behind` of its inserts; 0 is before
+    /// them all. Of a source: also of one that is not chosen.
+    Inside { at: Place, behind: usize },
 }
 
 #[cfg(test)]

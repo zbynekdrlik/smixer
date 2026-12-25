@@ -1,6 +1,7 @@
 //! What can be asked of the engine.
 
 use serde::{Deserialize, Serialize};
+use sx_dsp::DeviceSettings;
 
 use crate::desk::{Fader, InsertId};
 use crate::state::Listen;
@@ -51,6 +52,13 @@ pub enum Command {
     /// stays in its place in time.
     Plugins {
         insert: InsertId,
+        on: bool,
+    },
+    /// Sets a device of ours, whole, and takes it out of the sound or puts it
+    /// back.
+    Device {
+        insert: InsertId,
+        settings: DeviceSettings,
         on: bool,
     },
     /// Opens a plug-in's window on the computer's screen, or closes it.

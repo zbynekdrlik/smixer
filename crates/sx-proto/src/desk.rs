@@ -1,6 +1,7 @@
 //! What the mixer is made of, as everyone but the engine sees it.
 
 use serde::{Deserialize, Serialize};
+use sx_dsp::{CompressorSettings, DeviceSettings, EqualiserSettings, GateSettings};
 
 /// The mixer as its site file describes it, in the order in which it is shown.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -48,20 +49,46 @@ pub struct SourceView {
     pub inserts: Vec<InsertView>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// What stands in the way of a sound. A device of ours comes with its settings
+/// in the site file; an engine older than 0.9 does not tell them.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum InsertView {
     /// Plug-ins in a row, by their names.
-    Plugins {
-        names: Vec<String>,
-    },
+    Plugins { names: Vec<String> },
     Gate {
         keyed: bool,
+        #[serde(default)]
+        site: Option<GateSettings>,
     },
-    Compressor,
+    Compressor {
+        #[serde(default)]
+        site: Option<CompressorSettings>,
+    },
     /// A compressor with an infinite ratio.
-    BrickWall,
-    Equaliser,
+    BrickWall {
+        #[serde(default)]
+        site: Option<CompressorSettings>,
+    },
+    Equaliser {
+        #[serde(default)]
+        site: Option<EqualiserSettings>,
+    },
+}
+
+impl InsertView {
+    /// What the site file sets a device of ours to.
+    #[must_use]
+    pub fn site(&self) -> Option<DeviceSettings> {
+        match self {
+            Self::Plugins { .. } => None,
+            Self::Gate { site, .. } => site.map(DeviceSettings::Gate),
+            Self::Compressor { site } | Self::BrickWall { site } => {
+                site.map(DeviceSettings::Compressor)
+            }
+            Self::Equaliser { site } => site.clone().map(DeviceSettings::Equaliser),
+        }
+    }
 }
 
 /// A fader: a strip's or a submaster's.
@@ -158,9 +185,12 @@ mod tests {
                 StripView {
                     id: "voice".into(),
                     submaster: "speech".into(),
-                    inserts: vec![InsertView::Equaliser],
+                    inserts: vec![InsertView::Equaliser { site: None }],
                     sources: vec![
-                        source("cable", vec![plugins("a"), InsertView::Compressor]),
+                        source(
+                            "cable",
+                            vec![plugins("a"), InsertView::Compressor { site: None }],
+                        ),
                         source("radio", Vec::new()),
                     ],
                     ..StripView::default()
@@ -173,7 +203,10 @@ mod tests {
             ],
             submasters: vec![SubmasterView {
                 id: "voice".into(),
-                inserts: vec![InsertView::Gate { keyed: true }],
+                inserts: vec![InsertView::Gate {
+                    keyed: true,
+                    site: None,
+                }],
                 ..SubmasterView::default()
             }],
             ..Desk::default()
@@ -210,6 +243,39 @@ mod tests {
         ] {
             assert!(desk.inserts(&nowhere).is_empty());
         }
+    }
+
+    #[test]
+    fn a_device_says_what_the_site_file_sets_it_to() {
+        let read = |text: &str| serde_json::from_str::<InsertView>(text).unwrap();
+        let gate = r#""threshold_db":-40.0,"attack_ms":1.0,"hold_ms":2.0,"release_ms":3.0,"floor_db":-5.0"#;
+        let compressor = r#""threshold_db":-9.0,"ratio":null,"attack_ms":1.0,"release_ms":2.0"#;
+        let equaliser = r#""band":[{"shape":"bell","hz":90.0}]"#;
+        for (kind, own, settings) in [
+            ("gate", "gate", gate),
+            ("compressor", "compressor", compressor),
+            ("brick-wall", "compressor", compressor),
+            ("equaliser", "equaliser", equaliser),
+        ] {
+            let keyed = if kind == "gate" {
+                r#""keyed":true,"#
+            } else {
+                ""
+            };
+            let view = read(&format!(
+                r#"{{"kind":"{kind}",{keyed}"site":{{{settings}}}}}"#
+            ));
+            let wanted = format!(r#"{{"kind":"{own}",{settings}}}"#);
+            assert_eq!(
+                view.site(),
+                Some(serde_json::from_str(&wanted).unwrap()),
+                "{kind}"
+            );
+            // As engines before 0.9 say it.
+            let old = read(&format!(r#"{{"kind":"{kind}","keyed":true}}"#));
+            assert_eq!(old.site(), None);
+        }
+        assert_eq!(read(r#"{"kind":"plugins","names":["a"]}"#).site(), None);
     }
 
     #[test]

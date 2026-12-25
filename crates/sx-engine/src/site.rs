@@ -6,8 +6,8 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
-use sx_dsp::{CompressorSettings, EqualiserSettings, GateSettings, SettingError};
-use sx_proto::{InsertId, LATE_MS, Place, TRIM_DB};
+use sx_dsp::{CompressorSettings, DeviceSettings, EqualiserSettings, GateSettings, SettingError};
+use sx_proto::{InsertId, LATE_MS, Listen, Place, TRIM_DB};
 
 /// The mixer of one site. The order of strips and submasters is the order in
 /// which they are shown.
@@ -94,23 +94,24 @@ pub enum InsertSite {
 }
 
 impl InsertSite {
-    fn check(&self) -> Result<(), SettingError> {
+    /// How it is set, when it is a device of ours.
+    #[must_use]
+    pub fn device(&self) -> Option<DeviceSettings> {
         match self {
-            Self::Plugins(_) => Ok(()),
-            Self::Gate(settings) => settings.check(),
-            Self::Compressor(settings) => settings.check(),
-            Self::Equaliser(settings) => settings.check(),
+            Self::Plugins(_) => None,
+            Self::Gate(settings) => Some(DeviceSettings::Gate(*settings)),
+            Self::Compressor(settings) => Some(DeviceSettings::Compressor(*settings)),
+            Self::Equaliser(settings) => Some(DeviceSettings::Equaliser(settings.clone())),
         }
+    }
+
+    fn check(&self) -> Result<(), SettingError> {
+        self.device().map_or(Ok(()), |device| device.check())
     }
 
     /// Whether it may add delay.
     fn may_wait(&self) -> bool {
-        match self {
-            Self::Plugins(_) => true,
-            Self::Gate(settings) => settings.look_ahead_ms != 0.0,
-            Self::Compressor(settings) => settings.look_ahead_ms != 0.0,
-            Self::Equaliser(_) => false,
-        }
+        (self.device()).is_none_or(|device| device.look_ahead_ms() != 0.0)
     }
 
     /// Whether it goes by the key of its submaster.
@@ -333,6 +334,34 @@ impl Site {
                 (InsertId { at, nth }, insert)
             })
         })
+    }
+
+    /// The inserts at `place`, when there is such a place.
+    pub(crate) fn inserts_at(&self, place: &Place) -> Option<&[InsertSite]> {
+        let strip = |id: &String| self.strips.iter().find(|s| s.id == *id);
+        match place {
+            Place::Source { strip: id, source } => {
+                let source = strip(id)?.sources.iter().find(|s| s.id == *source)?;
+                Some(&source.inserts)
+            }
+            Place::Strip(id) => Some(&strip(id)?.inserts),
+            Place::Submaster(id) => {
+                let submaster = self.submasters.iter().find(|s| s.id == *id)?;
+                Some(&submaster.inserts)
+            }
+        }
+    }
+
+    /// Whether the headphones can go to `to`.
+    pub(crate) fn has(&self, to: &Listen) -> bool {
+        match to {
+            Listen::Stream => true,
+            Listen::Strip(id) => self.strips.iter().any(|s| s.id == *id),
+            Listen::Submaster(id) => self.submasters.iter().any(|s| s.id == *id),
+            Listen::Inside { at, behind } => {
+                (self.inserts_at(at)).is_some_and(|inserts| *behind <= inserts.len())
+            }
+        }
     }
 
     /// Every plug-in, to complete the paths of its files.

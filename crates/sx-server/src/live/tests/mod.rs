@@ -118,6 +118,7 @@ fn values() -> Values {
             sound: sound([-3.0, -4.0], None, -14.0),
             ..StreamValues::default()
         },
+        ..Values::default()
     }
 }
 

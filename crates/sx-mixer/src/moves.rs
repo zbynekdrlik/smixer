@@ -9,8 +9,8 @@ use serde_json::{Map, Value};
 use sx_engine::{ChangeError, Control};
 use sx_proto::{Command, Fader};
 
-/// Does what `command` asks of the faders and the sources; `None` when it is
-/// about something else.
+/// Does what `command` asks of the faders, the sources and our own devices;
+/// `None` when it is about something else.
 pub(crate) fn change(control: &mut Control, command: &Command) -> Option<Result<(), ChangeError>> {
     Some(match command {
         Command::Fader { of, db } => match of {
@@ -26,6 +26,11 @@ pub(crate) fn change(control: &mut Control, command: &Command) -> Option<Result<
         Command::Trim { strip, source, db } => control.set_trim(strip, source, *db),
         Command::Late { strip, source, ms } => control.set_late(strip, source, *ms),
         Command::Listen { to } => control.listen(to.clone()),
+        Command::Device {
+            insert,
+            settings,
+            on,
+        } => control.set_device(insert, settings.clone(), *on),
         Command::MeasureAgain
         | Command::Plugins { .. }
         | Command::Window { .. }
@@ -167,7 +172,7 @@ fn one(text: &str, rate: u32) -> Result<(u64, Command), Why> {
 #[cfg(test)]
 mod tests {
     use sx_engine::{Site, State, Surroundings, build};
-    use sx_proto::Listen;
+    use sx_proto::{DeviceSettings, InsertId, Listen, Place};
 
     use super::*;
 
@@ -177,6 +182,13 @@ mod tests {
         [[submaster]]
         id = "speech"
         name = "Speech"
+        [[submaster.insert]]
+        kind = "gate"
+        threshold_db = -40.0
+        attack_ms = 1.0
+        hold_ms = 50.0
+        release_ms = 20.0
+        floor_db = -5.0
         [[strip]]
         id = "voice"
         name = "Voice"
@@ -261,6 +273,25 @@ mod tests {
         };
         change(&mut control, &mute).unwrap().unwrap();
         assert!(!control.state().submasters["speech"].muted);
+        let gate = InsertId {
+            at: Place::Submaster("speech".into()),
+            nth: 0,
+        };
+        let mut settings = site.submasters[0].inserts[0].device().unwrap();
+        let DeviceSettings::Gate(set) = &mut settings else {
+            panic!("no gate: {settings:?}");
+        };
+        set.floor_db = -20.0;
+        let device = Command::Device {
+            insert: gate.clone(),
+            settings: settings.clone(),
+            on: false,
+        };
+        change(&mut control, &device).unwrap().unwrap();
+        let [is] = &control.state().devices[..] else {
+            panic!("not one device: {:?}", control.state().devices);
+        };
+        assert_eq!((&is.insert, &is.settings, is.on), (&gate, &settings, false));
         assert!(change(&mut control, &Command::End).is_none());
     }
 }
