@@ -2,7 +2,7 @@
 //! sound engineer who did not build the mixer. The keys are in English, as in
 //! fohmixer.
 
-use sx_proto::{ChainState, ChainStatus, InsertView, POINT_LUFS, Place};
+use sx_proto::{ChainState, ChainStatus, InsertView, POINT_LUFS, Place, Unheard};
 use web_listen::rules::Phase;
 
 use super::input::{Input, number};
@@ -43,7 +43,16 @@ pub fn listening(phase: &Phase) -> Option<(bool, String)> {
         Phase::Off => return None,
         Phase::Playing => return Some((true, LISTENS.into())),
         Phase::Opening => return Some((true, "Pripája sa…".into())),
-        Phase::Silent(why) => format!("Zvuk teraz neprichádza: {why}."),
+        Phase::Silent(why) => {
+            let why = match serde_json::from_str(why) {
+                Ok(Unheard::NoEngine) => "engine nebeží",
+                Ok(Unheard::Off) => "mixér je vypnutý",
+                Ok(Unheard::Starts) => "mixér sa spúšťa",
+                Ok(Unheard::Older) => "engine je starší než stránka, vymeníš ho v ENGINE",
+                Ok(Unheard::Silent) | Err(_) => "engine ho neposiela",
+            };
+            format!("Zvuk teraz neprichádza: {why}.")
+        }
         Phase::Lost => "Spojenie vypadlo, skúša sa znova.".into(),
         Phase::CannotPlay => {
             "Tento prehliadač zvuk neprehrá. Skús novší, a stránku otvor cez https.".into()
@@ -217,11 +226,16 @@ mod tests {
         for phase in [Phase::Lost, Phase::CannotPlay, Phase::NoServer] {
             assert!(!well(phase));
         }
-        let (well, said) = listening(&Phase::Silent("the mixer is switched off".into())).unwrap();
-        assert!(
-            !well && said.contains("the mixer is switched off"),
-            "{said}"
-        );
+        let mut said = Vec::new();
+        for why in ["no-engine", "off", "starts", "older", "silent"] {
+            let (well, this) = listening(&Phase::Silent(format!("\"{why}\""))).unwrap();
+            assert!(!well && !said.contains(&this), "{why}: {this}");
+            said.push(this);
+        }
+        assert!(said[1].contains("vypnutý"));
+        // A newer server may know more.
+        let other = listening(&Phase::Silent("else".into())).unwrap();
+        assert_eq!(other.1, said[4]);
     }
     use sx_proto::InsertId;
 

@@ -975,18 +975,24 @@ fn whoever_listens_on_another_thread_gets_the_same_as_the_headphones() {
     assert!(rig.phones()[0] > 0.1);
     let mut kept = 0;
     ears.take(|piece| kept += piece.len() as u64 / 2);
-    assert!(kept <= 19_200, "{kept}");
+    assert!((19_000..=19_200).contains(&kept), "{kept}");
     assert_eq!(ears.lost(), rig.at - from - kept);
 
-    // What is still there when it opens again is not heard.
+    // Closed, no more comes; what is still there when it opens again is not
+    // heard.
+    let mut frames = 0;
     rig.block(128, &sound);
     ears.close();
     rig.block(128, &sound);
+    ears.take(|piece| frames += piece.len() / 2);
+    assert_eq!(frames, 128);
+    ears.open();
+    rig.block(128, &sound);
     ears.open();
     rig.block(64, &sound);
-    let mut fresh = 0;
-    ears.take(|piece| fresh += piece.len() / 2);
-    assert_eq!(fresh, 64);
+    frames = 0;
+    ears.take(|piece| frames += piece.len() / 2);
+    assert_eq!(frames, 64);
 }
 
 #[test]

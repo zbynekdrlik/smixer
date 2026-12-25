@@ -16,6 +16,7 @@ mod message;
 mod page;
 mod state;
 mod status;
+mod unheard;
 mod values;
 mod window;
 
@@ -34,6 +35,7 @@ pub use status::{
 pub use sx_dsp::{
     BandSettings, CompressorSettings, DeviceSettings, EqualiserSettings, GateSettings, Shape,
 };
+pub use unheard::Unheard;
 pub use values::{
     InsertValues, Loud, SILENCE_DB, SoundValues, StreamValues, StripValues, Values, level,
 };

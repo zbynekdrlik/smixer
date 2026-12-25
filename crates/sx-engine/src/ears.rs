@@ -73,9 +73,3 @@ impl Ears {
         }
     }
 }
-
-impl Drop for Ears {
-    fn drop(&mut self) {
-        self.close();
-    }
-}

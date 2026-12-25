@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use axum::body::Bytes;
 use iem_engine_proto::{FrameError, negotiate, read_frame, read_media, write_frame};
-use sx_proto::{FromEngine, PROTO, ToEngine};
+use sx_proto::{FromEngine, PROTO, ToEngine, Unheard};
 use tokio::sync::broadcast::{self, Receiver, Sender};
 use web_listen::encode::Encoder;
 
@@ -31,7 +31,7 @@ pub enum Heard {
     /// 20 ms of sound.
     Packet(Bytes),
     /// Why there is no sound, until the next packet.
-    Nothing(String),
+    Nothing(Unheard),
 }
 
 /// The headphones, for every page.
@@ -84,15 +84,14 @@ impl Phones {
 
     fn run(&self, to: &Sender<Heard>) {
         tracing::info!("a page listens to the headphones");
-        let mut last = String::new();
+        let mut last = None;
         while !self.is_over(to) {
             let Err(error) = self.hear(to) else {
                 break;
             };
             let why = self.why(&error);
-            if why != last {
-                tracing::warn!(%error, why, "the headphones are not heard");
-                last.clone_from(&why);
+            if last.replace(why) != Some(why) {
+                tracing::warn!(%error, ?why, "the headphones are not heard");
             }
             // Without a page nobody needs it.
             let _ = to.send(Heard::Nothing(why));
@@ -150,17 +149,13 @@ impl Phones {
         }
     }
 
-    /// In words for the page.
-    fn why(&self, error: &io::Error) -> String {
-        let told = self.engine.told();
-        match told.status {
-            None => "the engine does not run".into(),
-            Some(status) if !status.power => "the mixer is switched off".into(),
-            Some(status) if status.dante.is_none() => "the mixer starts".into(),
-            Some(_) if error.kind() == ErrorKind::Unsupported => {
-                "the engine that runs is older than this page: change it in ENGINE".into()
-            }
-            Some(_) => "no sound comes from the engine".into(),
+    fn why(&self, error: &io::Error) -> Unheard {
+        match self.engine.told().status {
+            None => Unheard::NoEngine,
+            Some(_) if error.kind() == ErrorKind::Unsupported => Unheard::Older,
+            Some(status) if !status.power => Unheard::Off,
+            Some(status) if status.dante.is_none() => Unheard::Starts,
+            Some(_) => Unheard::Silent,
         }
     }
 }

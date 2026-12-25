@@ -373,7 +373,10 @@ async fn let_hear(socket: &mut WebSocket, shared: &Shared) -> Result<(), axum::E
         socket
             .send(match heard {
                 Ok(Heard::Packet(packet)) => Message::Binary(packet),
-                Ok(Heard::Nothing(why)) => Message::Text(why.into()),
+                Ok(Heard::Nothing(why)) => {
+                    let why = serde_json::to_string(&why).map_err(axum::Error::new)?;
+                    Message::Text(why.into())
+                }
                 // The page was too slow for them.
                 Err(RecvError::Lagged(_)) => continue,
                 Err(RecvError::Closed) => return Ok(()),

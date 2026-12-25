@@ -302,7 +302,7 @@ fn every_page_hears_the_headphones_over_one_connection_that_ends_with_the_last()
     // Switched off, it says so; on again, it sounds without another press.
     engine.change(|now| now.power = false);
     let why = until("a reason", || heard(&mut one).err());
-    assert_eq!(why, "the mixer is switched off");
+    assert_eq!(why, r#""off""#);
     engine.change(|now| now.power = true);
     until("a packet", || heard(&mut one).ok());
 
@@ -326,8 +326,7 @@ fn an_engine_too_old_to_be_heard_is_told() {
         (status["health"] == "ok").then_some(())
     });
     let mut page = Page::open_at(server.address, "/ws/listen", &[("cookie", &cookie)]).unwrap();
-    let why = heard(&mut page).unwrap_err();
-    assert!(why.contains("older than this page"), "{why}");
+    assert_eq!(heard(&mut page).unwrap_err(), r#""older""#);
 }
 
 #[test]

@@ -417,6 +417,13 @@ test('what the headphones get is heard in the browser too @phone', async ({ page
   const before = await played();
   await expect.poll(played).toBeGreaterThan(before + 50);
 
+  await page.getByRole('button', { name: 'ENGINE', exact: true }).click();
+  await page.getByRole('button', { name: 'SWITCH OFF' }).click();
+  await page.getByRole('button', { name: /SURE\?/ }).click();
+  await expect(line).toContainText('mixér je vypnutý');
+  await page.getByRole('button', { name: 'SWITCH ON' }).click();
+  await expect(line).toContainText('Počuješ to', { timeout: 30_000 });
+
   await key.click();
   await expect(key).toHaveAttribute('aria-pressed', 'false');
   await expect(line).toBeHidden();
