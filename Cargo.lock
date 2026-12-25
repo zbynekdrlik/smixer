@@ -3800,6 +3800,7 @@ dependencies = [
  "plughost-helper",
  "sx-dsp",
  "sx-testplug",
+ "sx-window",
  "tempfile",
  "thiserror 2.0.24",
  "windows 0.62.2",
@@ -3885,6 +3886,7 @@ name = "sx-testplug"
 version = "0.8.1"
 dependencies = [
  "vst3",
+ "windows 0.62.2",
 ]
 
 [[package]]
