@@ -322,7 +322,8 @@ test("a plug-in's own window is worked in the page @windows", async ({ page }) =
       while (wide < canvas.width && near(wide)) wide += 1;
       return wide / canvas.width;
     });
-  await expect.poll(filled).toBeCloseTo(0.5, 1);
+  // As the rehearsal sets it.
+  await expect.poll(filled).toBeCloseTo(0.9, 1);
   const box = (await picture.boundingBox())!;
   const at = (part: number) => [box.x + part * box.width, box.y + box.height / 2] as const;
   await page.mouse.move(...at(0.5));
