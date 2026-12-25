@@ -65,7 +65,8 @@ impl Lately {
             strips: vec![None; desk.strips.len()],
             submasters: vec![None; desk.submasters.len()],
         };
-        for _ in 1..steps.min(u64::from(HISTORY_S / HEARD_S)) {
+        // More than the history holds are of no use.
+        for _ in 1..steps.min(u64::from(HISTORY_S)) {
             self.history.hear(&silent);
         }
         let heard = self.heard(now, values);
@@ -256,6 +257,9 @@ mod tests {
         assert_eq!(told, Some(ToPage::History(lately.history().clone())));
         assert_eq!(lately.history().strips[0], silent);
         assert_eq!(lately.history().submasters[0].len(), 5);
+        // The next one is due as if nothing had been left out.
+        let told = lately.hear(begun + MS * 9_999, &desk(), &state, &values(Some(-20.0)));
+        assert_eq!(told, None);
         // For years it takes no longer.
         let years = Duration::from_secs(100_000_000);
         lately.hear(begun + years, &desk(), &state, &values(None));
@@ -274,6 +278,15 @@ mod tests {
         assert_eq!(hear(2_000), Some(None));
         assert_eq!(hear(4_499), Some(None));
         assert_eq!(hear(6_000), Some(Some(-30.0)));
+        // To the millisecond.
+        let (begun, mut lately, _) = self::begun();
+        assert_eq!(lately.set(begun + MS * 500, &desk(), &higher), None);
+        let mut hear = |ms: u32| {
+            let told = lately.hear(begun + MS * ms, &desk(), &higher, &values(Some(-14.0)));
+            strip(told)
+        };
+        assert_eq!(hear(3_999), Some(None));
+        assert_eq!(hear(4_000), Some(Some(-30.0)));
     }
 
     #[test]

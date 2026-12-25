@@ -267,7 +267,7 @@ pub fn times(desk: &Desk) -> Vec<(f64, String)> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{desk, state, status, wall};
+    use super::super::tests::{desk, out, state, status, wall};
     use super::*;
     use sx_proto::StripView;
 
@@ -438,6 +438,11 @@ mod tests {
         let groups = map(&desk, &state(), Some(&status()));
         let last = groups[0].rows[0].blocks.last().unwrap();
         assert_eq!((&*last.name, last.ms), ("WALL", 10.0));
+        assert_eq!(last.doing, Doing::Works);
+        let mut state = state();
+        state.devices = vec![out(&wall())];
+        let groups = map(&desk, &state, Some(&status()));
+        assert_eq!(groups[0].rows[0].blocks[2].doing, Doing::Out);
     }
 
     #[test]
@@ -472,6 +477,8 @@ mod tests {
         assert_eq!(of(2_000.0), ["500 25.0", "1000 50.0", "1500 75.0"]);
         assert_eq!(of(600.0).len(), 5);
         assert_eq!(of(1_500.0).len(), 6);
+        // The end's words begin where the 22nd would be.
+        assert_eq!(of(12_500.0).len(), 21);
         assert!(of(0.0).is_empty());
     }
 }

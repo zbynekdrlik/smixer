@@ -68,6 +68,26 @@ pub(crate) fn ring(rate: u32, sounds: usize) -> (rtrb::Producer<f32>, Consumer<f
     rtrb::RingBuffer::new(rate as usize * RING_MS / 1000 * sounds * 2)
 }
 
+/// Puts `sides` between each other, frame by frame of `width` samples, into
+/// what the ring gave: up to its end, and on from its start. It holds whole
+/// frames, so none is cut in two.
+pub(crate) fn mesh<'a>(
+    mut parts: [&mut [f32]; 2],
+    width: usize,
+    sides: impl Iterator<Item = &'a [f64]>,
+) {
+    let cut = parts[0].len() / width;
+    for (place, side) in sides.enumerate() {
+        let (early, late) = side.split_at(cut.min(side.len()));
+        for (part, samples) in parts.iter_mut().zip([early, late]) {
+            let slots = part.iter_mut().skip(place).step_by(width);
+            for (slot, sample) in slots.zip(samples) {
+                *slot = *sample as f32;
+            }
+        }
+    }
+}
+
 fn real(value: Result<f64, ebur128::Error>) -> Option<f64> {
     value.ok().filter(|v| v.is_finite())
 }
@@ -188,6 +208,22 @@ mod tests {
             (2, 1)
         );
         assert_eq!(sound.slots(), 24_000 * 7 * 2, "even three frames are taken");
+    }
+
+    #[test]
+    fn sounds_go_into_the_ring_over_its_end() {
+        let sides: Vec<Vec<f64>> = (0..4_u32)
+            .map(|side| (0..5).map(|frame| f64::from(10 * frame + side)).collect())
+            .collect();
+        for early in 0..=5 {
+            let mut room = [-1.0; 20];
+            let (first, second) = room.split_at_mut(4 * early);
+            mesh([first, second], 4, sides.iter().map(Vec::as_slice));
+            let wanted: Vec<f32> = (0..5_u8)
+                .flat_map(|frame| (0..4).map(move |side| f32::from(10 * frame + side)))
+                .collect();
+            assert_eq!(room[..], wanted, "{early} frames before the end");
+        }
     }
 
     /// A computer too slow for all the sound must still get its answer.
