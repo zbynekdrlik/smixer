@@ -25,7 +25,8 @@ struct Cli {
     #[arg(long)]
     data: PathBuf,
     /// What was moved during the recording: a line such as
-    /// {"second":12.5,"do":"mute","of":{"strip":"voice"},"muted":true} each
+    /// {"second":12.5,"do":"mute","of":{"strip":"voice"},"muted":true} each,
+    /// in the order of time; all else stays as it is in the settings
     #[arg(long)]
     moves: Option<PathBuf>,
     /// The folder the two sides of the stream are written into

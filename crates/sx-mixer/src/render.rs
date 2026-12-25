@@ -12,7 +12,9 @@ use hound::{SampleFormat, WavReader, WavSpec, WavWriter};
 use sx_dante::record::{ListError, Recording};
 use sx_dante::{Block, Process};
 use sx_dsp::Insert;
-use sx_engine::{BuildError, PluginsSite, STREAM_OUTPUTS, StreamLoud, Surroundings, build};
+use sx_engine::{
+    BuildError, PluginsSite, STREAM_OUTPUTS, Site, State, StreamLoud, Surroundings, build,
+};
 use sx_host::{HostError, QUANTUM, SteadyChain};
 use sx_proto::InsertId;
 
@@ -36,8 +38,9 @@ pub struct Plan {
     /// The folder with what was set (`state.json`) and the changed settings of
     /// the plug-ins, as the engine keeps it.
     pub data: PathBuf,
-    /// A file with what was moved during the recording, a command of `sx-proto`
-    /// a line, with the `second` it was given in.
+    /// A file with what was moved during the recording: a change of a strip or a
+    /// submaster (`sx_proto::Command`) a line, with its `second` in the files.
+    /// All else stays as `data` has it.
     pub moves: Option<PathBuf>,
     /// The folder the stream is written into, a file for each side.
     pub out: PathBuf,
@@ -124,15 +127,32 @@ fn saved(data: &Path) -> Result<Saved, RenderError> {
     }
 }
 
-fn moves(path: &Path, rate: u32) -> Result<Moves, RenderError> {
+/// What was moved, tried on a mixer without plug-ins: what is wrong with the list
+/// is said at once, and not when the render comes to it after an hour.
+fn moves(
+    path: &Path,
+    site: &Site,
+    state: &State,
+    on: Surroundings<'_>,
+    frames: u64,
+) -> Result<Moves, RenderError> {
     let text = std::fs::read_to_string(path).map_err(|source| RenderError::Read {
         path: path.to_path_buf(),
         source,
     })?;
-    Ok(Moves::parse(&text, path, rate)?)
+    let moves = Moves::parse(&text, path, site.rate, frames)?;
+    let mut maker = |_: &InsertId, _: &PluginsSite| Ok(nothing(site.rate));
+    let (_engine, mut control, _loudness) = build(site, state, on, &mut maker)?;
+    moves.clone().until(frames, &mut control)?;
+    Ok(moves)
 }
 
 type Samples = hound::WavIntoSamples<BufReader<File>, i32>;
+
+/// A place for plug-ins that none ever come to.
+fn nothing(rate: u32) -> Box<dyn Insert> {
+    Box::new(Seat::<Watched>::new(rate).1)
+}
 
 /// The files of the recording in the order of the site's input channels;
 /// nothing for a silent one.
@@ -197,11 +217,6 @@ pub fn render(
 ) -> Result<Rendered, RenderError> {
     let rate = site.mixer.rate;
     let Saved { state, off, .. } = saved(&plan.data)?;
-    let mut moves = plan
-        .moves
-        .as_deref()
-        .map(|path| moves(path, rate))
-        .transpose()?;
     let (frames, mut sources) = sources(site, plan)?;
     let inputs = site.inputs();
     let on = Surroundings {
@@ -210,12 +225,13 @@ pub fn render(
         // The files hold every sample at its stamp.
         network: 0,
     };
+    let moved = plan.moves.as_deref();
+    let moved = moved.map(|path| moves(path, &site.mixer, &state, on, frames));
+    let mut moved = moved.transpose()?;
     let mut chains = Vec::new();
     let mut maker = |id: &InsertId, plugins: &PluginsSite| {
         if off.contains(id) {
-            // Nothing ever comes to this place.
-            let (_, empty) = Seat::<Watched>::new(rate);
-            return Ok(Box::new(empty) as Box<dyn Insert>);
+            return Ok(nothing(rate));
         }
         let chain = open(id, plugins, rate, plan)?;
         let chain = Arc::new(Mutex::new(chain));
@@ -258,8 +274,8 @@ pub fn render(
                 }
             }
         }
-        if let Some(moves) = &mut moves {
-            moves.until(done, &mut control)?;
+        if let Some(moved) = &mut moved {
+            moved.until(done, &mut control)?;
         }
         let count = sources.len() * now;
         let mut block = Block::new(now, &coming[..count], &mut leaving[..outputs * now]).at(done);

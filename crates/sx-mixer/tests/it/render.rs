@@ -268,14 +268,16 @@ fn what_is_missing_is_said() {
 fn the_faders_move_when_they_were_moved() {
     let sound = sound();
     let stage = Stage::new("", &sound, RATE);
-    // Muted 0.64 seconds after the recording began, at the very begin of a block
-    // of 1024 frames, and heard half as loud again from 0.8 seconds on.
+    // Half as loud from the begin on, muted 0.64 seconds after it, at the very
+    // begin of a block of 1024 frames, and back in full from 0.8 seconds on. The
+    // list is as Windows' own programs write one.
     let half = -20.0 * 2.0_f64.log10();
     let moves = format!(
-        "{{\"second\":0,\"do\":\"fader\",\"of\":{{\"strip\":\"voice\"}},\"db\":0}}\n\
-         {{\"second\":0.64,\"do\":\"mute\",\"of\":{{\"submaster\":\"speech\"}},\"muted\":true}}\n\
-         {{\"second\":0.7,\"do\":\"fader\",\"of\":{{\"strip\":\"voice\"}},\"db\":{half}}}\n\
-         {{\"second\":0.8,\"do\":\"mute\",\"of\":{{\"submaster\":\"speech\"}},\"muted\":false}}\n"
+        "{feff}{{\"second\":0,\"do\":\"fader\",\"of\":{{\"strip\":\"voice\"}},\"db\":{half}}}\r\n\
+         {{\"second\":0.64,\"do\":\"mute\",\"of\":{{\"submaster\":\"speech\"}},\"muted\":true}}\r\n\r\n\
+         {{\"second\":0.7,\"do\":\"fader\",\"of\":{{\"strip\":\"voice\"}},\"db\":0}}\r\n\
+         {{\"second\":0.8,\"do\":\"mute\",\"of\":{{\"submaster\":\"speech\"}},\"muted\":false}}\r\n",
+        feff = '\u{feff}',
     );
     let (done, said) = stage.render_moved(&moves);
     assert!(done, "{said}");
@@ -291,38 +293,55 @@ fn the_faders_move_when_they_were_moved() {
             }
         };
         let muted = frame(0.64);
-        near(HALF_A_SECOND + FADE, muted, 1.0);
+        near(HALF_A_SECOND + FADE, muted, 0.5);
         let mut block = muted..muted + 1_024;
-        assert!(block.any(|at| (side[at] - sound[at - HALF_A_SECOND]).abs() > 1));
+        assert!(block.any(|at| (side[at] - sound[at - HALF_A_SECOND] / 2).abs() > 1));
         near(muted + done, frame(0.8), 0.0);
-        near(frame(0.8) + done, FRAMES, 0.5);
+        near(frame(0.8) + done, FRAMES, 1.0);
     }
 }
 
 #[test]
-fn a_list_that_cannot_be_followed_ends_it_with_the_line() {
-    let stage = Stage::new("", &sound()[..2_000], RATE);
-    let mute = "{\"second\":0.01,\"do\":\"mute\",\"of\":{\"strip\":\"voice\"},\"muted\":true}\n";
+fn a_list_that_does_not_fit_is_refused_before_anything_is_computed() {
+    let stage = Stage::new("", &sound(), RATE);
+    let mute = "{\"second\":0.5,\"do\":\"mute\",\"of\":{\"strip\":\"voice\"},\"muted\":true}\n";
     for (line, why) in [
-        ("{\"second\":0.01}", "missing field `do`"),
+        ("{\"second\":0.5}", "missing field `do`\n"),
         (
-            "{\"second\":-1,\"do\":\"end\"}",
-            "-1 is no time in a recording",
+            "{\"do\":\"end\"}",
+            "its `second` is no time in the recording",
+        ),
+        (&mute.replace("0.5", "-1"), "its `second` is no time in the"),
+        // The recording has 100001 frames.
+        (
+            &mute.replace("0.5", "1.0417"),
+            "its `second` is no time in the",
         ),
         (
-            &mute.replace("0.01", "0"),
-            "it is earlier than the line before",
+            &mute.replace("0.5", "0"),
+            "it is earlier than the one before",
         ),
-        ("{\"second\":0.01,\"do\":\"end\"}", "that moves no fader"),
+        (
+            "{\"second\":1,\"do\":\"end\"}",
+            "that is nothing that is moved",
+        ),
         (
             &mute.replace("voice", "nobody"),
             "there is no strip \"nobody\"",
         ),
+        (
+            &mute.replace("}\n", ",\"db\":1}"),
+            "nothing knows \"db\" there",
+        ),
     ] {
-        let (done, said) = stage.render_moved(&format!("{mute}{line}"));
+        let (done, said) = stage.render_moved(&format!("{mute}\n{line}"));
         assert!(!done, "{line}: {said}");
-        assert!(said.contains(&format!(", line 2: {why}")), "{line}: {said}");
+        assert!(said.contains(&format!(", line 3: {why}")), "{line}: {said}");
+        assert!(!stage.at("out/Stream L.wav").exists(), "{line}");
     }
     let (done, said) = stage.render_with(&["--moves".as_ref(), stage.at("none").as_ref()]);
     assert!(!done && said.contains("none: "), "{said}");
+    // The last frame is still in it.
+    let (done, said) = stage.render_moved(&mute.replace("0.5", "1.041666"));
+    assert!(done, "{said}");
 }

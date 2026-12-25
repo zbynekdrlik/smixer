@@ -1,9 +1,10 @@
 //! The mixer's faders as commands: one at a time when an operator moves them,
 //! and as a list with their times when a recording is mixed again.
 
+use std::iter::Peekable;
 use std::path::{Path, PathBuf};
 
-use serde::Deserialize;
+use serde_json::{Map, Value};
 use sx_engine::{ChangeError, Control};
 use sx_proto::{Command, Fader};
 
@@ -45,80 +46,209 @@ pub struct MovesError {
 #[derive(Debug, thiserror::Error)]
 enum Why {
     #[error("{0}")]
-    Text(#[from] serde_json::Error),
-    #[error("{0} is no time in a recording")]
-    Time(f64),
-    #[error("it is earlier than the line before")]
+    Text(String),
+    #[error("its `second` is no time in the recording")]
+    Time,
+    #[error("it is earlier than the one before")]
     Back,
-    #[error("that moves no fader")]
+    #[error("nothing knows {0:?} there")]
+    Field(String),
+    #[error("that is nothing that is moved in a mix")]
     Other,
     #[error(transparent)]
     Change(#[from] ChangeError),
 }
 
-/// A line of the list: a command, and the second of the recording it was given
-/// in.
-#[derive(Deserialize)]
-struct Line {
-    second: f64,
-    #[serde(flatten)]
+impl From<serde_json::Error> for Why {
+    fn from(error: serde_json::Error) -> Self {
+        // Its place is in a text of one line, and would be taken for the list's.
+        let text = error.to_string();
+        let end = text.rfind(" at line ").unwrap_or(text.len());
+        Self::Text(text[..end].into())
+    }
+}
+
+/// A move, and where in the recording and in the list it is.
+#[derive(Clone)]
+struct Move {
+    frame: u64,
+    line: usize,
     command: Command,
 }
 
 /// What was moved during a recording.
+#[derive(Clone)]
 pub(crate) struct Moves {
     path: PathBuf,
-    /// The frame, the line, and what is done.
-    list: std::vec::IntoIter<(u64, usize, Command)>,
+    list: Peekable<std::vec::IntoIter<Move>>,
 }
 
 impl Moves {
-    /// The whole list as `text` has it, for a recording with `rate` frames a
-    /// second. The file at `path` is where it comes from.
-    pub(crate) fn parse(text: &str, path: &Path, rate: u32) -> Result<Self, MovesError> {
-        let failed = |line, why| MovesError {
-            path: path.to_path_buf(),
-            line,
-            why,
-        };
-        let mut list: Vec<(u64, usize, Command)> = Vec::new();
-        for (line, text) in (1..).zip(text.lines()) {
-            let read = || -> Result<_, Why> {
-                let Line { second, command } = serde_json::from_str(text)?;
-                if !(second >= 0.0 && second.is_finite()) {
-                    return Err(Why::Time(second));
-                }
-                Ok(((second * f64::from(rate)).round() as u64, command))
-            };
-            let (frame, command) = read().map_err(|why| failed(line, why))?;
-            if list.last().is_some_and(|(before, ..)| frame < *before) {
-                return Err(failed(line, Why::Back));
-            }
-            list.push((frame, line, command));
+    /// The whole list as `text` has it: a [`Command`] a line, with the `second`
+    /// of the recording it was given in. The recording has `frames`, `rate` of
+    /// them a second. The file at `path` is where the text comes from.
+    pub(crate) fn parse(
+        text: &str,
+        path: &Path,
+        rate: u32,
+        frames: u64,
+    ) -> Result<Self, MovesError> {
+        // Windows' own programs begin a text with a mark.
+        let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+        let mut list: Vec<Move> = Vec::new();
+        let lines = (1..).zip(text.lines());
+        for (line, text) in lines.filter(|(_, text)| !text.trim().is_empty()) {
+            let before = list.last().map_or(0, |last| last.frame);
+            let (frame, command) = one(text, rate)
+                .and_then(|(frame, command)| match frame {
+                    _ if frame >= frames => Err(Why::Time),
+                    _ if frame < before => Err(Why::Back),
+                    _ => Ok((frame, command)),
+                })
+                .map_err(|why| MovesError {
+                    path: path.to_path_buf(),
+                    line,
+                    why,
+                })?;
+            list.push(Move {
+                frame,
+                line,
+                command,
+            });
         }
         Ok(Self {
             path: path.to_path_buf(),
-            list: list.into_iter(),
+            list: list.into_iter().peekable(),
         })
     }
 
     /// Does everything that was done up to `frame`, and not yet.
     pub(crate) fn until(&mut self, frame: u64, control: &mut Control) -> Result<(), MovesError> {
-        while let Some((at, line, command)) = self.list.as_slice().first() {
-            if *at > frame {
-                break;
-            }
-            let done = match change(control, command) {
+        while let Some(next) = self.list.next_if(|next| next.frame <= frame) {
+            let done = match change(control, &next.command) {
                 Some(done) => done.map_err(Why::Change),
                 None => Err(Why::Other),
             };
             done.map_err(|why| MovesError {
                 path: self.path.clone(),
-                line: *line,
+                line: next.line,
                 why,
             })?;
-            self.list.next();
         }
         Ok(())
+    }
+}
+
+/// A line of the list: the frame, and what was done.
+fn one(text: &str, rate: u32) -> Result<(u64, Command), Why> {
+    let mut given: Map<String, Value> = serde_json::from_str(text)?;
+    let second = given.remove("second").and_then(|second| second.as_f64());
+    let second = second.filter(|second| *second >= 0.0).ok_or(Why::Time)?;
+    let command: Command = serde_json::from_value(Value::Object(given.clone()))?;
+    // Reading a command passes over what it does not know.
+    let known = serde_json::to_value(&command)?;
+    if let Some(field) = given.keys().find(|field| known.get(field).is_none()) {
+        return Err(Why::Field(field.clone()));
+    }
+    Ok(((second * f64::from(rate)).round() as u64, command))
+}
+
+#[cfg(test)]
+mod tests {
+    use sx_engine::{Site, State, Surroundings, build};
+    use sx_proto::Listen;
+
+    use super::*;
+
+    const SITE: &str = r#"
+        rate = 96000
+        total_ms = 500.0
+        [[submaster]]
+        id = "speech"
+        name = "Speech"
+        [[strip]]
+        id = "voice"
+        name = "Voice"
+        submaster = "speech"
+        [[strip.source]]
+        id = "cable"
+        name = "Cable"
+        channels = ["Voice"]
+        [[strip.source]]
+        id = "wifi"
+        name = "Wi-Fi"
+        channels = ["Voice"]
+    "#;
+
+    #[test]
+    fn each_command_changes_what_it_says() {
+        let site: Site = toml::from_str(SITE).unwrap();
+        let on = Surroundings {
+            inputs: &["Voice".into()],
+            block: 128,
+            network: 0,
+        };
+        let state = State::default();
+        let none = &mut |_: &_, _: &_| Err("there are no plug-ins".into());
+        let (_engine, mut control, _loudness) = build(&site, &state, on, none).unwrap();
+        let (strip, source) = (|| "voice".to_string(), || "wifi".to_string());
+        let submaster = || Fader::Submaster("speech".into());
+        let commands = [
+            Command::Fader {
+                of: Fader::Strip(strip()),
+                db: -1.0,
+            },
+            Command::Fader {
+                of: submaster(),
+                db: -2.0,
+            },
+            Command::Mute {
+                of: Fader::Strip(strip()),
+                muted: false,
+            },
+            Command::Pan {
+                strip: strip(),
+                pan: 0.25,
+            },
+            Command::Choose {
+                strip: strip(),
+                source: source(),
+            },
+            Command::Trim {
+                strip: strip(),
+                source: source(),
+                db: 3.0,
+            },
+            Command::Late {
+                strip: strip(),
+                source: source(),
+                ms: 4.0,
+            },
+            Command::Listen {
+                to: Listen::Strip(strip()),
+            },
+        ];
+        for command in &commands {
+            change(&mut control, command).unwrap().unwrap();
+        }
+        let is = control.state();
+        let voice = &is.strips["voice"];
+        assert_eq!(
+            (voice.fader_db, voice.muted, voice.pan),
+            (-1.0, false, 0.25)
+        );
+        assert_eq!(voice.source, "wifi");
+        let wifi = &voice.sources["wifi"];
+        assert_eq!((wifi.trim_db, wifi.late_ms), (Some(3.0), Some(4.0)));
+        let speech = &is.submasters["speech"];
+        assert_eq!((speech.fader_db, speech.muted), (-2.0, true));
+        assert_eq!(is.listen, Listen::Strip(strip()));
+        let mute = Command::Mute {
+            of: submaster(),
+            muted: false,
+        };
+        change(&mut control, &mute).unwrap().unwrap();
+        assert!(!control.state().submasters["speech"].muted);
+        assert!(change(&mut control, &Command::End).is_none());
     }
 }
