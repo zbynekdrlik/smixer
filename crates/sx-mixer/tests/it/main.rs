@@ -6,6 +6,7 @@
 #![allow(clippy::unwrap_used, clippy::panic)]
 
 mod client;
+mod compare;
 #[path = "../../../../tests-common/free_port.rs"]
 mod free_port;
 mod mixer;

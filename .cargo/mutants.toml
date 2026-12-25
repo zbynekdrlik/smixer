@@ -56,4 +56,4 @@ exclude_re = [
   # The render's steps; its tests run the program on files.
   "crates/sx-mixer/src/bin/sx-render.rs.* (in|replace) (main|run)\\b",
 ]
-additional_cargo_test_args = ["-E", "not ((package(sx-dante) and (binary(it) or test(sound_thread))) or (package(sx-mixer) and test(/^(mixer|program|desk)::/)))"]
+additional_cargo_test_args = ["-E", "not ((package(sx-dante) and (binary(it) or test(sound_thread))) or (package(sx-mixer) and test(/^(mixer|compare|program|desk)::/)))"]

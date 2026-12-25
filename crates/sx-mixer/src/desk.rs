@@ -633,6 +633,7 @@ impl Mixer {
             }),
             is_saved: self.keep.now.is_some(),
             is_coming: self.together.as_ref().is_some_and(hear),
+            used: 0,
         }
     }
 

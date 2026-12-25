@@ -58,6 +58,9 @@ pub struct TuningStatus {
     pub is_saved: bool,
     /// It was asked for, and its plug-ins are loaded.
     pub is_coming: bool,
+    /// So many times it has taken the place of the one of now since the engine
+    /// began. What was changed before that cannot be taken back.
+    pub used: u64,
 }
 
 /// The channels of [`DanteStatus::send`] with the stream, left and right.
