@@ -87,7 +87,7 @@ pub(crate) fn start_with<P: Process + 'static>(
         // Set once, just here.
         let _ = media.set(Arc::clone(link.media()));
         #[cfg(windows)]
-        threads::go_first();
+        threads::go_first(link.media());
         Ok(link)
     })
     .map_err(|error| StartError::Thread(error.to_string()))?;

@@ -8,9 +8,11 @@
 //! leaves it so on purpose, for programs that shall not be in anybody's way.
 #![allow(unsafe_code)] // Windows' own functions.
 
-use std::collections::BTreeMap;
+use std::sync::Arc;
 use std::time::Duration;
 
+use dlink::Media;
+use dstack::media::tx::MediaThread;
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HLOCAL, LocalFree};
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
@@ -23,7 +25,9 @@ use windows::Win32::System::Threading::{
 /// As dstack names them: the one that has the mixer compute, the sender and the
 /// receiver.
 const SOUND: [&str; 3] = ["dstack-engine", "dstack-tx", "dstack-rx"];
-const LOOKS: u32 = 60;
+/// How dstack calls them.
+const TOLD: [MediaThread; 3] = [MediaThread::Pump, MediaThread::Tx, MediaThread::Rx];
+const LOOKS: u32 = 200;
 const BETWEEN: Duration = Duration::from_millis(50);
 
 /// Something of Windows that is closed again.
@@ -37,49 +41,53 @@ impl Drop for Open {
     }
 }
 
-/// Has the threads of a device that has just started go first. It returns when
-/// they do.
-pub(super) fn go_first() {
-    let mut before = BTreeMap::new();
-    for _ in 0..LOOKS {
-        let threads = match sound() {
-            Ok(threads) => threads,
-            Err(error) => {
-                tracing::warn!(%error, "the sound's threads are where Windows has them");
+/// Has the threads of a device that has just started go first, as soon as each of
+/// them has asked for its priority itself: what is given before is taken back.
+pub(super) fn go_first(media: &Arc<Media>) {
+    let media = Arc::downgrade(media);
+    let wait = move || {
+        for _ in 0..LOOKS {
+            let Some(media) = media.upgrade() else {
+                return;
+            };
+            let have = media.tx.scheduling().threads();
+            if TOLD
+                .iter()
+                .all(|told| have.iter().any(|it| it.thread == *told))
+            {
+                match raise() {
+                    Ok(raised) => tracing::info!(raised, "the sound's threads go first"),
+                    Err(error) => tracing::warn!(%error, "the sound's threads do not go first"),
+                }
                 return;
             }
-        };
-        // They ask for their priority themselves, as the first thing they do.
-        // What is the same twice is what came of it.
-        let settled = |id: &u32, level: i32| before.get(id) == Some(&level);
-        let wanted = THREAD_PRIORITY_HIGHEST.0;
-        for (id, (level, thread)) in &threads {
-            if *level < wanted && settled(id, *level) {
-                // SAFETY: the thread is one of this program and is open.
-                let raised = unsafe { SetThreadPriority(thread.0, THREAD_PRIORITY_HIGHEST) };
-                tracing::info!(
-                    thread = id,
-                    was = level,
-                    ?raised,
-                    "a thread of the sound goes first"
-                );
-            }
+            drop(media);
+            std::thread::sleep(BETWEEN);
         }
-        let well = |(id, (level, _)): (&u32, &(i32, Open))| *level >= wanted && settled(id, *level);
-        if threads.len() >= SOUND.len() && threads.iter().all(well) {
-            return;
-        }
-        before = threads
-            .iter()
-            .map(|(id, (level, _))| (*id, *level))
-            .collect();
-        std::thread::sleep(BETWEEN);
+        tracing::warn!("the sound's threads are not there, so they do not go first");
+    };
+    // The device is not kept up by it.
+    let thread = std::thread::Builder::new().name("sx-priority".into());
+    if let Err(error) = thread.spawn(wait) {
+        tracing::warn!(%error, "the sound's threads do not go first");
     }
-    tracing::warn!("the sound's threads do not go first, or are not there");
+}
+
+/// Raises those that do not go first yet, and tells how many that were.
+fn raise() -> windows::core::Result<u32> {
+    let mut raised = 0;
+    for (level, thread) in sound()? {
+        if level < THREAD_PRIORITY_HIGHEST.0 {
+            // SAFETY: the thread is one of this program and is open.
+            unsafe { SetThreadPriority(thread.0, THREAD_PRIORITY_HIGHEST) }?;
+            raised += 1;
+        }
+    }
+    Ok(raised)
 }
 
 /// The threads of the sound in this program, with their priority in it.
-fn sound() -> windows::core::Result<BTreeMap<u32, (i32, Open)>> {
+fn sound() -> windows::core::Result<Vec<(i32, Open)>> {
     // SAFETY: a list of our own, closed at the end.
     let all = Open(unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0) }?);
     // SAFETY: a program may always ask for its own number.
@@ -88,7 +96,7 @@ fn sound() -> windows::core::Result<BTreeMap<u32, (i32, Open)>> {
         dwSize: size_of::<THREADENTRY32>() as u32,
         ..Default::default()
     };
-    let mut found = BTreeMap::new();
+    let mut found = Vec::new();
     // SAFETY: the list is open, and the entry says how long it is.
     let mut more = unsafe { Thread32First(all.0, &mut one) };
     while more.is_ok() {
@@ -98,7 +106,7 @@ fn sound() -> windows::core::Result<BTreeMap<u32, (i32, Open)>> {
         {
             // SAFETY: the thread is open.
             let level = unsafe { GetThreadPriority(thread.0) };
-            found.insert(one.th32ThreadID, (level, thread));
+            found.push((level, thread));
         }
         // SAFETY: as for the first one.
         more = unsafe { Thread32Next(all.0, &mut one) };
@@ -126,6 +134,7 @@ fn name(thread: &Open) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::site::Section;
     use std::sync::mpsc::{Receiver, Sender, channel};
     use windows::Win32::System::Threading::{
         GetCurrentThread, THREAD_PRIORITY, THREAD_PRIORITY_BELOW_NORMAL,
@@ -164,11 +173,42 @@ mod tests {
             thread("dstack-rx", THREAD_PRIORITY_TIME_CRITICAL),
             thread("another", low),
         ];
-        go_first();
+        assert_eq!(raise().unwrap(), 2);
         let levels = threads.each_ref().map(|(ask, told)| {
             ask.send(()).unwrap();
             told.recv().unwrap()
         });
         assert_eq!(levels, [2, 2, 15, -1]);
+
+        // They end with this one; then there are those of a real device.
+        drop(threads);
+        until("no such threads", || sound().unwrap().is_empty());
+        let folder = tempfile::tempdir().unwrap();
+        let text = format!(
+            "[dante]\nname = \"first-{}\"\nstate = \"first.toml\"\naddress = \"127.0.0.1\"\n\
+             [[dante.transmit]]\nlabel = \"A\"\n",
+            std::process::id()
+        );
+        let section = Section::parse(&text, folder.path()).unwrap();
+        let device = crate::device::start(&section, Silence).unwrap();
+        until("a device whose sound goes first", || {
+            let sound = sound().unwrap();
+            sound.len() == SOUND.len() && sound.iter().all(|(level, _)| *level >= 2)
+        });
+        device.stop().unwrap();
+    }
+
+    struct Silence;
+
+    impl dlink::Process for Silence {
+        fn process(&mut self, _: &mut dlink::Block<'_>) {}
+    }
+
+    fn until(what: &str, mut done: impl FnMut() -> bool) {
+        let begun = std::time::Instant::now();
+        while !done() {
+            assert!(begun.elapsed() < Duration::from_secs(30), "in vain: {what}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
 }
