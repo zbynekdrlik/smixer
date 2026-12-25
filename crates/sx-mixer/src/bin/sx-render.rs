@@ -24,6 +24,11 @@ struct Cli {
     /// The folder for the settings: what the engine keeps in its own, or a copy
     #[arg(long)]
     data: PathBuf,
+    /// What was moved during the recording: a line such as
+    /// {"second":12.5,"do":"mute","of":{"strip":"voice"},"muted":true} each,
+    /// in the order of time; all else stays as it is in the settings
+    #[arg(long)]
+    moves: Option<PathBuf>,
     /// The folder the two sides of the stream are written into
     #[arg(long)]
     out: PathBuf,
@@ -53,6 +58,7 @@ fn run(cli: Cli) -> Result<Rendered, Box<dyn Error>> {
     let plan = Plan {
         recording: cli.recording,
         data: cli.data,
+        moves: cli.moves,
         out: cli.out,
         application: std::env::current_exe()?,
     };

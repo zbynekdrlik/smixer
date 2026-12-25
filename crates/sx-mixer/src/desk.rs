@@ -11,13 +11,14 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use sx_dante::device;
 use sx_engine::{Loud, state_for};
 use sx_proto::{
-    Command, DanteStatus, Desk, DeviceState, Fader, FromEngine, Receiving, Sending, SoundValues,
-    State, Status, StreamValues, StripValues, Values, level,
+    Command, DanteStatus, Desk, DeviceState, FromEngine, Receiving, Sending, SoundValues, State,
+    Status, StreamValues, StripValues, Values, level,
 };
 
 use crate::hand::Hand;
 use crate::health::Judge;
 use crate::keep::Keep;
+use crate::moves;
 use crate::running::{Places, Running, StartError};
 use crate::serve::{self, Peer};
 use crate::site::SiteFile;
@@ -357,27 +358,10 @@ impl Mixer {
             command => command,
         };
         let control = &mut running.control;
-        let changed = match command {
-            Command::Fader { of, db } => match of {
-                Fader::Strip(strip) => control.set_strip_fader(&strip, db),
-                Fader::Submaster(submaster) => control.set_submaster_fader(&submaster, db),
-            },
-            Command::Mute { of, muted } => match of {
-                Fader::Strip(strip) => control.mute_strip(&strip, muted),
-                Fader::Submaster(submaster) => control.mute_submaster(&submaster, muted),
-            },
-            Command::Pan { strip, pan } => control.set_pan(&strip, pan),
-            Command::Choose { strip, source } => control.choose(&strip, &source),
-            Command::Trim { strip, source, db } => control.set_trim(&strip, &source, db),
-            Command::Late { strip, source, ms } => control.set_late(&strip, &source, ms),
-            Command::Listen { to } => control.listen(to),
-            Command::MeasureAgain
-            | Command::Plugins { .. }
-            | Command::Window { .. }
-            | Command::Power { .. }
-            | Command::End => Ok(()),
-        };
-        changed.map_err(|error| error.to_string())?;
+        match moves::change(control, &command) {
+            Some(changed) => changed.map_err(|error| error.to_string())?,
+            None => return Ok(true),
+        }
         if self.keep.saved.state != *control.state() {
             self.keep.saved.state = control.state().clone();
         }

@@ -147,4 +147,15 @@ sx-render --site site.toml --recording recordings/2026-01-31_19-45-00 --data dat
 ```
 
 A frame of the result stands for the same moment as in the recording. A plug-in
-that fails on the way ends the run.
+that fails on the way ends the run. `--moves` names a file with what was moved
+meanwhile, a line each, in the order of time; the second is the place in the
+recording's files. All that is not moved stays as `--data` has it, so a list
+begins with how the faders were:
+
+```
+{"second":0,"do":"fader","of":{"strip":"hand-1"},"db":-3.5}
+{"second":12.5,"do":"mute","of":{"submaster":"hands"},"muted":true}
+```
+
+A list that does not fit the site or the recording is refused before anything is
+computed; only a source later than its plug-ins leave room for is found on the way.
