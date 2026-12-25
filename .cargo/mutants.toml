@@ -41,9 +41,11 @@ exclude_re = [
   "crates/sx-server/src/web.rs.* delete ! in Server::open",
   # A recording has no gap after which its plug-ins would begin anew.
   "crates/sx-mixer/src/render.rs.* replace <impl Insert for Watched>::restart",
-  # What needs a window, or a process of its own: tests/window.rs on Windows.
+  # What needs a window, or a process of its own: tests/window.rs on Windows, and
+  # e2e/ there, where a page that is closed lets go of what it held.
   "crates/sx-window/src/answers.rs.* replace serve ",
-  "crates/sx-window/src/input.rs.* replace Hand::act ",
+  "crates/sx-window/src/input.rs.* replace Hand::(act|let_go) ",
+  "crates/sx-server/src/window.rs.* replace Windows::leave ",
   "crates/sx-window/src/pictures.rs.* replace <impl Drop for Pictures>::drop ",
   # Linux tells once that a connection broke, and then its end; Windows repeats
   # it for ever.
