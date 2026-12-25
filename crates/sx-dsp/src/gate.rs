@@ -10,7 +10,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::Insert;
-use crate::dynamics::{Ahead, Level, SettingError, check, frames, gain};
+use crate::dynamics::{Ahead, Level, SettingError, Share, check, frames, gain, glide};
+use crate::ramp::Ramp;
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -56,11 +57,13 @@ impl GateSettings {
 }
 
 pub struct Gate {
+    rate: u32,
     keyed: bool,
     flip: bool,
     opens_at: f64,
     closes_at: f64,
-    floor_db: f64,
+    floor_db: Ramp,
+    share: Share,
     hold: usize,
     /// Whether the level counts as high, and for how many more frames it does
     /// so without being high.
@@ -84,17 +87,36 @@ impl Gate {
             settings.floor_db
         };
         Ok(Self {
+            rate,
             keyed: settings.keyed,
             flip: settings.flip,
             opens_at: gain(settings.threshold_db),
             closes_at: gain(settings.threshold_db - settings.return_db),
-            floor_db: settings.floor_db,
+            floor_db: glide(settings.floor_db, rate),
+            share: Share::new(true, rate),
             hold: frames(settings.hold_ms, rate),
             high: false,
             held: 0,
             level: Level::new(settings.attack_ms, settings.release_ms, rate, rest),
             ahead: Ahead::new(frames(settings.look_ahead_ms, rate)),
         })
+    }
+
+    /// Works by `settings` from now on, or not at all. The look-ahead stays
+    /// what it was, and so does what the gate goes by.
+    pub(crate) fn set(&mut self, settings: &GateSettings, on: bool) {
+        self.opens_at = gain(settings.threshold_db);
+        self.closes_at = gain(settings.threshold_db - settings.return_db);
+        self.floor_db.set(settings.floor_db);
+        self.hold = frames(settings.hold_ms, self.rate);
+        self.held = self.held.min(self.hold);
+        self.share.set(on);
+        self.level
+            .set_speeds(settings.attack_ms, settings.release_ms, self.rate);
+    }
+
+    pub(crate) fn take_lowest(&mut self) -> f64 {
+        self.share.take_lowest()
     }
 
     /// Whether the level counts as high after a frame with the peak `peak`.
@@ -133,7 +155,9 @@ impl Insert for Gate {
                 l.abs().max(r.abs())
             };
             let open = self.is_high(peak) != self.flip;
-            let gain = self.level.towards(if open { 0.0 } else { self.floor_db });
+            let floor_db = self.floor_db.tick();
+            let lowers = self.level.towards(if open { 0.0 } else { floor_db });
+            let gain = self.share.of(lowers, 1.0);
             let (out_l, out_r) = self.ahead.next((*l, *r));
             *l = out_l * gain;
             *r = out_r * gain;

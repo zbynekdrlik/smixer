@@ -5,10 +5,11 @@
 //! that is smoothed in decibels with one pole down and one up. The settings
 //! mean what they mean on Ableton Live's compressor in its peak mode.
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::Insert;
-use crate::dynamics::{Ahead, Level, Lowest, SettingError, check, frames, gain};
+use crate::dynamics::{Ahead, Level, Lowest, SettingError, Share, check, frames, gain, glide};
+use crate::ramp::Ramp;
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -16,6 +17,7 @@ pub struct CompressorSettings {
     /// The peak level above which it works, in dB of full scale.
     pub threshold_db: f64,
     /// How many dB over the threshold become one; `inf` lets nothing over it.
+    #[serde(deserialize_with = "ratio")]
     pub ratio: f64,
     pub attack_ms: f64,
     pub release_ms: f64,
@@ -27,6 +29,26 @@ pub struct CompressorSettings {
     pub gain_db: f64,
     #[serde(default)]
     pub look_ahead_ms: f64,
+}
+
+/// JSON has no infinity: it is written as nothing there.
+fn ratio<'de, D: Deserializer<'de>>(from: D) -> Result<f64, D::Error> {
+    Ok(Option::deserialize(from)?.unwrap_or(f64::INFINITY))
+}
+
+/// What is taken away of a dB over the threshold.
+fn slope(ratio: f64) -> f64 {
+    1.0 - 1.0 / ratio
+}
+
+/// How many dB the level `level_db` is lowered by.
+fn curve(level_db: f64, threshold_db: f64, slope: f64, knee_db: f64) -> f64 {
+    let over = level_db - threshold_db;
+    let half = knee_db / 2.0;
+    // The part in the knee bends, the part over it is straight.
+    let within = (over + half).clamp(0.0, knee_db);
+    let bend = within * within / (2.0 * knee_db).max(f64::MIN_POSITIVE);
+    slope * (bend + (over - half).max(0.0))
 }
 
 impl CompressorSettings {
@@ -49,18 +71,17 @@ impl CompressorSettings {
     /// has lasted long enough.
     #[must_use]
     pub fn reduction_db(&self, level_db: f64) -> f64 {
-        let over = level_db - self.threshold_db;
-        let half = self.knee_db / 2.0;
-        // The part in the knee bends, the part over it is straight.
-        let within = (over + half).clamp(0.0, self.knee_db);
-        let bend = within * within / (2.0 * self.knee_db).max(f64::MIN_POSITIVE);
-        (1.0 - 1.0 / self.ratio) * (bend + (over - half).max(0.0))
+        curve(level_db, self.threshold_db, slope(self.ratio), self.knee_db)
     }
 }
 
 pub struct Compressor {
-    settings: CompressorSettings,
-    after: f64,
+    rate: u32,
+    threshold: Ramp,
+    slope: Ramp,
+    knee: Ramp,
+    after: Ramp,
+    share: Share,
     level: Level,
     ahead: Ahead,
     /// What a peak asks for is kept until the peak is heard. Without that a
@@ -78,13 +99,33 @@ impl Compressor {
         settings.check()?;
         let ahead = Ahead::new(frames(settings.look_ahead_ms, rate));
         Ok(Self {
-            settings: *settings,
-            after: gain(settings.gain_db),
+            rate,
+            threshold: glide(settings.threshold_db, rate),
+            slope: glide(slope(settings.ratio), rate),
+            knee: glide(settings.knee_db, rate),
+            after: glide(gain(settings.gain_db), rate),
+            share: Share::new(true, rate),
             // The level goes down in the attack and up again in the release.
             level: Level::new(settings.release_ms, settings.attack_ms, rate, 0.0),
             lowest: Lowest::new(ahead.frames() + 1),
             ahead,
         })
+    }
+
+    /// Works by `settings` from now on, or not at all. The look-ahead stays
+    /// what it was: the sound keeps its place in time.
+    pub(crate) fn set(&mut self, settings: &CompressorSettings, on: bool) {
+        self.threshold.set(settings.threshold_db);
+        self.slope.set(slope(settings.ratio));
+        self.knee.set(settings.knee_db);
+        self.after.set(gain(settings.gain_db));
+        self.share.set(on);
+        self.level
+            .set_speeds(settings.release_ms, settings.attack_ms, self.rate);
+    }
+
+    pub(crate) fn take_lowest(&mut self) -> f64 {
+        self.share.take_lowest()
     }
 }
 
@@ -97,8 +138,10 @@ impl Insert for Compressor {
         let [left, right] = sound;
         for (l, r) in left.iter_mut().zip(right) {
             let level_db = 20.0 * l.abs().max(r.abs()).log10();
-            let reduction = self.settings.reduction_db(level_db);
-            let gain = self.level.towards(self.lowest.next(-reduction)) * self.after;
+            let (threshold, slope) = (self.threshold.tick(), self.slope.tick());
+            let reduction = curve(level_db, threshold, slope, self.knee.tick());
+            let lowers = self.level.towards(self.lowest.next(-reduction));
+            let gain = self.share.of(lowers, self.after.tick());
             let (out_l, out_r) = self.ahead.next((*l, *r));
             *l = out_l * gain;
             *r = out_r * gain;

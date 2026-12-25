@@ -13,6 +13,7 @@
 
 mod compressor;
 mod delay;
+mod device;
 mod dynamics;
 mod equaliser;
 mod gate;
@@ -23,6 +24,7 @@ mod pan;
 
 pub use compressor::{Compressor, CompressorSettings};
 pub use delay::Delay;
+pub use device::{Device, DeviceSettings};
 pub use dynamics::SettingError;
 pub use equaliser::{BandSettings, Equaliser, EqualiserSettings, Shape};
 pub use gate::{Gate, GateSettings};
