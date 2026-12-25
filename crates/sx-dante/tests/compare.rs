@@ -58,11 +58,11 @@ fn write_samples(path: &Path, samples: &[i32]) {
 
 /// A recording of a source, the stream that carries it, and a silent channel.
 fn recording(folder: &Path) {
-    recording_with(folder, vec![]);
+    recording_with(folder, vec![], 0);
 }
 
-/// The same, whose recorder says that it has these `holes`.
-fn recording_with(folder: &Path, holes: Vec<Hole>) {
+/// The same, whose recorder lists these `holes` and has `more`.
+fn recording_with(folder: &Path, holes: Vec<Hole>, more: u64) {
     let channel = |label: &str, file: &str| Channel {
         label: label.to_string(),
         source: None,
@@ -82,7 +82,7 @@ fn recording_with(folder: &Path, holes: Vec<Hole>) {
             channel("Speech 2", "03 Speech 2.wav"),
         ],
         holes,
-        holes_left_out: 0,
+        holes_left_out: more,
         ended: Some(End::Stopped),
     };
     let text = serde_json::to_vec(&list).unwrap();
@@ -135,7 +135,7 @@ fn the_difference_is_told_with_the_offset_that_is_found_or_given() {
     recording(folder.path());
     let all = folder.path().to_str().unwrap();
     let (one, two) = ("Speech 1", "Stream L");
-    let same = "They are never more than 6 dB apart.";
+    let same = "No faults: nowhere do they differ by half or more.";
     for (words, begins) in [
         (["--in", all, one, two].as_slice(), "  "),
         (&["--in", all, one, two, "--later", "4800"], "      octave"),
@@ -151,7 +151,10 @@ fn the_difference_is_told_with_the_offset_that_is_found_or_given() {
     // The stream begins with a tenth of a second of silence.
     let beside = record("difference", &["--in", all, one, two, "--later", "0"]);
     let text = String::from_utf8(beside.stdout).unwrap();
-    assert!(text.contains("  at 0:00:00.0 for 0."), "{text}");
+    assert!(
+        text.contains("  at 0:00:00.000 of the first, for "),
+        "{text}"
+    );
 
     let silent = record("difference", &["--in", all, one, "Speech 2"]);
     assert!(!silent.status.success());
@@ -189,7 +192,7 @@ fn a_short_dropout_and_a_click_are_faults_and_the_heaviest_is_told_first() {
     assert!(text.contains("3 faults"), "{text}");
     let at = |what: &str| text.find(what).unwrap_or_else(|| panic!("{what}: {text}"));
     let first = at("at 0:00:06.99");
-    assert!(first < at("at 0:00:01.01") && first < at("at 0:00:02.99"));
+    assert!(first < at("at 0:00:01.0") && first < at("at 0:00:02.99"));
 }
 
 #[test]
@@ -222,7 +225,7 @@ fn what_the_recorder_lost_is_no_fault() {
         why: Why::Network,
         channels: vec![2],
     };
-    recording_with(folder.path(), vec![hole]);
+    recording_with(folder.path(), vec![hole], 0);
     let samples: Vec<i32> = noise().take(ms(10_000)).collect();
     write_samples(&folder.path().join("01 Speech 1.wav"), &samples);
     let mut lost = samples.clone();
@@ -236,4 +239,16 @@ fn what_the_recorder_lost_is_no_fault() {
     // Of two files nobody says what was lost.
     let text = difference(&samples, &lost, "0");
     assert!(text.contains("1 fault,"), "{text}");
+}
+
+#[test]
+fn holes_that_are_not_listed_are_told() {
+    let folder = tempfile::tempdir().unwrap();
+    let all = folder.path().to_str().unwrap();
+    for (more, last) in [(0, "or more."), (3, "a fault may be one of them.")] {
+        recording_with(folder.path(), vec![], more);
+        let told = record("difference", &["--in", all, "1", "1", "--later", "0"]);
+        let text = String::from_utf8(told.stdout).unwrap();
+        assert!(text.trim_end().ends_with(last), "{text}");
+    }
 }

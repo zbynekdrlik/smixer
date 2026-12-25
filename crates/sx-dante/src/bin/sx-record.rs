@@ -3,6 +3,7 @@
 
 use std::error::Error;
 use std::io::Write;
+use std::ops::Range;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
@@ -36,7 +37,7 @@ enum Command {
     Record(RecordArgs),
     /// Tells how much later the second recorded channel is than the first
     Compare(CompareArgs),
-    /// Tells how the second recording of a mix differs from the first: in level, in every octave, and when only one has sound
+    /// Tells how the second recording of a mix differs from the first: in level, in every octave, and when they are not the same sound
     Difference(DifferenceArgs),
 }
 
@@ -242,21 +243,35 @@ fn ended(recording: &Recording) -> String {
     format!("{} recorded, {why}{channels}", clock_time(length))
 }
 
-/// The two files that are asked for.
-fn files(args: &CompareArgs) -> Result<(PathBuf, PathBuf), Box<dyn Error>> {
+/// The two files that are asked for, and what the recorder lost of them.
+struct Both {
+    files: [PathBuf; 2],
+    holes: [Vec<Range<u64>>; 2],
+    /// Holes in any channel that the recorder did not list.
+    unlisted: u64,
+}
+
+fn both(args: &CompareArgs) -> Result<Both, Box<dyn Error>> {
+    let asked = [&args.first, &args.second];
     let Some(folder) = &args.folder else {
-        return Ok((PathBuf::from(&args.first), PathBuf::from(&args.second)));
+        return Ok(Both {
+            files: asked.map(PathBuf::from),
+            holes: [vec![], vec![]],
+            unlisted: 0,
+        });
     };
     let list = Recording::read(folder)?;
-    Ok((
-        folder.join(&list.channel(&args.first)?.file),
-        folder.join(&list.channel(&args.second)?.file),
-    ))
+    let channels = [list.channel(asked[0])?, list.channel(asked[1])?];
+    Ok(Both {
+        files: channels.map(|channel| folder.join(&channel.file)),
+        holes: channels.map(|channel| list.holes_of(channel)),
+        unlisted: list.holes_left_out,
+    })
 }
 
 /// Tells how far the second is behind the first, and gives it when it is known.
 fn compare_channels(args: &CompareArgs) -> Result<Option<i64>, Box<dyn Error>> {
-    let (first, second) = files(args)?;
+    let [first, second] = both(args)?.files;
     let comparison = compare(&first, &second, args.farthest)?;
     say(&comparison.to_string());
     Ok(match comparison.answer {
@@ -273,8 +288,18 @@ fn differ(args: &DifferenceArgs) -> Result<ExitCode, Box<dyn Error>> {
     let Some(later) = later else {
         return Ok(ExitCode::FAILURE);
     };
-    let (first, second) = files(&args.both)?;
-    say(&difference(&first, &second, later)?.to_string());
+    let Both {
+        files: [first, second],
+        holes: [of_first, of_second],
+        unlisted,
+    } = both(&args.both)?;
+    let difference = difference(&first, &second, later, [&of_first, &of_second])?;
+    say(&difference.to_string());
+    if unlisted > 0 {
+        say(&format!(
+            "The recorder has {unlisted} more holes than it lists: a fault may be one of them."
+        ));
+    }
     Ok(ExitCode::SUCCESS)
 }
 
