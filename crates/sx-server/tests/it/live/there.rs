@@ -44,7 +44,7 @@ fn the_hub_is_greeted_and_kept_informed() {
 fn nothing_is_answered_for_an_engine_that_hangs() {
     let hub_takes_loudness = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     let to = hub_takes_loudness.local_addr().unwrap();
-    let (engine, _server, port) = begin(&format!("loudness = \"{to}\"\nsend_loudness = true"));
+    let (engine, _server, port) = begin(&format!("loudness = \"{to}\""));
     let (mut hub, _) = Hub::there(port);
     engine.change(|now| now.silent = true);
     let silent = Instant::now();
@@ -168,14 +168,7 @@ fn loudness_is_sent_when_the_site_file_says_so() {
         let (length, _) = hub.recv_from(&mut datagram).ok()?;
         Some(wire::parse(&datagram[..length]).unwrap())
     };
-    // Off as long as nobody says otherwise: Live may be there still.
-    let (engine, server, port) = begin(&to);
-    engine.change(|now| now.values = values.clone());
-    drop(Hub::there(port));
-    assert_eq!(read(Duration::from_secs(1)), None);
-    drop(server);
-
-    let (engine, _server, port) = begin(&format!("{to}\nsend_loudness = true"));
+    let (engine, _server, port) = begin(&to);
     engine.change(|now| now.values = values);
     let (mut asked, _) = Hub::there(port);
     let last = |track: &str, first: i16| {
@@ -198,6 +191,13 @@ fn loudness_is_sent_when_the_site_file_says_so() {
     // The hub looks for the device on the track before it believes a reading.
     let devices = "live_set tracks[name=Hand one] devices[name=FohMixer LUFS]";
     assert_eq!(asked.get(devices, "class_name"), "MxDeviceAudioEffect");
+    // Without a hub nobody wants it: that one may be with Live again.
+    drop(asked);
+    until("silence", || {
+        read(Duration::from_secs(1)).is_none().then_some(())
+    });
+    let _asked = Hub::there(port);
+    last("Hand one", -205);
 }
 
 #[test]
