@@ -1,0 +1,380 @@
+<!doctype html>
+<!-- smixer #7: mockup v4 of smixer's own page (owner, 25.12.2026): built on
+     fohmixer's look and keys; a map of how the sound flows and where its delay
+     goes; the strength at the input in place of faders; every source by the
+     stage of mastering it comes in. A click works here, the sound does not.
+     Invented names and values, no site data. -->
+<html lang="sk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>smixer page v4</title>
+<link rel="icon" href="data:,">
+<style>
+@font-face { font-family: Barlow; font-weight: 600; src: url(../../crates/sx-ui/fonts/barlow-latin-ext-600-normal.woff2) format("woff2"); unicode-range: U+0100-02FF, U+1E00-1EFF, U+20A0-20CF; }
+@font-face { font-family: Barlow; font-weight: 600; src: url(../../crates/sx-ui/fonts/barlow-latin-600-normal.woff2) format("woff2"); unicode-range: U+0000-00FF, U+2000-206F, U+2212, U+221E; }
+@font-face { font-family: "Barlow Condensed"; font-weight: 700; src: url(../../crates/sx-ui/fonts/barlow-condensed-latin-ext-700-normal.woff2) format("woff2"); unicode-range: U+0100-02FF, U+1E00-1EFF, U+20A0-20CF; }
+@font-face { font-family: "Barlow Condensed"; font-weight: 700; src: url(../../crates/sx-ui/fonts/barlow-condensed-latin-700-normal.woff2) format("woff2"); unicode-range: U+0000-00FF, U+2000-206F, U+2212, U+221E; }
+@font-face { font-family: "JetBrains Mono"; font-weight: 600; src: url(../../crates/sx-ui/fonts/jetbrains-mono-latin-600-normal.woff2) format("woff2"); unicode-range: U+0000-00FF, U+2000-206F, U+2212, U+221E; }
+/* fohmixer's tokens */
+:root {
+  color-scheme: dark;
+  --bg: #07070c; --page: #0b0b12; --bar: #11111b; --section: #151522; --panel: #1a1a28; --hi: #20203a;
+  --track: #0a0a14; --line: #2a2a44; --accent: #4ecdc4; --mute: #e63946;
+  --text: #eaeaf0; --muted: #9a9ab4; --faint: #6c6c8a; --fine: #2fc79a;
+  --green: #36d67a; --yellow: #f5d547; --red: #ff4757;
+  --display: "Barlow Condensed", "Arial Narrow", sans-serif;
+  --ui: Barlow, system-ui, sans-serif;
+  --mono: "JetBrains Mono", Menlo, Consolas, monospace;
+}
+* { box-sizing: border-box; min-width: 0; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 600 16px/1.5 var(--ui); overflow-x: clip; }
+main { max-width: 1420px; margin: 0 auto; padding: 22px 12px 64px; }
+h1 { margin: 0 0 8px; font: 700 32px/1.1 var(--display); }
+h2 { margin: 40px 0 8px; font: 700 24px/1.15 var(--display); }
+p, .say li { max-width: 78ch; color: #c3c3d6; }
+p { margin: 0 0 12px; } b { color: var(--text); }
+.say { margin: 0; padding-left: 20px; } .say li { margin: 5px 0; }
+button { font: inherit; color: inherit; cursor: pointer; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+.app { position: relative; margin-top: 18px; border-radius: 18px; background: var(--page); box-shadow: 0 0 0 2px #000, 0 0 0 4px #24243a; padding: 8px; height: 834px; display: grid; grid-template-rows: 48px minmax(0, 1fr); gap: 8px; }
+.top { display: flex; align-items: center; gap: 8px; background: var(--bar); border-radius: 10px; padding: 4px 6px 4px 12px; }
+.brand { font: 700 22px/1 var(--display); margin-right: 6px; }
+.key { min-height: 38px; padding: 0 12px; border: 1px solid var(--line); border-radius: 9px; background: var(--panel); font: 700 15px/1 var(--display); letter-spacing: .4px; white-space: nowrap; }
+.key:hover { background: var(--hi); }
+.key.on { background: var(--hi); box-shadow: inset 0 -2px 0 var(--accent); }
+.key.go { border-color: var(--accent); color: var(--accent); }
+.well { margin-left: auto; color: var(--green); font: 700 15px/1 var(--display); letter-spacing: .4px; }
+.well::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 7px; border-radius: 50%; background: var(--green); }
+.well.off { color: var(--yellow); } .well.off::before { background: var(--yellow); }
+.ears { color: var(--muted); font-size: 14px; } .ears b { color: var(--accent); }
+
+/* The map */
+.map { position: relative; display: grid; grid-template-columns: 96px 262px minmax(0, 1fr) 122px; grid-template-rows: 40px minmax(0, 1fr) 24px; gap: 0; background: var(--bar); border-radius: 12px; overflow: hidden; }
+.hd { padding: 7px 10px 0; font: 700 15px/1.1 var(--display); letter-spacing: .5px; color: var(--text); border-bottom: 1px solid var(--line); }
+.hd small { display: block; margin-top: 1px; font: 600 12.5px/1.2 var(--ui); letter-spacing: 0; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rows { grid-column: 1 / 4; grid-row: 2; position: relative; }
+.rows svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.nm { position: absolute; left: 6px; width: 92px; padding: 0 3px 0 8px; border: 1px solid var(--line); border-left: 3px solid var(--c); border-radius: 7px; background: var(--section); font: 700 15px/1.05 var(--display); text-align: left; overflow: hidden; white-space: nowrap; }
+.nm small { display: block; font: 700 11.5px/1 var(--display); letter-spacing: .3px; color: var(--mute); }
+.nm.mut { color: var(--faint); background: none; border-color: transparent; border-left-color: var(--line); display: flex; align-items: center; justify-content: space-between; gap: 4px; }
+.gauge { position: absolute; left: 96px; width: 262px; border: 0; background: none; padding: 0; }
+.num { position: absolute; left: 104px; width: 46px; font: 600 14px/1 var(--mono); text-align: right; pointer-events: none; }
+.num.fine { color: var(--fine); } .num.no { color: var(--faint); }
+.fix { position: absolute; left: 306px; width: 50px; height: 34px; padding: 0; border: 1px solid var(--accent); border-radius: 8px; background: #12302f; color: var(--accent); font: 600 14px/1 var(--mono); }
+.dev { position: absolute; padding: 0; border: 1px solid var(--c); border-radius: 7px; background: #1d1d2d; font: 700 14px/1.05 var(--display); text-align: center; overflow: hidden; white-space: nowrap; }
+.dev:hover { background: var(--hi); }
+.dev small { display: block; font: 600 11.5px/1.1 var(--mono); color: var(--muted); }
+.dev.zero { border-style: dashed; }
+.dev.big { font-size: 16px; } .dev.big small { font-size: 12px; line-height: 1.3; } .dev.big small b { color: var(--yellow); }
+.dev.out { opacity: .4; }
+.what { position: absolute; font: 600 12.5px/1.25 var(--ui); color: var(--muted); pointer-events: none; white-space: nowrap; }
+.what b { font: 700 15px/1.1 var(--display); letter-spacing: .3px; color: var(--c); display: block; }
+.axis { grid-column: 3; grid-row: 3; position: relative; border-top: 1px solid var(--line); font: 600 12px/22px var(--mono); color: var(--faint); }
+.axis span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+.stream { grid-column: 4; grid-row: 1 / 4; display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 9px 8px; background: var(--section); border-left: 2px solid var(--green); }
+.stream > b { font: 700 18px/1 var(--display); letter-spacing: .5px; }
+.stream .lufs { font: 700 36px/1 var(--display); color: var(--fine); }
+.stream small { font: 600 12.5px/1.2 var(--ui); color: var(--muted); text-align: center; }
+.stream .key { width: 100%; padding: 0 4px; }
+.pair { display: flex; justify-content: space-between; width: 100%; font-size: 13px; color: var(--muted); } .pair b { font: 600 13px var(--mono); }
+.tall { flex: 1; width: 100%; min-height: 120px; }
+
+/* A source on its own */
+.one { position: absolute; inset: 8px; display: none; grid-template-rows: 48px 88px minmax(0, 1fr); gap: 8px; background: var(--page); border-radius: 12px; }
+.one.shown { display: grid; }
+.pill { padding: 7px 14px; border-radius: 7px; background: var(--c); color: #0b0b12; font: 700 19px/1 var(--display); }
+.steps { display: flex; align-items: stretch; background: var(--bar); border-radius: 12px; padding: 8px; overflow-x: auto; }
+.st + .st { margin-left: 8px; }
+.st { flex: 1 1 0; min-width: 92px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 9px; background: var(--panel); text-align: left; font: 700 17px/1.15 var(--display); }
+.st small { display: block; font: 600 12.5px/1.3 var(--mono); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.st.on { background: var(--hi); border-color: var(--c); box-shadow: inset 0 -3px 0 var(--c); }
+.st.grp { border-style: solid; background: #171724; }
+.st small.fine { color: var(--fine); }
+.ear { flex: 0 0 40px; border: 0; background: none; color: var(--faint); display: grid; place-items: center; padding: 0; }
+.ear:hover { color: var(--text); } .ear.on { color: var(--accent); }
+.ic { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+.body { display: grid; grid-template-columns: 176px minmax(0, 1fr) 286px; gap: 8px; }
+.pan { background: var(--bar); border-radius: 12px; padding: 10px; display: flex; flex-direction: column; gap: 9px; }
+.pan h3 { margin: 0; font: 700 20px/1.1 var(--display); }
+.pan p { margin: 0; font-size: 14.5px; line-height: 1.45; }
+.strip { align-items: center; }
+.strip .nm2 { width: 100%; min-height: 44px; border: 1px solid var(--line); border-left: 4px solid var(--c); border-radius: 8px; background: var(--section); font: 700 20px/1 var(--display); }
+.strip .gain { font: 600 20px/1 var(--mono); color: #b8f0cf; }
+.strip svg { flex: 1; width: 100%; touch-action: none; }
+.cap { cursor: grab; }
+.scr { flex: 1; position: relative; border-radius: 9px; background: var(--track); overflow: hidden; min-height: 160px; }
+.scr svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.scr .tag { position: absolute; left: 12px; bottom: 10px; right: 12px; font-size: 14px; color: var(--muted); }
+.adv { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; font-size: 15px; } .adv .big { font: 600 26px/1 var(--mono); } .adv .big.fine { color: var(--fine); }
+.kn { display: grid; grid-template-columns: 92px minmax(0, 1fr) 84px; align-items: center; gap: 10px; font-size: 15px; color: var(--muted); }
+.kn input { width: 100%; accent-color: var(--c); height: 34px; margin: 0; } .kn em { font: 600 15px var(--mono); color: var(--text); text-align: right; }
+.fill { flex: 1; }
+.line2 { display: flex; gap: 8px; } .line2 .key { flex: 1; }
+
+.phone { width: 390px; max-width: 100%; border-radius: 34px; background: var(--page); box-shadow: 0 0 0 2px #000, 0 0 0 5px #24243a; padding: 16px 10px; margin: 18px 6px; }
+.phone .ph { display: flex; align-items: center; gap: 10px; padding: 2px 6px 10px; } .phone .ph .lufs { margin-left: auto; font: 700 28px/1 var(--display); color: var(--fine); }
+.pr { display: grid; grid-template-columns: 98px minmax(0, 1fr) 54px 52px; align-items: center; gap: 6px; height: 50px; }
+.pr .nm, .pr .fix, .pr .num { position: static; width: auto; } .pr .nm { height: 42px; } .pr svg { height: 42px; width: 100%; }
+.pg { margin: 8px 4px 2px; font: 700 14px/1 var(--display); color: var(--c); letter-spacing: .3px; } .pg small { font: 600 12.5px var(--ui); color: var(--muted); letter-spacing: 0; }
+table { border-collapse: collapse; width: 100%; max-width: 1000px; font-size: 15px; }
+th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { color: var(--muted); } .wrap { overflow-x: auto; }
+.scroll { overflow-x: auto; padding: 4px; margin: 0 -4px; } .scroll .app { min-width: 1150px; }
+</style>
+</head>
+<body>
+<main>
+<h1>smixer v4: mapa zvuku namiesto faderov</h1>
+<p>Postavené na fohmixeri: rovnaké farby a písmo, <b>meno stopy je MUTE</b>, tvoja <b>pružinka k cieľu LUFS so zelenou do ±1</b>, detail zdroja s návratom vľavo hore. Rozmer iPadu naležato. Klikať sa dá, zvuk, mená a čísla sú vymyslené.</p>
+<ul class="say">
+  <li><b>Jeden riadok je jeden zdroj.</b> Zľava doprava vidíš celú jeho cestu od pódia po stream. <b>Šírka je čas</b>, takže oneskorenia netreba nikde hľadať. Bodky ukazujú to isté slovo na všetkých cestách naraz: do streamu dorazia spolu.</li>
+  <li><b>Sila na vstupe</b> je hlavná práca. Zvislá čiara je bod, na ktorý boli vyladené efekty. Keď zdroj príde slabší alebo silnejší, pružinka ťahá nabok a vedľa je tlačidlo s presnou opravou.</li>
+  <li><b>Skupiny hovoria, v akom stave zvuk prichádza:</b> surový hlas, zmes z pódia, priestor, alebo hotový zvuk, ktorý treba len zosúladiť.</li>
+  <li><b>Klikni na ktorýkoľvek efekt</b> a otvorí sa na tom mieste cesty aj s vysvetlením, čo robí a prečo tam je.</li>
+</ul>
+
+<div class="scroll"><div class="app" id="app">
+  <div class="top">
+    <span class="brand">SMIXER</span>
+    <button class="key on" type="button">MAP</button>
+    <button class="key" type="button" id="hist">LUFS HISTORY</button>
+    <button class="key" type="button" id="undo">UNDO</button>
+    <button class="key" type="button" id="cmp">COMPARE: NOW</button>
+    <span class="ears">Headphones: <b id="ear">STREAM</b></span>
+    <span class="well" id="well"></span>
+  </div>
+  <div class="map">
+    <div class="hd" style="grid-area:1/1">SOURCE<small>meno = MUTE</small></div>
+    <div class="hd" style="grid-area:1/2">INPUT STRENGTH<small>čiara = bod, na ktorý sú vyladené efekty</small></div>
+    <div class="hd" style="grid-area:1/3">THE WAY OF THE SOUND<small>od pódia po stream, šírka je čas; všetko dorazí naraz po 889 ms</small></div>
+    <div class="rows" id="rows"></div>
+    <div class="axis" id="axis"></div>
+    <div class="stream">
+      <b>STREAM</b><span class="lufs" id="lufs">−14.2</span><small>LUFS, cieľ −14</small>
+      <svg class="tall" id="tall" viewBox="0 0 100 300" preserveAspectRatio="none"></svg>
+      <div class="pair">True peak <b>−1.4</b></div><div class="pair">Limiter <b>0.0</b></div>
+      <button class="key" type="button" id="sear">LISTEN</button>
+    </div>
+  </div>
+  <div class="one" id="one">
+    <div class="top"><button class="key go" type="button" id="back">← BACK TO MAP</button><span class="pill" id="oname"></span><span class="ears" id="osub"></span><span class="well" style="visibility:hidden"></span><button class="key" type="button" id="prev">PREVIOUS</button><button class="key" type="button" id="next">NEXT</button></div>
+    <div class="steps" id="steps"></div>
+    <div class="body"><div class="pan strip" id="strip"></div><div class="pan" id="mid"></div><div class="pan" id="why"></div></div>
+  </div>
+</div></div>
+
+<h2>To isté na telefóne</h2>
+<p>Zostane to najdôležitejšie: kto ide do efektov príliš slabo alebo silno a jedno tlačidlo na opravu. Meno je MUTE, ťuknutím na pružinku sa otvorí cesta zdroja (v tomto návrhu hore na tablete).</p>
+<div class="phone" id="phone"></div>
+
+<h2>Kde je čo</h2>
+<div class="wrap"><table>
+<tr><th>Práca</th><th>Kde</th></tr>
+<tr><td>Vyváženie počas bohoslužby fadermi a mute</td><td><b>fohmixer</b>, ako dnes. Zvislá prerušovaná čiara na mape ukazuje, kde jeho fadre do zvuku vstupujú.</td></tr>
+<tr><td>Sila na vstupe, zosúladenie v čase, efekty, mastering streamu</td><td><b>smixer</b>, táto stránka</td></tr>
+<tr><td>Zapamätanie vyladeného bodu</td><td>Keď efekt znie dobre, v detaile zdroja stlačíš THIS IS THE POINT. Odvtedy smixer stráži, či zdroj chodí rovnako silno.</td></tr>
+<tr><td>AUTO (návrh, na začiatku vypnuté)</td><td>smixer drží zdroj na jeho bode sám, pomaly a najviac o ±6 dB. V pauzách nerobí nič.</td></tr>
+</table></div>
+</main>
+
+<script>
+'use strict';
+const NS = 'http://www.w3.org/2000/svg', TOTAL = 889, FADERS = 510;
+const $ = id => document.getElementById(id);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+const btn = (cls, text) => { const b = el('button', cls, text); b.type = 'button'; return b; };
+const s = (tag, a) => { const e = document.createElementNS(NS, tag); for (const k in a) e.setAttribute(k, a[k]); return e; };
+const n1 = v => (v < -.04 ? '−' : '') + Math.abs(v).toFixed(1), sg = v => (v > .04 ? '+' : '') + n1(v);
+const P = {
+  deess: { n: 'DEESS', full: 'smart:deess', ms: 109, vst: 1, why: 'Stíši ostré S a C, ktoré by kompresor za ním ešte zvýraznil. Preto stojí ako prvý.' },
+  eq4: { n: 'EQ 4', full: 'smart:EQ 4', ms: 45, vst: 1, why: 'Dorovná farbu hlasu podľa mikrofónu. Pri ambiente vyčistí hučanie sály.' },
+  gate: { n: 'GATE', full: 'Gate', ms: 0, k: [['Threshold', -42, -80, 0, 'dB'], ['Attack', 3.5, .1, 100, 'ms'], ['Hold', 50, 0, 500, 'ms'], ['Release', 20, 1, 500, 'ms'], ['Floor', -5, -60, 0, 'dB']], why: 'Keď moderátor mlčí, stíši jeho mikrofón o pár dB, aby nezbieral sálu. Prah je hlasitosť, od ktorej sa otvorí.' },
+  eq: { n: 'EQ', full: 'Equaliser', ms: 0, k: [['Low shelf', .4, -12, 12, 'dB'], ['Bell 300 Hz', -.4, -12, 12, 'dB'], ['High shelf', .1, -12, 12, 'dB']], why: 'Drobná oprava farby len pre tento mikrofón.' },
+  wall: { n: 'WALL', full: 'Brick wall', ms: 0, k: [['Ceiling', -9.7, -40, 0, 'dB'], ['Release', 100, 5, 500, 'ms'], ['Output', -.5, -12, 12, 'dB']], why: 'Strop pre náhle zvuky zo sály, napríklad potlesk pri mikrofóne. Bežného zvuku sa nedotkne.' },
+  comp: { n: 'COMP 2', full: 'smart:comp 2', ms: 65, vst: 1, low: 3.2, why: 'Spojí všetky hlasy skupiny do jedného celku a dorovná rozdiely. Funguje správne len vtedy, keď doň ide sila, na ktorú bol vyladený.' },
+  limit: { n: 'LIMIT', full: 'smart:limit', ms: 78, vst: 1, low: 1.4, why: 'Posledný stupeň skupiny: zdvihne hlasitosť na úroveň streamu a nepustí špičky.' },
+  glue: { n: 'COMP', full: 'Compressor', ms: 1, low: 2.1, k: [['Threshold', -23, -60, 0, 'dB'], ['Ratio', 3.7, 1, 20, ': 1'], ['Attack', 3.8, .1, 100, 'ms'], ['Release', 37, 1, 500, 'ms']], why: 'Drží ambient v rovnakej hlasitosti, či sála šepká alebo spieva.' },
+  duck: { n: 'DUCK', full: 'Ducking', ms: 0, low: 5, k: [['Threshold', -18, -60, 0, 'dB'], ['Lowers by', 5, 0, 30, 'dB'], ['Attack', 100, 1, 500, 'ms'], ['Hold', 200, 0, 1000, 'ms']], why: 'Keď niekto hovorí do ručného mikrofónu, ambient ustúpi o 5 dB. Keď dohovorí, vráti sa. Preto je reč zrozumiteľná a sála nezmizne.' },
+};
+const D = (...keys) => keys.map(k => ({ ...P[k], on: true, k: P[k].k && P[k].k.map(x => [...x]) }));
+const S = (name, from, late, gain, tuned, off, devs, muted = false) => ({ name, from, late, gain, tuned, off, devs, muted, auto: false });
+const G = [
+  { name: 'HANDS', c: '#f4d35e', state: 'Surové hlasy', say: 'každý sa vyčistí sám, potom idú spolu do kompresora a limitera', devs: D('comp', 'limit'), tuned: -21, list: [
+    S('HAND 1', 'Dante, kábel', 0, 17, -23, -.1, D('deess')), S('HAND 2', 'Dante, kábel', 0, 14, -23, -6.4, D('deess')), S('HAND 3', 'Dante, kábel', 0, 15, -23, 0, [], true), S('HAND 4', 'Dante, kábel', 0, 12, -23, 0, [], true),
+    S('PRESENTER 1', 'Wi-Fi mikrofón', 199, 21.5, -23, .4, D('eq4', 'gate')), S('PRESENTER 2', 'Dante, kábel', 30, 16, -23, 3.8, D('eq4', 'gate')), S('PRESENTER 3', 'Dante, kábel', 30, 30, -23, 0, D('eq', 'eq4', 'gate'), true)] },
+  { name: 'BAND', c: '#ff9f5a', state: 'Zmes z pódia', say: 'nástroje a spev už pokope, treba ich spojiť a dotiahnuť', devs: D('comp', 'limit'), tuned: -18, list: [S('BAND', 'zmes z FOH', 0, 2, -18, -.6, [])] },
+  { name: 'AMBIENCE', c: '#4ecdc4', state: 'Priestor', say: 'sála; pri reči ustúpi, aby bolo rozumieť', devs: D('glue', 'duck'), tuned: -30, list: [
+    S('AMBIENCE 1', 'mikrofón v sále', 0, 10, -32, .3, D('eq4', 'wall')), S('AMBIENCE 2', 'mikrofón v sále', 0, 6.5, -32, -2.7, D('eq4', 'wall')), S('AMBIENCE 3', 'mikrofón v sále', 0, 0, -32, 0, D('eq4', 'wall'), true), S('AMBIENCE 4', 'mikrofón v sále', 0, 0, -32, 0, D('eq4', 'wall'), true)] },
+  { name: 'FINISHED', c: '#a79cff', state: 'Hotový zvuk', say: 'masterovaný inde; tu sa už len zosúladí v čase', devs: [], tuned: -14, list: [S('BAND MIX', 'mastering na inom PC', 469, 6, -14, .2, []), S('LYRICS PC', 'počítač s textami', 60, 6.7, -16, -.4, [])] },
+];
+G.forEach(g => g.list.forEach(x => { x.g = g; x.c = g.c; x.show = x.off; }));
+const all = G.flatMap(g => g.list);
+const waits = t => TOTAL - 379 - t.late - len(t.devs);
+const len = devs => devs.reduce((a, d) => a + d.ms, 0), undo = [];
+let sel = null, step = 0, ear = 'STREAM', H = [];
+const does = (what, back) => { undo.push(back); $('undo').textContent = 'UNDO: ' + what; };
+const ZIG = (x0, x1, y) => { const n = Math.max(2, Math.min(9, Math.round(Math.abs(x1 - x0) / 7))); let p = `M${x0} ${y}`; for (let i = 1; i < n; i++) p += `L${(x0 + (x1 - x0) * i / n).toFixed(1)} ${y + (i % 2 ? -5 : 5)}`; return p + `L${x1.toFixed(1)} ${y}`; };
+const ears = () => { const g = s('svg', { viewBox: '0 0 24 24', class: 'ic', 'aria-hidden': 'true' }); g.innerHTML = '<path d="M4 15v-2a8 8 0 0 1 16 0v2"/><rect x="3" y="14" width="4" height="7" rx="1.5"/><rect x="17" y="14" width="4" height="7" rx="1.5"/>'; return g; };
+
+/* The map: rows by hand, because lanes, boxes and springs share one picture. */
+const MID = 228, LU = 5.6; let X, lanes = [];
+function map() {
+  const box = $('rows'), W = box.clientWidth, HH = box.clientHeight, x0 = 374, x1 = W - 4, px = ms => x0 + (x1 - x0) * ms / TOTAL; X = px;
+  box.replaceChildren(); lanes = []; const v = s('svg', {}); box.append(v);
+  const thin = 25, head = 25, gap = 9, loud = all.filter(t => !t.muted).length, big = Math.min(56, (HH - 10 - G.length * (head + gap) - (all.length - loud) * thin) / loud);
+  // The tuned point: one line through all rows, and its green zone.
+  v.append(s('rect', { x: MID - LU, y: 0, width: 2 * LU, height: HH, fill: '#2fc79a', opacity: .1 }), s('path', { d: `M${MID} 0V${HH}`, stroke: '#7d7d9c', 'stroke-width': 1.5 }));
+  for (const d of [-12, -6, 6]) v.append(s('path', { d: `M${MID + d * LU} 0V${HH}`, stroke: '#1d1d2e' }));
+  for (let t = 100; t < TOTAL; t += 100) v.append(s('path', { d: `M${px(t)} 0V${HH}`, stroke: '#1a1a2a' }));
+  const f = px(FADERS); v.append(s('path', { d: `M${f} 0V${HH}`, stroke: '#4a4a6a', 'stroke-dasharray': '4 5' }));
+  let y = 4;
+  for (const g of G) {
+    const top = y, L = len(g.devs), start = px(TOTAL - L); y += head;
+    const w = el('div', 'what'); w.style.cssText = `--c:${g.c};left:8px;top:${top + 5}px`; w.innerHTML = `<b style="display:inline">${g.name}</b> &nbsp;${g.state}: ${g.say}`; box.append(w);
+    v.append(s('rect', { x: 0, y: top, width: W, height: head - 1, fill: '#11111b' }), s('path', { d: `M0 ${top}H${W}`, stroke: '#24243a' }));
+    for (const t of g.list) { t.h = t.muted ? thin : big; t.y = y + t.h / 2; y += t.h; }
+    const heard = g.list.filter(t => !t.muted), mid = heard.length ? (heard[0].y + heard[heard.length - 1].y) / 2 : g.list[0].y, join = g.devs.length ? Math.min(start, px(728)) : px(TOTAL - 60);
+    g.mid = mid; g.join = join;
+    for (const t of g.list) lane(box, v, t, px, mid, join);
+    // What the group does together.
+    v.append(s('path', { d: `M${join} ${mid}H${x1}`, stroke: g.c, 'stroke-width': 4, opacity: heard.length ? .9 : .2 }));
+    const many = g.list.length > 1, bh = 56; let at = join;
+    g.devs.forEach((d, i) => { const w2 = (x1 - 6 - join) / g.devs.length; const b = dev(d, g.c, at + 2, mid - bh / 2, w2 - 5, bh, true); b.addEventListener('click', () => open(heard[0] || g.list[0], 'g' + i)); box.append(b); at += w2; });
+    y += gap;
+  }
+  const ax = $('axis'); ax.replaceChildren(); const off = 358;
+  for (const [t, w] of [[0, 'pódium'], [200, '200'], [400, '400'], [FADERS, 'fadre fohmixera'], [700, '700'], [826, 'stream 889 ms']]) { const e = el('span', '', w); e.style.left = px(t) - off + 'px'; if (!t) e.style.transform = 'none'; ax.append(e); }
+  const o = all.filter(t => !t.muted && Math.abs(t.off) > 1).length; $('well').textContent = o ? `${o} INPUT${o > 1 ? 'S' : ''} OFF THE POINT` : 'ALL IS WELL'; $('well').classList.toggle('off', o > 0);
+  dots = s('g', {}); v.append(dots); tick();
+}
+let dots;
+function dev(d, c, x, y, w, h, big) {
+  const b = btn('dev' + (d.ms > 1 ? '' : ' zero') + (big ? ' big' : '') + (d.on ? '' : ' out')); b.style.cssText = `--c:${c};left:${x}px;top:${y}px;width:${w}px;height:${h}px`; b.setAttribute('aria-label', 'Open ' + d.full);
+  b.append(d.n); const sm = el('small'); if (big && d.low) { sm.innerHTML = `${d.ms > 1 ? d.ms + ' ms' : '0 ms'}<br><b class="low"></b>`; d.lowEl = sm.querySelector('b'); } else sm.textContent = (d.ms > 1 ? d.ms : 0) + ' ms'; b.append(sm); return b;
+}
+function lane(box, v, t, px, mid, join) {
+  const y = t.y, F = px(FADERS), c = t.c, nm = btn('nm' + (t.muted ? ' mut' : ''), t.name); nm.style.cssText = `--c:${c};top:${y - t.h / 2 + 2}px;height:${t.h - 4}px`; if (t.muted) nm.style.width = '148px';
+  if (t.muted) nm.append(el('small', '', 'MUTED')); nm.setAttribute('aria-pressed', t.muted); nm.setAttribute('aria-label', 'Mute ' + t.name);
+  const flip = () => { t.muted = !t.muted; map(); phone(); }; nm.addEventListener('click', () => { flip(); does('mute ' + t.name, flip); }); box.append(nm);
+  const dim = t.muted ? .28 : 1, enter = px(t.late + 3);
+  if (t.late) v.append(s('path', { d: `M${px(0)} ${y}H${enter}`, stroke: '#ffd98a', 'stroke-width': 1.5, 'stroke-dasharray': '2 6', opacity: .75 * dim }));
+  const bend = F + 34, end = join; v.append(s('path', { d: `M${enter} ${y}H${bend}C${(bend + end) / 2} ${y} ${(bend + end) / 2} ${mid} ${end} ${mid}`, fill: 'none', stroke: c, 'stroke-width': t.muted ? 1 : 2.5, opacity: t.muted ? .22 : .8 }));
+  v.append(s('circle', { cx: enter, cy: y, r: t.muted ? 2.5 : 5, fill: c, opacity: dim }));
+  if (t.muted) return;
+  const zero = t.devs.filter(d => d.ms < 2).length * 46, long = t.devs.filter(d => d.ms > 1); let x = F - 6 - zero - long.reduce((a, d) => a + Math.max(44, px(d.ms) - px(0)), 0); const first = x;
+  t.devs.forEach((d, i) => { const w = d.ms > 1 ? Math.max(44, px(d.ms) - px(0)) : 46, h = Math.min(38, t.h - 8), b = dev(d, c, x + 1, y - h / 2, w - 3, h); b.addEventListener('click', () => open(t, 2 + i)); box.append(b); x += w; });
+  const say = (text, a, b2) => { if (b2 - a < 58) return; const e = el('div', 'what', text); e.style.cssText = `left:${a}px;top:${y - 17}px;width:${b2 - a}px;text-align:center;overflow:hidden`; box.append(e); };
+  if (t.late > 40) say(t.late + ' ms neskoro', px(0), enter);
+  say(waits(t) > 0 ? 'čaká ' + waits(t) + ' ms' : '', enter + 8, (t.devs.length ? first : F) - 4);
+  // The spring from the tuned point to what comes in.
+  const g = btn('gauge'); g.style.cssText = `top:${y - t.h / 2}px;height:${t.h}px`; g.setAttribute('aria-label', `Input of ${t.name}`); g.addEventListener('click', () => open(t, 0)); box.append(g);
+  const zig = s('path', { fill: 'none', 'stroke-width': 1.5 }), mark = s('rect', { width: 4, height: 24, rx: 2 }); v.append(zig, mark);
+  const num = el('span', 'num'); num.style.top = y - 7 + 'px'; const fix = btn('fix'); fix.style.top = y - 17 + 'px'; fix.addEventListener('click', () => mend(t)); box.append(num, fix);
+  lanes.push({ t, y, zig, mark, num, fix, enter });
+}
+function mend(t) { const by = -t.off, g = t.gain; t.gain += by; t.off = 0; does(`${t.name} ${sg(by)} dB`, () => { t.gain = g; t.off = -by; if (sel) open(sel, step); }); if (sel) open(sel, step); else map(); phone(); }
+function tick(now = 0) {
+  H = lanes;
+  for (const l of lanes) {
+    const t = l.t; t.show += (t.off + .35 * Math.sin(now / 900 + l.y) - t.show) * .12; const d = Math.max(-13, Math.min(9, t.show)), x = MID + d * LU, fine = Math.abs(t.off) <= 1, c = fine ? '#2fc79a' : '#eaeaf0';
+    l.zig.setAttribute('d', Math.abs(x - MID) > 7 ? ZIG(MID, x, l.y) : `M${MID} ${l.y}H${x}`); l.zig.setAttribute('stroke', c); l.mark.setAttribute('x', x - 2); l.mark.setAttribute('y', l.y - 12); l.mark.setAttribute('fill', c);
+    l.num.textContent = n1(t.tuned + t.show); l.num.className = 'num' + (fine ? ' fine' : ''); l.fix.style.display = fine ? 'none' : ''; l.fix.textContent = sg(-t.off);
+  }
+}
+/* One word, on every way at the same moment. */
+function front(now) {
+  if (!dots || !X || sel) return; const t = (now % 5200) / 5200 * (TOTAL + 60); dots.replaceChildren();
+  if (t > TOTAL) return;
+  for (const l of lanes) { const x = X(t), g = l.t.g, a = X(FADERS) + 34, b = g.join, here = x >= l.enter; let y = l.y; if (x > a) { const k = Math.min(1, (x - a) / (b - a)); y = l.y + (g.mid - l.y) * (k * k * (3 - 2 * k)); }
+    dots.append(s('circle', { cx: x, cy: y, r: here ? 5.5 : 4, fill: here ? '#fff' : 'none', stroke: here ? '#0b0b12' : '#ffd98a', 'stroke-width': here ? 1.5 : 1.5 })); }
+}
+
+/* A source on its own: its way as keys, what is chosen on it below. */
+const place = (t, i) => String(i)[0] === 'g' ? t.g.devs[+i[1]] : t.devs[i - 2];
+function open(t, i) {
+  sel = t; step = i; const c = t.c; $('one').classList.add('shown'); $('one').style.setProperty('--c', c); $('oname').textContent = t.name; $('osub').innerHTML = ''; $('osub').append(`${t.g.state.toLowerCase()}, ${t.from}`);
+  const st = $('steps'); st.replaceChildren(); const wait = waits(t);
+  const add = (id, name, sub, grp, cls) => { const b = btn('st' + (grp ? ' grp' : '') + (String(id) === String(step) ? ' on' : ''), name); b.append(el('small', cls || '', sub)); if (id === 'out') b.addEventListener('click', shut); else b.addEventListener('click', () => open(t, id)); st.append(b); };
+  const tap = where => { const b = btn('ear' + (ear === `${t.name}, ${where}` ? ' on' : '')); b.title = 'Listen ' + where; b.setAttribute('aria-label', b.title); b.append(ears()); b.addEventListener('click', () => { ear = ear === `${t.name}, ${where}` ? 'STREAM' : `${t.name}, ${where}`; $('ear').textContent = ear; open(t, step); }); st.append(b); };
+  add(0, 'INPUT', `${n1(t.tuned + t.off)} LUFS`, false, Math.abs(t.off) <= 1 ? 'fine' : ''); add(1, 'SYNC', `waits ${wait} ms`); tap('before the devices');
+  t.devs.forEach((d, k) => { add(2 + k, d.n, d.on ? (d.ms > 1 ? d.ms : 0) + ' ms' : 'off'); tap('behind ' + d.n); });
+  t.g.devs.forEach((d, k) => { add('g' + k, `${t.g.name}: ${d.n}`, d.on ? `lowers ${n1(d.low || 0)} dB` : 'off', true); tap('behind the ' + t.g.name + ' ' + d.n); });
+  add('out', 'STREAM', '−14.2 LUFS', true, 'fine');
+  strip(t); middle(t, wait); why(t);
+}
+function shut() { sel = null; $('one').classList.remove('shown'); map(); }
+/* The input as fohmixer draws a strip: the handle is the gain, the spring the way to the tuned point. */
+function strip(t) {
+  const p = $('strip'); p.replaceChildren(); const nm = btn('nm2', t.muted ? 'MUTED' : 'MUTE'); nm.addEventListener('click', () => { t.muted = !t.muted; open(t, step); });
+  const gain = el('span', 'gain', sg(t.gain) + ' dB'); const v = s('svg', { viewBox: '0 0 156 430' }); p.append(nm, el('small', '', 'INPUT GAIN'), gain, v); p.children[1].style.cssText = 'color:var(--muted);font-size:13px;line-height:1';
+  const y = g => 400 - (g + 10) / 50 * 370, my = l => 400 - (l + 60) / 60 * 370; for (const g of [40, 30, 20, 10, 0, -10]) { v.append(s('path', { d: `M96 ${y(g)}H108`, stroke: '#4a4a6a' })); const x = s('text', { x: 114, y: y(g) + 5, fill: '#9a9ab4', 'font-size': 14, 'font-family': 'JetBrains Mono' }); x.textContent = (g > 0 ? '+' : g < 0 ? '−' : '') + Math.abs(g); v.append(x); }
+  v.append(s('rect', { x: 68, y: 26, width: 24, height: 378, rx: 5, fill: '#0a0a14', stroke: '#2a2a44' })); const l = t.muted ? 402 : my(t.tuned + t.off + 9), top = my(-12);
+  if (l < top) v.append(s('rect', { x: 72, y: l, width: 7, height: top - l, fill: '#f5d547' }), s('rect', { x: 81, y: l + 4, width: 7, height: top - l - 4, fill: '#f5d547' })); v.append(s('rect', { x: 72, y: Math.max(l, top), width: 7, height: 402 - Math.max(l, top), fill: '#36d67a' }), s('rect', { x: 81, y: Math.max(l, top) + 4, width: 7, height: 398 - Math.max(l, top), fill: '#36d67a' }));
+  const a = my(t.tuned), b = my(t.tuned + t.off), fine = Math.abs(t.off) <= 1, c = fine ? '#2fc79a' : '#eaeaf0'; v.append(s('path', { d: `M36 ${a}H62`, stroke: '#9a9ab4', 'stroke-width': 2 }), s('path', { d: `M42 ${b}H62`, stroke: c, 'stroke-width': 3 }));
+  if (Math.abs(b - a) > 8) { let d = `M52 ${a}`; const n = Math.max(3, Math.round(Math.abs(b - a) / 6)); for (let i = 1; i < n; i++) d += `L${i % 2 ? 46 : 58} ${a + (b - a) * i / n}`; v.append(s('path', { d: d + `L52 ${b}`, fill: 'none', stroke: c, 'stroke-width': 1.5 })); }
+  const tx = s('text', { x: 0, y: Math.min(a, b) - 12, fill: c, 'font-size': 17, 'font-weight': 600, 'font-family': 'JetBrains Mono' }); tx.textContent = n1(t.tuned + t.off); v.append(tx);
+  const cap = s('g', { class: 'cap', transform: `translate(0 ${y(t.gain)})` }); cap.append(s('rect', { x: 52, y: -15, width: 56, height: 30, rx: 6, fill: '#3a3a52', stroke: '#6a6a88' }), s('path', { d: 'M62 0H98', stroke: '#fff', 'stroke-width': 2.5 })); v.append(cap);
+  let from = null; cap.addEventListener('pointerdown', e => { from = { y: e.clientY, g: t.gain, o: t.off }; cap.setPointerCapture(e.pointerId); }); const k = () => 430 / v.getBoundingClientRect().height;
+  cap.addEventListener('pointermove', e => { if (!from) return; const g = Math.max(-10, Math.min(40, from.g + (from.y - e.clientY) * k() / 370 * 50)); t.off = from.o + g - from.g; t.gain = g; cap.setAttribute('transform', `translate(0 ${y(g)})`); gain.textContent = sg(g) + ' dB'; tx.textContent = n1(t.tuned + t.off); });
+  const end = () => { if (!from) return; const w = from; from = null; does(`${t.name} gain`, () => { t.gain = w.g; t.off = w.o; if (sel) open(sel, step); }); open(t, step); }; cap.addEventListener('pointerup', end); cap.addEventListener('pointercancel', end);
+}
+const wave = (seed, w, y, h, x) => { let p = `M${x} ${y}`; for (let i = 0; i <= w; i += 4) { const e = Math.exp(-(((i - w * .3) / (w * .12)) ** 2)) + .7 * Math.exp(-(((i - w * .62) / (w * .16)) ** 2)); p += `L${x + i} ${(y + Math.sin(i * .9 + seed) * h * e).toFixed(1)}`; } return p; };
+function middle(t, wait) {
+  const m = $('mid'); m.replaceChildren(); const c = t.c;
+  if (step === 0) {
+    const fine = Math.abs(t.off) <= 1, a = el('div', 'adv'); a.append(el('span', 'big' + (fine ? ' fine' : ''), n1(t.tuned + t.off)), el('span', '', fine ? 'LUFS, presne na vyladenom bode.' : `LUFS, vyladené na ${n1(t.tuned)}. Do efektov ide o ${Math.abs(t.off).toFixed(1)} dB ${t.off < 0 ? 'slabšie' : 'silnejšie'}, než majú dostať.`));
+    if (!fine) { const b = btn('key go', `SET INPUT ${sg(-t.off)} dB`); b.addEventListener('click', () => mend(t)); a.append(b); } m.append(el('h3', '', 'Sila na vstupe, posledných 10 minút'), a);
+    const box = el('div', 'scr'), v = s('svg', { viewBox: '0 0 600 300', preserveAspectRatio: 'none' }); const y = d => 150 - d * 13; v.append(s('rect', { x: 0, y: y(1), width: 600, height: 26, fill: '#2fc79a', opacity: .12 }), s('path', { d: 'M0 150H600', stroke: '#7d7d9c' })); for (const d of [-9, -6, -3, 3, 6, 9]) v.append(s('path', { d: `M0 ${y(d)}H600`, stroke: '#1f1f30' }));
+    let p = ''; for (let i = 0; i <= 600; i += 6) { const d = (i < 330 ? 0 : t.off * Math.min(1, (i - 330) / 40)) + .8 * Math.sin(i / 23 + t.tuned) + .5 * Math.sin(i / 9); p += (i ? 'L' : 'M') + i + ' ' + y(d).toFixed(1); } v.append(s('path', { d: p, fill: 'none', stroke: fine ? '#2fc79a' : '#eaeaf0', 'stroke-width': 2.5, 'vector-effect': 'non-scaling-stroke' }));
+    box.append(v, el('div', 'tag', 'Zelený pás je vyladený bod ±1 LU. Graf je ten istý ako LUFS v detaile fohmixera.')); m.append(box);
+    const keys = el('div', 'line2'), pt = btn('key', 'THIS IS THE POINT'), au = btn('key' + (t.auto ? ' on' : ''), t.auto ? 'AUTO: HOLDS IT, ±6 dB' : 'AUTO: OFF'); pt.addEventListener('click', () => { const w = [t.tuned, t.off]; t.tuned += t.off; t.off = 0; does('tuned point', () => { [t.tuned, t.off] = w; if (sel) open(sel, step); }); open(t, 0); }); au.addEventListener('click', () => { t.auto = !t.auto; if (t.auto && Math.abs(t.off) <= 6.5) t.off = 0; open(t, 0); }); keys.append(pt, au); m.append(keys); return;
+  }
+  if (step === 1) {
+    m.append(el('h3', '', 'Zosúladenie v čase'), el('p', '', t.late ? `Tento zdroj prichádza o ${t.late} ms neskôr než kábel z pódia. Preto tu čaká kratšie: ${wait} ms.` : `Tento zdroj prichádza prvý, preto tu čaká najdlhšie: ${wait} ms.`));
+    const box = el('div', 'scr'), v = s('svg', { viewBox: '0 0 600 260', preserveAspectRatio: 'none' }), of = s('path', { d: wave(2, 420, 185, 55, 90), fill: 'none', stroke: c, 'stroke-width': 2 }); v.append(s('path', { d: wave(2, 420, 80, 55, 90), fill: 'none', stroke: '#8a8aa6', 'stroke-width': 2 }), of); box.append(v, el('div', 'tag', `Hore HAND 1, dole ${t.name}. Keď sú pod sebou, znejú ako jeden zvuk.`)); m.append(box);
+    let extra = 0; const keys = el('div', 'line2'), num = el('span', 'gain'); num.style.cssText = 'font:600 20px/38px var(--mono);min-width:130px;text-align:center'; const put = () => { num.textContent = `late ${t.late + extra} ms`; of.setAttribute('transform', `translate(${extra * 3} 0)`); };
+    for (const d of [-10, -1]) { const b = btn('key', d + ' ms'); b.addEventListener('click', () => { extra += d; put(); }); keys.append(b); } keys.append(num); for (const d of [1, 10]) { const b = btn('key', '+' + d + ' ms'); b.addEventListener('click', () => { extra += d; put(); }); keys.append(b); } put(); m.append(keys); return;
+  }
+  const d = place(t, step), own = String(step)[0] === 'g'; const a = el('div', 'adv'); a.append(el('span', '', own ? `Do efektu ide celá skupina ${t.g.name}: ` : 'Do efektu ide '), el('span', 'big fine', n1((own ? t.g.tuned : t.tuned) + (own ? .2 : t.off)))); if (!own && Math.abs(t.off) > 1) a.lastChild.className = 'big'; a.append(el('span', '', `LUFS, vyladené na ${n1(own ? t.g.tuned : t.tuned)}`)); if (d.low) a.append(el('span', '', `Práve uberá ${n1(d.low)} dB.`)); m.append(el('h3', '', d.full), a);
+  const box = el('div', 'scr'), v = s('svg', { viewBox: '0 0 600 260', preserveAspectRatio: 'none' }); box.append(v);
+  if (d.vst) { for (const x of [80, 170, 260, 350, 440, 530]) v.append(s('path', { d: `M${x} 0V260`, stroke: '#1f2030' })); let p = ''; for (let i = 0; i <= 600; i += 6) p += (i ? 'L' : 'M') + i + ' ' + (125 - 38 * Math.exp(-(((i - 150) / 60) ** 2)) + 30 * Math.exp(-(((i - 330) / 50) ** 2)) - 24 * Math.exp(-(((i - 470) / 70) ** 2))).toFixed(1); v.append(s('path', { d: p + 'L600 260L0 260Z', fill: c, opacity: .14 }), s('path', { d: p, fill: 'none', stroke: c, 'stroke-width': 2.5, 'vector-effect': 'non-scaling-stroke' })); box.append(el('div', 'tag', `Tu je skutočné okno pluginu ${d.full}, to isté ako v Abletone. Ovládaš ho prstom alebo myšou priamo tu.`)); m.append(box); }
+  else {
+    box.style.flex = '0 0 150px'; box.style.minHeight = '150px'; const eq = d.n === 'EQ'; v.append(s('path', { d: eq ? 'M0 130H600' : 'M0 260L600 0', stroke: '#2a2a44' })); const l = s('path', { fill: 'none', stroke: c, 'stroke-width': 2.5, 'vector-effect': 'non-scaling-stroke' }); v.append(l);
+    const paint = () => { let p = ''; for (let i = 0; i <= 600; i += 6) { const lv = -72 + i / 600 * 72; let o = lv; if (eq) o = null; else if (d.n === 'GATE' || d.n === 'DUCK') o = (lv < d.k[0][1]) === (d.n === 'GATE') ? lv - Math.abs(d.n === 'GATE' ? d.k[4][1] : d.k[1][1]) : lv; else { const r = d.k[1][4] === ': 1' ? d.k[1][1] : 60; o = lv > d.k[0][1] ? d.k[0][1] + (lv - d.k[0][1]) / r : lv; } const yy = eq ? 130 - 9 * (d.k[0][1] / (1 + Math.exp((i - 130) / 25)) + d.k[1][1] * Math.exp(-(((i - 270) / 60) ** 2)) + d.k[2][1] / (1 + Math.exp((450 - i) / 25))) : Math.max(2, Math.min(260, -o / 72 * 260)); p += (i ? 'L' : 'M') + i + ' ' + yy.toFixed(1); } l.setAttribute('d', p); }; paint(); m.append(box);
+    for (const k of d.k) { const r = el('label', 'kn'), i = el('input'), e = el('em'); i.type = 'range'; i.min = k[2]; i.max = k[3]; i.step = (k[3] - k[2]) / 500; i.value = k[1]; const say = () => { e.textContent = `${n1(k[1])} ${k[4]}`; }; let was = k[1]; i.addEventListener('input', () => { k[1] = +i.value; say(); paint(); }); i.addEventListener('change', () => { const o = was; was = k[1]; does(`${d.n} ${k[0].toLowerCase()}`, () => { k[1] = o; if (sel) open(sel, step); }); }); say(); r.append(el('span', '', k[0]), i, e); m.append(r); }
+  }
+}
+function why(t) {
+  const w = $('why'); w.replaceChildren(); const d = step === 0 || step === 1 ? null : place(t, step), own = String(step)[0] === 'g';
+  w.append(el('h3', '', 'Čo to robí a prečo'));
+  if (step === 0) w.append(el('p', '', 'Efekty za vstupom sú vyladené na určitú silu. Keď zdroj príde slabší, kompresor nezaberie a hlas sa stratí. Keď príde silnejší, efekt ho pritlačí viac, než má.'), el('p', '', 'Preto sa tu nemieša fadrom, ale vráti sa vstup na jeho bod. Vyváženie medzi zdrojmi robí fohmixer.'), el('p', '', `Stav zdroja: ${t.g.state.toLowerCase()}, ${t.g.say}.`));
+  else if (step === 1) w.append(el('p', '', 'Každý zdroj prichádza inokedy: kábel hneď, Wi-Fi o 0,2 s, hotový mix z iného počítača skoro o 0,5 s. Skoršie počkajú na najneskorší, aby v streame zazneli spolu.'), el('p', '', 'Smixer si čakanie počíta sám. Zadáva sa len to, o koľko zdroj mešká.'));
+  else {
+    w.append(el('p', '', d.why), el('p', '', own ? `Tento efekt je spoločný pre celú skupinu ${t.g.name}. Zmena platí pre všetky jej zdroje.` : `Tento efekt má ${t.name} len pre seba.`), el('p', '', d.ms > 1 ? `Potrebuje na prácu ${d.ms} ms. Ostatné zdroje o to dlhšie čakajú, takže súlad ostáva aj po vypnutí.` : 'Nepotrebuje žiadny čas navyše.'));
+    const on = btn('key' + (d.on ? ' on' : ''), d.on ? 'ON' : 'OFF'); on.addEventListener('click', () => { d.on = !d.on; does(d.n + (d.on ? ' on' : ' off'), () => { d.on = !d.on; if (sel) open(sel, step); }); open(t, step); }); w.append(el('div', 'fill'), on);
+  }
+}
+$('back').addEventListener('click', shut); addEventListener('keydown', e => { if (e.key === 'Escape' && sel) shut(); });
+const go = n => { const i = (all.indexOf(sel) + n + all.length) % all.length; open(all[i], 0); }; $('prev').addEventListener('click', () => go(-1)); $('next').addEventListener('click', () => go(1));
+$('undo').addEventListener('click', () => { const u = undo.pop(); if (u) u(); $('undo').textContent = 'UNDO'; if (!sel) map(); phone(); });
+$('cmp').addEventListener('click', () => { const on = $('cmp').classList.toggle('on'); $('cmp').textContent = on ? 'COMPARE: SAVED' : 'COMPARE: NOW'; });
+$('hist').addEventListener('click', () => open(all.find(t => Math.abs(t.off) > 1 && !t.muted) || all[0], 0));
+$('sear').addEventListener('click', () => { ear = 'STREAM'; $('ear').textContent = ear; });
+
+function phone() {
+  const p = $('phone'); p.replaceChildren(); const h = el('div', 'ph'); h.append(el('span', 'brand', 'SMIXER'), el('span', 'lufs', '−14.2')); p.append(h);
+  for (const g of G) { const list = g.list.filter(t => !t.muted); if (!list.length) continue; const pg = el('div', 'pg'); pg.style.setProperty('--c', g.c); pg.append(g.name + ' ', el('small', '', g.state)); p.append(pg);
+    for (const t of list) { const r = el('div', 'pr'), nm = btn('nm', t.name); nm.style.setProperty('--c', g.c); nm.addEventListener('click', () => { t.muted = true; does('mute ' + t.name, () => { t.muted = false; }); map(); phone(); }); const v = s('svg', { style: 'cursor:pointer', viewBox: '0 0 130 42', preserveAspectRatio: 'none' }), fine = Math.abs(t.off) <= 1, c = fine ? '#2fc79a' : '#eaeaf0', x = 80 + Math.max(-13, Math.min(8, t.off)) * 5.4; v.append(s('rect', { x: 74.6, y: 0, width: 10.8, height: 42, fill: '#2fc79a', opacity: .12 }), s('path', { d: 'M80 0V42', stroke: '#7d7d9c' }), s('path', { d: Math.abs(x - 80) > 7 ? ZIG(80, x, 21) : `M80 21H${x}`, fill: 'none', stroke: c, 'stroke-width': 1.5 }), s('rect', { x: x - 2, y: 10, width: 4, height: 22, rx: 2, fill: c }));
+      v.addEventListener('click', () => { open(t, 0); $('app').scrollIntoView({ block: 'center' }); });
+      const num = el('span', 'num' + (fine ? ' fine' : ''), n1(t.tuned + t.off)); r.append(nm, v, num); if (!fine) { const f = btn('fix', sg(-t.off)); f.addEventListener('click', () => mend(t)); r.append(f); } p.append(r); } }
+}
+const tall = () => { const v = $('tall'); v.replaceChildren(); const y = l => 6 + (-l) / 40 * 288; v.append(s('rect', { x: 34, y: 0, width: 32, height: 300, rx: 4, fill: '#0a0a14' })); const l = y(-6 - 2 * Math.random()); v.append(s('rect', { x: 38, y: l, width: 10, height: Math.max(0, y(-12) - l), fill: '#f5d547' }), s('rect', { x: 52, y: l + 5, width: 10, height: Math.max(0, y(-12) - l - 5), fill: '#f5d547' }), s('rect', { x: 38, y: y(-12), width: 10, height: 300 - y(-12), fill: '#36d67a' }), s('rect', { x: 52, y: y(-12), width: 10, height: 300 - y(-12), fill: '#36d67a' }), s('path', { d: `M14 ${y(-14)}H86`, stroke: '#2fc79a', 'stroke-width': 2, 'vector-effect': 'non-scaling-stroke' })); };
+map(); phone(); tall(); addEventListener('resize', () => { if (!sel) map(); });
+let last = 0; const slow = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const run = now => { if (!sel) { if (!slow) front(now); if (now - last > 60) { last = now; tick(now); } } requestAnimationFrame(run); }; requestAnimationFrame(run);
+setInterval(() => { tall(); const v = -14.2 + .3 * Math.sin(Date.now() / 3000); $('lufs').textContent = n1(v); G.forEach(g => g.devs.forEach(d => { if (d.lowEl) d.lowEl.textContent = d.on ? `−${(d.low * (.7 + .5 * Math.random())).toFixed(1)} dB` : 'OFF'; })); }, 260);
+</script>
+</body>
+</html>
