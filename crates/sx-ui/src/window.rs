@@ -146,8 +146,8 @@ fn view_window(opened: &Opened) -> impl IntoView + use<> {
         }
     });
     let ask = move |message: ToWindow| {
-        // Whoever only passes over it still wants to read it.
-        if !matches!(message, ToWindow::Move { .. }) {
+        // Whoever passes over it or lifts the finger still wants to read it.
+        if !matches!(message, ToWindow::Move { .. } | ToWindow::Release { .. }) {
             shown.missed.set(None);
         }
         to_window.with_value(|to| {
