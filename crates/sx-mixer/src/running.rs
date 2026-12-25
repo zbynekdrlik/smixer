@@ -13,6 +13,7 @@ use sx_host::{QUANTUM, Setting};
 use sx_proto::InsertId;
 
 use crate::hand::{self, Hand};
+use crate::phones::{Hearing, Phones};
 use crate::site::SiteFile;
 
 /// The longest block the mixer computes at once.
@@ -44,6 +45,8 @@ pub struct Running {
     pub device: Device,
     /// The chains in the order of the site.
     pub chains: Vec<Hand>,
+    /// The headphones for whoever listens away from this computer.
+    _hearing: Option<Hearing>,
     network: Option<NetworkTime>,
 }
 
@@ -77,6 +80,7 @@ impl Running {
         state: &State,
         off: &BTreeSet<InsertId>,
         places: &Places,
+        phones: &Phones,
     ) -> Result<Self, StartError> {
         let (mut seats, mut chains) = (Vec::new(), Vec::new());
         for (id, plugins, setting) in chains_of(site) {
@@ -108,13 +112,15 @@ impl Running {
                 None => Err(format!("{id:?} was not started").into()),
             }
         };
-        let (engine, control, loudness) = build(&site.mixer, state, on, &mut maker)?;
+        let (engine, mut control, loudness) = build(&site.mixer, state, on, &mut maker)?;
         let device = sx_dante::start(&site.dante, engine)?;
+        let hearing = control.take_ears().and_then(|ears| phones.start(ears));
         Ok(Self {
             control,
             loudness,
             device,
             chains,
+            _hearing: hearing,
             network: None,
         })
     }

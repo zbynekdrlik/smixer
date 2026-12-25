@@ -936,6 +936,60 @@ fn the_headphones_get_what_they_ask_for() {
 }
 
 #[test]
+fn whoever_listens_on_another_thread_gets_the_same_as_the_headphones() {
+    // The sound grows, so every frame is another one.
+    let sound = |input: &str, at: u64| match input {
+        "Band L" => at as f64 / 1e6,
+        _ => 0.0,
+    };
+    let mut rig = rig(&site(), &[]);
+    let mut ears = rig.control.take_ears().unwrap();
+    assert!(rig.control.take_ears().is_none(), "there is one pair");
+    assert_eq!(ears.rate(), 96_000);
+    rig.control.listen(Listen::Strip("band".into())).unwrap();
+    rig.run(60_000, &sound);
+    let mut nothing = 0;
+    ears.take(|piece| nothing += piece.len());
+    assert_eq!(nothing, 0, "nobody wanted it");
+
+    ears.open();
+    // More than the ring holds in all, so it goes over its end.
+    for _ in 0..5 {
+        let from = rig.heard.len();
+        let end = rig.at + 9_600;
+        rig.run(end, &sound);
+        let mut taken = Vec::new();
+        ears.take(|piece| taken.extend_from_slice(piece));
+        let phones = rig.heard[from..].iter();
+        let phones: Vec<_> = phones
+            .flat_map(|h| [h.1[2] as f32, h.1[3] as f32])
+            .collect();
+        assert!(taken.iter().any(|x| *x > 0.01), "a sound is there");
+        assert_eq!(taken, phones);
+    }
+    assert_eq!(ears.lost(), 0);
+
+    // Nobody takes it for longer than the ring holds: the headphones go on.
+    let (from, end) = (rig.at, rig.at + 40_000);
+    rig.run(end, &sound);
+    assert!(rig.phones()[0] > 0.1);
+    let mut kept = 0;
+    ears.take(|piece| kept += piece.len() as u64 / 2);
+    assert!(kept <= 19_200, "{kept}");
+    assert_eq!(ears.lost(), rig.at - from - kept);
+
+    // What is still there when it opens again is not heard.
+    rig.block(128, &sound);
+    ears.close();
+    rig.block(128, &sound);
+    ears.open();
+    rig.block(64, &sound);
+    let mut fresh = 0;
+    ears.take(|piece| fresh += piece.len() / 2);
+    assert_eq!(fresh, 64);
+}
+
+#[test]
 fn every_place_of_a_path_can_be_heard_and_tells_its_level() {
     let mut site = site();
     let double = || insert("double");

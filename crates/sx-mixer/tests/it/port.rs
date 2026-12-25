@@ -4,8 +4,10 @@ use std::io::{ErrorKind, Read, Write};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::Duration;
 
+use iem_engine_proto::write_frame;
+use sx_mixer::phones::Phones;
 use sx_mixer::serve::{Event, Peer, frame, listen};
-use sx_proto::{Command, FromEngine, PROTO, Values};
+use sx_proto::{Command, FromEngine, PROTO, ToEngine, Values};
 
 use crate::BOUND;
 use crate::client::Client;
@@ -33,7 +35,7 @@ fn closed(client: &mut Client) -> bool {
 #[test]
 fn a_peer_is_greeted_and_what_it_asks_arrives() {
     let (tell, events) = channel();
-    let address = listen(0, "run 1", &tell, |event| event).unwrap();
+    let address = listen(0, "run 1", &Phones::default(), &tell, |event| event).unwrap();
     assert!(address.ip().is_loopback(), "nobody from outside");
     let mut client = Client::connect(address);
     // A newer one speaks as this one does.
@@ -92,7 +94,7 @@ fn a_peer_is_greeted_and_what_it_asks_arrives() {
 #[test]
 fn who_was_greeted_may_be_quiet_for_as_long_as_it_likes() {
     let (tell, events) = channel();
-    let address = listen(0, "", &tell, |event| event).unwrap();
+    let address = listen(0, "", &Phones::default(), &tell, |event| event).unwrap();
     let mut client = Client::greeted(address);
     let peer = came(&events);
     // Longer than it would have had for its greeting.
@@ -107,7 +109,7 @@ fn who_was_greeted_may_be_quiet_for_as_long_as_it_likes() {
 #[test]
 fn who_speaks_a_version_too_old_or_none_is_left() {
     let (tell, events) = channel();
-    let address = listen(0, "", &tell, |event| event).unwrap();
+    let address = listen(0, "", &Phones::default(), &tell, |event| event).unwrap();
     let mut old = Client::connect(address);
     old.hello(0);
     // It is told what is spoken here.
@@ -131,7 +133,7 @@ fn who_speaks_a_version_too_old_or_none_is_left() {
 #[test]
 fn there_is_room_for_sixteen() {
     let (tell, events) = channel();
-    let address = listen(0, "", &tell, |event| event).unwrap();
+    let address = listen(0, "", &Phones::default(), &tell, |event| event).unwrap();
     let there: Vec<_> = (0..16)
         .map(|_| (Client::greeted(address), came(&events)))
         .collect();
@@ -150,9 +152,28 @@ fn there_is_room_for_sixteen() {
 }
 
 #[test]
+fn who_wants_to_hear_gets_the_headphones_and_is_no_peer() {
+    let (tell, events) = channel();
+    let phones = Phones::default();
+    let address = listen(0, "", &phones, &tell, |event| event).unwrap();
+    let mut client = Client::connect(address);
+    let hear = ToEngine::Hear {
+        proto: PROTO,
+        who: "test".into(),
+    };
+    write_frame(&mut client.stream, &hear).unwrap();
+    assert!(matches!(client.read().unwrap(), FromEngine::Hello { .. }));
+    // Nothing sounds, and it is not left for that.
+    let quiet = events.recv_timeout(Duration::from_secs(3));
+    assert!(quiet.is_err(), "somebody came, or it was left");
+    drop(client);
+    assert!(matches!(next(&events), Event::Gone(_)));
+}
+
+#[test]
 fn who_takes_nothing_falls_behind_and_is_cut_off() {
     let (tell, events) = channel();
-    let address = listen(0, "", &tell, |event| event).unwrap();
+    let address = listen(0, "", &Phones::default(), &tell, |event| event).unwrap();
     let mut client = Client::greeted(address);
     let peer = came(&events);
     let values = frame(&FromEngine::Values(Values::default())).unwrap();
@@ -176,7 +197,7 @@ fn who_takes_nothing_falls_behind_and_is_cut_off() {
 #[test]
 fn who_is_cut_off_is_gone_though_it_stays_connected() {
     let (tell, events) = channel();
-    let address = listen(0, "", &tell, |event| event).unwrap();
+    let address = listen(0, "", &Phones::default(), &tell, |event| event).unwrap();
     let _client = Client::greeted(address);
     let peer = came(&events);
     // By then the engine waits for what it asks.

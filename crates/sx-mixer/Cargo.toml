@@ -38,6 +38,7 @@ sx-window = { path = "../sx-window" }
 thiserror = "2"
 toml = "1"
 tracing = "0.1"
+web-listen = { path = "../web-listen", default-features = false, features = ["frames"] }
 
 [dev-dependencies]
 fohmixer-proto.workspace = true

@@ -45,17 +45,15 @@ export function start(limiter) {
   };
   now = it;
   // The sound comes out through the limiter or not at all.
-  const module = URL.createObjectURL(new Blob([limiter], { type: "text/javascript" }));
   context.audioWorklet
-    .addModule(module)
+    .addModule(limiter)
     .then(() => {
       if (now !== it) return;
       const last = new AudioWorkletNode(context, "listen-limiter", { outputChannelCount: [2] });
       volume.connect(last).connect(context.destination);
       it.limited = true;
     })
-    .catch((error) => fail(it, error))
-    .finally(() => URL.revokeObjectURL(module));
+    .catch((error) => fail(it, error));
   context.onstatechange = () => {
     if (now !== it || context.state !== "running") return;
     it.next = 0;

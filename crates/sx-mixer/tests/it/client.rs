@@ -4,7 +4,7 @@ use std::io::{BufReader, Read};
 use std::net::{SocketAddr, TcpStream};
 use std::sync::mpsc::{Receiver, channel};
 
-use iem_engine_proto::{FrameError, read_frame, write_frame};
+use iem_engine_proto::{FrameError, MediaHeader, read_frame, read_media, write_frame};
 use sx_proto::{Command, FromEngine, PROTO, State, Status, ToEngine};
 
 use crate::BOUND;
@@ -74,6 +74,13 @@ impl Client {
             who: "test".into(),
         };
         write_frame(&mut self.stream, &hello).unwrap();
+    }
+
+    /// The next frame of the headphones.
+    pub fn hear(&mut self) -> (MediaHeader, Vec<f32>) {
+        let mut sound = Vec::new();
+        let header = read_media(&mut self.reader, &mut sound).unwrap();
+        (header, sound)
     }
 
     pub fn read(&mut self) -> Result<FromEngine, FrameError> {

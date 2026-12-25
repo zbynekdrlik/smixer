@@ -13,6 +13,10 @@ pub const PROTO: u16 = 1;
 pub enum ToEngine {
     /// The first message; `who` is for the log.
     Hello { proto: u16, who: String },
+    /// The first message of whoever wants to hear what the headphones get, and
+    /// nothing else. After the hello it is sent sound only, in frames of
+    /// `iem-engine-proto`'s media, as long as the mixer runs.
+    Hear { proto: u16, who: String },
     /// Asks for a change. The answer carries the same `id`; `by` says for the
     /// log who wants it.
     Do {

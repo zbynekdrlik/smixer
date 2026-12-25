@@ -9,12 +9,14 @@ use std::io::{self, BufReader, ErrorKind, Read, Write};
 use std::net::{Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::mpsc::{Receiver, Sender, SyncSender, TrySendError, sync_channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, SyncSender, TrySendError, sync_channel};
 use std::time::Duration;
 
 use iem_engine_proto::{FrameError, negotiate, read_frame, write_frame};
 use serde::Deserialize;
 use sx_proto::{Command, FromEngine, PROTO, ToEngine};
+
+use crate::phones::Phones;
 
 /// How long a new connection may take to say hello.
 const HELLO: Duration = Duration::from_secs(5);
@@ -107,9 +109,7 @@ impl Read for Incoming {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
         loop {
             let read = self.stream.read(buffer);
-            let limit = read.as_ref().is_err_and(|error| {
-                matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut)
-            });
+            let limit = read.as_ref().is_err_and(is_limit);
             let waits = self.greeted && !self.cut.load(Ordering::Relaxed);
             if !(limit && waits) {
                 return read;
@@ -119,10 +119,13 @@ impl Read for Incoming {
 }
 
 /// Listens on `port` of the computer itself (0: any free one) and gives the
-/// address. `event` makes the listener's events into the receiver's own.
+/// address. `event` makes the listener's events into the receiver's own. Who
+/// asks for the sound of the headphones gets that of `phones`, and no event says
+/// that they came.
 pub fn listen<E: Send + 'static>(
     port: u16,
     run: &str,
+    phones: &Phones,
     events: &Sender<E>,
     event: fn(Event) -> E,
 ) -> io::Result<SocketAddr> {
@@ -130,6 +133,7 @@ pub fn listen<E: Send + 'static>(
     let address = listener.local_addr()?;
     let hello = Arc::new(Hello {
         run: run.to_owned(),
+        phones: phones.clone(),
         next: AtomicU64::new(1),
         peers: AtomicUsize::new(0),
     });
@@ -160,6 +164,7 @@ pub fn listen<E: Send + 'static>(
 
 struct Hello {
     run: String,
+    phones: Phones,
     next: AtomicU64,
     peers: AtomicUsize,
 }
@@ -208,8 +213,9 @@ impl Hello {
         let mut body = Vec::new();
         read_frame(&mut reader, &mut body)?;
         let refused = |why: String| FrameError::Io(io::Error::other(why));
-        let (theirs, who) = match serde_json::from_slice(&body) {
-            Ok(ToEngine::Hello { proto, who }) => (proto, who),
+        let (theirs, who, hears) = match serde_json::from_slice(&body) {
+            Ok(ToEngine::Hello { proto, who }) => (proto, who, false),
+            Ok(ToEngine::Hear { proto, who }) => (proto, who, true),
             _ => return Err(refused("no hello".into())),
         };
         let spoken = negotiate(PROTO, theirs);
@@ -224,6 +230,10 @@ impl Hello {
             return Err(refused(format!(
                 "{who} speaks version {theirs}, not {PROTO}"
             )));
+        }
+        if hears {
+            tracing::info!(peer = id, who, "listens to the headphones");
+            return Ok(give(&stream, &self.phones.listen())?);
         }
         reader.get_ref().stream.set_read_timeout(Some(LOOK))?;
         reader.get_mut().greeted = true;
@@ -262,7 +272,7 @@ impl Hello {
                     by,
                     command,
                 },
-                Ok(ToEngine::Hello { .. }) => continue,
+                Ok(ToEngine::Hello { .. } | ToEngine::Hear { .. }) => continue,
                 Err(error) => match serde_json::from_slice(&body) {
                     Ok(Asked { id: ask }) => Event::Unknown {
                         peer: id,
@@ -274,6 +284,30 @@ impl Hello {
             })?;
         }
     }
+}
+
+/// Sends the frames of the headphones until the one who listens is gone.
+fn give(mut stream: &TcpStream, frames: &Receiver<Arc<[u8]>>) -> io::Result<()> {
+    // It says nothing any more: what is read is its end.
+    stream.set_read_timeout(Some(Duration::from_millis(1)))?;
+    loop {
+        match frames.recv_timeout(LOOK) {
+            Ok(frame) => stream.write_all(&frame)?,
+            // It did not take them in time.
+            Err(RecvTimeoutError::Disconnected) => return Err(ErrorKind::TimedOut.into()),
+            // The mixer is off.
+            Err(RecvTimeoutError::Timeout) => match stream.read(&mut [0; 16]) {
+                Ok(0) => return Ok(()),
+                Err(error) if !is_limit(&error) => return Err(error),
+                _ => {}
+            },
+        }
+    }
+}
+
+/// Whether nothing came for as long as a read may wait.
+fn is_limit(error: &io::Error) -> bool {
+    matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut)
 }
 
 struct Writer {

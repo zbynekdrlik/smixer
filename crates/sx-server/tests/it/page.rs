@@ -269,6 +269,67 @@ fn chain() -> InsertId {
     }
 }
 
+/// Waits for a packet, or for the reason why there is none.
+fn heard(page: &mut Page) -> Result<usize, String> {
+    until("something heard", || match page.socket.read().unwrap() {
+        Message::Binary(packet) => Some(Ok(packet.len())),
+        Message::Text(why) => Some(Err(why.to_string())),
+        _ => None,
+    })
+}
+
+#[test]
+fn every_page_hears_the_headphones_over_one_connection_that_ends_with_the_last() {
+    let engine = Engine::start(0);
+    let server = Server::start(engine.port, "");
+    let open =
+        |headers: &[(&'static str, &str)]| Page::open_at(server.address, "/ws/listen", headers);
+    assert_eq!(open(&[]).err(), Some(401));
+    let cookie = log_in(server.address, PIN).cookie();
+    let elsewhere = [("cookie", &*cookie), ("origin", "https://else.where")];
+    assert_eq!(open(&elsewhere).err(), Some(403));
+    let ours = [("cookie", &*cookie)];
+    assert_eq!(engine.hearing(), (0, 0));
+
+    let (mut one, mut other) = (open(&ours).unwrap(), open(&ours).unwrap());
+    for page in [&mut one, &mut other] {
+        // It may come before the engine is there.
+        let packet = until("a packet", || heard(page).ok());
+        assert!((20..1_000).contains(&packet), "{packet} bytes");
+    }
+    assert_eq!(engine.hearing().0 - engine.hearing().1, 1);
+
+    // Switched off, it says so; on again, it sounds without another press.
+    engine.change(|now| now.power = false);
+    let why = until("a reason", || heard(&mut one).err());
+    assert_eq!(why, "the mixer is switched off");
+    engine.change(|now| now.power = true);
+    until("a packet", || heard(&mut one).ok());
+
+    drop(one);
+    until("the other hears on", || heard(&mut other).ok());
+    drop(other);
+    until("nobody hears any more", || {
+        let (began, ended) = engine.hearing();
+        (began == ended).then_some(())
+    });
+}
+
+#[test]
+fn an_engine_too_old_to_be_heard_is_told() {
+    let engine = Engine::start(0);
+    engine.change(|now| now.hears = 0);
+    let server = Server::start(engine.port, "");
+    let cookie = log_in(server.address, PIN).cookie();
+    until("the engine is there", || {
+        let status = get(server.address, "/api/status").json();
+        (status["health"] == "ok").then_some(())
+    });
+    let mut page = Page::open_at(server.address, "/ws/listen", &[("cookie", &cookie)]).unwrap();
+    let why = heard(&mut page).unwrap_err();
+    assert!(why.contains("older than this page"), "{why}");
+}
+
 #[test]
 fn a_plug_ins_window_is_opened_for_who_looks_and_closed_after_them() {
     let engine = Engine::start(0);

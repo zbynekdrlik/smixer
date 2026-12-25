@@ -3871,6 +3871,7 @@ dependencies = [
  "toml 1.2.3+spec-1.1.0",
  "tracing",
  "tracing-subscriber",
+ "web-listen",
 ]
 
 [[package]]
@@ -3910,6 +3911,7 @@ dependencies = [
  "toml 1.2.3+spec-1.1.0",
  "tower",
  "tracing",
+ "web-listen",
 ]
 
 [[package]]

@@ -28,6 +28,7 @@ use tower::ServiceExt as _;
 use crate::engine::Engine;
 use crate::live::Service;
 use crate::login::{Login, Refusal};
+use crate::phones::{Heard, Phones};
 use crate::rig::Rig;
 use crate::window::{self, Look, Of, Shown, Windows};
 use crate::{Section, Site};
@@ -74,6 +75,7 @@ pub enum StartError {
 struct Shared {
     engine: Arc<Engine>,
     windows: Arc<Windows>,
+    phones: Arc<Phones>,
     login: Arc<Login>,
     rig: Router,
 }
@@ -121,6 +123,7 @@ impl Server {
         let shared = Shared {
             engine: Arc::clone(&engine),
             windows: Arc::new(Windows::new(Arc::clone(&engine))),
+            phones: Phones::new(Arc::clone(&engine), section.engine_port),
             login,
             rig: contract::router(info, token, Arc::new(service)),
         };
@@ -140,6 +143,7 @@ impl Server {
         let router = Router::new()
             .route("/ws", get(socket))
             .route("/ws/window", get(window_socket))
+            .route("/ws/listen", get(listen_socket))
             .route("/api/login", post(enter))
             .route("/api/logout", post(leave))
             .route("/api/session", get(session))
@@ -333,6 +337,49 @@ async fn window_socket(
     upgrade
         .max_message_size(LONGEST)
         .on_upgrade(move |socket| show_window(socket, shared, headers, who))
+}
+
+async fn listen_socket(
+    State(shared): State<Shared>,
+    headers: HeaderMap,
+    upgrade: WebSocketUpgrade,
+) -> Response {
+    if let Some(refused) = shared.refuses(&headers) {
+        return refused;
+    }
+    upgrade
+        .max_message_size(LONGEST)
+        .on_upgrade(move |mut socket| async move {
+            // It ends with the page, which is no fault.
+            let _ = tokio::select! {
+                ended = let_hear(&mut socket, &shared) => ended,
+                () = shared.logged_out(&headers) => Ok(()),
+            };
+        })
+}
+
+/// Sends a page the headphones until it goes: every packet, and why there is
+/// none.
+async fn let_hear(socket: &mut WebSocket, shared: &Shared) -> Result<(), axum::Error> {
+    let mut heard = shared.phones.listen().map_err(axum::Error::new)?;
+    loop {
+        let heard = tokio::select! {
+            heard = heard.recv() => heard,
+            said = socket.recv() => match said.transpose()? {
+                Some(Message::Close(_)) | None => return Ok(()),
+                Some(_) => continue,
+            },
+        };
+        socket
+            .send(match heard {
+                Ok(Heard::Packet(packet)) => Message::Binary(packet),
+                Ok(Heard::Nothing(why)) => Message::Text(why.into()),
+                // The page was too slow for them.
+                Err(RecvError::Lagged(_)) => continue,
+                Err(RecvError::Closed) => return Ok(()),
+            })
+            .await?;
+    }
 }
 
 /// Shows a plug-in's window to a page and has it worked from there, as long as

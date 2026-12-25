@@ -5,7 +5,7 @@ use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
-use iem_engine_proto::{read_frame, write_frame};
+use iem_engine_proto::{MediaHeader, read_frame, write_frame, write_media};
 use sx_proto::{
     ChainStatus, Command, DanteStatus, Desk, Fader, FromEngine, Health, PROTO, Sending, SourceView,
     State, Status, StripState, StripView, SubmasterState, ToEngine, Values,
@@ -79,6 +79,9 @@ pub struct Now {
     /// The version it speaks.
     pub proto: u16,
     pub power: bool,
+    /// 0: it is too old to let anybody hear. Else one more than did so far.
+    pub hears: usize,
+    heard_out: usize,
     asked: Vec<(String, Command)>,
     stream: Option<TcpStream>,
 }
@@ -180,6 +183,8 @@ impl Engine {
                 ending: false,
                 proto: PROTO,
                 power: true,
+                hears: 1,
+                heard_out: 0,
                 asked: Vec::new(),
                 stream: None,
             })),
@@ -187,7 +192,9 @@ impl Engine {
         let served = engine.clone();
         std::thread::spawn(move || {
             for stream in listener.incoming() {
-                served.serve(stream.unwrap());
+                // Whoever hears has a connection beside the first one.
+                let (served, stream) = (served.clone(), stream.unwrap());
+                std::thread::spawn(move || served.serve(stream));
             }
         });
         let telling = engine.clone();
@@ -231,11 +238,63 @@ impl Engine {
         }
     }
 
+    /// Whoever hears gets a tone while it is switched on, faster than it would
+    /// sound.
+    fn let_hear(&self, mut stream: TcpStream) {
+        let (version, run) = ("7.7.7".into(), "run".into());
+        let hello = FromEngine::Hello {
+            proto: PROTO,
+            version,
+            run,
+        };
+        if self.lock().hears == 0 {
+            // An older one does not know what is asked.
+            return;
+        }
+        write_frame(&mut stream, &hello).unwrap();
+        self.lock().hears += 1;
+        let engine = self.clone();
+        std::thread::spawn(move || {
+            let mut sent = Ok(());
+            for seq in 0.. {
+                if sent.is_err() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+                if !engine.lock().power {
+                    // It finds out that nobody is there when it is on again.
+                    continue;
+                }
+                let tone = |n: u64| (n as f32 * std::f32::consts::TAU / 48.0).sin() * 0.5;
+                let sound: Vec<_> = (seq * 960..(seq + 1) * 960)
+                    .flat_map(|n| [tone(n), tone(n)])
+                    .collect();
+                let header = MediaHeader {
+                    stream: 0,
+                    channels: 2,
+                    seq,
+                    frames: 960,
+                };
+                sent = write_media(&mut stream, &header, &sound);
+            }
+            engine.lock().heard_out += 1;
+        });
+    }
+
+    /// How many connections for the sound began, and how many of them ended.
+    pub fn hearing(&self) -> (usize, usize) {
+        let now = self.lock();
+        (now.hears.saturating_sub(1), now.heard_out)
+    }
+
     fn serve(&self, stream: TcpStream) {
         let mut reader = BufReader::new(stream.try_clone().unwrap());
         let mut body = Vec::new();
         read_frame(&mut reader, &mut body).unwrap();
         let hello: ToEngine = serde_json::from_slice(&body).unwrap();
+        if matches!(hello, ToEngine::Hear { proto: PROTO, .. }) {
+            return self.let_hear(stream);
+        }
         assert!(matches!(hello, ToEngine::Hello { proto: PROTO, .. }));
         {
             let mut now = self.lock();

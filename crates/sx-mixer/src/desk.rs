@@ -19,6 +19,7 @@ use crate::hand::Hand;
 use crate::health::Judge;
 use crate::keep::Keep;
 use crate::moves;
+use crate::phones::Phones;
 use crate::running::{Places, Running, StartError};
 use crate::serve::{self, Peer};
 use crate::site::SiteFile;
@@ -94,6 +95,7 @@ pub struct Mixer {
     peers: Vec<Peer>,
     /// The windows that were asked for, and by whom.
     windows: Vec<(u64, InsertId, usize)>,
+    phones: Phones,
     judge: Judge,
     ending: bool,
     begun: Instant,
@@ -118,9 +120,10 @@ impl Mixer {
         // So that what is told while it is off is what it will start with.
         keep.saved.state = state_for(&site.mixer, &keep.saved.state);
         let (tell, events) = channel();
+        let phones = Phones::default();
         let started = SystemTime::now().duration_since(UNIX_EPOCH);
         let run = format!("{:x}", started.unwrap_or_default().as_nanos());
-        let address = serve::listen(options.port, &run, &tell, Event::Peers)?;
+        let address = serve::listen(options.port, &run, &phones, &tell, Event::Peers)?;
         tracing::info!(%address, run, "listening");
         Ok(Self {
             desk: view::desk(&site.mixer),
@@ -134,6 +137,7 @@ impl Mixer {
             phase: Phase::Off,
             peers: Vec::new(),
             windows: Vec::new(),
+            phones,
             judge: Judge::default(),
             ending: false,
             begun: Instant::now(),
@@ -198,8 +202,9 @@ impl Mixer {
             (Phase::Off, true) => {
                 let (site, places) = (self.site.clone(), self.places.clone());
                 let saved = self.keep.saved.clone();
+                let phones = self.phones.clone();
                 self.aside("sx-start", move || {
-                    let running = Running::start(&site, &saved.state, &saved.off, &places);
+                    let running = Running::start(&site, &saved.state, &saved.off, &places, &phones);
                     Event::Started(Box::new(running))
                 });
                 Phase::Starting
