@@ -26,11 +26,11 @@ use windows::Win32::Graphics::Direct3D11::{
 use windows::Win32::Graphics::Dwm::{DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute};
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC};
 use windows::Win32::Graphics::Dxgi::IDXGIDevice;
+use windows::Win32::System::Com::CoIncrementMTAUsage;
 use windows::Win32::System::WinRT::Direct3D11::{
     CreateDirect3D11DeviceFromDXGIDevice, IDirect3DDxgiInterfaceAccess,
 };
 use windows::Win32::System::WinRT::Graphics::Capture::IGraphicsCaptureItemInterop;
-use windows::Win32::System::WinRT::{RO_INIT_MULTITHREADED, RoInitialize, RoUninitialize};
 use windows::core::Interface;
 
 use super::{Scaling, area_of, client, menu, menus_of, shown};
@@ -59,7 +59,6 @@ pub(crate) struct Pixels {
     menus: Vec<(HWND, Area)>,
     /// The menus that opened, closed or moved since the last picture.
     new_menus: bool,
-    _apartment: Apartment,
     _scaling: Scaling,
 }
 
@@ -67,7 +66,7 @@ impl Pixels {
     /// For the thread that takes the pictures. The bell rings with each frame.
     pub(crate) fn open(window: Window, bell: &Arc<Bell>) -> Result<Self, WindowError> {
         let scaling = Scaling::real();
-        let apartment = Apartment::enter()?;
+        hold_the_runtime()?;
         let (found, _) = shown(window)?;
         Ok(Self {
             window,
@@ -76,7 +75,6 @@ impl Pixels {
             inside: None,
             menus: Vec::new(),
             new_menus: false,
-            _apartment: apartment,
             _scaling: scaling,
         })
     }
@@ -376,20 +374,17 @@ fn graphics() -> Result<(ID3D11Device, ID3D11DeviceContext, IDirect3DDevice), Wi
     Ok((device, context, for_capture))
 }
 
-/// This thread's stay in the Windows Runtime, which the capture belongs to.
-struct Apartment;
-
-impl Apartment {
-    fn enter() -> Result<Self, WindowError> {
-        // SAFETY: a plain call for this thread, undone in `drop`.
-        unsafe { RoInitialize(RO_INIT_MULTITHREADED) }.map_err(no_picture("no Windows Runtime"))?;
-        Ok(Self)
+/// Has the Windows Runtime, which the capture belongs to, stay for as long as
+/// this process lives. Were it to go with the thread that takes the pictures,
+/// Windows would unload the capture while a thread of the capture's own is still
+/// in it, and this process would break off.
+fn hold_the_runtime() -> Result<(), WindowError> {
+    static HELD: Mutex<bool> = Mutex::new(false);
+    let mut held = lock(&HELD);
+    if !*held {
+        // SAFETY: a plain call. What it gives is for giving the runtime back.
+        unsafe { CoIncrementMTAUsage() }.map_err(no_picture("no Windows Runtime"))?;
+        *held = true;
     }
-}
-
-impl Drop for Apartment {
-    fn drop(&mut self) {
-        // SAFETY: `enter` was on this thread: the pixels never leave it.
-        unsafe { RoUninitialize() };
-    }
+    Ok(())
 }
