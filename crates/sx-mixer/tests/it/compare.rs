@@ -163,8 +163,8 @@ fn a_saved_tuning_is_heard_beside_the_one_of_now_and_can_take_its_place() {
     });
     let (client, stage) = (&mut set.client, &set.stage);
     tuning(client, false, true);
-    let db = |db: f64| 10_f64.powf(db / 20.0);
-    let (now, saved) = (PLAYED * 0.8 * db(-1.0), PLAYED * 0.5 * db(-6.0));
+    let gain = |db: f64| 10_f64.powf(db / 20.0);
+    let (now, saved) = (PLAYED * 0.8 * gain(-1.0), PLAYED * 0.5 * gain(-6.0));
     hears(stage, now);
     client.ask(compare(true)).unwrap();
     assert_eq!(processes().len(), 2);
@@ -176,15 +176,15 @@ fn a_saved_tuning_is_heard_beside_the_one_of_now_and_can_take_its_place() {
         db: -2.0,
     };
     client.ask(fader).unwrap();
-    hears(stage, saved * db(-2.0));
+    hears(stage, saved * gain(-2.0));
     client.ask(trim(3.0)).unwrap_err();
     client.ask(Command::SaveTuning).unwrap_err();
     for _ in 0..2 {
         client.ask(compare(false)).unwrap();
         tuning(client, false, true);
-        hears(stage, now * db(-2.0));
+        hears(stage, now * gain(-2.0));
         client.ask(compare(true)).unwrap();
-        hears(stage, saved * db(-2.0));
+        hears(stage, saved * gain(-2.0));
     }
     // Whoever starts now would start with what is set now.
     let state = set.folder.path().join("data/state.json");
@@ -197,52 +197,134 @@ fn a_saved_tuning_is_heard_beside_the_one_of_now_and_can_take_its_place() {
     let first = client.status(|status| !status.tuning.as_ref().unwrap().is_saved);
     let first = first.tuning.unwrap();
     assert_eq!((first.used, first.differs), (1, false));
-    hears(stage, saved * db(-2.0));
+    hears(stage, saved * gain(-2.0));
     let mut set = set.again(|now| assert_eq!(std::fs::read(now).unwrap(), settings(0.5)));
     let (client, stage) = (&mut set.client, &set.stage);
     tuning(client, false, false);
-    hears(stage, saved * db(-2.0));
+    hears(stage, saved * gain(-2.0));
     // The end of the sound is the end of the comparison.
     client.ask(trim(0.0)).unwrap();
     client.ask(compare(true)).unwrap();
-    hears(stage, saved * db(-2.0));
+    hears(stage, saved * gain(-2.0));
     for on in [false, true] {
         client.ask(Command::Power { on }).unwrap();
         tuning(client, false, true);
     }
-    hears(stage, PLAYED * 0.5 * db(-2.0));
+    hears(stage, PLAYED * 0.5 * gain(-2.0));
     set.stop();
+}
+
+fn db(gain: f64) -> f64 {
+    20.0 * gain.log10()
 }
 
 #[test]
 fn a_press_is_heard_as_one_change() {
     let _one = hold();
     let mut set = Set::start("one", HALF);
-    let half = 20.0 * 0.5_f64.log10();
-    set.client.ask(trim(0.0)).unwrap();
+    // Both are as loud: 0.8 times 0.5, and 0.5 times 0.8. What comes from the
+    // trim of one and the plug-ins of the other is not, nor is the sound past
+    // plug-ins that are late, on a busy computer: that is 0.5 or 0.8.
+    set.client.ask(trim(db(0.8))).unwrap();
     set.client.ask(Command::SaveTuning).unwrap();
-    // As loud: what comes to the plug-in is half as strong, and it makes twice
-    // as much of it.
-    set.client.ask(trim(half)).unwrap();
-    let mut set = set.again(|now| std::fs::write(now, settings(1.0)).unwrap());
-    let level = PLAYED * 0.5;
-    hears(&set.stage, level);
+    set.client.ask(trim(db(0.5))).unwrap();
+    let mut set = set.again(|now| std::fs::write(now, settings(0.8)).unwrap());
+    hears(&set.stage, PLAYED * 0.4);
     set.client.ask(compare(true)).unwrap();
-    hears(&set.stage, level);
+    hears(&set.stage, PLAYED * 0.4);
+    let client = &mut set.client;
     let mut others = Vec::new();
-    for nth in 0..30_u64 {
-        set.stage.next();
-        std::thread::sleep(Duration::from_millis(nth * 33 % 1_000));
-        set.client.ask(compare(nth % 2 == 1)).unwrap();
-        let [(_, _, heard), _] = set.stage.next();
-        // The plug-ins of one with the trim of the other are a quarter or all of
-        // what was played. All of it is also the sound past plug-ins that are
-        // late, on a busy computer.
-        if (heard / PLAYED - 0.25).abs() < 0.02 {
-            others.push(nth);
+    std::thread::scope(|scope| {
+        let presses = scope.spawn(move || {
+            for nth in 0..60_u64 {
+                // Half of them at any moment, half as fast as they are taken.
+                if nth < 30 {
+                    std::thread::sleep(Duration::from_millis(1_000 + nth * 33));
+                }
+                client.ask(compare(nth % 2 == 1)).unwrap();
+            }
+        });
+        while !presses.is_finished() {
+            let [(_, _, heard), _] = set.stage.next();
+            let heard = heard / PLAYED;
+            if [0.25, 0.64].iter().any(|mix| (heard - mix).abs() < 0.02) {
+                others.push(heard);
+            }
         }
+        presses.join().unwrap();
+    });
+    assert_eq!(others, [0.0; 0]);
+    set.stop();
+}
+
+/// Plug-ins that hold the sound longer leave less room for a late source.
+#[test]
+fn a_tuning_has_its_lateness_whatever_the_other_one_holds() {
+    let _one = hold();
+    let mut set = Set::start("late", HALF);
+    let late = |ms| Command::Late {
+        strip: "voice".into(),
+        source: "cable".into(),
+        ms,
+    };
+    let state = |gain, delay| sx_testplug::Settings { gain, delay }.to_state();
+    // 250 ms are left before the fader: 64 of them in these plug-ins, 160 in
+    // those of now.
+    set.client.ask(late(100.0)).unwrap();
+    set.client.ask(Command::SaveTuning).unwrap();
+    set.client.ask(late(0.0)).unwrap();
+    let mut set = set.again(|now| std::fs::write(now, state(0.8, 15_360)).unwrap());
+    let client = &mut set.client;
+    client.ask(late(100.0)).unwrap_err();
+    for (saved, wanted) in [(true, Some(100.0)), (false, None), (true, Some(100.0))] {
+        client.ask(compare(saved)).unwrap();
+        // The mixer's own word, and not what the file has.
+        let fader = Command::Fader {
+            of: voice(),
+            db: if saved { -1.0 } else { -2.0 },
+        };
+        client.ask(fader).unwrap();
+        let heard = client.state.clone().unwrap();
+        let source = heard.strips["voice"].sources.get("cable");
+        assert_eq!(source.and_then(|it| it.late_ms), wanted);
     }
-    assert_eq!(others, [0; 0]);
+    set.stop();
+}
+
+/// A folder stands where the file is written before it takes its place.
+#[test]
+fn a_tuning_that_cannot_be_written_changes_nothing() {
+    let _one = hold();
+    let mut set = Set::start("full", HALF);
+    set.client.ask(trim(-6.0)).unwrap();
+    set.client.ask(Command::SaveTuning).unwrap();
+    let saved_at = |client: &mut Client| {
+        let told = client.status(|status| status.tuning.as_ref().unwrap().saved_at.is_some());
+        told.tuning.unwrap().saved_at
+    };
+    let first = saved_at(&mut set.client);
+    set.client.ask(trim(0.0)).unwrap();
+    // Files are written beside their place first.
+    let beside = set.folder.path().join("data/state.json.new");
+    until("nothing is being written", || {
+        std::fs::create_dir(&beside).is_ok()
+    });
+    // At another second than the first one.
+    std::thread::sleep(Duration::from_millis(1_100));
+    let refused = set.client.ask(Command::SaveTuning).unwrap_err();
+    assert!(refused.contains("state.json"), "{refused}");
+    assert_eq!(saved_at(&mut set.client), first);
+    set.client.ask(compare(true)).unwrap();
+    hears(&set.stage, PLAYED * 0.5 * 10_f64.powf(-0.3));
+    // Nor is the one of now given away.
+    set.client.ask(Command::UseSaved).unwrap_err();
+    set.client.ask(compare(false)).unwrap();
+    hears(&set.stage, PLAYED * 0.5);
+    std::fs::remove_dir(&beside).unwrap();
+    let mut set = set.again(|_| {});
+    assert_eq!(saved_at(&mut set.client), first);
+    set.client.ask(compare(true)).unwrap();
+    hears(&set.stage, PLAYED * 0.5 * 10_f64.powf(-0.3));
     set.stop();
 }
 
@@ -302,6 +384,8 @@ fn plug_ins_that_do_not_run_are_not_compared_with() {
         .status();
     assert!(saved.len() == 1 && killed.unwrap().success(), "{saved:?}");
     client.status(|status| status.chains[0].state == ChainState::Failed);
+    // They do not take the place of those that run.
+    client.ask(Command::UseSaved).unwrap_err();
     client.ask(compare(false)).unwrap();
     // Those of now were never ill.
     client.status(|status| !status.tuning.as_ref().unwrap().is_saved);
@@ -313,7 +397,30 @@ fn plug_ins_that_do_not_run_are_not_compared_with() {
     std::fs::rename(&away, &plugin).unwrap();
     client.ask(compare(true)).unwrap();
     hears(stage, PLAYED * 0.5);
-    set.stop();
+
+    // Those that die of what they hear before anybody else does.
+    let set = set.again(|now| std::fs::write(now, settings(0.8)).unwrap());
+    let (mut client, before) = (set.client, processes());
+    let asked = std::thread::spawn(move || (client.ask(compare(true)), client));
+    let mut killed = 0;
+    while !asked.is_finished() {
+        std::thread::sleep(Duration::from_millis(20));
+        for process in processes().iter().filter(|it| !before.contains(it)) {
+            let maps = std::fs::read_to_string(format!("/proc/{process}/maps"));
+            if maps.is_ok_and(|maps| maps.contains("sx-testplug")) {
+                // So long it takes to say that it is there.
+                std::thread::sleep(Duration::from_millis(200));
+                let kill = std::process::Command::new("kill")
+                    .args(["-9", process])
+                    .status();
+                killed += usize::from(kill.unwrap().success());
+            }
+        }
+    }
+    let (answer, client) = asked.join().unwrap();
+    assert!(killed > 0 && answer.is_err(), "{killed} {answer:?}");
+    hears(&set.stage, PLAYED * 0.8);
+    Set { client, ..set }.stop();
 }
 
 #[test]
