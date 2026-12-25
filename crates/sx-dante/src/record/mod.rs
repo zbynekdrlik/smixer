@@ -459,5 +459,12 @@ pub fn clock_time(time: Duration) -> String {
     )
 }
 
+/// The time of the frame `frame` with its thousandths of a second.
+pub fn clock_moment(frame: u64, rate: u32) -> String {
+    let rate = u64::from(rate);
+    let whole = clock_time(Duration::from_secs(frame / rate));
+    format!("{whole}.{:03}", frame % rate * 1000 / rate)
+}
+
 #[cfg(test)]
 mod tests;

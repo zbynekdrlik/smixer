@@ -14,7 +14,9 @@ use clap::{Args, Parser, Subcommand};
 use sx_dante::compare::difference::difference;
 use sx_dante::compare::{Answer, FARTHEST, compare};
 use sx_dante::device::State;
-use sx_dante::record::{End, Plan, Progress, Recorder, Recording, clock_time};
+use sx_dante::record::{
+    Channel, End, Hole, Plan, Progress, Recorder, Recording, clock_moment, clock_time,
+};
 use sx_dante::{Section, Status};
 use tracing_subscriber::EnvFilter;
 
@@ -37,7 +39,7 @@ enum Command {
     Record(RecordArgs),
     /// Tells how much later the second recorded channel is than the first
     Compare(CompareArgs),
-    /// Tells how the second recording of a mix differs from the first: in level, in every octave, and when they are not the same sound
+    /// Tells how the second recording of a mix differs from the first: in level, in every octave, and where one is silent or not the same sound
     Difference(DifferenceArgs),
 }
 
@@ -243,12 +245,13 @@ fn ended(recording: &Recording) -> String {
     format!("{} recorded, {why}{channels}", clock_time(length))
 }
 
-/// The two files that are asked for, and what the recorder lost of them.
+/// The two files that are asked for, and what is known of their holes.
 struct Both {
     files: [PathBuf; 2],
+    /// What the recorder lost.
     holes: [Vec<Range<u64>>; 2],
-    /// Holes in any channel that the recorder did not list.
-    unlisted: u64,
+    /// What else there is to tell.
+    remarks: Vec<String>,
 }
 
 fn both(args: &CompareArgs) -> Result<Both, Box<dyn Error>> {
@@ -257,16 +260,53 @@ fn both(args: &CompareArgs) -> Result<Both, Box<dyn Error>> {
         return Ok(Both {
             files: asked.map(PathBuf::from),
             holes: [vec![], vec![]],
-            unlisted: 0,
+            remarks: vec![],
         });
     };
     let list = Recording::read(folder)?;
     let channels = [list.channel(asked[0])?, list.channel(asked[1])?];
+    let own = |channel| {
+        let holes = list
+            .holes_of(channel)
+            .filter(|hole| hole.why.is_recorders());
+        holes
+            .map(|hole| hole.frame..hole.frame + hole.frames)
+            .collect()
+    };
+    let mut remarks: Vec<String> = (channels.iter())
+        .filter_map(|channel| not_come(&list, channel))
+        .collect();
+    if list.holes_left_out > 0 {
+        remarks.push(format!(
+            "The recorder has {} more holes than it lists: a fault may be one of them.",
+            list.holes_left_out
+        ));
+    }
     Ok(Both {
         files: channels.map(|channel| folder.join(&channel.file)),
-        holes: channels.map(|channel| list.holes_of(channel)),
-        unlisted: list.holes_left_out,
+        holes: channels.map(own),
+        remarks,
     })
+}
+
+/// What did not come from a channel's source: the source may have been away, or
+/// the network. In the file it is silence, and compared as such.
+fn not_come(list: &Recording, channel: &Channel) -> Option<String> {
+    let holes: Vec<&Hole> = (list.holes_of(channel))
+        .filter(|hole| !hole.why.is_recorders())
+        .collect();
+    let first = holes.first()?;
+    let lost: u64 = holes.iter().map(|hole| hole.lost).sum();
+    Some(format!(
+        "`{}` did not come over the network {}, {:.3} s in all, at first at {} of the recording.",
+        channel.label,
+        match holes.len() {
+            1 => "once".to_string(),
+            times => format!("{times} times"),
+        },
+        lost as f64 / f64::from(list.rate),
+        clock_moment(first.frame, list.rate)
+    ))
 }
 
 /// Tells how far the second is behind the first, and gives it when it is known.
@@ -291,15 +331,11 @@ fn differ(args: &DifferenceArgs) -> Result<ExitCode, Box<dyn Error>> {
     let Both {
         files: [first, second],
         holes: [of_first, of_second],
-        unlisted,
+        remarks,
     } = both(&args.both)?;
     let difference = difference(&first, &second, later, [&of_first, &of_second])?;
     say(&difference.to_string());
-    if unlisted > 0 {
-        say(&format!(
-            "The recorder has {unlisted} more holes than it lists: a fault may be one of them."
-        ));
-    }
+    remarks.iter().for_each(|remark| say(remark));
     Ok(ExitCode::SUCCESS)
 }
 
@@ -307,7 +343,6 @@ fn differ(args: &DifferenceArgs) -> Result<ExitCode, Box<dyn Error>> {
 mod tests {
     use sx_dante::NetworkTime;
     use sx_dante::device::{Blocks, Clock, Receiving};
-    use sx_dante::record::Channel;
 
     use super::*;
 

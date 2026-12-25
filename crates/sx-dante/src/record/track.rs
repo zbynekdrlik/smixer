@@ -35,6 +35,17 @@ pub enum Why {
     End,
 }
 
+impl Why {
+    /// Whether the source may have been there: only the recorder does not know
+    /// what it was.
+    pub fn is_recorders(self) -> bool {
+        match self {
+            Why::Skipped | Why::Ring | Why::Clock | Why::End => true,
+            Why::Network => false,
+        }
+    }
+}
+
 /// A stretch of one file with frames missing in it. Holes of one kind less than
 /// a tenth of a second apart are noted as one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
