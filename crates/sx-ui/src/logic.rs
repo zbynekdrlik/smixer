@@ -400,6 +400,13 @@ mod tests {
             let radio = radio.map(|way| (way.net, way.wait));
             assert_eq!(radio, Some((50.0, wait)));
         }
+        // The engine of a version before 0.8.0.
+        let mut old = status;
+        old.waits_ms = vec![vec![300.0, 60.0]];
+        old.held_ms.clear();
+        let radio = way(&desk, &state, &old, 0, 1);
+        let radio = radio.map(|way| (way.net, way.wait));
+        assert_eq!(radio, Some((50.0, 60.0)));
     }
 
     #[test]

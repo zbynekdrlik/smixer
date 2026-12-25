@@ -17,8 +17,8 @@ const PHONES_MS: f64 = 10.0;
 /// Frames that never came and are computed all the same, as silence, so that
 /// everything on the way counts on and stays in its place. After a longer loss
 /// that would take the sound thread too long: the inserts start again then, and
-/// what would have passed the faders meanwhile is missing too, as long as the
-/// loss was and as much later as the submasters hold it.
+/// what would have passed the faders meanwhile is missing too: a second gap as
+/// long as the loss, later by the time from the faders to the stream.
 const CATCH_UP: u64 = 2_048;
 /// How long a change of a strip's source takes.
 const CHANGE_MS: f64 = 20.0;

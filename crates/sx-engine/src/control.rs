@@ -283,7 +283,8 @@ impl Control {
     /// block the stream leaves in to its stamp. The waits take it up, so the
     /// total delay stays what it is, and the strips' faders where they are.
     /// Sound that is behind the faders already went there by what was known
-    /// then: after a change of `receive` it is still heard at the old time.
+    /// then: after a change of `receive` for all channels it is heard off by
+    /// that change, until it is over.
     pub fn set_network(&mut self, receive: &[usize], send: usize) {
         let network = &mut self.network;
         network.send = send as i64;
