@@ -14,6 +14,9 @@ exclude_globs = [
   # What only the taskbar of Windows shows; no other system builds it. What the
   # icon says is in view.rs.
   "crates/sx-tray/src/{main,windows_tray}.rs",
+  # What only a window of Windows shows; tests/window.rs looks at one there.
+  # What the other systems say is no more than that.
+  "crates/sx-window/src/{windows/**,elsewhere.rs}",
 ]
 exclude_re = [
   # Whether a filter's rest of 1e-30 counts as nothing changes the speed only.
