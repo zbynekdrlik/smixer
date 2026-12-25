@@ -227,14 +227,14 @@ fn from_moment_to_moment_the_far_ones_count_too() {
     assert!(text.contains(" and +9.99 dB"), "{text}");
 }
 
-/// What is told of a recording whose second channel is silent from 5 to 5.2
+/// What is told of a recording whose second channel is silent from 5 to 5.6
 /// seconds, for the reason the recorder notes.
 fn with_a_hole(why: Why) -> String {
     let folder = tempfile::tempdir().unwrap();
     let hole = Hole {
         frame: ms(5000) as u64,
-        frames: ms(200) as u64,
-        lost: ms(200) as u64,
+        frames: ms(600) as u64,
+        lost: ms(600) as u64,
         why,
         channels: vec![2],
     };
@@ -242,7 +242,7 @@ fn with_a_hole(why: Why) -> String {
     let samples: Vec<i32> = noise().take(ms(10_000)).collect();
     write_samples(&folder.path().join("01 Speech 1.wav"), &samples);
     let mut lost = samples;
-    lost[ms(5000)..ms(5200)].fill(0);
+    lost[ms(5000)..ms(5600)].fill(0);
     write_samples(&folder.path().join("02 Stream L.wav"), &lost);
     let all = folder.path().to_str().unwrap();
     let told = record("difference", &["--in", all, "1", "2", "--later", "0"]);
@@ -255,7 +255,8 @@ fn what_the_recorder_lost_is_no_fault() {
         let text = with_a_hole(why);
         assert!(text.contains(NONE_ABSENT), "{text}");
         assert!(text.contains(ALL_ALIKE), "{text}");
-        assert!(text.contains("are not compared"), "{text}");
+        // Only the two pieces it is in.
+        assert!(text.contains("0:00:01.365 are not compared"), "{text}");
         assert!(!text.contains("over the network"), "{text}");
     }
 }
@@ -266,12 +267,12 @@ fn what_did_not_come_over_the_network_is_a_fault() {
     let text = with_a_hole(Why::Network);
     assert!(!text.contains("are not compared"), "{text}");
     assert!(
-        text.contains("Once one is silent or far softer than the other, 0.19"),
+        text.contains("Once one is silent or far softer than the other, 0.59"),
         "{text}"
     );
     assert!(text.contains("at 0:00:05.0"), "{text}");
     let told =
-        "`Stream L` did not come over the network once, 0.200 s in all, at first at 0:00:05.000";
+        "`Stream L` did not come over the network once, 0.600 s in all, at first at 0:00:05.000";
     assert!(text.contains(told), "{text}");
 }
 

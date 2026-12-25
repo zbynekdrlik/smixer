@@ -4,19 +4,23 @@ use super::*;
 const PART: usize = MOMENTS;
 const RATE: f64 = 1000.0;
 
-/// Searches frames that are all alike but for those `given` by where they are,
-/// the first and the second.
-fn found(gain: f64, given: &[(u64, f64, f64)]) -> Faults {
+/// Searches so many `parts` of frames that are all alike but for those `given`
+/// by where they are, the first and the second.
+fn among(parts: usize, gain: f64, given: &[(u64, f64, f64)]) -> Faults {
     let mut search = Search::new(PART, RATE, gain);
     let scale = 10f64.powf(gain / 20.0);
-    let frames = 600 * PART;
-    let (mut one, mut two) = (vec![0.5; frames], vec![0.5 * scale; frames]);
+    let (mut one, mut two) = (vec![0.5; parts * PART], vec![0.5 * scale; parts * PART]);
     for (at, first, second) in given {
         one[*at as usize] = *first;
         two[*at as usize] = *second;
     }
     search.piece(0, &one, &two);
     search.found()
+}
+
+/// The same among so many that those given are not usual.
+fn found(gain: f64, given: &[(u64, f64, f64)]) -> Faults {
+    among(600, gain, given)
 }
 
 fn at(faults: &[Fault]) -> Vec<(u64, u64)> {
@@ -177,6 +181,40 @@ fn one_high_sample_is_a_fault_though_it_has_little_power() {
     let mut search = Search::new(8 * PART, RATE, -20.0 * 2f64.log10());
     search.piece(0, &one, &two);
     assert_eq!(unlike(&search.found()), []);
+}
+
+#[test]
+fn when_much_is_usually_left_more_of_it_tells_nothing() {
+    // The second one lower by so much: a quarter leaves -12 dB.
+    let usually = |less: f64| {
+        let mut search = Search::new(PART, RATE, 0.0);
+        search.piece(0, &[0.5; PART], &[0.5 * (1.0 - less); PART]);
+        search.found().unlike
+    };
+    assert_eq!(usually(0.24), Unlike::At(vec![]));
+    for less in [0.25, 0.3] {
+        let Unlike::Unknown(left) = usually(less) else {
+            panic!("{less}");
+        };
+        assert!((left - 20.0 * less.log10()).abs() < 0.01, "{left}");
+    }
+    // What half of the moments have is usual.
+    for (moments, known) in [(7, true), (8, false)] {
+        let is = among(1, 0.0, &several(0, moments, 0.5, 0.25));
+        assert_eq!(matches!(is.unlike, Unlike::At(_)), known, "{moments}");
+    }
+}
+
+#[test]
+fn much_that_is_left_is_a_fault_though_none_of_it_is_high() {
+    // One high sample in both; all others are turned over.
+    let mut one = [0.2; 8 * PART];
+    let mut two = [0.2; 8 * PART];
+    (one[0], two[0]) = (1.0, 1.0);
+    two[1..8].fill(-0.2);
+    let mut search = Search::new(8 * PART, RATE, 0.0);
+    search.piece(0, &one, &two);
+    assert_eq!(unlike(&search.found()), [(0, 8)]);
 }
 
 #[test]
