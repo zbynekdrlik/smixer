@@ -277,12 +277,12 @@ impl Source {
     /// Takes what counts for the next block, which is in the stream at `heard`.
     /// How late the source arrives comes back.
     fn turn(&mut self, heard: u64) -> i64 {
-        let counts = match is_due(self.turn, heard) {
-            true => self.set,
-            false => self.before,
-        };
-        self.trim.set(counts.trim);
-        counts.late
+        if is_due(self.turn, heard) {
+            // For good, also when the media time is set back a little.
+            self.before = self.set;
+        }
+        self.trim.set(self.before.trim);
+        self.before.late
     }
 
     /// `input` gets the sound as it comes to the inserts.

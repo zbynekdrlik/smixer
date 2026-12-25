@@ -31,6 +31,8 @@ const LONGEST: Duration = Duration::from_secs(60);
 /// What a plug-in hears that asks Windows for the pointer while its window is
 /// worked from the page.
 const ANSWERS: Answers = Answers::Hand;
+/// Why nobody hears the saved settings.
+const DEAD: &str = "the plug-ins with the saved settings do not run";
 
 /// Answers whoever asked.
 pub type Answer = Box<dyn FnOnce(Result<(), String>) + Send>;
@@ -239,13 +241,15 @@ impl Hand {
         self.heard.set(if there { other } else { known.now }, at);
     }
 
-    /// Whether the saved settings became other ones than those of now after
-    /// [`Self::prepare`]: somebody worked in a window meanwhile.
+    /// Whether the saved settings are not ready, though they are other ones than
+    /// those of now. After [`Self::prepare`] that means that somebody worked in a
+    /// window meanwhile, or that plug-ins died while others were still loaded.
     pub fn is_unprepared(&self) -> bool {
         let known = lock(&self.known);
+        let saved = known.keepers[1 - known.now].as_ref();
         known.differs
             && known.keepers[known.now].is_some()
-            && known.keepers[1 - known.now].is_none()
+            && saved.is_none_or(|keeper| !runs(keeper))
     }
 
     /// The saved settings are not needed soon. Only while they are not heard.
@@ -315,14 +319,15 @@ struct Side {
     place: usize,
     /// It starts them again by itself.
     keeper: Arc<Keeper>,
+    /// The process they began in.
+    process: Option<u32>,
     settings: Vec<Option<SavedState>>,
 }
 
-impl Side {
-    fn runs(&self) -> bool {
-        let status = self.keeper.status();
-        status.process.is_some() && !status.resting
-    }
+/// Whether the sound goes through the plug-ins.
+fn runs(keeper: &Keeper) -> bool {
+    let status = keeper.status();
+    status.process.is_some() && !status.resting
 }
 
 struct Watch {
@@ -484,6 +489,7 @@ impl Watch {
         drop(known);
         Ok(Side {
             place,
+            process: keeper.status().process,
             keeper,
             settings,
         })
@@ -689,7 +695,12 @@ impl Watch {
         if self.touched.is_some() {
             self.keep();
         }
-        if let Some(saved) = self.saved.take_if(|saved| !saved.runs()) {
+        if let Some(saved) = self.saved.take_if(|saved| !runs(&saved.keeper)) {
+            if self.way.heard().get() == saved.place {
+                // Others can take their place only when they are not heard.
+                self.saved = Some(saved);
+                return Err(DEAD.into());
+            }
             self.retire(saved);
         }
         let Some(now) = &self.now else {
@@ -713,13 +724,17 @@ impl Watch {
         both.map(|(saved, now)| saved.or(now)).collect()
     }
 
-    /// Whether the plug-ins that were loaded can be heard: they had the time to
-    /// die of the sound.
+    /// Whether the plug-ins that were loaded can be heard. They had the time to
+    /// die of the sound; those that were started again since would die again, or
+    /// do not have it in them yet.
     fn is_ready(&mut self) -> Result<(), String> {
-        match self.saved.take_if(|saved| !saved.runs()) {
+        let died = |saved: &mut Side| {
+            !runs(&saved.keeper) || saved.keeper.status().process != saved.process
+        };
+        match self.saved.take_if(died) {
             Some(dead) => {
                 self.retire(dead);
-                Err("the plug-ins with the saved settings do not run".into())
+                Err(DEAD.into())
             }
             None => Ok(()),
         }
@@ -732,13 +747,14 @@ impl Watch {
         lock(&self.known).keepers[side.place] = None;
     }
 
-    /// The plug-ins that are heard, with the saved settings, become those of
-    /// now.
+    /// The plug-ins with the saved settings, ready after [`Self::prepare`],
+    /// become those of now.
     fn adopt(&mut self) {
         let mut settings = self.saved_settings();
-        // Without a second process either nothing differs, or they have started
-        // only after it was asked for one.
-        if self.saved.is_none() && self.now.is_some() && !self.differs() {
+        if self.saved.is_none() && self.now.is_some() {
+            // Nothing differs, or only since a moment ago: that is a change after
+            // it.
+            self.tell_difference();
             return;
         }
         // What was done in the window of the others goes with them.
@@ -753,20 +769,8 @@ impl Watch {
                 self.touched = Some(Instant::now());
             }
         }
-        let place = self.now.as_ref().map(|now| 1 - now.place);
-        let saved = match (self.saved.take(), place) {
-            (Some(saved), _) => Some(saved),
-            (None, Some(place)) => match self.load(place, settings.clone()) {
-                Ok(saved) => Some(saved),
-                Err(problem) => {
-                    // As they were saved they are there at the next start.
-                    tracing::error!(chain = ?self.id, problem, "the saved plug-ins do not start");
-                    None
-                }
-            },
-            (None, None) => None,
-        };
-        if let Some(mut saved) = saved {
+        // Without any plug-ins until now they are there at the next start.
+        if let Some(mut saved) = self.saved.take() {
             saved.settings = settings;
             {
                 let mut known = lock(&self.known);

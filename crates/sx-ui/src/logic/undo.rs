@@ -132,37 +132,57 @@ fn same(one: &Command, other: &Command) -> bool {
 
 /// The changes made here, the newest last.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Undo(Vec<(Command, f64)>);
+pub struct Undo {
+    back: Vec<(Command, f64)>,
+    /// The start of the engine they were made in, and how often the saved tuning
+    /// had taken the place of the one of now by then.
+    of: Option<(String, u64)>,
+}
 
 impl Undo {
+    /// The engine says how often the saved tuning took the place of the one of
+    /// now: what was changed before the last time cannot be taken back any more,
+    /// also when this page was away then.
+    pub fn follow(&mut self, run: &str, used: u64) {
+        let now = (run, used);
+        let was = self.of.as_ref().map(|(run, used)| (&**run, *used));
+        if was == Some(now) {
+            return;
+        }
+        if was.is_some() {
+            self.back.clear();
+        }
+        self.of = Some((run.to_owned(), used));
+    }
+
     /// Something was changed at `now`, in milliseconds; `back` takes it back.
     pub fn did(&mut self, back: Command, now: f64) {
-        if let Some((last, at)) = self.0.last_mut()
+        if let Some((last, at)) = self.back.last_mut()
             && now - *at < ONE_MOVE
             && same(last, &back)
         {
             *at = now;
             return;
         }
-        if self.0.len() == KEPT {
-            self.0.remove(0);
+        if self.back.len() == KEPT {
+            self.back.remove(0);
         }
-        self.0.push((back, now));
+        self.back.push((back, now));
     }
 
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.back.is_empty()
     }
 
     /// What takes the last change back; it is no longer among them then.
     pub fn take(&mut self) -> Option<Command> {
-        self.0.pop().map(|(back, _)| back)
+        self.back.pop().map(|(back, _)| back)
     }
 
     /// Taking back failed: `back` can be tried again.
     pub fn keep(&mut self, back: Command) {
-        self.0.push((back, f64::NEG_INFINITY));
+        self.back.push((back, f64::NEG_INFINITY));
     }
 }
 
@@ -343,6 +363,22 @@ mod tests {
         }
         let taken: Vec<_> = std::iter::from_fn(|| undo.take()).collect();
         assert_eq!(taken, [point(&group, -3.0), point(&strip(), -1.0)]);
+    }
+
+    #[test]
+    fn nothing_from_before_another_tuning_is_taken_back() {
+        let mut undo = Undo::default();
+        undo.did(trim("cable", 1.0), 0.0);
+        // The first word of the engine is about what is there.
+        undo.follow("one", 2);
+        undo.follow("one", 2);
+        assert!(!undo.is_empty());
+        undo.follow("one", 3);
+        assert!(undo.is_empty());
+        undo.did(trim("cable", 1.0), 0.0);
+        // Nobody knows what happened before this start.
+        undo.follow("two", 3);
+        assert!(undo.is_empty());
     }
 
     #[test]

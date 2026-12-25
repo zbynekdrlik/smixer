@@ -1424,6 +1424,43 @@ fn a_whole_tuning_is_in_the_stream_from_one_moment_on() {
 }
 
 #[test]
+fn a_lateness_changes_with_the_tuning_and_for_good() {
+    let mut site = site();
+    site.strips[0].inserts = vec![insert("a")];
+    let mut rig = rig(&site, &[("a", 4_096)]);
+    // What is heard says when it came in.
+    let sound = |input: &str, at: u64| match input {
+        "Voice" => (at % 100_000) as f64 * 1e-6,
+        _ => 0.0,
+    };
+    let behind = |rig: &common::Rig, at: u64| {
+        let came = (rig.stream(at)[0] * 1e6).round() as u64;
+        (at - came) % 100_000
+    };
+    let begin = 3_000_000;
+    rig.at = begin;
+    rig.run(begin + 99_968, &sound);
+    let from = rig.at;
+    let (at, _) = rig.control.begin_turn(Duration::from_millis(100));
+    assert_eq!(at, from + 4_096 + 9_600);
+    rig.control.put_late("voice", "cable", 10.0).unwrap();
+    // The network takes longer from now on, for the tuning before as well.
+    let receive = [RECEIVE + 100; INPUTS.len()];
+    rig.control.set_network(&receive, SEND);
+    rig.run(at + 20_000, &sound);
+    let all = TOTAL - NETWORK as u64;
+    assert_eq!(behind(&rig, from), all);
+    assert_eq!(behind(&rig, from + 4_096 + 2_500), all - 100);
+    assert_eq!(behind(&rig, at), all - 100);
+    assert_eq!(behind(&rig, at + 2_500), all - 100 - 960);
+    assert_eq!(rig.control.turn(), 0);
+    // The clock is set back to long before that moment.
+    rig.at = begin - 1_000_000;
+    rig.run(begin - 800_000, &sound);
+    assert_eq!(behind(&rig, begin - 800_100), all - 100 - 960);
+}
+
+#[test]
 fn a_meter_that_is_behind_says_so_and_the_sound_goes_on() {
     let mut rig = rig(&site(), &[]);
     rig.run(96_000, &|_, _| 0.1);

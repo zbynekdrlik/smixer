@@ -303,7 +303,12 @@ fn a_tuning_that_cannot_be_written_changes_nothing() {
         told.tuning.unwrap().saved_at
     };
     let first = saved_at(&mut set.client);
-    set.client.ask(trim(0.0)).unwrap();
+    set.client.ask(trim(-1.0)).unwrap();
+    let state = set.folder.path().join("data/state.json");
+    until("the change is written", || {
+        let written = std::fs::read_to_string(&state).unwrap();
+        written.contains("\"trim_db\": -1.0")
+    });
     // Files are written beside their place first.
     let beside = set.folder.path().join("data/state.json.new");
     until("nothing is being written", || {
@@ -319,13 +324,15 @@ fn a_tuning_that_cannot_be_written_changes_nothing() {
     // Nor is the one of now given away.
     set.client.ask(Command::UseSaved).unwrap_err();
     set.client.ask(compare(false)).unwrap();
-    hears(&set.stage, PLAYED * 0.5);
+    hears(&set.stage, PLAYED * 0.5 * 10_f64.powf(-0.05));
     std::fs::remove_dir(&beside).unwrap();
-    let mut set = set.again(|_| {});
-    assert_eq!(saved_at(&mut set.client), first);
-    set.client.ask(compare(true)).unwrap();
+    set.engine.stop();
+    let (engine, mut client) = Set::engine(&set.site, &set.folder);
+    assert_eq!(saved_at(&mut client), first);
+    client.ask(compare(true)).unwrap();
     hears(&set.stage, PLAYED * 0.5 * 10_f64.powf(-0.3));
-    set.stop();
+    engine.stop();
+    set.stage.stop();
 }
 
 #[test]
@@ -482,7 +489,7 @@ fn what_is_changed_meanwhile_is_compared_too() {
         });
         client.ask(compare(true)).unwrap();
     });
-    assert_eq!(processes(), 4);
+    // Whether the second window came before the sound or after it.
     client.ask(Command::UseSaved).unwrap();
     tuning(&mut client, false, false);
     until("those of before have ended", || processes() == 2);

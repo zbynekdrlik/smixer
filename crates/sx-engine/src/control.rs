@@ -22,6 +22,15 @@ use sx_proto::{
     SubmasterState, TRIM_DB,
 };
 
+fn lateness(strip: &str, source: &str, ms: f64) -> Result<f64, SiteError> {
+    let who = || format!("the source {source:?} of the strip {strip:?}");
+    within(who, "a lateness (ms) of", ms, LATE_MS)
+}
+
+/// So many frames after its moment a tuning is in the stream everywhere: a chain
+/// is switched by the quantum, and everything else by the block.
+const FOLLOW: u64 = 4_096;
+
 /// Why something was not changed.
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]
 pub enum ChangeError {
@@ -292,9 +301,7 @@ impl Control {
     }
 
     fn tell(&mut self) {
-        if self.turn() == 0 {
-            self.turn = None;
-        }
+        self.end_turn();
         let mut settings = self.settings();
         settings.turn.clone_from(&self.turn);
         self.settings.write(settings);
@@ -331,13 +338,18 @@ impl Control {
         (at, Duration::from_secs_f64(left as f64 / rate))
     }
 
-    /// The moment of a tuning that is not in the stream yet; 0 when there is
-    /// none.
+    /// The moment of a tuning that is not in the stream everywhere yet; 0 when
+    /// there is none.
     #[must_use]
-    pub fn turn(&self) -> u64 {
+    pub fn turn(&mut self) -> u64 {
+        self.end_turn();
+        self.turn.as_ref().map_or(0, |turn| turn.at)
+    }
+
+    /// Forgets a tuning that is in the stream.
+    fn end_turn(&mut self) {
         let time = self.shared.time.load(Relaxed);
-        let turn = self.turn.as_ref().map(|turn| turn.at);
-        turn.filter(|at| !is_due(*at, time)).unwrap_or(0)
+        self.turn = (self.turn.take()).filter(|turn| !is_due(turn.at + FOLLOW, time));
     }
 
     fn strip(&mut self, id: &str) -> Result<&mut StripState, ChangeError> {
@@ -420,11 +432,22 @@ impl Control {
     /// that change, until it is over.
     pub fn set_network(&mut self, receive: &[usize], send: usize) {
         let network = &mut self.network;
+        let before = network.receive.clone();
         network.send = send as i64;
         let sources = network.inputs.iter().zip(&mut network.receive);
         for (inputs, kept) in sources.flat_map(|(i, k)| i.iter().zip(k)) {
             let takes = inputs.iter().filter_map(|input| receive.get(*input)).max();
             *kept = takes.map_or(network.built, |takes| *takes as i64);
+        }
+        if let Some(turn) = &mut self.turn {
+            // It counts for the tuning that is on its way out, too.
+            let more = before
+                .iter()
+                .flatten()
+                .zip(network.receive.iter().flatten());
+            for (source, (before, now)) in turn.before.iter_mut().flatten().zip(more) {
+                source.late += now - before;
+            }
         }
         self.tell();
     }
@@ -643,18 +666,29 @@ impl Control {
     /// Fails when there is no such source, when the value is out of range, and
     /// when the total delay has no room for it before the strip's fader.
     pub fn set_late(&mut self, strip: &str, source: &str, ms: f64) -> Result<(), ChangeError> {
-        let who = || format!("the source {source:?} of the strip {strip:?}");
-        let ms = within(who, "a lateness (ms) of", ms, LATE_MS)?;
+        let ms = lateness(strip, source, ms)?;
         let rate = self.site.rate;
         let (place, nth, _) = self.source(strip, source)?;
         let missing = frames(ms, rate) - self.room(place, nth);
         if missing > 0 {
             return Err(ChangeError::TooLate {
-                who: who(),
+                who: format!("the source {source:?} of the strip {strip:?}"),
                 missing_ms: missing as f64 * 1000.0 / f64::from(rate),
                 total_ms: self.site.total_ms,
             });
         }
+        self.put_late(strip, source, ms)
+    }
+
+    /// The same as a part of a whole tuning: its plug-ins may take less time
+    /// than those that are heard now, so there may be room that is not there
+    /// yet. Where there is none, the source is heard as early as it can be.
+    ///
+    /// # Errors
+    ///
+    /// Fails when there is no such source and when the value is out of range.
+    pub fn put_late(&mut self, strip: &str, source: &str, ms: f64) -> Result<(), ChangeError> {
+        let ms = lateness(strip, source, ms)?;
         self.set_source(strip, source, |set, site| {
             set.late_ms = Some(ms).filter(|ms| *ms != site.late_ms);
         })

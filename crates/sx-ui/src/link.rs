@@ -169,13 +169,13 @@ impl Link {
                 if status.dante.is_none() {
                     self.values.set(Values::default());
                 }
-                // The saved tuning has become the one of now: what was changed
-                // before that cannot be taken back any more.
-                let used = |status: &Status| status.tuning.as_ref().map(|now| now.used);
-                let was = self.status.with_untracked(|it| it.as_ref().and_then(used));
-                if was.is_some_and(|was| Some(was) != used(&status)) {
-                    self.undo.set(Undo::default());
-                }
+                let used = status.tuning.as_ref().map_or(0, |now| now.used);
+                self.server.with_untracked(|server| {
+                    if let Some(engine) = &server.engine {
+                        let run = &engine.run;
+                        self.undo.update(|undo| undo.follow(run, used));
+                    }
+                });
                 self.status.set(Some(status));
             }
             ToPage::Done { id, error } => {
