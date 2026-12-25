@@ -171,10 +171,29 @@ mod tests {
 
     #[test]
     fn a_sound_near_its_point_is_left_alone() {
-        for sound in [POINT - 0.99, POINT + 0.99] {
+        for sound in [POINT - FINE, POINT + FINE] {
             let mut auto = Hold::default();
             assert_eq!(hold(&mut auto, Some(sound), 0.0, 60.0), None);
         }
+    }
+
+    #[test]
+    fn it_is_over_as_soon_as_it_is_there() {
+        let mut auto = Hold::default();
+        let mut second = || {
+            let voice = POINT - 1.5 + auto.offset_db();
+            auto.hear(1.0, Some(voice), [0.0, auto.offset_db()], POINT);
+            auto.go(1.0, 0.0, POINT)
+        };
+        // Four seconds until it knows, then six steps of 0.25 dB.
+        let moved: Vec<bool> = (0..12).map(|_| second()).collect();
+        let first = moved.iter().position(|moved| *moved).unwrap();
+        let after = &moved[first..];
+        assert_eq!(
+            after,
+            [[true; 6].as_slice(), &vec![false; after.len() - 6]].concat()
+        );
+        is(&auto, 1.5);
     }
 
     #[test]
