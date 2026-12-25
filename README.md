@@ -158,4 +158,4 @@ begins with how the faders were:
 ```
 
 A list that does not fit the site or the recording is refused before anything is
-computed.
+computed; only a source later than its plug-ins leave room for is found on the way.

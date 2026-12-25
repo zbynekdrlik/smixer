@@ -128,7 +128,8 @@ fn saved(data: &Path) -> Result<Saved, RenderError> {
 }
 
 /// What was moved, tried on a mixer without plug-ins: what is wrong with the list
-/// is said at once, and not when the render comes to it after an hour.
+/// is said at once, and not when the render comes to it after an hour. Only a
+/// source later than the plug-ins leave room for is found then.
 fn moves(
     path: &Path,
     site: &Site,

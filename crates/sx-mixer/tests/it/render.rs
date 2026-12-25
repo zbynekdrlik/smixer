@@ -307,9 +307,10 @@ fn a_list_that_does_not_fit_is_refused_before_anything_is_computed() {
     let mute = "{\"second\":0.5,\"do\":\"mute\",\"of\":{\"strip\":\"voice\"},\"muted\":true}\n";
     for (line, why) in [
         ("{\"second\":0.5}", "missing field `do`\n"),
+        ("{\"do\":\"end\"}", "missing field `second`\n"),
         (
-            "{\"do\":\"end\"}",
-            "its `second` is no time in the recording",
+            &mute.replace("}\n", ",\"muted\":false}"),
+            "duplicate field `muted`\n",
         ),
         (&mute.replace("0.5", "-1"), "its `second` is no time in the"),
         // The recording has 100001 frames.

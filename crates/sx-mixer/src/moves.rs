@@ -4,6 +4,7 @@
 use std::iter::Peekable;
 use std::path::{Path, PathBuf};
 
+use serde::Deserialize;
 use serde_json::{Map, Value};
 use sx_engine::{ChangeError, Control};
 use sx_proto::{Command, Fader};
@@ -139,18 +140,28 @@ impl Moves {
     }
 }
 
-/// A line of the list: the frame, and what was done.
+/// A line of the list.
+#[derive(Deserialize)]
+struct Line {
+    second: f64,
+    #[serde(flatten)]
+    command: Command,
+}
+
+/// The frame of a line, and what was done.
 fn one(text: &str, rate: u32) -> Result<(u64, Command), Why> {
-    let mut given: Map<String, Value> = serde_json::from_str(text)?;
-    let second = given.remove("second").and_then(|second| second.as_f64());
-    let second = second.filter(|second| *second >= 0.0).ok_or(Why::Time)?;
-    let command: Command = serde_json::from_value(Value::Object(given.clone()))?;
+    let Line { second, command } = serde_json::from_str(text)?;
+    if second < 0.0 {
+        return Err(Why::Time);
+    }
     // Reading a command passes over what it does not know.
     let known = serde_json::to_value(&command)?;
-    if let Some(field) = given.keys().find(|field| known.get(field).is_none()) {
-        return Err(Why::Field(field.clone()));
+    let given: Map<String, Value> = serde_json::from_str(text)?;
+    let mut given = given.into_iter().map(|(field, _)| field);
+    match given.find(|field| field != "second" && known.get(field).is_none()) {
+        Some(field) => Err(Why::Field(field)),
+        None => Ok(((second * f64::from(rate)).round() as u64, command)),
     }
-    Ok(((second * f64::from(rate)).round() as u64, command))
 }
 
 #[cfg(test)]
