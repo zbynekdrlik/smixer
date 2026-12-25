@@ -1395,6 +1395,9 @@ fn a_whole_tuning_is_in_the_stream_from_one_moment_on() {
         trim(&mut rig, 5.0);
         rig.run(rig.at + 500, &voice);
         trim(&mut rig, by + QUARTER);
+        // The last ramps of the engine are not over yet.
+        rig.run(at + 1_000, &voice);
+        assert_eq!(rig.control.turn(), at);
         rig.run(at + 5_000, &voice);
         let was = level;
         let of = |db: f64| 10_f64.powf(db / 20.0);

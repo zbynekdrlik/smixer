@@ -304,6 +304,7 @@ mod tests {
         ];
         assert_eq!(tuned.steps_to(&site, &desk()), back.concat());
         assert!(there.concat().iter().all(Command::tunes));
+        assert!(!Command::SaveTuning.tunes() && !Command::UseSaved.tunes());
         for same in [&site, &tuned] {
             assert_eq!(same.steps_to(same, &desk()), []);
         }

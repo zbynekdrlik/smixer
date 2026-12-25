@@ -26,7 +26,7 @@ pub struct Choice(AtomicU64);
 impl Choice {
     /// Has the second one chosen, or the first one, from the moment `at` on.
     pub fn set(&self, second: bool, at: u64) {
-        self.0.store(at << 1 | u64::from(second), Relaxed);
+        self.0.store((at << 1) + u64::from(second), Relaxed);
     }
 
     /// What was chosen last, whether or not its moment has come.
