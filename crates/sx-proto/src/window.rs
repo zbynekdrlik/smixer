@@ -66,10 +66,36 @@ pub enum WindowKey {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
 pub enum FromWindow {
+    /// The window is there though nothing in it changes, once a second.
+    There,
     /// The last thing asked for was not done, and the window goes on.
-    Missed { why: String },
+    Missed { why: Missed },
     /// There are no more pictures.
-    Ended { why: String },
+    Ended { why: Ended },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Missed {
+    /// Nothing of the plug-in is at that place.
+    Nothing,
+    /// No field of the plug-in was pressed that takes text.
+    NoField,
+    /// Somebody else holds something in the window.
+    Held,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Ended {
+    /// It could not be opened.
+    NotOpened,
+    /// The engine that runs is older than the page.
+    Older,
+    /// It is not there any more, or Windows gives no pictures of it.
+    Gone,
+    /// Nobody is logged in any more.
+    LoggedOut,
 }
 
 /// What stands before the JPEG of a picture.

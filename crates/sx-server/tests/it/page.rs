@@ -5,10 +5,9 @@ use std::net::{SocketAddr, TcpStream};
 use std::time::{Duration, Instant};
 
 use sx_proto::{
-    Ask, ChainState, ChainStatus, Command, FromWindow, InsertId, Place, ToPage, ToWindow,
+    Ask, ChainState, ChainStatus, Command, Ended, FromWindow, InsertId, Place, ToPage, ToWindow,
     WindowView,
 };
-use sx_window::WindowError;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::protocol::WebSocket;
 use tokio_tungstenite::tungstenite::{Error, Message, client};
@@ -245,7 +244,7 @@ fn a_page_hears_of_the_server_when_nothing_happens() {
 }
 
 /// Asks for the window of the plug-in `plugin` until it ends, and says why.
-fn window(server: &Server, cookie: &str, plugin: usize) -> String {
+fn window(server: &Server, cookie: &str, plugin: usize) -> Ended {
     let mut page = Page::open_at(server.address, "/ws/window", &[("cookie", cookie)]).unwrap();
     let show = ToWindow::Show {
         insert: chain(),
@@ -256,7 +255,8 @@ fn window(server: &Server, cookie: &str, plugin: usize) -> String {
     until("its end", || match page.socket.read().unwrap() {
         Message::Text(text) => match serde_json::from_str(&text).unwrap() {
             FromWindow::Ended { why } => Some(why),
-            FromWindow::Missed { why } => panic!("{why}"),
+            FromWindow::There => None,
+            FromWindow::Missed { why } => panic!("{why:?}"),
         },
         _ => None,
     })
@@ -318,6 +318,36 @@ fn every_page_hears_the_headphones_over_one_connection_that_ends_with_the_last()
 }
 
 #[test]
+fn who_is_logged_out_or_gone_without_a_word_hears_nothing_more() {
+    let engine = Engine::start(0);
+    let server = Server::start(engine.port, "");
+    let cookie = log_in(server.address, PIN).cookie();
+    let listen = || {
+        let open = Page::open_at(server.address, "/ws/listen", &[("cookie", &cookie)]);
+        let mut page = open.unwrap();
+        until("a packet", || heard(&mut page).ok());
+        page
+    };
+    let nobody = || {
+        until("nobody hears any more", || {
+            let (began, ended) = engine.hearing();
+            (began == ended).then_some(())
+        });
+    };
+    // It is still connected, but answers nothing: a tablet that fell asleep.
+    let asleep = listen();
+    nobody();
+    drop(asleep);
+
+    let mut page = listen();
+    let headers = format!("Cookie: {cookie}");
+    let left = ask(server.address, "POST /api/logout", &[&headers], "");
+    assert_eq!(left.code, 204);
+    page.is_left();
+    nobody();
+}
+
+#[test]
 fn an_engine_too_old_to_be_heard_is_told() {
     let engine = Engine::start(0);
     engine.change(|now| now.hears = 0);
@@ -328,7 +358,14 @@ fn an_engine_too_old_to_be_heard_is_told() {
         (status["health"] == "ok").then_some(())
     });
     let mut page = Page::open_at(server.address, "/ws/listen", &[("cookie", &cookie)]).unwrap();
-    assert_eq!(heard(&mut page).unwrap_err(), r#""older""#);
+    // Again and again, so that the page knows that somebody is there.
+    for _ in 0..3 {
+        assert_eq!(heard(&mut page).unwrap_err(), r#""older""#);
+    }
+    // One that can be heard is tried at once.
+    engine.change(|now| now.hears = 1);
+    engine.cut();
+    until("a packet", || heard(&mut page).ok());
 }
 
 #[test]
@@ -347,8 +384,9 @@ fn a_plug_ins_window_is_opened_for_who_looks_and_closed_after_them() {
         (status["health"] == "ok").then_some(())
     });
 
-    // What the engine says against it is said to the page.
-    assert_eq!(window(&server, &cookie, 1), "it has no window");
+    // The engine says why not. It is asked to close it all the same: it may only
+    // have taken longer than was waited for.
+    assert_eq!(window(&server, &cookie, 1), Ended::NotOpened);
     let asked = |open| {
         let command = Command::Window {
             insert: chain(),
@@ -357,7 +395,7 @@ fn a_plug_ins_window_is_opened_for_who_looks_and_closed_after_them() {
         };
         ("page 127.0.0.1".to_owned(), command)
     };
-    assert_eq!(engine.asked(), [asked(true)]);
+    assert_eq!(engine.asked(), [asked(true), asked(false)]);
 
     // One that does not say where the window is closes it again.
     let running = |window| ChainStatus {
@@ -370,9 +408,8 @@ fn a_plug_ins_window_is_opened_for_who_looks_and_closed_after_them() {
         window,
     };
     engine.change(|now| now.chains = vec![running(None)]);
-    let why = window(&server, &cookie, 1);
-    assert!(why.contains("older than this page"), "{why}");
-    assert_eq!(engine.asked()[1..], [asked(true), asked(false)]);
+    assert_eq!(window(&server, &cookie, 1), Ended::Older);
+    assert_eq!(engine.asked()[2..], [asked(true), asked(false)]);
 
     // There is no such window on this computer.
     let nowhere = WindowView {
@@ -381,14 +418,8 @@ fn a_plug_ins_window_is_opened_for_who_looks_and_closed_after_them() {
         process: 1,
     };
     engine.change(|now| now.chains = vec![running(Some(nowhere))]);
-    let why = window(&server, &cookie, 1);
-    let expected = if cfg!(windows) {
-        WindowError::Gone
-    } else {
-        WindowError::System
-    };
-    assert_eq!(why, expected.to_string());
-    assert_eq!(engine.asked()[3..], [asked(true), asked(false)]);
+    assert_eq!(window(&server, &cookie, 1), Ended::NotOpened);
+    assert_eq!(engine.asked()[4..], [asked(true), asked(false)]);
 
     // Whoever does not say what they want is left.
     let mut page = Page::open_at(server.address, "/ws/window", &[("cookie", &cookie)]).unwrap();

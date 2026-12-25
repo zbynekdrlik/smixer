@@ -331,6 +331,33 @@ test("a plug-in's own window is worked in the page @windows", async ({ page }) =
   await page.mouse.move(...at(0.8), { steps: 5 });
   await page.mouse.up();
   await expect.poll(filled).toBeCloseTo(0.8, 1);
+
+  // Two look at one window: while one holds something, the other only watches,
+  // and what is held is let go when that one is gone.
+  const other = await page.context().newPage();
+  await other.goto('/');
+  await open(other, 'HAND 1');
+  await step(other, /^HAND MICS:/).click();
+  await other.getByRole('button', { name: /^Open the window/ }).first().click();
+  const theirs = other.getByRole('dialog', { name: /^The window of/ });
+  await expect(theirs.getByRole('img')).toBeVisible();
+  const place = (await theirs.getByRole('img').boundingBox())!;
+  const beside = (part: number) => [place.x + part * place.width, place.y + place.height / 2] as const;
+  await other.mouse.move(...beside(0.8));
+  await other.mouse.down();
+  await other.mouse.move(...beside(0.6), { steps: 5 });
+  await expect.poll(filled).toBeCloseTo(0.6, 1);
+  await page.mouse.move(...at(0.3), { steps: 5 });
+  await page.mouse.click(...at(0.3));
+  await expect(window.getByRole('status')).toContainText('drží niekto iný');
+  expect(await filled()).toBeCloseTo(0.6, 1);
+  await other.close();
+  await page.mouse.move(...at(0.6));
+  await page.mouse.down();
+  await page.mouse.move(...at(0.8), { steps: 5 });
+  await page.mouse.up();
+  await expect.poll(filled).toBeCloseTo(0.8, 1);
+
   // It is the plug-in that changed, not the picture: a new look shows the same.
   await window.getByRole('button', { name: 'CLOSE' }).click();
   await page.getByRole('button', { name: /^Open the window/ }).first().click();

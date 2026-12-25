@@ -145,7 +145,8 @@ impl Now {
             }
             Command::Window { plugin, open, .. } => {
                 // An older engine says nothing of it.
-                if let Some(window) = &mut self.chains[0].window {
+                let chain = self.chains.first_mut();
+                if let Some(window) = chain.and_then(|chain| chain.window.as_mut()) {
                     window.plugin = if open { plugin } else { usize::MAX };
                 }
             }

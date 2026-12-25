@@ -56,11 +56,9 @@ pub(super) async fn send(live: &Live, hub: SocketAddr) -> std::io::Result<()> {
     let mut lost = false;
     loop {
         round.tick().await;
-        if !live.is_asked() {
-            continue;
-        }
         // An old reading is worse than none: the hub shows that it is missing.
-        let Some((set, moment)) = live.now_for_sure() else {
+        let now = live.is_asked().then(|| live.now_for_sure());
+        let Some((set, moment)) = now.flatten() else {
             continue;
         };
         let mut failed = None;

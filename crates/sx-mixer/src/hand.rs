@@ -315,6 +315,10 @@ impl Watch {
         });
         match done.map_err(|error| error.to_string())? {
             Some(window) => {
+                // Whoever sits at the computer is not disturbed.
+                if let Err(error) = window.to_the_back() {
+                    tracing::warn!(chain = ?self.id, %error, "a plug-in's window stays in front");
+                }
                 lock(&self.known).window = Some(WindowView {
                     plugin,
                     handle: window.handle,

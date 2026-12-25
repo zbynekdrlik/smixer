@@ -39,4 +39,4 @@ pub use unheard::Unheard;
 pub use values::{
     InsertValues, Loud, SILENCE_DB, SoundValues, StreamValues, StripValues, Values, level,
 };
-pub use window::{FromWindow, PictureHead, ToWindow, WindowKey};
+pub use window::{Ended, FromWindow, Missed, PictureHead, ToWindow, WindowKey};

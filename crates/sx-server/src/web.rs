@@ -3,7 +3,7 @@
 use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use axum::body::Bytes;
 use axum::extract::ws::{Message, Utf8Bytes, WebSocket, WebSocketUpgrade};
@@ -16,13 +16,14 @@ use axum::{Json, Router};
 use dstack_endpoint::contract::{self, Info, machine};
 use futures_util::{SinkExt, StreamExt};
 use rust_embed::RustEmbed;
-use serde::Deserialize;
-use sx_proto::{Ask, FromWindow, PictureHead, ToPage, ToWindow};
-use sx_window::{Picture, Reader, WindowError};
+use serde::{Deserialize, Serialize};
+use sx_proto::{Ask, Ended, FromWindow, PictureHead, ToPage, ToWindow};
+use sx_window::{Picture, Reader};
 use tokio::net::TcpListener;
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
+use tokio::time::Interval;
 use tower::ServiceExt as _;
 
 use crate::engine::Engine;
@@ -30,7 +31,7 @@ use crate::live::Service;
 use crate::login::{Login, Refusal};
 use crate::phones::{Heard, Phones};
 use crate::rig::Rig;
-use crate::window::{self, Look, Of, Shown, Windows};
+use crate::window::{self, Look, Of, View, Windows};
 use crate::{Section, Site};
 
 /// The page as Trunk builds it. A build without it serves everything else.
@@ -52,6 +53,8 @@ const COOKIE: &str = "smixer";
 /// How often an open page is told that the server is there, and its login is
 /// looked at.
 const THERE: Duration = Duration::from_secs(1);
+/// A page that says nothing for so long, not even that it is there, is gone.
+const GONE: Duration = Duration::from_secs(10);
 /// The longest a message of a page may be: a command is some hundred bytes.
 const LONGEST: usize = 16 * 1024;
 
@@ -362,27 +365,68 @@ async fn listen_socket(
 /// none.
 async fn let_hear(socket: &mut WebSocket, shared: &Shared) -> Result<(), axum::Error> {
     let mut heard = shared.phones.listen().map_err(axum::Error::new)?;
+    let mut pulse = Pulse::new();
     loop {
         let heard = tokio::select! {
             heard = heard.recv() => heard,
             said = socket.recv() => match said.transpose()? {
                 Some(Message::Close(_)) | None => return Ok(()),
-                Some(_) => continue,
-            },
-        };
-        socket
-            .send(match heard {
-                Ok(Heard::Packet(packet)) => Message::Binary(packet),
-                Ok(Heard::Nothing(why)) => {
-                    let why = serde_json::to_string(&why).map_err(axum::Error::new)?;
-                    Message::Text(why.into())
+                Some(_) => {
+                    pulse.heard();
+                    continue;
                 }
-                // The page was too slow for them.
-                Err(RecvError::Lagged(_)) => continue,
-                Err(RecvError::Closed) => return Ok(()),
-            })
-            .await?;
+            },
+            there = pulse.beat() => {
+                if !there {
+                    return Ok(());
+                }
+                send(socket, ping()).await?;
+                continue;
+            }
+        };
+        let message = match heard {
+            Ok(Heard::Packet(packet)) => Message::Binary(packet),
+            Ok(Heard::Nothing(why)) => text(&why),
+            // The page was too slow for them.
+            Err(RecvError::Lagged(_)) => continue,
+            Err(RecvError::Closed) => return Ok(()),
+        };
+        send(socket, message).await?;
     }
+}
+
+/// Whether the page at the other end is still there. A tablet that falls asleep
+/// or loses its network says nothing of it, and neither does TCP for a long
+/// time.
+struct Pulse {
+    beat: Interval,
+    heard: Instant,
+}
+
+impl Pulse {
+    fn new() -> Self {
+        Self {
+            beat: tokio::time::interval(THERE),
+            heard: Instant::now(),
+        }
+    }
+
+    /// Something came from it, or it took something.
+    fn heard(&mut self) {
+        self.heard = Instant::now();
+    }
+
+    /// Waits for the time to ask again. False: it does not answer any more.
+    async fn beat(&mut self) -> bool {
+        self.beat.tick().await;
+        self.heard.elapsed() < GONE
+    }
+}
+
+/// Sends, unless the page takes nothing any more.
+async fn send(socket: &mut WebSocket, message: Message) -> Result<(), axum::Error> {
+    let sent = tokio::time::timeout(GONE, socket.send(message)).await;
+    sent.map_err(axum::Error::new)?
 }
 
 /// Shows a plug-in's window to a page and has it worked from there, as long as
@@ -399,58 +443,74 @@ async fn show_window(mut socket: WebSocket, shared: Shared, headers: HeaderMap, 
     };
     let of = Of { insert, plugin };
     let ended = match shared.windows.show(&who, &of).await {
-        Ok(shown) => {
+        Ok(view) => {
             tracing::info!(who, ?of, "a plug-in's window is shown");
             let ended = tokio::select! {
-                ended = work_window(&mut socket, &shown) => ended,
-                () = shared.logged_out(&headers) => Ok(Some("nobody is logged in any more".into())),
+                ended = work_window(&mut socket, &view) => ended,
+                () = shared.logged_out(&headers) => Ok(Some(Ended::LoggedOut)),
             };
-            shared.windows.leave(&who, shown).await;
+            shared.windows.leave(&who, view).await;
             ended
         }
         Err(why) => Ok(Some(why)),
     };
     match ended {
         Ok(Some(why)) => {
-            tracing::info!(who, ?of, why, "a plug-in's window is not shown any more");
+            tracing::info!(who, ?of, ?why, "a plug-in's window is not shown any more");
             // The page may be gone.
-            let _ = socket.send(text(&FromWindow::Ended { why })).await;
+            let _ = send(&mut socket, text(&FromWindow::Ended { why })).await;
         }
         Ok(None) => tracing::info!(who, ?of, "a plug-in's window is left"),
         Err(error) => tracing::info!(who, ?of, %error, "a plug-in's window is left"),
     }
 }
 
-fn text(message: &FromWindow) -> Message {
-    // Two kinds of text, which can always be written.
+fn text(message: &impl Serialize) -> Message {
+    // Simple kinds, which can always be written.
     Message::Text(serde_json::to_string(message).unwrap_or_default().into())
+}
+
+/// A browser answers it by itself.
+fn ping() -> Message {
+    Message::Ping(Bytes::new())
 }
 
 /// Sends the pictures and does what comes back, until the page goes, which is
 /// nothing, or the pictures end, which is why.
-async fn work_window(socket: &mut WebSocket, shown: &Shown) -> Result<Option<String>, axum::Error> {
-    let mut look = shown.look();
+async fn work_window(socket: &mut WebSocket, view: &View) -> Result<Option<Ended>, axum::Error> {
+    let mut look = view.look();
     let mut reader = Reader::default();
+    let mut pulse = Pulse::new();
     loop {
         // Apart from the sending: the lock is the pictures' too.
         let now = look.borrow_and_update().clone();
         match now {
             Look::Now(picture) if reader.takes(picture.number) => {
                 reader.sent(picture.number);
-                socket.send(Message::Binary(bytes(&picture))).await?;
+                send(socket, Message::Binary(bytes(&picture))).await?;
             }
-            Look::Ended(why) => return Ok(Some(why)),
+            Look::Ended => return Ok(Some(Ended::Gone)),
             Look::Now(_) | Look::Coming => {}
         }
         let said = tokio::select! {
             changed = look.changed() => {
                 if changed.is_err() {
-                    return Ok(Some("its pictures ended".into()));
+                    return Ok(Some(Ended::Gone));
                 }
                 continue;
             }
             said = socket.recv() => said,
+            there = pulse.beat() => {
+                if !there {
+                    return Ok(None);
+                }
+                // The one for the browser, the other for the page.
+                send(socket, ping()).await?;
+                send(socket, text(&FromWindow::There)).await?;
+                continue;
+            }
         };
+        pulse.heard();
         let said = match said.transpose()? {
             Some(Message::Text(said)) => said,
             Some(Message::Close(_)) | None => return Ok(None),
@@ -463,14 +523,10 @@ async fn work_window(socket: &mut WebSocket, shown: &Shown) -> Result<Option<Str
         if let ToWindow::Seen { picture } = said {
             reader.seen(picture);
         }
-        let done = window::input(&said).map_or(Ok(()), |input| shown.act(&input));
-        match done {
-            Ok(()) => {}
-            Err(error @ (WindowError::Nothing(_) | WindowError::NoField)) => {
-                let why = error.to_string();
-                socket.send(text(&FromWindow::Missed { why })).await?;
-            }
-            Err(error) => return Ok(Some(error.to_string())),
+        match window::input(&said).map_or(Ok(None), |input| view.act(&input)) {
+            Ok(None) => {}
+            Ok(Some(why)) => send(socket, text(&FromWindow::Missed { why })).await?,
+            Err(why) => return Ok(Some(why)),
         }
     }
 }
@@ -518,6 +574,7 @@ async fn talk(socket: WebSocket, shared: Shared, headers: HeaderMap, who: String
                     },
                     Some(answer) = answered.recv() => answer,
                     _ = there.tick() => {
+                        to_page.send(ping()).await?;
                         let Some(server) = engine.server_now() else {
                             continue;
                         };
@@ -529,7 +586,8 @@ async fn talk(socket: WebSocket, shared: Shared, headers: HeaderMap, who: String
         }
     };
     let take = async {
-        while let Some(message) = from_page.next().await {
+        // It answers every ping, so nothing for so long is its end.
+        while let Ok(Some(message)) = tokio::time::timeout(GONE, from_page.next()).await {
             let Message::Text(text) = message? else {
                 continue;
             };
@@ -589,13 +647,19 @@ async fn other(State(shared): State<Shared>, request: Request) -> Response {
     file(if path.is_empty() { "index.html" } else { path })
 }
 
-/// How long a browser may keep a file. Trunk names the program's files by what
-/// is in them.
+/// How long a browser may keep a file: Trunk names the program and its style by
+/// what is in them, and a font never changes. The others are asked for each
+/// time, or a new page would run with an old part of itself.
 fn keep(path: &str) -> &'static str {
-    if path.ends_with(".html") || path.ends_with(".webmanifest") {
-        "no-cache"
-    } else {
+    let name = path.rsplit_once('.').map_or(path, |(name, _)| name);
+    let name = name.strip_suffix("_bg").unwrap_or(name);
+    let is_named_by_content = name.rsplit_once('-').is_some_and(|(_, hash)| {
+        hash.len() >= 12 && hash.bytes().all(|digit| digit.is_ascii_hexdigit())
+    });
+    if is_named_by_content || path.starts_with("fonts/") {
         "public, max-age=86400"
+    } else {
+        "no-cache"
     }
 }
 
@@ -659,9 +723,22 @@ mod tests {
 
     #[test]
     fn a_new_version_of_the_page_is_seen_at_once() {
-        for asked_for_each_time in ["index.html", "site.webmanifest"] {
+        for asked_for_each_time in [
+            "index.html",
+            "site.webmanifest",
+            "limiter.js",
+            "snippets/web-listen-0123456789abcdef/player.js",
+            "some-thing.js",
+        ] {
             assert_eq!(keep(asked_for_each_time), "no-cache");
         }
-        assert_ne!(keep("sx-ui-0123456789abcdef.js"), "no-cache");
+        for kept in [
+            "sx-ui-0123456789abcdef.js",
+            // Trunk leaves out zeros in front.
+            "sx-ui-780ee30855fdb42_bg.wasm",
+            "fonts/barlow-latin-600-normal.woff2",
+        ] {
+            assert_ne!(keep(kept), "no-cache", "{kept}");
+        }
     }
 }

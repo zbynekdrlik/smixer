@@ -3,11 +3,16 @@
 
 use wasm_bindgen::prelude::*;
 
+use crate::rules::{Can, Player};
+
 #[wasm_bindgen(module = "/player.js")]
 extern "C" {
-    /// Whether this browser can play it, and this page may.
+    #[wasm_bindgen(js_name = isSecure)]
+    fn is_secure() -> bool;
     #[wasm_bindgen(js_name = canPlay)]
-    pub fn can_play() -> bool;
+    fn can_play() -> bool;
+    #[wasm_bindgen(js_name = player)]
+    fn state() -> u32;
     /// Starts the player. `limiter` is where the page's server has this crate's
     /// `limiter.js`: a browser takes such a program only from an address. Call
     /// it while the key is being pressed: later a browser does not let the page
@@ -24,6 +29,28 @@ extern "C" {
     pub fn resume();
     #[wasm_bindgen(js_name = feed)]
     fn feed_bytes(packet: &js_sys::Uint8Array);
+}
+
+/// Whether this browser can play it, and this page may.
+#[must_use]
+pub fn can() -> Can {
+    // A page that is not secure is not even told what the browser could do.
+    match (is_secure(), can_play()) {
+        (false, _) => Can::NotSecure,
+        (true, false) => Can::TooOld,
+        (true, true) => Can::Play,
+    }
+}
+
+/// How it stands with the player.
+#[must_use]
+pub fn player() -> Player {
+    match state() {
+        1 => Player::Sounds,
+        2 => Player::Stopped,
+        3 => Player::Fault,
+        _ => Player::Starts,
+    }
 }
 
 /// Plays a packet.

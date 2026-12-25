@@ -8,12 +8,12 @@ use gloo_net::websocket::{Message, futures::WebSocket};
 use leptos::ev;
 use leptos::html::Img;
 use leptos::prelude::*;
-use sx_proto::{FromWindow, InsertId, PictureHead, ToWindow, WindowKey};
+use sx_proto::{FromWindow, InsertId, Missed, PictureHead, ToWindow, WindowKey};
 use wasm_bindgen_futures::spawn_local;
 use web_sys::{Blob, BlobPropertyBag, Url, js_sys};
 
-use crate::link::address;
-use crate::logic::window::{key, notches, spot};
+use crate::link::{address, next};
+use crate::logic::window::{Over, key, notches, spot};
 use crate::logic::words;
 
 /// Which window is open in the page.
@@ -30,8 +30,8 @@ struct Shown {
     /// The newest picture, and where the browser has it.
     picture: RwSignal<Option<(PictureHead, String)>>,
     /// Why the last thing was not done.
-    missed: RwSignal<Option<String>>,
-    ended: RwSignal<Option<String>>,
+    missed: RwSignal<Option<Missed>>,
+    ended: RwSignal<Option<Over>>,
 }
 
 impl Shown {
@@ -45,10 +45,9 @@ impl Shown {
 
     /// Shows the window until `asked` is over, or the pictures are.
     async fn follow(self, first: ToWindow, asked: UnboundedReceiver<ToWindow>) {
-        let lost = || Some("the connection to the mixer broke off".to_owned());
         let socket = address("/ws/window").and_then(|address| WebSocket::open(&address).ok());
         let Some(socket) = socket else {
-            return self.ended.set(lost());
+            return self.ended.set(Some(Over::Lost));
         };
         let (mut write, mut read) = socket.split();
         let send = async {
@@ -63,22 +62,23 @@ impl Shown {
             }
         };
         let hear = async {
-            while let Some(Ok(message)) = read.next().await {
+            // The server says every second that it is there.
+            while let Some(message) = next(&mut read).await {
                 match message {
                     Message::Bytes(bytes) => self.see(&bytes),
                     Message::Text(text) => match serde_json::from_str(&text) {
                         Ok(FromWindow::Missed { why }) => self.missed.set(Some(why)),
-                        Ok(FromWindow::Ended { why }) => return Some(why),
-                        Err(_) => {}
+                        Ok(FromWindow::Ended { why }) => return Over::Ended(why),
+                        Ok(FromWindow::There) | Err(_) => {}
                     },
                 }
             }
-            lost()
+            Over::Lost
         };
         pin_mut!(send, hear);
         // The sending is over when nobody looks any more: then nothing is told.
         if let Either::Right((why, _)) = future::select(send, hear).await {
-            self.ended.set(why);
+            self.ended.set(Some(why));
         }
     }
 
@@ -146,7 +146,10 @@ fn view_window(opened: &Opened) -> impl IntoView + use<> {
         }
     });
     let ask = move |message: ToWindow| {
-        shown.missed.set(None);
+        // Whoever only passes over it still wants to read it.
+        if !matches!(message, ToWindow::Move { .. }) {
+            shown.missed.set(None);
+        }
         to_window.with_value(|to| {
             if let Some(to) = to {
                 // Ended, there is nobody to hear it, which the page says.
@@ -167,9 +170,13 @@ fn view_window(opened: &Opened) -> impl IntoView + use<> {
             spot(head, (f64::from(x), f64::from(y)), size)
         })
     };
-    let holds = StoredValue::new(false);
+    // The finger that pressed: another one beside it, or a palm, does nothing.
+    let holds = StoredValue::new(None::<i32>);
+    let is_free = move |event: &ev::PointerEvent| {
+        holds.with_value(|holds| holds.is_none_or(|finger| finger == event.pointer_id()))
+    };
     let press = move |event: ev::PointerEvent| {
-        if event.button() != 0 {
+        if event.button() != 0 || !is_free(&event) {
             return;
         }
         if let (Some(image), Some((x, y))) = (
@@ -178,20 +185,23 @@ fn view_window(opened: &Opened) -> impl IntoView + use<> {
         ) {
             // So that a drag goes on beside the picture. Without it, it ends there.
             let _ = image.set_pointer_capture(event.pointer_id());
-            holds.set_value(true);
+            holds.set_value(Some(event.pointer_id()));
             ask(ToWindow::Press { x, y });
         }
     };
     let go = move |event: ev::PointerEvent| {
+        if !is_free(&event) {
+            return;
+        }
         if let Some((x, y)) = at(event.offset_x(), event.offset_y()) {
             ask(ToWindow::Move { x, y });
         }
     };
     let let_go = move |event: ev::PointerEvent| {
-        if !holds.get_value() {
+        if holds.get_value() != Some(event.pointer_id()) {
             return;
         }
-        holds.set_value(false);
+        holds.set_value(None);
         if let Some((x, y)) = at(event.offset_x(), event.offset_y()) {
             ask(ToWindow::Release { x, y });
         }
@@ -244,9 +254,10 @@ fn view_window(opened: &Opened) -> impl IntoView + use<> {
         waits.then(|| view! { <p class="coming">{words::WINDOW_COMES}</p> })
     };
     let said = move || {
-        let why = shown.ended.get();
-        let bad = why.is_some();
-        let why = why.or_else(|| shown.missed.get())?;
+        let over = shown.ended.get();
+        let bad = over.is_some();
+        let missed = || shown.missed.get().map(words::missed);
+        let why = over.map(words::over).or_else(missed)?;
         Some(view! { <p role="status" class:bad=bad>{why}</p> })
     };
     view! {

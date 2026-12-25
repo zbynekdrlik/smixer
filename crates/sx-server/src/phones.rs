@@ -93,9 +93,17 @@ impl Phones {
             if last.replace(why) != Some(why) {
                 tracing::warn!(%error, ?why, "the headphones are not heard");
             }
-            // Without a page nobody needs it.
-            let _ = to.send(Heard::Nothing(why));
-            std::thread::sleep(AGAIN);
+            // An engine that does not know what it is asked will not learn it.
+            let older = (why == Unheard::Older).then(|| self.run_of_engine());
+            loop {
+                // Without a page nobody needs it.
+                let _ = to.send(Heard::Nothing(why));
+                std::thread::sleep(AGAIN);
+                let same = older.as_ref() == Some(&self.run_of_engine());
+                if !same || to.receiver_count() == 0 {
+                    break;
+                }
+            }
         }
         tracing::info!("no page listens to the headphones any more");
     }
@@ -147,6 +155,11 @@ impl Phones {
                 return Ok(());
             }
         }
+    }
+
+    /// Which start of the engine it is; nothing while there is none.
+    fn run_of_engine(&self) -> Option<String> {
+        self.engine.told().server.engine.map(|engine| engine.run)
     }
 
     fn why(&self, error: &io::Error) -> Unheard {

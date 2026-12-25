@@ -1,7 +1,16 @@
 //! The window of a plug-in in the page: where a finger is in it, and what a key
 //! is for it.
 
-use sx_proto::{PictureHead, ToWindow, WindowKey};
+use sx_proto::{Ended, PictureHead, ToWindow, WindowKey};
+
+/// Why there are no more pictures.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Over {
+    /// The server said so.
+    Ended(Ended),
+    /// Nothing comes from the server any more.
+    Lost,
+}
 
 /// How many units of a wheel are one notch, for each way a browser counts:
 /// pixels, lines, pages.

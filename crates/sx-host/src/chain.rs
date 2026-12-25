@@ -330,11 +330,14 @@ impl Chain {
     /// Fails when the plug-in has no window, and when its process is gone.
     pub fn open_window(&mut self, slot: usize) -> Result<u64, HostError> {
         self.inner.open_editor_without_focus(slot)?;
-        self.inner
-            .editor_window(slot)?
-            .ok_or_else(|| HostError::NoWindow {
-                name: self.names.get(slot).cloned().unwrap_or_default(),
-            })
+        if let Some(window) = self.inner.editor_window(slot)? {
+            return Ok(window);
+        }
+        // Nobody could find it, so nobody would close it.
+        self.close_window(slot)?;
+        Err(HostError::NoWindow {
+            name: self.names.get(slot).cloned().unwrap_or_default(),
+        })
     }
 
     /// Closes it.

@@ -139,7 +139,7 @@ fn the_server_says_goodbye_before_it_ends() {
 }
 
 #[test]
-fn loudness_is_sent_when_the_site_file_says_so() {
+fn loudness_is_sent_while_somebody_asks_for_it() {
     let sound = |short_term, voice| SoundValues {
         loud: Loud {
             momentary: None,

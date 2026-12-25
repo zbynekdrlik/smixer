@@ -13,12 +13,29 @@ const QUIET_MS = 10000;
 // While the browser lets nothing sound, only the newest packets wait.
 const WAITING = 5;
 
+// What the page is told of the player (play.rs).
+const STARTS = 0;
+const SOUNDS = 1;
+const STOPPED = 2;
+const FAULT = 3;
+
 // Everything of one listening; null while there is none.
 let now = null;
 let gain = 1;
 
+export function isSecure() {
+  return window.isSecureContext;
+}
+
 export function canPlay() {
-  return typeof AudioDecoder !== "undefined" && window.isSecureContext;
+  return typeof AudioDecoder !== "undefined" && typeof AudioWorkletNode !== "undefined";
+}
+
+export function player() {
+  if (!now) return STARTS;
+  if (now.error) return FAULT;
+  if (!now.limited) return STARTS;
+  return now.context.state === "running" ? SOUNDS : STOPPED;
 }
 
 export function start(limiter) {
@@ -37,6 +54,8 @@ export function start(limiter) {
     arrived: 0,
     hole: 0,
     waiting: [],
+    // What was given to the browser and is not played yet.
+    given: new Set(),
     packets: 0,
     played: 0,
     dropouts: 0,
@@ -57,7 +76,7 @@ export function start(limiter) {
   context.onstatechange = () => {
     if (now !== it || context.state !== "running") return;
     it.next = 0;
-    for (const packet of it.waiting.splice(0)) decode(it, packet);
+    for (const packet of it.waiting.splice(0)) tryToDecode(it, packet);
   };
   resume();
 }
@@ -95,7 +114,7 @@ export function feed(packet) {
   }
   it.arrived = time;
   if (it.context.state === "running") {
-    decode(it, packet);
+    tryToDecode(it, packet);
   } else {
     it.waiting = [...it.waiting, packet].slice(-WAITING);
   }
@@ -121,6 +140,14 @@ function decode(it, data) {
   it.decoder.decode(new EncodedAudioChunk({ type: "key", timestamp, data }));
 }
 
+function tryToDecode(it, data) {
+  try {
+    decode(it, data);
+  } catch (error) {
+    fail(it, error);
+  }
+}
+
 function play(it, sound) {
   const { context } = it;
   const buffer = context.createBuffer(sound.numberOfChannels, sound.numberOfFrames, sound.sampleRate);
@@ -138,8 +165,17 @@ function play(it, sound) {
   const late = it.next <= time;
   if (late && it.played > 0) it.dropouts++;
   // Late, or too far ahead after many came at once: from now, with the store.
-  if (late || it.next - time > STORE_MAX_MS / 1000) it.next = time + it.store / 1000;
+  if (late || it.next - time > STORE_MAX_MS / 1000) {
+    // Else what still waits would sound at the same time.
+    for (const old of it.given) old.stop();
+    it.given.clear();
+    it.next = time + it.store / 1000;
+  }
+  it.given.add(source);
+  source.onended = () => it.given.delete(source);
   source.start(it.next);
+  // The decoder goes on after what it could not read.
+  if (it.limited) it.error = null;
   it.next += buffer.duration;
   it.played++;
 }

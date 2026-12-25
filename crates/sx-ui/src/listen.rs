@@ -4,17 +4,17 @@
 use std::time::Duration;
 
 use futures_channel::oneshot::{Receiver, Sender, channel};
-use futures_util::StreamExt;
 use futures_util::future::{Either, select};
+use futures_util::pin_mut;
 use gloo_net::websocket::{Message, futures::WebSocket};
 use gloo_timers::future::sleep;
 use leptos::prelude::*;
 use wasm_bindgen_futures::spawn_local;
 use web_listen::play;
-use web_listen::rules::{AGAIN_MS, Act, Listen, Phase, VOLUME, gain};
+use web_listen::rules::{AGAIN_MS, Act, Listen, VOLUME, gain};
 
 use crate::control::Headphones;
-use crate::link::address;
+use crate::link::{address, next};
 use crate::logic::words;
 
 /// Where the server has the player's limiter.
@@ -49,7 +49,7 @@ impl Hearing {
     }
 
     fn press(self) {
-        let acts = self.rules.try_update(|rules| rules.press(play::can_play()));
+        let acts = self.rules.try_update(|rules| rules.press(play::can()));
         self.act(acts);
     }
 
@@ -82,22 +82,27 @@ impl Hearing {
         let socket = address("/ws/listen").and_then(|address| WebSocket::open(&address).ok());
         if let Some(mut socket) = socket {
             loop {
-                let message = match select(socket.next(), &mut ended).await {
-                    Either::Left((Some(Ok(message)), _)) => message,
-                    Either::Left(_) => break,
-                    // Nobody wants it any more.
-                    Either::Right(_) => return,
+                let message = {
+                    let message = next(&mut socket);
+                    pin_mut!(message);
+                    match select(message, &mut ended).await {
+                        Either::Left((Some(message), _)) => message,
+                        Either::Left(_) => break,
+                        // Nobody wants it any more.
+                        Either::Right(_) => return,
+                    }
                 };
                 match message {
                     Message::Bytes(packet) => {
                         play::feed(&packet);
-                        let playing = |rules: &Listen| *rules.phase() == Phase::Playing;
-                        if self.rules.try_with_untracked(playing) == Some(false) {
-                            self.rules.try_update(|rules| {
-                                rules.opened();
-                                rules.packet();
-                            });
-                        }
+                        // Told only when it changes: they come fifty times a
+                        // second.
+                        self.rules.try_maybe_update(|rules| {
+                            let before = rules.clone();
+                            rules.opened();
+                            rules.packet(play::player());
+                            (*rules != before, ())
+                        });
                     }
                     Message::Text(why) => {
                         self.rules.try_update(|rules| {

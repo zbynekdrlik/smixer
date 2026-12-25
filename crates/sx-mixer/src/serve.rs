@@ -288,18 +288,23 @@ impl Hello {
 
 /// Sends the frames of the headphones until the one who listens is gone.
 fn give(mut stream: &TcpStream, frames: &Receiver<Arc<[u8]>>) -> io::Result<()> {
-    // It says nothing any more: what is read is its end.
-    stream.set_read_timeout(Some(Duration::from_millis(1)))?;
     loop {
         match frames.recv_timeout(LOOK) {
             Ok(frame) => stream.write_all(&frame)?,
             // It did not take them in time.
             Err(RecvTimeoutError::Disconnected) => return Err(ErrorKind::TimedOut.into()),
-            // The mixer is off.
-            Err(RecvTimeoutError::Timeout) => match stream.read(&mut [0; 16]) {
-                Err(error) if is_limit(&error) => {}
-                ended => return ended.map(|_| ()),
-            },
+            // The mixer is off. It says nothing any more: what is read is its
+            // end. Windows stretches the shortest wait to half a second, in
+            // which the frames of a mixer switched on again would be too many.
+            Err(RecvTimeoutError::Timeout) => {
+                stream.set_nonblocking(true)?;
+                let read = stream.read(&mut [0; 16]);
+                stream.set_nonblocking(false)?;
+                match read {
+                    Err(error) if is_limit(&error) => {}
+                    ended => return ended.map(|_| ()),
+                }
+            }
         }
     }
 }

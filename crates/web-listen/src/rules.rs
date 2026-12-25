@@ -11,6 +11,26 @@ pub const VOLUME: f64 = 0.75;
 const LOUDEST_DB: f64 = 12.0;
 const SOFTEST_DB: f64 = -36.0;
 
+/// Whether a browser can play it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Can {
+    Play,
+    /// A browser lets only a page of `https` (or of its own computer) do it.
+    NotSecure,
+    TooOld,
+}
+
+/// How it stands with the page's player.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Player {
+    Starts,
+    Sounds,
+    /// The browser lets the page not sound until somebody touches it.
+    Stopped,
+    /// It cannot play what comes.
+    Fault,
+}
+
 /// Where the listening stands.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Phase {
@@ -19,12 +39,18 @@ pub enum Phase {
     /// It connects, or waits for the first packet.
     Opening,
     Playing,
+    /// It comes, and the browser stopped the player until a finger is there.
+    Stopped,
+    /// It comes, and the player cannot play it.
+    Fault,
     /// The server says why there is no sound now.
     Silent(String),
     /// The connection broke off and is made again.
     Lost,
-    /// The browser cannot play it: too old, or the page is not secure.
-    CannotPlay,
+    /// The browser is too old to play it.
+    TooOld,
+    /// The page was not opened with `https`.
+    NotSecure,
     /// No connection ever opened.
     NoServer,
 }
@@ -62,14 +88,14 @@ impl Listen {
     /// Whether the key is lit: it listens or tries to.
     #[must_use]
     pub fn is_on(&self) -> bool {
-        matches!(
+        !matches!(
             self.phase,
-            Phase::Opening | Phase::Playing | Phase::Silent(_) | Phase::Lost
+            Phase::Off | Phase::TooOld | Phase::NotSecure | Phase::NoServer
         )
     }
 
     /// The key was pressed; `can` the browser play at all?
-    pub fn press(&mut self, can: bool) -> Vec<Act> {
+    pub fn press(&mut self, can: Can) -> Vec<Act> {
         if self.is_on() {
             return self.end(Phase::Off);
         }
@@ -78,22 +104,28 @@ impl Listen {
             turn: self.turn,
             ..Self::default()
         };
-        if !can {
-            self.phase = Phase::CannotPlay;
-            return Vec::new();
-        }
-        self.phase = Phase::Opening;
-        vec![Act::Play, Act::Open]
+        let (phase, acts) = match can {
+            Can::Play => (Phase::Opening, vec![Act::Play, Act::Open]),
+            Can::NotSecure => (Phase::NotSecure, Vec::new()),
+            Can::TooOld => (Phase::TooOld, Vec::new()),
+        };
+        self.phase = phase;
+        acts
     }
 
     pub fn opened(&mut self) {
         self.has_opened = true;
     }
 
-    /// A packet came.
-    pub fn packet(&mut self) {
+    /// A packet came, and so it stands with the player.
+    pub fn packet(&mut self, player: Player) {
         if self.is_on() {
-            self.phase = Phase::Playing;
+            self.phase = match player {
+                Player::Starts => Phase::Opening,
+                Player::Sounds => Phase::Playing,
+                Player::Stopped => Phase::Stopped,
+                Player::Fault => Phase::Fault,
+            };
         }
     }
 
@@ -151,7 +183,7 @@ mod tests {
 
     fn pressed() -> Listen {
         let mut listen = Listen::default();
-        assert_eq!(listen.press(true), [Act::Play, Act::Open]);
+        assert_eq!(listen.press(Can::Play), [Act::Play, Act::Open]);
         assert_eq!(*listen.phase(), Phase::Opening);
         listen
     }
@@ -161,12 +193,12 @@ mod tests {
         let mut listen = pressed();
         listen.opened();
         assert!(listen.is_on());
-        listen.packet();
+        listen.packet(Player::Sounds);
         assert_eq!(*listen.phase(), Phase::Playing);
-        assert_eq!(listen.press(true), END);
+        assert_eq!(listen.press(Can::Play), END);
         assert_eq!(*listen.phase(), Phase::Off);
         // What still comes changes nothing.
-        listen.packet();
+        listen.packet(Player::Sounds);
         listen.told("off".into());
         assert_eq!(listen.closed(), []);
         assert_eq!(*listen.phase(), Phase::Off);
@@ -178,16 +210,37 @@ mod tests {
         listen.told("the mixer is off".into());
         assert_eq!(*listen.phase(), Phase::Silent("the mixer is off".into()));
         assert!(listen.is_on());
-        listen.packet();
+        listen.packet(Player::Sounds);
         assert_eq!(*listen.phase(), Phase::Playing);
     }
 
     #[test]
+    fn it_plays_only_when_the_player_sounds() {
+        let mut listen = pressed();
+        for (player, phase) in [
+            (Player::Starts, Phase::Opening),
+            (Player::Stopped, Phase::Stopped),
+            (Player::Fault, Phase::Fault),
+            (Player::Sounds, Phase::Playing),
+        ] {
+            listen.packet(player);
+            assert_eq!(*listen.phase(), phase);
+            // So that the key ends it.
+            assert!(listen.is_on(), "{phase:?}");
+        }
+    }
+
+    #[test]
     fn a_browser_that_cannot_play_is_told() {
-        let mut listen = Listen::default();
-        assert_eq!(listen.press(false), []);
-        assert_eq!(*listen.phase(), Phase::CannotPlay);
-        assert!(!listen.is_on());
+        for (can, phase) in [
+            (Can::NotSecure, Phase::NotSecure),
+            (Can::TooOld, Phase::TooOld),
+        ] {
+            let mut listen = Listen::default();
+            assert_eq!(listen.press(can), []);
+            assert_eq!(*listen.phase(), phase);
+            assert!(!listen.is_on());
+        }
     }
 
     #[test]
@@ -214,7 +267,7 @@ mod tests {
         assert_eq!(listen.closed(), END);
         assert_eq!(*listen.phase(), Phase::NoServer);
         // The key tries as often again.
-        listen.press(true);
+        listen.press(Can::Play);
         assert!(matches!(listen.closed()[..], [Act::OpenAgain(_)]));
     }
 
@@ -224,9 +277,9 @@ mod tests {
         let [Act::OpenAgain(turn)] = listen.closed()[..] else {
             panic!("not opened again");
         };
-        listen.press(true);
+        listen.press(Can::Play);
         assert!(!listen.is_due(turn));
-        listen.press(true);
+        listen.press(Can::Play);
         assert!(!listen.is_due(turn));
         listen.closed();
         assert!(!listen.is_due(turn));
