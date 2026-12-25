@@ -76,7 +76,7 @@ p { color: var(--soft); }
 .gauge { position: relative; display: flex; align-items: center; margin: -2px 0; padding: 0; border: 0; background: none; }
 .num { width: 62px; font: 600 14px/1 var(--mono); text-align: right; }
 .num.fine { color: var(--fine); }
-.row.mut .num { width: 100px; color: var(--faint); font-size: 12.5px; }
+.row.mut .num { width: 112px; color: var(--faint); font-size: 12.5px; }
 .gauge .spring { position: absolute; left: 70px; right: 58px; width: calc(100% - 128px); height: 100%; }
 .spring .zone, .scr .zone { fill: var(--fine); opacity: .12; }
 .spring line, .spring polyline, .scr line, .scr path, .ways line, .ways polyline { fill: none; vector-effect: non-scaling-stroke; }
