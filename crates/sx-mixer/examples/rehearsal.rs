@@ -29,8 +29,8 @@ use sx_proto::State;
 
 const PIN: &str = "2468";
 
-/// A submaster: its id, its name and its inserts.
-type Group = (&'static str, &'static str, &'static str);
+/// A submaster: its id, its name, what is said about it, and its inserts.
+type Group = (&'static str, &'static str, &'static str, &'static str);
 /// A source: its id, its name, how late it is, and its inserts.
 type Source = (&'static str, &'static str, f64, &'static str);
 
@@ -75,10 +75,30 @@ const TONE: &str = r#"
 "#;
 
 const GROUPS: [Group; 4] = [
-    ("hands", "HAND MICS", MASTERING),
-    ("room", "AMBIENCE", DUCKING),
-    ("band", "BAND", ""),
-    ("ready", "ALREADY MASTERED", ""),
+    (
+        "hands",
+        "HAND MICS",
+        "Surové hlasy: každý sa vyčistí sám, potom idú spolu do kompresora a limitera.",
+        MASTERING,
+    ),
+    (
+        "room",
+        "AMBIENCE",
+        "Priestor: sála; pri reči ustúpi, aby bolo rozumieť.",
+        DUCKING,
+    ),
+    (
+        "band",
+        "BAND",
+        "Zmes z pódia: nástroje a spev už pokope.",
+        "",
+    ),
+    (
+        "ready",
+        "ALREADY MASTERED",
+        "Hotový zvuk: masterovaný inde; tu sa už len zosúladí v čase.",
+        "",
+    ),
 ];
 
 const STRIPS: [(&str, &str, &str, &[Source]); 7] = [
@@ -166,10 +186,10 @@ fn site(name: &str, stage: &str, port: u16, engine: u16) -> Result<String, std::
         "[dante]\nname = \"{name}\"\nstate = \"{name}.toml\"\naddress = \"127.0.0.1\"\n\
          work_margin_ns = 40_000_000\n"
     );
-    for (id, name, inserts) in GROUPS {
+    for (id, name, about, inserts) in GROUPS {
         writeln!(
             mixer,
-            "[[mixer.submaster]]\nid = \"{id}\"\nname = \"{name}\"{inserts}"
+            "[[mixer.submaster]]\nid = \"{id}\"\nname = \"{name}\"\nabout = \"{about}\"{inserts}"
         )?;
     }
     for (id, name, group, sources) in STRIPS {

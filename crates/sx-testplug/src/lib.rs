@@ -9,6 +9,8 @@
 //! [`install`] puts it where a host finds it.
 
 mod plugin;
+#[cfg(windows)]
+mod view;
 
 use std::fs::File;
 use std::io;
@@ -29,6 +31,11 @@ pub const LONGER: f64 = 4000.0;
 /// although it stays the same.
 pub const RESTLESS: f64 = 6000.0;
 const STALL: f64 = 5000.0;
+
+/// With this variable in its environment, whatever it says, the plug-in has a
+/// window on Windows, 200 pixels wide: a slider for the gain. Then a host may
+/// also change the gain.
+pub const WINDOW: &str = "SX_TESTPLUG_WINDOW";
 
 /// A sample at which the plug-in takes `milliseconds` longer, up to 999.
 #[must_use]

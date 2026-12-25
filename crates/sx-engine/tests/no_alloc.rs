@@ -9,7 +9,7 @@ use std::sync::atomic::Ordering::Relaxed;
 use assert_no_alloc::{AllocDisabler, assert_no_alloc, violation_count};
 use common::{BELL, DUCKING, Dice, INPUTS, WALL, insert, inserts, planar, rig, site};
 use dstack_audio_io::{Block, Process};
-use sx_engine::Listen;
+use sx_engine::{InsertId, Listen, Place};
 
 #[global_allocator]
 static ALLOCATOR: AllocDisabler = AllocDisabler;
@@ -25,6 +25,22 @@ fn a_block_takes_no_memory_whatever_happens() {
     site.strips[1].inserts = inserts(WALL);
     site.strips[2].sources[0].inserts = inserts(BELL);
     let mut rig = rig(&site, &[("a", 500)]);
+    let wall = InsertId {
+        at: Place::Strip("band".into()),
+        nth: 0,
+    };
+    let bell = InsertId {
+        at: Place::Source {
+            strip: "hall".into(),
+            source: "hall".into(),
+        },
+        nth: 0,
+    };
+    let [settings, bands] = [
+        &site.strips[1].inserts[0],
+        &site.strips[2].sources[0].inserts[0],
+    ]
+    .map(|insert| insert.device().unwrap());
     let (mut input, _) = planar(300);
     for channel in 0..INPUTS.len() {
         input.channel_mut(channel).fill(0.4);
@@ -48,6 +64,18 @@ fn a_block_takes_no_memory_whatever_happens() {
                 .unwrap(),
             20 => control.listen(Listen::Submaster("room".into())).unwrap(),
             25 => control.listen(Listen::Stream).unwrap(),
+            27 => control
+                .listen(Listen::Inside {
+                    at: wall.at.clone(),
+                    behind: 1,
+                })
+                .unwrap(),
+            28 => control
+                .set_device(&wall, settings.clone(), round % 120 == 28)
+                .unwrap(),
+            29 => control
+                .set_device(&bell, bands.clone(), round % 120 == 29)
+                .unwrap(),
             30 => rig.late["a"].store(dice.below(5_000) as usize, Relaxed),
             35 => at += 128 * dice.below(200),
             37 => at += 128 * dice.below(16),

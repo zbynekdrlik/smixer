@@ -1181,8 +1181,8 @@ dependencies = [
 
 [[package]]
 name = "fohmixer-proto"
-version = "2.0.0"
-source = "git+https://github.com/zbynekdrlik/fohmixer?tag=v2.0.0#bc71e09fcecde295c8be8db6383a2227ee818dec"
+version = "2.1.0"
+source = "git+https://github.com/zbynekdrlik/fohmixer?tag=v2.1.0#9d61cc1765d5ee17c7b28c32e2eb769e5953cb91"
 dependencies = [
  "serde",
  "serde_json",
@@ -1938,6 +1938,18 @@ dependencies = [
  "quote",
  "syn 2.0.119",
 ]
+
+[[package]]
+name = "jpeg-decoder"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "00810f1d8b74be64b13dbf3db89ac67740615d6c891f0e7b6179326533011a07"
+
+[[package]]
+name = "jpeg-encoder"
+version = "0.7.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a0370574b86f7eca156b9f298392b5e69a23f8c86f3f865add60bbc2e79467a6"
 
 [[package]]
 name = "js-sys"
@@ -3713,7 +3725,7 @@ checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 
 [[package]]
 name = "sx-conformance"
-version = "0.8.1"
+version = "0.9.0"
 dependencies = [
  "fohmixer-proto",
  "serde_json",
@@ -3725,7 +3737,7 @@ dependencies = [
 
 [[package]]
 name = "sx-dante"
-version = "0.8.1"
+version = "0.9.0"
 dependencies = [
  "assert_no_alloc",
  "chrono",
@@ -3750,7 +3762,7 @@ dependencies = [
 
 [[package]]
 name = "sx-dsp"
-version = "0.8.1"
+version = "0.9.0"
 dependencies = [
  "assert_no_alloc",
  "ebur128",
@@ -3762,7 +3774,7 @@ dependencies = [
 
 [[package]]
 name = "sx-engine"
-version = "0.8.1"
+version = "0.9.0"
 dependencies = [
  "assert_no_alloc",
  "dstack-audio-io",
@@ -3779,7 +3791,7 @@ dependencies = [
 
 [[package]]
 name = "sx-host"
-version = "0.8.1"
+version = "0.9.0"
 dependencies = [
  "assert_no_alloc",
  "clap",
@@ -3788,6 +3800,7 @@ dependencies = [
  "plughost-helper",
  "sx-dsp",
  "sx-testplug",
+ "sx-window",
  "tempfile",
  "thiserror 2.0.24",
  "windows 0.62.2",
@@ -3795,7 +3808,7 @@ dependencies = [
 
 [[package]]
 name = "sx-log"
-version = "0.8.1"
+version = "0.9.0"
 dependencies = [
  "tempfile",
  "tracing",
@@ -3805,7 +3818,7 @@ dependencies = [
 
 [[package]]
 name = "sx-mixer"
-version = "0.8.1"
+version = "0.9.0"
 dependencies = [
  "clap",
  "ctrlc",
@@ -3833,15 +3846,16 @@ dependencies = [
 
 [[package]]
 name = "sx-proto"
-version = "0.8.1"
+version = "0.9.0"
 dependencies = [
  "serde",
  "serde_json",
+ "sx-dsp",
 ]
 
 [[package]]
 name = "sx-server"
-version = "0.8.1"
+version = "0.9.0"
 dependencies = [
  "argon2",
  "axum",
@@ -3870,14 +3884,15 @@ dependencies = [
 
 [[package]]
 name = "sx-testplug"
-version = "0.8.1"
+version = "0.9.0"
 dependencies = [
  "vst3",
+ "windows 0.62.2",
 ]
 
 [[package]]
 name = "sx-tray"
-version = "0.8.1"
+version = "0.9.0"
 dependencies = [
  "arboard",
  "clap",
@@ -3894,7 +3909,7 @@ dependencies = [
 
 [[package]]
 name = "sx-ui"
-version = "0.8.1"
+version = "0.9.0"
 dependencies = [
  "console_error_panic_hook",
  "futures-channel",
@@ -3906,6 +3921,17 @@ dependencies = [
  "sx-proto",
  "wasm-bindgen-futures",
  "web-sys",
+]
+
+[[package]]
+name = "sx-window"
+version = "0.9.0"
+dependencies = [
+ "jpeg-decoder",
+ "jpeg-encoder",
+ "thiserror 2.0.24",
+ "tracing",
+ "windows 0.62.2",
 ]
 
 [[package]]

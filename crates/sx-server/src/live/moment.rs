@@ -176,11 +176,13 @@ impl Moment {
 const SILENT: SoundValues = SoundValues {
     peak: [sx_proto::SILENCE_DB; 2],
     before: None,
-    loud: sx_proto::Loud {
-        momentary: None,
-        short_term: None,
-        voice: None,
-    },
+    loud: NOT_LOUD,
+    input: NOT_LOUD,
+};
+const NOT_LOUD: sx_proto::Loud = sx_proto::Loud {
+    momentary: None,
+    short_term: None,
+    voice: None,
 };
 
 /// Where a fader stands at `db`. From -18 dB up its way is a straight one, so

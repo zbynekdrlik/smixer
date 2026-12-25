@@ -6,18 +6,31 @@ use std::sync::atomic::Ordering::Relaxed;
 
 use sx_dsp::pan;
 
-use crate::engine::{Plan, Settings, SourceSettings, StripSettings, Tap};
-use crate::shared::Shared;
+use crate::device::DeviceHand;
+use crate::engine::{Path, Plan, Settings, SourceSettings, StripSettings, Tap};
+use crate::shared::{InsertShared, Shared};
 use crate::site::{Site, SiteError, SourceSite, StripSite, within};
 use crate::state::{as_set, fader, fader_db};
 use crate::{Surroundings, frames, look_ahead};
-use sx_proto::{LATE_MS, Listen, SourceState, State, StripState, SubmasterState, TRIM_DB};
+use sx_dsp::DeviceSettings;
+use sx_proto::{
+    DeviceSet, Fader, InsertId, LATE_MS, Listen, POINT_LUFS, Place, SourceState, State, StripState,
+    SubmasterState, TRIM_DB,
+};
 
 /// Why something was not changed.
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]
 pub enum ChangeError {
     #[error("there is no {what} {id:?}")]
     Unknown { what: &'static str, id: String },
+    #[error("there is nothing to listen to behind {behind} inserts of {at}")]
+    NoSuchPlace { at: Place, behind: usize },
+    #[error("the insert {nth} of {at} is no device of the mixer's own")]
+    NoDevice { at: Place, nth: usize },
+    #[error(
+        "the insert {nth} of {at}: what it is, its look-ahead, what it goes by and the shapes of its bands are set in the site file"
+    )]
+    Fixed { at: Place, nth: usize },
     #[error(
         "{who} would need {missing_ms:.1} ms more than the total delay of {total_ms} ms has before the faders"
     )]
@@ -44,10 +57,22 @@ pub struct Peaks {
     pub submasters: Vec<[f64; 2]>,
     /// Before it.
     pub submasters_before: Vec<[f64; 2]>,
+    /// At every insert, in the order of [`Site::inserts`].
+    pub inserts: Vec<InsertPeaks>,
     /// As it is sent.
     pub stream: [f64; 2],
     /// The lowest gain of the safety limiter; one when it did nothing.
     pub limiter: f64,
+}
+
+/// The highest levels at an insert.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct InsertPeaks {
+    pub before: [f64; 2],
+    pub behind: [f64; 2],
+    /// The lowest gain of a device of ours, without what it changes the level
+    /// by behind that; one for plug-ins.
+    pub lowest: f64,
 }
 
 /// How the mixer runs.
@@ -120,7 +145,25 @@ pub struct Control {
     state: State,
     network: Network,
     settings: triple_buffer::Input<Settings>,
+    devices: Vec<DeviceHand>,
     shared: Arc<Shared>,
+}
+
+/// Where `place` is in the sound thread.
+fn path(site: &Site, place: &Place) -> Option<Path> {
+    let strip = |id: &String| site.strips.iter().position(|s| s.id == *id);
+    match place {
+        Place::Source { strip: id, source } => {
+            let strip = strip(id)?;
+            let mut sources = site.strips.get(strip)?.sources.iter();
+            Some(Path::Source(strip, sources.position(|s| s.id == *source)?))
+        }
+        Place::Strip(id) => strip(id).map(Path::Strip),
+        Place::Submaster(id) => {
+            let place = site.submasters.iter().position(|s| s.id == *id);
+            place.map(Path::Submaster)
+        }
+    }
 }
 
 /// What the sound thread has to know of `state`.
@@ -164,6 +207,7 @@ pub(crate) fn settings(site: &Site, state: &State, network: &Network) -> Setting
             let place = site.submasters.iter().position(|s| s.id == *id);
             place.map(Tap::Submaster)
         }
+        Listen::Inside { at, behind } => path(site, at).map(|path| Tap::Inside(path, *behind)),
     };
     Settings {
         strips: strips.collect(),
@@ -179,6 +223,7 @@ impl Control {
         state: State,
         network: Network,
         settings: triple_buffer::Input<Settings>,
+        devices: Vec<DeviceHand>,
         shared: Arc<Shared>,
     ) -> Self {
         Self {
@@ -186,6 +231,7 @@ impl Control {
             state,
             network,
             settings,
+            devices,
             shared,
         }
     }
@@ -358,6 +404,28 @@ impl Control {
         })
     }
 
+    /// Keeps `lufs` as what the inserts of a strip or a submaster are tuned for,
+    /// or forgets it. It changes nothing of the sound.
+    ///
+    /// # Errors
+    ///
+    /// Fails when there is no such strip or submaster or the value is out of
+    /// range.
+    pub fn set_point(&mut self, of: &Fader, lufs: Option<f64>) -> Result<(), ChangeError> {
+        let who = || match of {
+            Fader::Strip(id) => format!("the strip {id:?}"),
+            Fader::Submaster(id) => format!("the submaster {id:?}"),
+        };
+        let lufs = lufs
+            .map(|lufs| within(who, "a loudness (LUFS) at the inserts of", lufs, POINT_LUFS))
+            .transpose()?;
+        match of {
+            Fader::Strip(id) => self.strip(id)?.point_lufs = lufs,
+            Fader::Submaster(id) => self.submaster(id)?.point_lufs = lufs,
+        }
+        Ok(())
+    }
+
     /// Says how much later than the others a source arrives.
     ///
     /// # Errors
@@ -406,20 +474,59 @@ impl Control {
         Ok(())
     }
 
+    /// Sets a device of ours to `settings`, and takes it out of the sound when
+    /// it is not to be `on`. What is as the site file has it is not kept.
+    ///
+    /// # Errors
+    ///
+    /// Fails when there is no such device, when a setting is out of range, and
+    /// when something would change that cannot while it plays.
+    pub fn set_device(
+        &mut self,
+        insert: &InsertId,
+        settings: DeviceSettings,
+        on: bool,
+    ) -> Result<(), ChangeError> {
+        let InsertId { at, nth } = insert.clone();
+        let mut hands = self.devices.iter_mut();
+        let Some(hand) = hands.find(|hand| hand.insert == *insert) else {
+            return Err(ChangeError::NoDevice { at, nth });
+        };
+        settings.check().map_err(|error| SiteError::Insert {
+            who: at.to_string(),
+            error,
+        })?;
+        if !hand.site.can_become(&settings) {
+            return Err(ChangeError::Fixed { at, nth });
+        }
+        let devices = &mut self.state.devices;
+        devices.retain(|set| set.insert != *insert);
+        if !on || settings != hand.site {
+            devices.push(DeviceSet {
+                insert: insert.clone(),
+                from: hand.site.clone(),
+                settings: settings.clone(),
+                on,
+            });
+        }
+        hand.set(settings, on);
+        Ok(())
+    }
+
     /// Chooses what the operator's headphones get.
     ///
     /// # Errors
     ///
-    /// Fails when there is no such strip or submaster.
+    /// Fails when there is no such strip, submaster or place.
     pub fn listen(&mut self, to: Listen) -> Result<(), ChangeError> {
-        match &to {
-            Listen::Stream => {}
-            Listen::Strip(id) => {
-                self.strip(id)?;
-            }
-            Listen::Submaster(id) => {
-                self.submaster(id)?;
-            }
+        if !self.site.has(&to) {
+            return Err(match to {
+                // The site has it always.
+                Listen::Stream => return Ok(()),
+                Listen::Strip(id) => unknown("strip", &id),
+                Listen::Submaster(id) => unknown("submaster", &id),
+                Listen::Inside { at, behind } => ChangeError::NoSuchPlace { at, behind },
+            });
         }
         self.state.listen = to;
         self.tell();
@@ -431,7 +538,13 @@ impl Control {
     pub fn take_peaks(&self) -> Peaks {
         let strips = &self.shared.strips;
         let submasters = &self.shared.submasters;
+        let paths = strips.iter().flat_map(|strip| {
+            let sources = strip.sources.iter().map(|source| &source.inserts);
+            sources.chain([&strip.inserts])
+        });
+        let paths = paths.chain(submasters.iter().map(|s| &s.inserts));
         Peaks {
+            inserts: paths.flatten().map(at).collect(),
             strips: strips.iter().map(|s| s.levels.after.take()).collect(),
             strips_before: strips.iter().map(|s| s.levels.before.take()).collect(),
             sources: strips
@@ -468,6 +581,15 @@ impl Control {
             waits: waits.collect(),
             held: held.collect(),
         }
+    }
+}
+
+/// The levels at an insert since the last call.
+fn at(insert: &InsertShared) -> InsertPeaks {
+    InsertPeaks {
+        before: insert.before.take(),
+        behind: insert.behind.take(),
+        lowest: insert.lowest.take(),
     }
 }
 

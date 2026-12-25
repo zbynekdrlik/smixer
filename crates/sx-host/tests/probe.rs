@@ -167,3 +167,117 @@ fn a_chain_without_plug_ins_is_refused_before_anything_is_loaded() {
     let said = failure(&["live", "some.vst3", "+"]);
     assert!(said.contains("a chain without plug-ins"), "{said}");
 }
+
+/// The steps go wrong before a plug-in is loaded.
+#[test]
+fn a_line_that_is_no_step_is_named() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let steps = folder.path().join("steps.txt");
+    std::fs::write(&steps, "move 1 2\njump\n").expect("written");
+    let out = text(folder.path());
+    let said = failure(&["window", "some.vst3", "--out", out, "--steps", text(&steps)]);
+    assert!(
+        said.contains("steps.txt: line 2 is no step: jump"),
+        "{said}"
+    );
+}
+
+#[test]
+fn a_list_has_everything_about_a_setting() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let plugin = sx_testplug::install(folder.path()).expect("the test plug-in was built");
+    let said = success(&["window", text(&plugin), "--list"]);
+    assert!(
+        said.contains("0\tGain\t\t0.5000\ttimes 0.500\t0\tno"),
+        "{said}"
+    );
+}
+
+#[test]
+fn a_plug_in_without_a_window_is_said() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let plugin = sx_testplug::install(folder.path()).expect("the test plug-in was built");
+    let output = probe(&["window", text(&plugin), "--out", text(folder.path())]);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let said = String::from_utf8(output.stderr).expect("UTF-8");
+    // This computer may have no screen; a plug-in without a window says so too.
+    let reasons = ["no editor", "no display"];
+    assert!(reasons.iter().any(|reason| said.contains(reason)), "{said}");
+}
+
+/// The gains the plug-in told in the step `line`.
+#[cfg(windows)]
+fn gains(said: &str, line: &str) -> Vec<f64> {
+    said.lines()
+        .skip_while(|other| *other != line)
+        .find_map(|line| line.strip_prefix("  setting 0: "))
+        .unwrap_or_else(|| panic!("nothing changed at `{line}`: {said}"))
+        .split(" > ")
+        .map(|value| value.trim_start_matches("times ").parse())
+        .collect::<Result<_, _>>()
+        .expect("gains")
+}
+
+/// A drag, a wheel and a setting from outside, with a plug-in that asks Windows
+/// where the pointer is.
+#[cfg(windows)]
+#[test]
+fn a_window_is_worked_and_the_settings_follow() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let plugin = sx_testplug::install(folder.path()).expect("the test plug-in was built");
+    let steps = folder.path().join("steps.txt");
+    let lines = [
+        "drag 20 20 120 20",
+        "drag 120 20 40 20 at once",
+        "wheel 40 20 3",
+        "press 500 5",
+        "set 0 0.75",
+    ];
+    std::fs::write(&steps, lines.join("\n")).expect("written");
+    for answers in ["input", "hand"] {
+        let out = folder.path().join(answers);
+        let output = Command::new(env!("CARGO_BIN_EXE_sx-probe"))
+            .args(["window", text(&plugin), "--answers", answers])
+            .args(["--steps", text(&steps), "--out", text(&out)])
+            .env(sx_testplug::WINDOW, "1")
+            .output()
+            .expect("sx-probe starts");
+        let said = String::from_utf8_lossy(&output.stdout);
+
+        let there = gains(&said, lines[0]);
+        assert!(there.is_sorted(), "{said}");
+        assert_eq!((there[0], there.last()), (0.1, Some(&0.6)), "{said}");
+        let back = gains(&said, lines[1]);
+        assert!(back.is_sorted_by(|one, next| one >= next), "{said}");
+        assert_eq!(back.last(), Some(&0.2), "{said}");
+        assert_eq!(gains(&said, lines[2]).last(), Some(&0.23), "{said}");
+        assert_eq!(gains(&said, lines[4]), [0.75], "{said}");
+        for line in [
+            "  not done: nothing of the plug-in is at 500, 5",
+            "  what it saves is different, 16 bytes",
+            "  0 Gain: times 0.500 > times 0.750",
+            "  GetMessagePos: in the table of 1, asked 3 times, answered with the hand 3 times",
+            "  TrackMouseEvent: in the table of 1, asked 1 times, answered with the hand 1 times",
+            "  GetCursorPos: in the table of 0, asked 0 times, answered with the hand 0 times",
+        ] {
+            assert!(
+                said.lines().any(|other| other == line),
+                "no `{line}`: {said}"
+            );
+        }
+
+        // Not every computer has pictures. One without them says why.
+        if output.status.success() {
+            for (number, name) in (0..).zip(["window", "drag", "drag", "wheel", "press", "set"]) {
+                let file = out.join(format!("{number:02}-{name}.jpg"));
+                let picture = std::fs::read(&file).expect("a picture");
+                assert!(picture.starts_with(&[0xff, 0xd8]), "{}", file.display());
+            }
+        } else {
+            let why = "Windows gives no picture of the window: ";
+            let errors = String::from_utf8_lossy(&output.stderr);
+            assert!(errors.contains(why), "{errors}{said}");
+            assert!(said.contains(&format!("NO MORE PICTURES: {why}")), "{said}");
+        }
+    }
+}

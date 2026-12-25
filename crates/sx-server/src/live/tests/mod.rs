@@ -73,8 +73,13 @@ fn state() -> State {
         muted,
         source: "cable".into(),
         sources: Default::default(),
+        point_lufs: None,
     };
-    let submaster = |fader_db, muted| SubmasterState { fader_db, muted };
+    let submaster = |fader_db, muted| SubmasterState {
+        fader_db,
+        muted,
+        point_lufs: None,
+    };
     State {
         strips: [
             ("hand-1".into(), strip(0.0, 0.0, false)),
@@ -99,6 +104,7 @@ fn values() -> Values {
             short_term: Some(short_term),
             ..Loud::default()
         },
+        input: Loud::default(),
     };
     let strip = |sound| StripValues {
         sound,
@@ -118,6 +124,7 @@ fn values() -> Values {
             sound: sound([-3.0, -4.0], None, -14.0),
             ..StreamValues::default()
         },
+        ..Values::default()
     }
 }
 

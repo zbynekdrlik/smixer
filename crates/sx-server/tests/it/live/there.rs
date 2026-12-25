@@ -158,6 +158,7 @@ fn loudness_is_sent_when_the_site_file_says_so() {
             sound: sound(Some(-14.2), None),
             ..StreamValues::default()
         },
+        ..Values::default()
     };
     let hub = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     let to = format!("loudness = \"{}\"", hub.local_addr().unwrap());

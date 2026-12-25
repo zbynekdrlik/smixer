@@ -354,6 +354,7 @@ mod tests {
             muted: false,
             source: source.into(),
             sources: Default::default(),
+            point_lufs: None,
         };
         let mut voice = set("cable");
         let changed = SourceState {

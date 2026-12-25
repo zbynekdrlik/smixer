@@ -1,8 +1,11 @@
 //! Tests on a computer with the real plug-ins whether they run outside
-//! Ableton Live with the settings they have there (#1), and whether they keep
-//! up in real time (#4). It opens no sound card and no network.
+//! Ableton Live with the settings they have there (#1), whether they keep up in
+//! real time (#4), and whether their windows can be worked from elsewhere (#7).
+//! It opens no sound card and no network.
 
 mod live;
+mod steps;
+mod window;
 
 use std::error::Error;
 use std::path::PathBuf;
@@ -40,6 +43,9 @@ enum Command {
     /// Runs chains in real time, each in a process of its own, and prints every
     /// ten seconds whether they keep up
     Live(live::LiveArgs),
+    /// Opens the window of a plug-in behind the others, works it as somebody who
+    /// sits elsewhere would, and writes pictures of it
+    Window(window::WindowArgs),
 }
 
 #[derive(Args)]
@@ -104,6 +110,11 @@ impl ChainArgs {
 }
 
 fn main() -> ExitCode {
+    // In the process of the plug-in, on the thread of its window, before there
+    // is one. Without the answers the plug-in still runs.
+    if let Err(error) = sx_window::answers::serve() {
+        eprintln!("the plug-in is not answered: {error}");
+    }
     if let Some(code) = sx_host::run_if_helper() {
         return code;
     }
@@ -157,6 +168,7 @@ fn run(command: &Command) -> Result<(), Box<dyn Error>> {
             );
         }
         Command::Live(args) => live::run(args)?,
+        Command::Window(args) => window::run(args)?,
     }
     Ok(())
 }

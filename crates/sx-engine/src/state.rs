@@ -3,8 +3,8 @@
 use std::collections::BTreeMap;
 
 use sx_proto::{
-    FADER_MAX_DB, FADER_MIN_DB, LATE_MS, Listen, SourceState, State, StripState, SubmasterState,
-    TRIM_DB,
+    DeviceSet, FADER_MAX_DB, FADER_MIN_DB, LATE_MS, Listen, POINT_LUFS, SourceState, State,
+    StripState, SubmasterState, TRIM_DB,
 };
 
 use crate::site::{Site, SiteError, SourceSite, StripSite, within};
@@ -36,6 +36,11 @@ pub(crate) fn as_set(source: &SourceSite, strip: Option<&StripState>) -> (f64, f
     )
 }
 
+/// A point that was saved, when it is a possible one.
+fn point(saved: Option<f64>) -> Option<f64> {
+    saved.filter(|lufs| within(String::new, "", *lufs, POINT_LUFS).is_ok())
+}
+
 /// What was saved for the sources `strip` has, as far as it is a possible
 /// value and another one than the site file's.
 fn sources(strip: &StripSite, saved: &StripState) -> BTreeMap<String, SourceState> {
@@ -53,6 +58,21 @@ fn sources(strip: &StripSite, saved: &StripState) -> BTreeMap<String, SourceStat
     sources.collect()
 }
 
+/// What was saved for the devices of ours the site has, as far as the site file
+/// still says of them what it said then, and they can be set so.
+fn devices(site: &Site, saved: &State) -> Vec<DeviceSet> {
+    let devices = site.inserts().filter_map(|(id, insert)| {
+        let site = insert.device()?;
+        let saved = saved.devices.iter().find(|set| set.insert == id)?;
+        let fits = saved.from == site
+            && site.can_become(&saved.settings)
+            && saved.settings.check().is_ok()
+            && (saved.settings != site || !saved.on);
+        fits.then(|| saved.clone())
+    });
+    devices.collect()
+}
+
 /// The state a mixer of `site` starts with: what `saved` says about the
 /// strips, submasters and sources the site has, and for the rest faders at
 /// 0 dB, everything muted, the first source. Values out of range are taken as
@@ -67,6 +87,7 @@ pub fn state_for(site: &Site, saved: &State) -> State {
             muted: true,
             source: first.unwrap_or_default(),
             sources: BTreeMap::new(),
+            point_lufs: None,
         };
         if let Some(saved) = saved.strips.get(&strip.id) {
             if let Ok(db) = fader_db(String::new, saved.fader_db) {
@@ -80,6 +101,7 @@ pub fn state_for(site: &Site, saved: &State) -> State {
                 state.source.clone_from(&saved.source);
             }
             state.sources = sources(strip, saved);
+            state.point_lufs = point(saved.point_lufs);
         }
         (strip.id.clone(), state)
     });
@@ -90,36 +112,35 @@ pub fn state_for(site: &Site, saved: &State) -> State {
                 Some(SubmasterState {
                     fader_db: fader_db(String::new, saved.fader_db).ok()?,
                     muted: saved.muted,
+                    point_lufs: point(saved.point_lufs),
                 })
             })
             .unwrap_or(SubmasterState {
                 fader_db: 0.0,
                 muted: true,
+                point_lufs: None,
             });
         (submaster.id.clone(), state)
     });
-    let strips: BTreeMap<_, _> = strips.collect();
-    let submasters: BTreeMap<_, _> = submasters.collect();
-    let known = match &saved.listen {
-        Listen::Stream => true,
-        Listen::Strip(id) => strips.contains_key(id),
-        Listen::Submaster(id) => submasters.contains_key(id),
-    };
     State {
-        strips,
-        submasters,
-        listen: if known {
+        strips: strips.collect(),
+        submasters: submasters.collect(),
+        listen: if site.has(&saved.listen) {
             saved.listen.clone()
         } else {
             Listen::Stream
         },
+        devices: devices(site, saved),
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use sx_dsp::{CompressorSettings, DeviceSettings};
+    use sx_proto::{InsertId, Place};
+
     use super::*;
-    use crate::site::SubmasterSite;
+    use crate::site::{InsertSite, PluginsSite, SubmasterSite};
 
     fn site() -> Site {
         let source = |id: &str| SourceSite {
@@ -137,6 +158,7 @@ mod tests {
             submasters: vec![SubmasterSite {
                 id: "speech".into(),
                 name: "Speech".into(),
+                about: String::new(),
                 key: None,
                 inserts: Vec::new(),
             }],
@@ -175,13 +197,15 @@ mod tests {
                 muted: true,
                 source: "cable".into(),
                 sources: BTreeMap::new(),
+                point_lufs: None,
             }
         );
         assert_eq!(
             state.submasters["speech"],
             SubmasterState {
                 fader_db: 0.0,
-                muted: true
+                muted: true,
+                point_lufs: None,
             }
         );
         assert_eq!(state.listen, Listen::Stream);
@@ -204,6 +228,7 @@ mod tests {
                         late_ms: Some(-3.0),
                     },
                 )]),
+                point_lufs: Some(-23.0),
             },
         );
         saved
@@ -214,6 +239,7 @@ mod tests {
             SubmasterState {
                 fader_db: 1.0,
                 muted: false,
+                point_lufs: Some(-40.0),
             },
         );
         saved.listen = Listen::Strip("voice".into());
@@ -228,6 +254,100 @@ mod tests {
         assert_eq!(state_for(&site(), &saved).listen, Listen::Stream);
         saved.listen = Listen::Submaster("speech".into());
         assert_eq!(state_for(&site(), &saved).listen, saved.listen);
+    }
+
+    #[test]
+    fn what_was_set_on_a_device_counts_until_the_site_file_says_something_new() {
+        let wall = |threshold_db| CompressorSettings {
+            threshold_db,
+            ratio: f64::INFINITY,
+            attack_ms: 0.1,
+            release_ms: 100.0,
+            knee_db: 0.0,
+            gain_db: 0.0,
+            look_ahead_ms: 5.0,
+        };
+        let at = |place: Place, nth| InsertId { at: place, nth };
+        let voice = || Place::Strip("voice".into());
+        let mut site = site();
+        site.strips[0].inserts = vec![InsertSite::Compressor(wall(-9.0))];
+        site.submasters[0].inserts = vec![
+            InsertSite::Plugins(PluginsSite {
+                plugins: Vec::new(),
+            }),
+            InsertSite::Compressor(wall(-3.0)),
+        ];
+        let set = |insert, from, to, on| DeviceSet {
+            insert,
+            from: DeviceSettings::Compressor(wall(from)),
+            settings: DeviceSettings::Compressor(wall(to)),
+            on,
+        };
+        let speech = || at(Place::Submaster("speech".into()), 1);
+        let good = [
+            set(at(voice(), 0), -9.0, -12.0, true),
+            set(speech(), -3.0, -3.0, false),
+        ];
+        let mut saved = State {
+            devices: good.to_vec(),
+            ..State::default()
+        };
+        let text = serde_json::to_string(&saved).unwrap();
+        assert_eq!(serde_json::from_str::<State>(&text).unwrap(), saved);
+        assert_eq!(state_for(&site, &saved).devices, good);
+
+        let mut longer = set(at(voice(), 0), -9.0, -12.0, true);
+        longer.settings = DeviceSettings::Compressor(CompressorSettings {
+            look_ahead_ms: 6.0,
+            ..wall(-12.0)
+        });
+        saved.devices = vec![
+            // Another site file since then.
+            set(at(voice(), 0), -8.0, -12.0, true),
+            // As the site file has it.
+            set(speech(), -3.0, -3.0, true),
+            // No device, and no place.
+            set(at(Place::Submaster("speech".into()), 0), -3.0, -5.0, true),
+            set(at(voice(), 1), -9.0, -5.0, true),
+        ];
+        assert_eq!(state_for(&site, &saved).devices, []);
+        for wrong in [longer, set(at(voice(), 0), -9.0, 7.0, true)] {
+            saved.devices = vec![wrong];
+            assert_eq!(state_for(&site, &saved).devices, []);
+        }
+    }
+
+    #[test]
+    fn a_place_inside_a_path_is_listened_to_while_it_is_there() {
+        let mut site = site();
+        site.strips[0].sources[1].inserts = vec![InsertSite::Plugins(PluginsSite {
+            plugins: Vec::new(),
+        })];
+        let radio = |strip: &str, source: &str| Place::Source {
+            strip: strip.into(),
+            source: source.into(),
+        };
+        for (at, behind, there) in [
+            (radio("voice", "radio"), 0, true),
+            (radio("voice", "radio"), 1, true),
+            (radio("voice", "radio"), 2, false),
+            (radio("voice", "cable"), 0, true),
+            (radio("voice", "cable"), 1, false),
+            (radio("voice", "gone"), 0, false),
+            (radio("gone", "radio"), 0, false),
+            (Place::Strip("voice".into()), 0, true),
+            (Place::Strip("gone".into()), 0, false),
+            (Place::Submaster("speech".into()), 0, true),
+            (Place::Submaster("voice".into()), 0, false),
+        ] {
+            let listen = Listen::Inside { at, behind };
+            let saved = State {
+                listen: listen.clone(),
+                ..State::default()
+            };
+            let wanted = if there { listen } else { Listen::Stream };
+            assert_eq!(state_for(&site, &saved).listen, wanted);
+        }
     }
 
     #[test]
@@ -262,11 +382,13 @@ mod tests {
                     },
                 ),
             ]),
+            point_lufs: Some(0.1),
         };
         let speech = saved.submasters.get_mut("speech").unwrap();
         *speech = SubmasterState {
             fader_db: f64::NAN,
             muted: false,
+            point_lufs: Some(-20.0),
         };
         assert_eq!(
             state_for(&site(), &saved),

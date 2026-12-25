@@ -1,18 +1,23 @@
 //! smixer's page.
 //!
-//! It takes the place of the screen of Ableton Live: when each source arrives,
-//! what shapes it, how loud the stream is, and whether all is well. The faders
-//! of the day are moved in fohmixer; here they can be seen and set too.
+//! It looks and works like fohmixer, and does what fohmixer does not: there the
+//! sounds are mixed with faders, here each is brought to the strength its
+//! devices were tuned for, and all of them to the same moment. The map shows
+//! every sound's way from the stage to the stream ([`logic::map`]); a sound on
+//! its own has every step of its way, and why it is there.
 //!
 //! The engine owns everything. The page shows what it tells ([`link`]) and
 //! asks for changes; what it makes of it is in [`logic`].
 
 mod app;
+mod card;
 mod control;
+mod engine;
+mod gauge;
 pub mod link;
-mod list;
 pub mod logic;
 mod login;
-mod side;
+mod map;
+mod source;
 
 pub use app::App;

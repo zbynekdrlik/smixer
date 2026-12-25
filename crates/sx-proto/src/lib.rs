@@ -21,13 +21,18 @@ mod values;
 pub use command::Command;
 pub use desk::{Desk, Fader, InsertId, InsertView, Place, SourceView, StripView, SubmasterView};
 pub use message::{FromEngine, PROTO, ToEngine};
-pub use page::{Ask, EngineView, ServerView, ToPage};
+pub use page::{Ask, EngineView, HEARD_S, HISTORY_S, Heard, History, ServerView, ToPage};
 pub use state::{
-    FADER_MAX_DB, FADER_MIN_DB, LATE_MS, Listen, SourceState, State, StripState, SubmasterState,
-    TRIM_DB,
+    DeviceSet, FADER_MAX_DB, FADER_MIN_DB, LATE_MS, Listen, POINT_LUFS, SourceState, State,
+    StripState, SubmasterState, TRIM_DB,
 };
 pub use status::{
     ChainState, ChainStatus, DanteStatus, DeviceState, Health, LISTEN_OUTPUTS, Receiving,
     STREAM_OUTPUTS, Sending, Status,
 };
-pub use values::{Loud, SILENCE_DB, SoundValues, StreamValues, StripValues, Values, level};
+pub use sx_dsp::{
+    BandSettings, CompressorSettings, DeviceSettings, EqualiserSettings, GateSettings, Shape,
+};
+pub use values::{
+    InsertValues, Loud, SILENCE_DB, SoundValues, StreamValues, StripValues, Values, level,
+};

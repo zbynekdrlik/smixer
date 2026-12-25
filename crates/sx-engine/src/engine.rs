@@ -1,7 +1,7 @@
 //! The sound thread's side: everything that happens to a block.
 
 use std::sync::Arc;
-use std::sync::atomic::Ordering::Relaxed;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 use dstack_audio_io::{Block, Process};
 use rtrb::Producer;
@@ -10,7 +10,8 @@ use sx_dsp::sanitize::sanitize;
 use sx_dsp::{Delay, Insert, Limiter};
 use sx_proto::{LISTEN_OUTPUTS, STREAM_OUTPUTS};
 
-use crate::shared::Shared;
+use crate::loudness::mesh;
+use crate::shared::{InsertShared, Shared};
 
 /// How long the headphones take to go out and to come in again.
 const PHONES_MS: f64 = 10.0;
@@ -30,6 +31,27 @@ pub(crate) enum Tap {
     Stream,
     Strip(usize),
     Submaster(usize),
+    /// Behind so many inserts of a path.
+    Inside(Path, usize),
+}
+
+/// A row of inserts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Path {
+    /// The strip, and which of its sources.
+    Source(usize, usize),
+    Strip(usize),
+    Submaster(usize),
+}
+
+impl Tap {
+    /// Behind how many inserts of `path` it listens, if it does there.
+    fn behind(self, path: Path) -> Option<usize> {
+        match self {
+            Self::Inside(at, behind) if at == path => Some(behind),
+            _ => None,
+        }
+    }
 }
 
 /// Everything the sound thread is told, always as a whole: it takes the newest
@@ -107,6 +129,12 @@ impl Stereo {
     fn first_mut(&mut self, frames: usize) -> [&mut [f64]; 2] {
         [&mut self.left, &mut self.right].map(|side| side.get_mut(..frames).unwrap_or_default())
     }
+
+    fn take(&mut self, from: &Self, frames: usize) {
+        for (to, from) in self.first_mut(frames).into_iter().zip(from.first(frames)) {
+            to.copy_from_slice(from);
+        }
+    }
 }
 
 pub(crate) struct Source {
@@ -128,6 +156,8 @@ pub(crate) struct Strip {
     pub inserts: Vec<Box<dyn Insert>>,
     pub sides: [Ramp; 2],
     pub submaster: usize,
+    /// The chosen source as it comes to the inserts.
+    pub input: Stereo,
     /// The sound before the fader.
     pub sound: Stereo,
 }
@@ -138,6 +168,8 @@ pub(crate) struct Submaster {
     pub line: Delay,
     pub inserts: Vec<Box<dyn Insert>>,
     pub gain: Ramp,
+    /// The sound as it comes to the inserts.
+    pub input: Stereo,
     /// The sound before the fader.
     pub sound: Stereo,
 }
@@ -189,9 +221,10 @@ pub(crate) fn latency(inserts: &[Box<dyn Insert>]) -> i64 {
     inserts.iter().map(|insert| insert.latency() as i64).sum()
 }
 
-/// How many sounds are measured: every strip and submaster, and the stream.
+/// How many sounds are measured: every strip and submaster before its fader and
+/// as it comes to its inserts, and the stream.
 pub(crate) fn measured(strips: usize, submasters: usize) -> usize {
-    strips + submasters + 1
+    2 * (strips + submasters) + 1
 }
 
 fn amplify([left, right]: [&mut [f64]; 2], gain: &mut Ramp) {
@@ -224,28 +257,53 @@ fn highest([left, right]: [&[f64]; 2]) -> [f64; 2] {
 }
 
 impl Source {
-    fn process(&mut self, start: u64, wait: i64, frames: usize, shared: &Shared) {
+    /// `input` gets the sound as it comes to the inserts.
+    fn process(&mut self, start: u64, wait: i64, input: Option<&mut Stereo>, around: Around<'_>) {
+        let frames = around.frames;
         self.line.set_wait(usize::try_from(wait).unwrap_or(0));
         self.line.process(start, self.sound.first_mut(frames));
         amplify(self.sound.first_mut(frames), &mut self.trim);
-        run(&mut self.inserts, &mut self.sound, None, frames, shared);
+        if let Some(input) = input {
+            input.take(&self.sound, frames);
+        }
+        around.run(&mut self.inserts, &mut self.sound, None);
     }
 }
 
-/// Runs `sound` through `inserts`. What comes out broken is silenced, so that
-/// one plug-in cannot spoil the whole stream.
-fn run(
-    inserts: &mut [Box<dyn Insert>],
-    sound: &mut Stereo,
-    key: Option<&Stereo>,
+/// What a row of inserts works for, besides the sound.
+struct Around<'a> {
     frames: usize,
-    shared: &Shared,
-) {
-    for insert in inserts {
-        let key = key.map_or([&[][..], &[][..]], |key| key.first(frames));
-        insert.process(sound.first_mut(frames), key);
-        if sanitize(sound.first_mut(frames)) {
-            Shared::count(&shared.broken, 1);
+    /// What is told of each insert.
+    said: &'a [InsertShared],
+    broken: &'a AtomicU64,
+    /// Where the headphones take the sound, when they do here: behind so many
+    /// inserts.
+    tap: Option<(usize, &'a mut Stereo)>,
+}
+
+impl Around<'_> {
+    /// Runs `sound` through `inserts`. What comes out broken is silenced, so
+    /// that one plug-in cannot spoil the whole stream.
+    fn run(mut self, inserts: &mut [Box<dyn Insert>], sound: &mut Stereo, key: Option<&Stereo>) {
+        let frames = self.frames;
+        self.listen(0, sound);
+        for (nth, (insert, said)) in inserts.iter_mut().zip(self.said).enumerate() {
+            said.before.add(highest(sound.first(frames)));
+            let key = key.map_or([&[][..], &[][..]], |key| key.first(frames));
+            insert.process(sound.first_mut(frames), key);
+            if sanitize(sound.first_mut(frames)) {
+                Shared::count(self.broken, 1);
+            }
+            said.behind.add(highest(sound.first(frames)));
+            self.listen(nth + 1, sound);
+        }
+    }
+
+    /// Gives `sound` to the headphones when it is behind as many inserts as
+    /// they listen.
+    fn listen(&mut self, behind: usize, sound: &Stereo) {
+        if let Some((_, to)) = self.tap.as_mut().filter(|(at, _)| *at == behind) {
+            to.take(sound, self.frames);
         }
     }
 }
@@ -355,19 +413,21 @@ impl Engine {
     /// `headphones`.
     fn compute(&mut self, block: Option<&Block<'_>>, from: usize, frames: usize, start: u64) {
         let shared = Arc::clone(&self.shared);
+        self.turn_phones();
+        let (listen, headphones) = (self.listen, &mut self.headphones);
         for submaster in &mut self.submasters {
             for side in submaster.sound.first_mut(frames) {
                 side.fill(0.0);
             }
         }
-        for (strip, said) in self.strips.iter_mut().zip(&shared.strips) {
+        for (place, (strip, said)) in self.strips.iter_mut().zip(&shared.strips).enumerate() {
             let Some(submaster) = self.submasters.get_mut(strip.submaster) else {
                 continue;
             };
             let own = latency(&strip.inserts);
             said.latency.store(own, Relaxed);
             let after = latency(&submaster.inserts);
-            for (source, said) in strip.sources.iter_mut().zip(&said.sources) {
+            for (nth, (source, said)) in strip.sources.iter_mut().zip(&said.sources).enumerate() {
                 for (side, channel) in source
                     .sound
                     .first_mut(frames)
@@ -385,11 +445,26 @@ impl Engine {
                 let before = latency(&source.inserts);
                 said.latency.store(before, Relaxed);
                 let room = self.plan.room(before + own, after);
-                source.process(start, room - source.late, frames, &shared);
+                let behind = listen.behind(Path::Source(place, nth));
+                let around = Around {
+                    frames,
+                    said: &said.inserts,
+                    broken: &shared.broken,
+                    tap: behind.map(|behind| (behind, &mut *headphones)),
+                };
+                let input = (nth == strip.chosen).then_some(&mut strip.input);
+                source.process(start, room - source.late, input, around);
                 said.peak.add(highest(source.sound.first(frames)));
             }
             strip.choose(frames);
-            run(&mut strip.inserts, &mut strip.sound, None, frames, &shared);
+            let behind = listen.behind(Path::Strip(place));
+            let around = Around {
+                frames,
+                said: &said.inserts,
+                broken: &shared.broken,
+                tap: behind.map(|behind| (behind, &mut *headphones)),
+            };
+            around.run(&mut strip.inserts, &mut strip.sound, None);
             let levels = &said.levels;
             levels.before.add(highest(strip.sound.first(frames)));
             levels.after.add(add(
@@ -417,13 +492,18 @@ impl Engine {
             let line = &mut submaster.line;
             line.set_wait(usize::try_from(self.plan.held(own)).unwrap_or(0));
             line.process(start, submaster.sound.first_mut(frames));
-            run(
-                &mut submaster.inserts,
-                &mut submaster.sound,
-                key,
+            submaster.input.take(&submaster.sound, frames);
+            let Some(said) = shared.submasters.get(place) else {
+                continue;
+            };
+            let behind = listen.behind(Path::Submaster(place));
+            let around = Around {
                 frames,
-                &shared,
-            );
+                said: &said.inserts,
+                broken: &shared.broken,
+                tap: behind.map(|behind| (behind, &mut *headphones)),
+            };
+            around.run(&mut submaster.inserts, &mut submaster.sound, key);
             let mut gains = [submaster.gain; 2];
             let peaks = add(
                 submaster.sound.first(frames),
@@ -432,31 +512,27 @@ impl Engine {
             );
             let [gain, _] = gains;
             submaster.gain = gain;
-            if let Some(said) = shared.submasters.get(place) {
-                said.latency.store(own, Relaxed);
-                let before = highest(submaster.sound.first(frames));
-                said.levels.before.add(before);
-                said.levels.after.add(peaks);
-            }
+            said.latency.store(own, Relaxed);
+            let before = highest(submaster.sound.first(frames));
+            said.levels.before.add(before);
+            said.levels.after.add(peaks);
         }
         shared
             .limiter
             .add(self.limiter.process(self.stream.first_mut(frames)));
         shared.stream.add(highest(self.stream.first(frames)));
         self.measure(frames);
-        self.turn_phones();
         let heard = match self.listen {
             Tap::Stream => Some(&self.stream),
             Tap::Strip(strip) => self.strips.get(strip).map(|s| &s.sound),
             Tap::Submaster(submaster) => self.submasters.get(submaster).map(|s| &s.sound),
+            // They have it already.
+            Tap::Inside(..) => None,
         };
         if let Some(heard) = heard {
-            let to = self.headphones.first_mut(frames);
-            for (to, from) in to.into_iter().zip(heard.first(frames)) {
-                to.copy_from_slice(from);
-            }
-            amplify(self.headphones.first_mut(frames), &mut self.phones);
+            self.headphones.take(heard, frames);
         }
+        amplify(self.headphones.first_mut(frames), &mut self.phones);
     }
 
     /// Takes the headphones to where they shall listen: down, over, up.
@@ -472,7 +548,8 @@ impl Engine {
     }
 
     /// Hands the sound that is measured to the thread that measures it, frame
-    /// by frame: left and right of every strip, every submaster, the stream.
+    /// by frame: left and right of every strip and every submaster, the same as
+    /// they come to their inserts, and the stream.
     fn measure(&mut self, frames: usize) {
         let sounds = measured(self.strips.len(), self.submasters.len());
         let Ok(mut room) = self.meters.write_chunk(frames * sounds * 2) else {
@@ -482,14 +559,12 @@ impl Engine {
         };
         let strips = self.strips.iter().map(|s| &s.sound);
         let submasters = self.submasters.iter().map(|s| &s.sound);
-        let all = strips.chain(submasters).chain([&self.stream]);
-        let (first, second) = room.as_mut_slices();
-        for (place, side) in all.flat_map(|sound| sound.first(frames)).enumerate() {
-            let slots = first.iter_mut().chain(second.iter_mut());
-            for (slot, sample) in slots.skip(place).step_by(sounds * 2).zip(side) {
-                *slot = *sample as f32;
-            }
-        }
+        let strip_inputs = self.strips.iter().map(|s| &s.input);
+        let submaster_inputs = self.submasters.iter().map(|s| &s.input);
+        let inputs = strip_inputs.chain(submaster_inputs);
+        let all = strips.chain(submasters).chain(inputs).chain([&self.stream]);
+        let sides = all.flat_map(|sound| sound.first(frames));
+        mesh(room.as_mut_slices().into(), sounds * 2, sides);
         room.commit_all();
     }
 }

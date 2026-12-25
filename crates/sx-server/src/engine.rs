@@ -9,8 +9,8 @@ use std::time::{Duration, Instant};
 use axum::extract::ws::Utf8Bytes;
 use iem_engine_proto::{FrameError, MAX_FRAME, negotiate, write_frame};
 use sx_proto::{
-    Command, Desk, EngineView, FromEngine, PROTO, ServerView, State, Status, ToEngine, ToPage,
-    Values,
+    Command, Desk, EngineView, FromEngine, History, PROTO, ServerView, State, Status, ToEngine,
+    ToPage, Values,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
@@ -18,6 +18,7 @@ use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
+use crate::lately::Lately;
 use crate::lock;
 use crate::regular::Regular;
 
@@ -79,6 +80,7 @@ pub struct Engine {
     asks: Mutex<Option<mpsc::Sender<Asked>>>,
     mixes: watch::Sender<bool>,
     regular: Mutex<Regular>,
+    lately: Mutex<Lately>,
 }
 
 impl Engine {
@@ -96,6 +98,7 @@ impl Engine {
             asks: Mutex::default(),
             mixes: watch::Sender::new(false),
             regular: Mutex::default(),
+            lately: Mutex::default(),
         })
     }
 
@@ -114,12 +117,15 @@ impl Engine {
         let told = lock(&self.told);
         let news = self.news.subscribe();
         let now = told.clone();
+        let history = lock(&self.lately).history().clone();
         drop(told);
         let messages = [
             Some(ToPage::Server(now.server)),
             now.desk.map(ToPage::Desk),
             now.state.map(ToPage::State),
             now.status.map(ToPage::Status),
+            // Nothing is known before an engine is there.
+            (history != History::default()).then_some(ToPage::History(history)),
         ];
         let now = messages.into_iter().flatten().filter_map(News::new);
         (now.collect(), news)
@@ -155,11 +161,17 @@ impl Engine {
         let Some(news) = News::new(message) else {
             return;
         };
+        let mut more = None;
         let mut told = lock(&self.told);
         match &*news.message {
             ToPage::Server(server) => told.server = server.clone(),
             ToPage::Desk(desk) => told.desk = Some(desk.clone()),
-            ToPage::State(state) => told.state = Some(state.clone()),
+            ToPage::State(state) => {
+                told.state = Some(state.clone());
+                if let Some(desk) = &told.desk {
+                    more = lock(&self.lately).set(Instant::now(), desk, state);
+                }
+            }
             ToPage::Status(status) => {
                 if status.dante.is_none() {
                     told.values = None;
@@ -172,11 +184,17 @@ impl Engine {
                 let now = Instant::now();
                 told.values = Some((now, values.clone()));
                 self.heard(now);
+                if let (Some(desk), Some(state)) = (&told.desk, &told.state) {
+                    more = lock(&self.lately).hear(now, desk, state, values);
+                }
             }
-            ToPage::Done { .. } => {}
+            ToPage::History(_) | ToPage::Heard(_) | ToPage::Done { .. } => {}
         }
         // Without a listener nobody needs it.
         let _ = self.news.send(news);
+        if let Some(more) = more.and_then(News::new) {
+            let _ = self.news.send(more);
+        }
     }
 
     fn heard(&self, now: Instant) {

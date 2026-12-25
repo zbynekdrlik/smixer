@@ -20,12 +20,13 @@ const VOICE: f64 = -40.0;
 /// Filter states below this are zero; smaller numbers are slow.
 const NOTHING: f64 = 1e-30;
 
-/// A filter of second order.
+/// A filter of second order for both sides at once, which a processor does as
+/// fast as one.
 #[derive(Clone, Copy)]
 struct Filter {
     b: [f64; 3],
     a: [f64; 2],
-    past: [f64; 2],
+    past: [[f64; 2]; 2],
 }
 
 impl Filter {
@@ -43,7 +44,7 @@ impl Filter {
                 (high - band * k / q + k * k) * scale,
             ],
             a: [2.0 * (k * k - 1.0) * scale, (1.0 - k / q + k * k) * scale],
-            past: [0.0; 2],
+            past: [[0.0; 2]; 2],
         }
     }
 
@@ -55,17 +56,23 @@ impl Filter {
         Self {
             b: [1.0, -2.0, 1.0],
             a: [2.0 * (k * k - 1.0) * scale, (1.0 - k / q + k * k) * scale],
-            past: [0.0; 2],
+            past: [[0.0; 2]; 2],
         }
     }
 
-    fn next(&mut self, x: f64) -> f64 {
+    fn next(&mut self, [l, r]: [f64; 2]) -> [f64; 2] {
         let [b0, b1, b2] = self.b;
         let [a1, a2] = self.a;
-        let [first, second] = self.past;
-        let y = b0 * x + first;
-        self.past = [b1 * x - a1 * y + second, b2 * x - a2 * y].map(flush);
-        y
+        let [[first_l, first_r], [second_l, second_r]] = self.past;
+        let (y_l, y_r) = (b0 * l + first_l, b0 * r + first_r);
+        self.past = [
+            [
+                flush(b1 * l - a1 * y_l + second_l),
+                flush(b1 * r - a1 * y_r + second_r),
+            ],
+            [flush(b2 * l - a2 * y_l), flush(b2 * r - a2 * y_r)],
+        ];
+        [y_l, y_r]
     }
 }
 
@@ -76,7 +83,8 @@ fn flush(x: f64) -> f64 {
 /// Measures the loudness of one stereo sound over the last 400 ms and over the
 /// last three seconds, and that of the voice in them.
 pub struct LoudnessWindow {
-    sides: [[Filter; 2]; 2],
+    head: Filter,
+    low_cut: Filter,
     /// The energy of the last parts, a ring; `at` is the next one written.
     parts: [f64; SHORT_TERM],
     /// Which of them end 400 ms with voice in them.
@@ -93,12 +101,9 @@ impl LoudnessWindow {
     /// For sound at `rate`.
     #[must_use]
     pub fn new(rate: u32) -> Self {
-        let filters = [
-            Filter::head(f64::from(rate)),
-            Filter::low_cut(f64::from(rate)),
-        ];
         Self {
-            sides: [filters; 2],
+            head: Filter::head(f64::from(rate)),
+            low_cut: Filter::low_cut(f64::from(rate)),
             parts: [0.0; SHORT_TERM],
             voices: [false; SHORT_TERM],
             at: 0,
@@ -112,11 +117,9 @@ impl LoudnessWindow {
     /// Takes more of the sound.
     pub fn feed(&mut self, left: &[f32], right: &[f32]) {
         for (l, r) in left.iter().zip(right) {
-            for (filters, x) in self.sides.iter_mut().zip([l, r]) {
-                let [head, low_cut] = filters;
-                let y = low_cut.next(head.next(f64::from(*x)));
-                self.energy += y * y;
-            }
+            let weighted = self.head.next([f64::from(*l), f64::from(*r)]);
+            let [l, r] = self.low_cut.next(weighted);
+            self.energy += l * l + r * r;
             self.frames += 1;
             if self.frames == self.part {
                 self.end_part();

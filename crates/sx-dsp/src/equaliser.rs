@@ -2,7 +2,7 @@
 
 use core::f64::consts::LN_2;
 
-use iem_dsp::eq::{BANDS, Band, BandKind, EqParams, Equalizer, FREQ_MAX, FREQ_MIN};
+use iem_dsp::eq::{BANDS, Band, BandKind, EqParams, Equalizer, FREQ_MAX, FREQ_MIN, response_db};
 use serde::{Deserialize, Serialize};
 
 use crate::Insert;
@@ -104,6 +104,12 @@ impl EqualiserSettings {
         }
         params
     }
+
+    /// What it does to the frequency `hz` of sound at `rate`, in dB.
+    #[must_use]
+    pub fn response_db(&self, rate: u32, hz: f64) -> f64 {
+        response_db(&self.params(), f64::from(rate), hz)
+    }
 }
 
 pub struct Equaliser(Equalizer<2>);
@@ -117,6 +123,17 @@ impl Equaliser {
     pub fn new(settings: &EqualiserSettings, rate: u32) -> Result<Self, SettingError> {
         settings.check()?;
         Ok(Self(Equalizer::new(&settings.params(), f64::from(rate))))
+    }
+
+    /// Works by `settings` from now on, or not at all. The shapes of the bands
+    /// stay what they were: a filter of another kind begins from nothing, and
+    /// that is heard.
+    pub(crate) fn set(&mut self, settings: &EqualiserSettings, on: bool) {
+        let mut params = settings.params();
+        for band in &mut params.bands {
+            band.enabled = band.enabled && on;
+        }
+        self.0.set(&params);
     }
 }
 
@@ -163,6 +180,25 @@ mod tests {
         let power = |sound: &[f64]| sound.iter().map(|x| x * x).sum::<f64>();
         let was: Vec<f64> = (48_000..96_000).map(sine).collect();
         10.0 * (power(&left[48_000..]) / power(&was)).log10()
+    }
+
+    #[test]
+    fn the_curve_that_is_shown_is_the_one_that_is_heard() {
+        let bands = vec![
+            band(Shape::LowCut, 90.0, 0.0, 0.7),
+            band(Shape::Bell, 1_000.0, -6.0, 1.5),
+            band(Shape::HighShelf, 6_000.0, 4.0, 0.7),
+        ];
+        let settings = EqualiserSettings {
+            bands: bands.clone(),
+        };
+        for hz in [60.0, 400.0, 1_000.0, 9_000.0] {
+            near(
+                settings.response_db(RATE, hz),
+                measured(bands.clone(), hz),
+                0.01,
+            );
+        }
     }
 
     fn near(is: f64, wanted: f64, by: f64) {

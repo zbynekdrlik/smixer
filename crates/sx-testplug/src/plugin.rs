@@ -3,13 +3,13 @@
 
 // A VST3 plug-in is a library called through C++ interfaces: the host passes
 // raw pointers, and answers are written through them. There is no safe way to
-// write one, so this file, and nothing else in the workspace, may.
+// write one, so this file and its window may.
 #![allow(unsafe_code)]
 
 use std::collections::VecDeque;
 use std::ffi::{c_char, c_void};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use vst3::Steinberg::PClassInfo_::ClassCardinality_::kManyInstances;
@@ -18,7 +18,7 @@ use vst3::Steinberg::Vst::BusDirections_::kInput;
 use vst3::Steinberg::Vst::BusInfo_::BusFlags_::kDefaultActive;
 use vst3::Steinberg::Vst::BusTypes_::kMain;
 use vst3::Steinberg::Vst::MediaTypes_::kAudio;
-use vst3::Steinberg::Vst::ParameterInfo_::ParameterFlags_::kIsReadOnly;
+use vst3::Steinberg::Vst::ParameterInfo_::ParameterFlags_::{kCanAutomate, kIsReadOnly};
 use vst3::Steinberg::Vst::RestartFlags_::kLatencyChanged;
 use vst3::Steinberg::Vst::SpeakerArr::kStereo;
 use vst3::Steinberg::Vst::SymbolicSampleSizes_::kSample32;
@@ -36,12 +36,12 @@ use vst3::Steinberg::{
 };
 use vst3::{Class, ComPtr, ComRef, ComWrapper, uid};
 
-use crate::{CRASH, HANG, LONGER, RESTLESS, SPOIL, STATE_BYTES, Settings, stalled};
+use crate::{CRASH, HANG, LONGER, RESTLESS, SPOIL, STATE_BYTES, Settings, WINDOW, stalled};
 
 const CLASS: TUID = uid(0x736D_6978, 0x6572_2074, 0x6573_7420, 0x706C_7567);
 const NAME: &str = "sx-testplug";
 /// The gain, for a host that reads a plug-in's settings one by one. It is set
-/// with the state only.
+/// with the state only, unless the plug-in has its window.
 const GAIN: ParamID = 0;
 
 /// The interfaces' enumerations are signed on Windows and unsigned elsewhere,
@@ -62,18 +62,55 @@ fn copy_wide(text: &str, out: &mut [TChar]) {
     }
 }
 
-fn lock<T>(value: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(crate) fn lock<T>(value: &Mutex<T>) -> MutexGuard<'_, T> {
     value.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Whether the plug-in has a window.
+fn with_window() -> bool {
+    cfg!(windows) && std::env::var_os(WINDOW).is_some()
+}
+
+/// The host's ear for changes.
+type Host = Arc<Mutex<Option<ComPtr<IComponentHandler>>>>;
+
+/// The gain as the plug-in's window has it.
+#[cfg_attr(not(windows), allow(dead_code))]
+#[derive(Clone)]
+pub(crate) struct Gain {
+    settings: Arc<Mutex<Settings>>,
+    host: Host,
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+impl Gain {
+    pub(crate) fn get(&self) -> f64 {
+        lock(&self.settings).gain
+    }
+
+    /// Changes it and tells the host.
+    pub(crate) fn set(&self, gain: f64) {
+        let gain = gain.clamp(0.0, 1.0);
+        lock(&self.settings).gain = gain;
+        let host = lock(&self.host).clone();
+        if let Some(host) = host {
+            // SAFETY: the host keeps what it gave us alive while we hold it.
+            unsafe {
+                host.beginEdit(GAIN);
+                host.performEdit(GAIN, gain);
+                host.endEdit(GAIN);
+            }
+        }
+    }
 }
 
 /// One instance: processor and controller in one object.
 struct Effect {
-    settings: Mutex<Settings>,
+    settings: Arc<Mutex<Settings>>,
     /// What is in the delay, left and right. As long as the plug-in was told to
     /// delay when it was last switched on.
     lines: Mutex<[VecDeque<f32>; 2]>,
-    /// The host's ear for changes.
-    host: Mutex<Option<ComPtr<IComponentHandler>>>,
+    host: Host,
     /// It announces another delay in every call.
     restless: AtomicBool,
 }
@@ -81,9 +118,9 @@ struct Effect {
 impl Effect {
     fn new() -> Self {
         Self {
-            settings: Mutex::new(Settings::default()),
+            settings: Arc::default(),
             lines: Mutex::new([VecDeque::new(), VecDeque::new()]),
-            host: Mutex::new(None),
+            host: Arc::default(),
             restless: AtomicBool::new(false),
         }
     }
@@ -372,7 +409,11 @@ impl IEditControllerTrait for Effect {
         info.stepCount = 0;
         info.defaultNormalizedValue = Settings::default().gain;
         info.unitId = 0;
-        info.flags = int(kIsReadOnly);
+        info.flags = int(if with_window() {
+            kCanAutomate
+        } else {
+            kIsReadOnly
+        });
         kResultOk
     }
 
@@ -411,8 +452,12 @@ impl IEditControllerTrait for Effect {
         lock(&self.settings).gain
     }
 
-    unsafe fn setParamNormalized(&self, _id: ParamID, _value: ParamValue) -> tresult {
-        kResultFalse
+    unsafe fn setParamNormalized(&self, _id: ParamID, value: ParamValue) -> tresult {
+        if !with_window() {
+            return kResultFalse;
+        }
+        lock(&self.settings).gain = value;
+        kResultOk
     }
 
     unsafe fn setComponentHandler(&self, handler: *mut IComponentHandler) -> tresult {
@@ -423,6 +468,16 @@ impl IEditControllerTrait for Effect {
     }
 
     unsafe fn createView(&self, _name: FIDString) -> *mut IPlugView {
+        #[cfg(windows)]
+        if with_window() {
+            let gain = Gain {
+                settings: Arc::clone(&self.settings),
+                host: Arc::clone(&self.host),
+            };
+            return ComWrapper::new(crate::view::View::new(gain))
+                .to_com_ptr::<IPlugView>()
+                .map_or(std::ptr::null_mut(), ComPtr::into_raw);
+        }
         std::ptr::null_mut()
     }
 }

@@ -10,8 +10,10 @@ use gloo_net::http::Request;
 use gloo_net::websocket::{Message, futures::WebSocket};
 use gloo_timers::future::TimeoutFuture;
 use leptos::prelude::*;
-use sx_proto::{Ask, Command, Desk, ServerView, State, Status, ToPage, Values};
+use sx_proto::{Ask, Command, Desk, History, ServerView, State, Status, ToPage, Values};
 use wasm_bindgen_futures::spawn_local;
+
+use crate::logic::undo::{Undo, back};
 
 /// How long the page waits before it looks for a lost server again.
 const AGAIN_MS: u32 = 1_000;
@@ -59,6 +61,10 @@ pub struct Link {
     /// Nothing while the engine does not answer.
     pub status: RwSignal<Option<Status>>,
     pub values: RwSignal<Values>,
+    /// How loud everything came to its devices lately.
+    pub history: RwSignal<History>,
+    /// What was changed on this page and can be taken back.
+    pub undo: RwSignal<Undo>,
     /// Why the last change was refused.
     pub refused: RwSignal<Option<String>>,
     open: StoredValue<Open, LocalStorage>,
@@ -76,6 +82,8 @@ impl Link {
             state: RwSignal::default(),
             status: RwSignal::default(),
             values: RwSignal::default(),
+            history: RwSignal::default(),
+            undo: RwSignal::default(),
             refused: RwSignal::default(),
             open: StoredValue::new_local(Open::default()),
         };
@@ -155,6 +163,8 @@ impl Link {
             ToPage::Desk(desk) => self.desk.set(desk),
             ToPage::State(state) => self.state.set(state),
             ToPage::Values(values) => self.values.set(values),
+            ToPage::History(history) => self.history.set(history),
+            ToPage::Heard(heard) => self.history.update(|history| history.hear(&heard)),
             ToPage::Status(status) => {
                 // Nothing sounds, and no further values come.
                 if status.dante.is_none() {
@@ -199,6 +209,34 @@ impl Link {
     /// Asks for a change; `then` hears whether it was made. What came of it is
     /// in [`state`](Self::state) by then.
     pub fn ask_then(self, command: Command, then: impl FnOnce(bool) + 'static) {
+        let back = self.desk.with_untracked(|desk| {
+            self.state.with_untracked(|state| {
+                self.status
+                    .with_untracked(|status| back(desk, state, status.as_ref(), &command))
+            })
+        });
+        self.send(command, move |done| {
+            if let Some(back) = back.filter(|_| done) {
+                self.undo.update(|undo| undo.did(back, now()));
+            }
+            then(done);
+        });
+    }
+
+    /// Takes the last change of this page back.
+    pub fn take_back(self) {
+        let back = self.undo.try_update(Undo::take).flatten();
+        if let Some(back) = back {
+            let again = back.clone();
+            self.send(back, move |done| {
+                if !done {
+                    self.undo.update(|undo| undo.keep(again));
+                }
+            });
+        }
+    }
+
+    fn send(self, command: Command, then: impl FnOnce(bool) + 'static) {
         self.refused.set(None);
         let mut then: Option<Then> = Some(Box::new(then));
         self.open.update_value(|open| {
@@ -269,6 +307,24 @@ fn address() -> Option<String> {
     let host = location.host().ok()?;
     let scheme = if secure { "wss" } else { "ws" };
     Some(format!("{scheme}://{host}/ws"))
+}
+
+impl Link {
+    /// Whether the engine that runs is older than 0.9, and tells neither the
+    /// strength at the inputs nor the levels between the devices. An update
+    /// leaves it as it is until somebody changes it.
+    pub fn is_older(self) -> bool {
+        let inserts = self.desk.with(|desk| desk.all_inserts().count());
+        self.values.with(|values| {
+            let told = !values.strips.is_empty();
+            told && values.inserts.len() != inserts
+        })
+    }
+}
+
+/// The time in milliseconds since the page was opened.
+fn now() -> f64 {
+    window().performance().map_or(0.0, |clock| clock.now())
 }
 
 fn reload() {

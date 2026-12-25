@@ -14,6 +14,7 @@
 #![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 mod control;
+mod device;
 mod engine;
 mod loudness;
 mod shared;
@@ -22,9 +23,9 @@ mod state;
 
 use std::sync::Arc;
 
-use sx_dsp::{Compressor, Delay, Equaliser, Gate, Insert, Limiter};
+use sx_dsp::{Delay, DeviceSettings, Insert, Limiter};
 
-pub use control::{ChangeError, Control, Health, Peaks};
+pub use control::{ChangeError, Control, Health, InsertPeaks, Peaks};
 pub use engine::Engine;
 pub use loudness::{Loud, Loudness, Loudnesses, StreamLoud};
 pub use site::{
@@ -32,13 +33,14 @@ pub use site::{
 };
 pub use state::{fader, state_for};
 pub use sx_proto::{
-    FADER_MAX_DB, FADER_MIN_DB, InsertId, LISTEN_OUTPUTS, Listen, Place, STREAM_OUTPUTS,
-    SourceState, State, StripState, SubmasterState,
+    DeviceSet, FADER_MAX_DB, FADER_MIN_DB, Fader, InsertId, LISTEN_OUTPUTS, Listen, Place,
+    STREAM_OUTPUTS, SourceState, State, StripState, SubmasterState,
 };
 
 use control::Network;
+use device::DeviceHand;
 use engine::{Source, Stereo, Strip, Submaster, change_ramp, gain_ramp, latency, phones_ramp};
-use shared::{Shared, SourceShared, StripShared, SubmasterShared};
+use shared::{InsertShared, Shared, SourceShared, StripShared, SubmasterShared};
 
 /// What the stream never gets over, in dB of full scale.
 const CEILING_DB: f64 = -0.1;
@@ -91,39 +93,58 @@ type Maker<'m> = dyn FnMut(
     ) -> Result<Box<dyn Insert>, Box<dyn std::error::Error + Send + Sync>>
     + 'm;
 
-fn make(
-    maker: &mut Maker<'_>,
+/// The inserts of a path, and what each of them will tell.
+type Made = (Vec<Box<dyn Insert>>, Vec<InsertShared>);
+
+/// Makes the inserts of the paths.
+struct Workshop<'a, 'm> {
+    maker: &'a mut Maker<'m>,
     rate: u32,
-    at: Place,
-    inserts: &[InsertSite],
-) -> Result<Vec<Box<dyn Insert>>, BuildError> {
-    let mut made: Vec<Box<dyn Insert>> = Vec::with_capacity(inserts.len());
-    for (nth, insert) in inserts.iter().enumerate() {
-        let id = InsertId {
-            at: at.clone(),
-            nth,
-        };
-        let insert: Result<Box<dyn Insert>, Box<dyn std::error::Error + Send + Sync>> = match insert
-        {
-            InsertSite::Plugins(plugins) => maker(&id, plugins),
-            InsertSite::Gate(settings) => boxed(Gate::new(settings, rate)),
-            InsertSite::Compressor(settings) => boxed(Compressor::new(settings, rate)),
-            InsertSite::Equaliser(settings) => boxed(Equaliser::new(settings, rate)),
-        };
-        made.push(insert.map_err(|source| BuildError::Insert {
-            place: id.at,
-            source,
-        })?);
-    }
-    Ok(made)
+    state: &'a State,
+    /// The hands on the devices made so far.
+    devices: Vec<DeviceHand>,
 }
 
-fn boxed(
-    insert: Result<impl Insert + 'static, sx_dsp::SettingError>,
-) -> Result<Box<dyn Insert>, Box<dyn std::error::Error + Send + Sync>> {
-    match insert {
-        Ok(insert) => Ok(Box::new(insert)),
-        Err(error) => Err(error.into()),
+impl Workshop<'_, '_> {
+    fn make(&mut self, at: Place, inserts: &[InsertSite]) -> Result<Made, BuildError> {
+        let mut made = Vec::with_capacity(inserts.len());
+        let mut said = Vec::with_capacity(inserts.len());
+        for (nth, insert) in inserts.iter().enumerate() {
+            let id = InsertId {
+                at: at.clone(),
+                nth,
+            };
+            let own = InsertShared::default();
+            made.push(self.one(&id, insert, &own).map_err(|source| {
+                let place = id.at;
+                BuildError::Insert { place, source }
+            })?);
+            said.push(own);
+        }
+        Ok((made, said))
+    }
+
+    fn one(
+        &mut self,
+        id: &InsertId,
+        insert: &InsertSite,
+        said: &InsertShared,
+    ) -> Result<Box<dyn Insert>, Box<dyn std::error::Error + Send + Sync>> {
+        let site = match insert {
+            InsertSite::Plugins(plugins) => return (self.maker)(id, plugins),
+            InsertSite::Gate(settings) => DeviceSettings::Gate(*settings),
+            InsertSite::Compressor(settings) => DeviceSettings::Compressor(*settings),
+            InsertSite::Equaliser(settings) => DeviceSettings::Equaliser(settings.clone()),
+        };
+        let set = self.state.devices.iter().find(|set| set.insert == *id);
+        let set = set.map_or_else(
+            || (site.clone(), true),
+            |set| (set.settings.clone(), set.on),
+        );
+        let lowest = Arc::clone(&said.lowest);
+        let (played, hand) = device::played(id.clone(), site, set, self.rate, lowest)?;
+        self.devices.push(hand);
+        Ok(Box::new(played))
     }
 }
 
@@ -156,22 +177,32 @@ pub fn build(
     let longest = frames(site.total_ms - sx_proto::LATE_MS.0, rate);
     let longest = usize::try_from(longest).unwrap_or(0);
 
+    let mut workshop = Workshop {
+        maker,
+        rate,
+        state: &state,
+        devices: Vec::new(),
+    };
     let mut submasters = Vec::with_capacity(site.submasters.len());
+    let mut groups = Vec::with_capacity(site.submasters.len());
     for (submaster, gain) in site.submasters.iter().zip(&settings.submasters) {
         let key = match &submaster.key {
             Some(key) => Some(site.submaster(key, String::new)?),
             None => None,
         };
+        let place = Place::Submaster(submaster.id.clone());
+        let (inserts, told) = workshop.make(place, &submaster.inserts)?;
+        groups.push(SubmasterShared {
+            latency: latency(&inserts).into(),
+            inserts: told,
+            ..SubmasterShared::default()
+        });
         submasters.push(Submaster {
             key,
             line: Delay::new(rate, longest, block),
-            inserts: make(
-                maker,
-                rate,
-                Place::Submaster(submaster.id.clone()),
-                &submaster.inserts,
-            )?,
+            inserts,
             gain: gain_ramp(rate, *gain),
+            input: Stereo::new(block),
             sound: Stereo::new(block),
         });
     }
@@ -180,14 +211,20 @@ pub fn build(
     let mut said = Vec::with_capacity(site.strips.len());
     for (strip, set) in site.strips.iter().zip(&settings.strips) {
         let submaster = site.submaster(&strip.submaster, String::new)?;
-        let inserts = make(maker, rate, Place::Strip(strip.id.clone()), &strip.inserts)?;
+        let (inserts, told) = workshop.make(Place::Strip(strip.id.clone()), &strip.inserts)?;
         let mut sources = Vec::with_capacity(strip.sources.len());
+        let mut said_there = Vec::with_capacity(strip.sources.len());
         for (source, set) in strip.sources.iter().zip(&set.sources) {
             let place = Place::Source {
                 strip: strip.id.clone(),
                 source: source.id.clone(),
             };
-            let inserts = make(maker, rate, place, &source.inserts)?;
+            let (inserts, told) = workshop.make(place, &source.inserts)?;
+            said_there.push(SourceShared {
+                latency: latency(&inserts).into(),
+                inserts: told,
+                ..SourceShared::default()
+            });
             sources.push(Source {
                 channels: source.inputs(on.inputs),
                 trim: gain_ramp(rate, set.trim),
@@ -197,13 +234,10 @@ pub fn build(
                 sound: Stereo::new(block),
             });
         }
-        let own = |source: &Source| SourceShared {
-            latency: latency(&source.inserts).into(),
-            ..SourceShared::default()
-        };
         said.push(StripShared {
             latency: latency(&inserts).into(),
-            sources: sources.iter().map(own).collect(),
+            inserts: told,
+            sources: said_there,
             ..StripShared::default()
         });
         strips.push(Strip {
@@ -215,17 +249,15 @@ pub fn build(
             inserts,
             sides: set.sides.map(|side| gain_ramp(rate, side)),
             submaster,
+            input: Stereo::new(block),
             sound: Stereo::new(block),
         });
     }
 
-    let own = |submaster: &Submaster| SubmasterShared {
-        latency: latency(&submaster.inserts).into(),
-        ..SubmasterShared::default()
-    };
+    let devices = workshop.devices;
     let shared = Arc::new(Shared {
         strips: said,
-        submasters: submasters.iter().map(own).collect(),
+        submasters: groups,
         ..Shared::default()
     });
     let sounds = engine::measured(strips.len(), submasters.len());
@@ -258,7 +290,7 @@ pub fn build(
     };
     Ok((
         engine,
-        Control::new(site.clone(), state, network, input, shared),
+        Control::new(site.clone(), state, network, input, devices, shared),
         loudness,
     ))
 }
