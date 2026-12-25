@@ -1,5 +1,7 @@
 //! Where two recordings of the same mix are not the same, moment by moment.
 
+use std::cmp::Ordering;
+
 use super::{SOUND, db, height, power};
 
 /// The moments of a part that are searched for faults, of about 5 ms each.
@@ -57,8 +59,8 @@ struct Moment {
     at: u64,
     /// The mean powers of both and of what is left.
     powers: [f64; 3],
-    /// The second one is the softer one.
-    second: bool,
+    /// Which one is the louder one.
+    louder: Ordering,
     /// So often there was the sound of both before it, or frames left out.
     before: usize,
 }
@@ -131,7 +133,7 @@ impl Search {
             Moment {
                 at,
                 powers,
-                second: second < first,
+                louder: first.total_cmp(&second),
                 before: self.before,
             },
         ))
@@ -172,12 +174,12 @@ impl Search {
             one.before == next.before && next.at - one.at <= self.pause
         };
         let mut absent = joined(&self.absent, size, |one, next| {
-            one.second == next.second && (near(one, next) || pause(one, next))
+            one.louder == next.louder && (near(one, next) || pause(one, next))
         });
         // The moments in which it goes and comes back belong to it.
         leave(&mut self.level, part, &absent);
         let mut level = joined(&self.level, part, |one, next| {
-            one.second == next.second && next.at - one.at == part
+            one.louder == next.louder && next.at - one.at == part
         });
         leave(&mut self.unlike, size, &absent);
         leave(&mut self.unlike, size, &level);
