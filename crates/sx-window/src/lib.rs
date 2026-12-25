@@ -1,0 +1,97 @@
+//! The window of a plug-in, for somebody who sits elsewhere: pictures of it,
+//! and what they do with the mouse, a finger and the keyboard.
+//!
+//! The window belongs to another process and lies behind whatever else is on
+//! the screen. [`Pictures`] shows it from there, with the menus it opens. A
+//! [`Hand`] works it with messages, as Windows itself would send them. Neither
+//! takes the computer's own pointer, its keyboard or the place in front: those
+//! belong to whoever sits at that computer.
+//!
+//! A plug-in may ask Windows where the pointer is instead of reading it from the
+//! message. [`answers`] is for that, inside the plug-in's own process.
+//!
+//! The way the pictures are taken comes from fohmixer 2.0.0 (`plugwin`), which
+//! shows the windows of Ableton Live's plug-ins so. There it is tied to Live,
+//! so it was copied, not shared (#7).
+//!
+//! It works on Windows only. Everywhere else each call says so.
+
+pub mod answers;
+mod imports;
+mod input;
+mod pace;
+mod pictures;
+mod place;
+mod raster;
+#[cfg(windows)]
+#[path = "windows/mod.rs"]
+mod system;
+#[cfg(not(windows))]
+#[path = "elsewhere.rs"]
+mod system;
+
+pub use input::{Hand, Input, Key, NOTCH};
+pub use pace::{Pace, Reader};
+pub use pictures::{Picture, Pictures, Settings};
+pub use place::{Area, Spot};
+
+/// A window on the desktop, and the process it belongs to. Windows gives the
+/// handle of a closed window to another one, so both are looked at before each
+/// use.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Window {
+    pub handle: u64,
+    pub process: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum WindowError {
+    #[error("only on Windows can a plug-in's window be shown and worked from elsewhere")]
+    System,
+    #[error("the window is gone")]
+    Gone,
+    #[error("the window is minimised, and Windows gives no picture of it")]
+    Minimised,
+    #[error("Windows gives no picture of the window: {0}")]
+    NoPicture(String),
+    #[error("nothing of the plug-in is at {}, {}", .0.x, .0.y)]
+    Nothing(Spot),
+    #[error("the plug-in has no field for the keyboard; one has to be pressed first")]
+    NoField,
+    #[error("Windows: {0}")]
+    Refused(String),
+}
+
+impl Window {
+    /// Where the plug-in's part of the window is on the desktop: without the
+    /// frame and the title.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the window is gone, and on other systems than Windows.
+    pub fn area(&self) -> Result<Area, WindowError> {
+        system::area(*self)
+    }
+
+    /// Puts the window behind all others, without giving it the keyboard.
+    ///
+    /// # Errors
+    ///
+    /// As [`area`](Self::area), and when Windows refuses.
+    pub fn to_the_back(&self) -> Result<(), WindowError> {
+        system::to_the_back(*self)
+    }
+
+    /// Where the windows are that the plug-in opened besides its own: menus and
+    /// fields to type a value into. The one in front comes first.
+    ///
+    /// Such a window does not say which plug-in it belongs to. With the windows
+    /// of two plug-ins of one process open, both have the menus of both.
+    ///
+    /// # Errors
+    ///
+    /// As [`area`](Self::area).
+    pub fn menus(&self) -> Result<Vec<Area>, WindowError> {
+        system::menus(*self)
+    }
+}
