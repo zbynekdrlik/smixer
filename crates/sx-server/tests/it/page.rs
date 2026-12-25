@@ -191,12 +191,13 @@ fn the_page_hears_the_engine_and_has_it_do_things() {
 
     // The engine goes, and comes again by itself.
     engine.cut();
-    let there = |message| match message {
-        ToPage::Server(server) => Some(server.engine.is_some()),
-        _ => None,
-    };
-    assert!(!page.wait(there));
-    assert!(page.wait(there));
+    for there in [false, true] {
+        // The server says it now and then too, also when nothing has changed.
+        page.wait(|message| match message {
+            ToPage::Server(server) => (server.engine.is_some() == there).then_some(()),
+            _ => None,
+        });
+    }
     page.ask(3, Command::Power { on: true });
     assert_eq!(page.answer(3), None);
 
