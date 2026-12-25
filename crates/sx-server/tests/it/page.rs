@@ -251,6 +251,8 @@ fn window(server: &Server, cookie: &str, plugin: usize) -> Ended {
         plugin,
     };
     let show = serde_json::to_string(&show).unwrap();
+    // On a slow network it takes a moment.
+    std::thread::sleep(Duration::from_millis(300));
     page.socket.send(Message::text(show)).unwrap();
     until("its end", || match page.socket.read().unwrap() {
         Message::Text(text) => match serde_json::from_str(&text).unwrap() {
@@ -362,6 +364,8 @@ fn an_engine_too_old_to_be_heard_is_told() {
     for _ in 0..3 {
         assert_eq!(heard(&mut page).unwrap_err(), r#""older""#);
     }
+    // It will not learn it, so it was asked once.
+    engine.change(|now| assert_eq!(now.refused, 1));
     // One that can be heard is tried at once.
     engine.change(|now| now.hears = 1);
     engine.cut();
