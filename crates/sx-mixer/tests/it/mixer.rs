@@ -69,11 +69,15 @@ fn a_voice_is_heard_in_the_stream_when_and_as_loud_as_it_was_set() {
         dante.is_some_and(|d| d.receive[0].receiving) && !status.waits_ms.is_empty()
     });
     // Nothing is wrong, but that a busy computer may keep the sound waiting.
-    let wrong = |problem: &&String| !problem.contains("in the last minute");
+    let wrong = |problem: &&String| {
+        !(problem.contains("in the last minute") || problem.contains("within a minute"))
+    };
     assert_eq!(status.problems.iter().find(wrong), None);
     let dante = status.dante.unwrap();
     assert_eq!((dante.state, dante.name), (DeviceState::Running, mixer));
     assert!(dante.clock);
+    // The device is given 40 ms, and says so.
+    assert_eq!(dante.in_hand_us, 40_000);
     // What is left of the 500 ms after the network's part.
     let wait = status.waits_ms[0][0];
     assert!((300.0..460.0).contains(&wait), "{wait} ms");

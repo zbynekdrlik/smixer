@@ -10,6 +10,8 @@ struct Line {
     end: usize,
     /// How many samples there are; those further back are older than the past.
     held: usize,
+    /// So many of the next ones are not sound yet, and older than the past too.
+    empty: usize,
 }
 
 impl Line {
@@ -18,7 +20,9 @@ impl Line {
             self.ring[self.end] = sample;
             self.end = (self.end + 1) % self.ring.len();
         }
-        self.held = (self.held + sound.len()).min(self.ring.len());
+        let empty = self.empty.min(sound.len());
+        self.empty -= empty;
+        self.held = (self.held + sound.len() - empty).min(self.ring.len());
     }
 
     /// The sample that came `back` frames before the next one to come.
@@ -49,6 +53,7 @@ impl Cover {
             ring: vec![0.0; longest + 1],
             end: 0,
             held: 0,
+            empty: 0,
         };
         Self {
             past: [line(), line()],
@@ -59,9 +64,12 @@ impl Cover {
 
     /// Forgets the sound before now. There is silence until the next sound had
     /// its time to get through, whatever the plug-ins still have from before.
-    pub(crate) fn restart(&mut self) {
+    /// `empty` frames of the next quantum come before that sound.
+    pub(crate) fn restart(&mut self, empty: usize) {
         // The rings are long. What is in them stays, out of reach.
-        self.past.iter_mut().for_each(|past| past.held = 0);
+        for past in &mut self.past {
+            (past.held, past.empty) = (0, empty);
+        }
         self.last = [0.0; 2];
         self.wet = true;
     }
@@ -256,10 +264,16 @@ mod tests {
             for _ in 0..4 {
                 play(&mut cover, 1.0, there);
             }
-            cover.restart();
+            cover.restart(0);
             // The plug-ins' own sound from before is not heard either.
             let sound = if there { 7.0 } else { 2.0 };
             assert_eq!(play(&mut cover, 2.0, there), [0.0, 0.0, sound, sound]);
+            assert_eq!(play(&mut cover, 2.0, there), [sound; QUANTUM]);
+            // A chain that takes its turn has three frames of nothing in its
+            // first quantum, and they let nothing out.
+            cover.restart(3);
+            assert_eq!(play(&mut cover, 2.0, there), [0.0; QUANTUM]);
+            assert_eq!(play(&mut cover, 2.0, there), [0.0, sound, sound, sound]);
             assert_eq!(play(&mut cover, 2.0, there), [sound; QUANTUM]);
         }
     }

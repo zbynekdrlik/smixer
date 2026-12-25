@@ -28,6 +28,8 @@ pub(crate) struct Gather {
     playing: Quantum,
     /// Frames of the current quantum that are through.
     filled: usize,
+    /// So many frames of the first quantum count as through when it begins.
+    begin: usize,
 }
 
 impl Gather {
@@ -37,15 +39,28 @@ impl Gather {
             coming: silence(),
             playing: silence(),
             filled: 0,
+            begin: 0,
         }
     }
 
-    /// Begins again with an empty quantum and silence.
-    pub(crate) fn restart(&mut self) {
-        self.filled = 0;
-        self.playing
-            .iter_mut()
-            .for_each(|channel| channel.fill(0.0));
+    /// Begins with a first quantum of which the share of `place` in `of` counts
+    /// as through. Chains that began together and have a place of their own so
+    /// take turns: their quanta are full one after the other. The delay is the
+    /// same for all of them.
+    pub(crate) fn take_turn(&mut self, place: usize, of: usize) {
+        assert!(place < of, "there is no turn {place} of {of}");
+        self.begin = self.coming[0].len() * place / of;
+        self.restart();
+    }
+
+    /// Begins again with silence, and says how much of it is in the first
+    /// quantum.
+    pub(crate) fn restart(&mut self) -> usize {
+        self.filled = self.begin;
+        for channel in self.coming.iter_mut().chain(&mut self.playing) {
+            channel.fill(0.0);
+        }
+        self.begin
     }
 
     /// Runs one block through, in place. `next` gets every quantum that is full
@@ -106,6 +121,53 @@ mod tests {
                 [15.0, 16.0, 17.0, 18.0]
             ]
         );
+    }
+
+    #[test]
+    fn a_turn_moves_the_quanta_and_not_the_sound() {
+        let mut gather = Gather::new(4);
+        gather.take_turn(1, 2);
+        for from in [1, 21] {
+            let mut quanta = Vec::new();
+            let mut left: Vec<f64> = (from..from + 9).map(f64::from).collect();
+            let mut right = left.clone();
+            let sent = left.clone();
+            gather.run([&mut left, &mut right], |coming, playing| {
+                quanta.push(coming[0].clone());
+                playing.clone_from(coming);
+            });
+            assert_eq!(
+                quanta,
+                [vec![0.0, 0.0, sent[0], sent[1]], sent[2..6].to_vec(),]
+            );
+            assert_eq!(left[..4], [0.0; 4]);
+            assert_eq!(left[4..], sent[..5]);
+            // The next time nothing of this is left.
+            assert_eq!(gather.restart(), 2);
+        }
+    }
+
+    #[test]
+    fn of_eleven_chains_at_most_two_get_their_sound_in_one_block() {
+        const BLOCK: usize = 128;
+        let (quantum, chains) = (1024, 11);
+        let mut gathers: Vec<Gather> = (0..chains).map(|_| Gather::new(quantum)).collect();
+        for (place, gather) in gathers.iter_mut().enumerate() {
+            gather.take_turn(place, chains);
+        }
+        let blocks = quantum / BLOCK;
+        let full: Vec<usize> = (0..4 * blocks)
+            .map(|_| {
+                let mut full = 0;
+                for gather in &mut gathers {
+                    let (mut left, mut right) = ([1.0; BLOCK], [1.0; BLOCK]);
+                    gather.run([&mut left, &mut right], |_, _| full += 1);
+                }
+                full
+            })
+            .collect();
+        assert_eq!(full.iter().sum::<usize>(), 4 * chains);
+        assert!(full.iter().all(|full| (1..=2).contains(full)), "{full:?}");
     }
 
     #[test]

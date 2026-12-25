@@ -119,12 +119,14 @@ impl Mixer {
         let run = format!("{:x}", started.unwrap_or_default().as_nanos());
         let address = serve::listen(options.port, &run, &tell, Event::Peers)?;
         tracing::info!(%address, run, "listening");
+        let room = site.computer.plugins.clone();
         Ok(Self {
             desk: view::desk(&site.mixer),
             site,
             places: Places {
                 plugins,
                 application: options.application.clone(),
+                room,
             },
             keep,
             unread,
@@ -545,6 +547,10 @@ fn dante(status: device::Status) -> DanteStatus {
         lost_blocks: status.blocks.lost,
         overruns: status.blocks.overruns,
         longest_us: status.blocks.longest_us,
+        behind_us: status.blocks.behind_us,
+        in_hand_us: status.network.map_or(0, |network| {
+            network.send * 1_000_000 / u64::from(status.rate.max(1))
+        }),
     }
 }
 

@@ -105,15 +105,26 @@ pub fn plugins(
     plugins.collect()
 }
 
+/// How a chain is to run.
+#[derive(Clone, Copy)]
+pub struct Set {
+    pub on: bool,
+    /// Frames a second.
+    pub rate: u32,
+    /// Which of the mixer's chains it is, and how many there are: those that are
+    /// there when the sound begins take turns with it.
+    pub turn: (usize, usize),
+}
+
 /// Has a thread start the plug-ins of `site` ([`plugins`]) and look after them.
 /// Those that do not start are tried again until they do.
 pub fn open(
     id: InsertId,
     site: &PluginsSite,
-    on: bool,
-    rate: u32,
+    set: Set,
     places: &Places,
 ) -> io::Result<(Seat<LiveChain>, Hand)> {
+    let Set { on, rate, turn } = set;
     let (way, seat) = Seat::new(rate);
     let known = Arc::new(Mutex::new(Known {
         on,
@@ -125,6 +136,7 @@ pub fn open(
         id: id.clone(),
         site: site.clone(),
         rate,
+        turn,
         places: places.clone(),
         way,
         keeper: None,
@@ -217,6 +229,7 @@ struct Watch {
     id: InsertId,
     site: PluginsSite,
     rate: u32,
+    turn: (usize, usize),
     places: Places,
     /// To the chain's place in the sound.
     way: Producer<LiveChain>,
@@ -266,9 +279,13 @@ impl Watch {
     fn start(&mut self) -> Result<(), String> {
         let plugins = plugins(&self.id, &self.site, &self.places.plugins)?;
         let (files, plugins): (Vec<_>, Vec<_>) = plugins.into_iter().unzip();
-        let (sound, keeper) =
-            LiveChain::open(&self.places.application, &plugins, self.rate, QUANTUM)
-                .map_err(|error| error.to_string())?;
+        let Places {
+            application, room, ..
+        } = &self.places;
+        let (mut sound, keeper) = LiveChain::open(application, &plugins, self.rate, QUANTUM, room)
+            .map_err(|error| error.to_string())?;
+        let (place, of) = self.turn;
+        sound.take_turn(place, of);
         let keeper = Arc::new(keeper);
         self.files = files;
         self.saved = plugins.into_iter().map(|plugin| plugin.state).collect();

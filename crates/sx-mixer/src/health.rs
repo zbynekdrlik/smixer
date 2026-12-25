@@ -33,7 +33,6 @@ impl Count {
 pub struct Judge {
     lost: Count,
     blocks: Count,
-    overruns: Count,
     broken: Count,
     missed: Count,
 }
@@ -52,12 +51,15 @@ impl Judge {
                     "the sound thread came too late in the last minute, and sound was lost".into(),
                 );
             }
-            if self.overruns.rose(now, dante.overruns) {
+            // A block that takes long is no fault as long as there is time in
+            // hand: beside other programs the thread is held up all the time.
+            if dante.behind_us * 2 > dante.in_hand_us && dante.in_hand_us > 0 {
                 say(
                     Health::Warn,
                     format!(
-                        "computing took too long in the last minute; the longest block took {} us",
-                        dante.longest_us
+                        "the sound thread was {} ms behind within a minute; from {} ms on sound is lost",
+                        dante.behind_us / 1_000,
+                        dante.in_hand_us / 1_000
                     ),
                 );
             }
@@ -372,18 +374,39 @@ mod tests {
     }
 
     #[test]
+    fn a_sound_thread_that_is_behind_is_told_from_half_of_its_time_on() {
+        let told = |behind_us, in_hand_us| {
+            let mut status = good();
+            let dante = status.dante.as_mut().unwrap();
+            (dante.behind_us, dante.in_hand_us) = (behind_us, in_hand_us);
+            // Blocks that take long are none of it.
+            (dante.overruns, dante.longest_us) = (1_000, 9_000);
+            said(status)
+        };
+        for quiet in [(0, 40_000), (20_000, 40_000), (9_000, 0)] {
+            assert_eq!(told(quiet.0, quiet.1), (Health::Ok, vec![]));
+        }
+        assert_eq!(
+            told(23_456, 40_000),
+            (
+                Health::Warn,
+                vec![
+                    "the sound thread was 23 ms behind within a minute; \
+                     from 40 ms on sound is lost"
+                        .to_string()
+                ]
+            )
+        );
+    }
+
+    #[test]
     fn what_was_lost_is_told_for_a_minute() {
         type Change = fn(&mut Status, u64);
-        let cases: [(Change, Health, &str); 5] = [
+        let cases: [(Change, Health, &str); 4] = [
             (
                 |status, n| status.dante.as_mut().unwrap().lost_blocks = n,
                 Health::Bad,
                 "the sound thread came too late",
-            ),
-            (
-                |status, n| status.dante.as_mut().unwrap().overruns = n,
-                Health::Warn,
-                "computing took too long",
             ),
             (
                 |status, n| status.lost_frames = n,
