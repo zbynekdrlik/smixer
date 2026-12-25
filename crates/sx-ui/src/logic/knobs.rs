@@ -501,13 +501,26 @@ mod tests {
         let (gate, compressor, equaliser) = (gate(), compressor(), equaliser());
         let threshold = knob(&gate, "Threshold");
         let read = ["-42", " -41,55 dB", "+3", "20", "soon", "", "-"].map(|t| threshold.read(t));
-        let wanted = [Some(-42.0), Some(-41.6), Some(3.0), Some(6.0), None, None, None];
+        let wanted = [
+            Some(-42.0),
+            Some(-41.6),
+            Some(3.0),
+            Some(6.0),
+            None,
+            None,
+            None,
+        ];
         assert_eq!(read, wanted);
         assert_eq!(knob(&gate, "Hold").read("1 k"), Some(1.0));
         let ratio = knob(&compressor, "Ratio");
         assert_eq!(
             ["4,5 : 1", "INF : 1", "20", "0"].map(|text| ratio.read(text)),
-            [Some(4.5), Some(f64::INFINITY), Some(f64::INFINITY), Some(1.0)]
+            [
+                Some(4.5),
+                Some(f64::INFINITY),
+                Some(f64::INFINITY),
+                Some(1.0)
+            ]
         );
         assert_eq!(threshold.read("inf"), None);
         let bell = knob(&equaliser, "3 bell");
@@ -555,7 +568,10 @@ mod tests {
         assert_eq!(of(&DeviceSettings::Gate(gate)).0, [92.0, 69.0, 0.0]);
         // Turned round, and by another sound: what it does to its own.
         (gate.flip, gate.keyed) = (true, true);
-        assert_eq!(of(&DeviceSettings::Gate(gate)), ([0.0, 0.0, 69.0], [0.0; 3]));
+        assert_eq!(
+            of(&DeviceSettings::Gate(gate)),
+            ([0.0, 0.0, 69.0], [0.0; 3])
+        );
         // 36 dB over the threshold are 9 at a ratio of 4; 3 dB more come out.
         let (line, rest) = of(&compressor());
         assert_eq!((line, rest), ([88.2, 42.2, 30.7], diagonal));
@@ -564,7 +580,10 @@ mod tests {
         let bell = turned(&bell, 9, 0.0);
         let (line, rest) = of(&bell);
         assert_eq!((line[0], rest), (92.0, [46.0; 3]));
-        assert!((line[1] - 69.0).abs() < 1.0 && (line[2] - 46.0).abs() < 0.5, "{line:?}");
+        assert!(
+            (line[1] - 69.0).abs() < 1.0 && (line[2] - 46.0).abs() < 0.5,
+            "{line:?}"
+        );
     }
 
     #[test]

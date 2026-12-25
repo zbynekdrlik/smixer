@@ -3,18 +3,18 @@
 use leptos::prelude::*;
 use sx_proto::Fader;
 
+use crate::below::Below;
 use crate::link::{Entry, Link};
-use crate::list::List;
-use crate::logic::{headline, ms, number, plugins};
+use crate::logic::{headline, heard, ms, number, plugins};
 use crate::login::Login;
-use crate::side::Side;
+use crate::tracks::Tracks;
 
-/// What the panel at the side shows.
+/// The track whose way is shown.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Shown {
-    /// The engine itself, and what is wrong.
+    /// What goes out, with the engine itself and what is wrong.
     #[default]
-    Engine,
+    Stream,
     Of(Fader),
 }
 
@@ -44,10 +44,8 @@ fn Desk() -> impl IntoView {
             <Show when=move || !link.there.get()>
                 <div class="gone" role="alert">"The server does not answer. Looking for it."</div>
             </Show>
-            <div class="body">
-                <List />
-                <Side />
-            </div>
+            <Tracks />
+            <Below />
             {refused}
         </main>
     }
@@ -72,7 +70,11 @@ fn Top() -> impl IntoView {
         link.server
             .with(|server| link.status.with(|status| headline(server, status.as_ref())))
     });
-    let engine = move |_| shown.set(Shown::Engine);
+    let engine = move |_| shown.set(Shown::Stream);
+    let ears = move || {
+        link.state
+            .with(|state| link.desk.with(|desk| heard(desk, &state.listen)))
+    };
     let clock = move || {
         let there = link
             .status
@@ -105,6 +107,7 @@ fn Top() -> impl IntoView {
             <button class=move || format!("state {}", head.get().0) data-testid="state" on:click=engine>
                 {move || head.get().1}
             </button>
+            <Fact name="Headphones get" value=Signal::derive(ears) />
             <Fact name="Clock" value=Signal::derive(clock) />
             <Fact name="Total delay" value=Signal::derive(total) />
             <Fact name="Plug-ins" value=Signal::derive(running) />

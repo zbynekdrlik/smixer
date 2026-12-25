@@ -5,7 +5,8 @@ pub mod knobs;
 
 use sx_proto::{
     ChainState, ChainStatus, Desk, DeviceSettings, FADER_MAX_DB, FADER_MIN_DB, Health, InsertId,
-    InsertView, Listen, Place, SILENCE_DB, ServerView, SourceView, State, Status, StripView, Values,
+    InsertView, Listen, Place, SILENCE_DB, ServerView, SourceView, State, Status, StripView,
+    Values,
 };
 
 /// The lowest place of a fader on the page; there it is closed.
