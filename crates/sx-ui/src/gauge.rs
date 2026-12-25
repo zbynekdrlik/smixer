@@ -5,7 +5,7 @@ use leptos::prelude::*;
 use sx_proto::{Command, StripView};
 
 use crate::link::Link;
-use crate::logic::input::{FINE, Input, along, lately, number, signed, spring, told};
+use crate::logic::input::{FINE, Input, along, lately, signed, spring, told};
 
 /// The trim of the source that a strip is heard from.
 pub fn trim_of(link: Link, strip: &StripView) -> f64 {
@@ -28,6 +28,7 @@ pub fn strip_lately(link: Link, nth: usize, strip: &StripView) -> Input {
         now: None,
         lately: was.map(|was| was + trim_of(link, strip)),
         point,
+        untold: link.is_older(),
     }
 }
 
@@ -56,6 +57,7 @@ pub fn group_input(link: Link, nth: usize, id: String) -> Signal<Input> {
         point: link
             .state
             .with(|state| state.submasters.get(&id)?.point_lufs),
+        untold: link.is_older(),
     });
     Signal::derive(move || {
         let voice = link
@@ -71,11 +73,6 @@ pub fn group_input(link: Link, nth: usize, id: String) -> Signal<Input> {
 /// Whether what comes now is at its point.
 pub fn is_fine(input: &Input) -> bool {
     input.off_now().is_some_and(|off| off.abs() <= FINE)
-}
-
-/// What comes now, in words.
-pub fn now(input: &Input) -> String {
-    input.now.map_or("\u{2212}\u{221e}".into(), number)
 }
 
 /// The spring. Without a point there is none.

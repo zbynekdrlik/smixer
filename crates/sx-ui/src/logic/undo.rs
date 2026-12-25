@@ -25,31 +25,23 @@ pub fn back(
         strip.sources.iter().find(|one| one.id == source)
     };
     let of = |of: &Fader| match of {
-        Fader::Strip(id) => state
-            .strips
-            .get(id)
-            .map(|set| (set.fader_db, set.muted, set.point_lufs)),
-        Fader::Submaster(id) => state
-            .submasters
-            .get(id)
-            .map(|set| (set.fader_db, set.muted, set.point_lufs)),
+        Fader::Strip(id) => {
+            let set = state.strips.get(id);
+            set.map(|set| (set.muted, set.point_lufs))
+        }
+        Fader::Submaster(id) => {
+            let set = state.submasters.get(id);
+            set.map(|set| (set.muted, set.point_lufs))
+        }
     };
     Some(match command {
-        Command::Fader { of: fader, .. } => Command::Fader {
-            of: fader.clone(),
-            db: of(fader)?.0,
-        },
         Command::Mute { of: fader, .. } => Command::Mute {
             of: fader.clone(),
-            muted: of(fader)?.1,
+            muted: of(fader)?.0,
         },
         Command::Point { of: fader, .. } => Command::Point {
             of: fader.clone(),
-            lufs: of(fader)?.2,
-        },
-        Command::Pan { strip, .. } => Command::Pan {
-            strip: strip.clone(),
-            pan: state.strips.get(strip)?.pan,
+            lufs: of(fader)?.1,
         },
         Command::Choose { strip, .. } => Command::Choose {
             strip: strip.clone(),
@@ -78,7 +70,10 @@ pub fn back(
                 on,
             }
         }
-        Command::Listen { .. }
+        // Faders and pans are moved in fohmixer.
+        Command::Fader { .. }
+        | Command::Pan { .. }
+        | Command::Listen { .. }
         | Command::MeasureAgain
         | Command::Window { .. }
         | Command::Power { .. }
@@ -89,9 +84,7 @@ pub fn back(
 /// Whether two changes are about the same thing.
 fn same(one: &Command, other: &Command) -> bool {
     match (one, other) {
-        (Command::Fader { of: a, .. }, Command::Fader { of: b, .. })
-        | (Command::Point { of: a, .. }, Command::Point { of: b, .. }) => a == b,
-        (Command::Pan { strip: a, .. }, Command::Pan { strip: b, .. }) => a == b,
+        (Command::Point { of: a, .. }, Command::Point { of: b, .. }) => a == b,
         (
             Command::Trim {
                 strip: a,
@@ -158,6 +151,11 @@ impl Undo {
     pub fn take(&mut self) -> Option<Command> {
         self.0.pop().map(|(back, _)| back)
     }
+
+    /// Taking back failed: `back` can be tried again.
+    pub fn keep(&mut self, back: Command) {
+        self.0.push((back, f64::NEG_INFINITY));
+    }
 }
 
 #[cfg(test)]
@@ -206,16 +204,9 @@ mod tests {
             point_lufs: Some(-19.0),
         };
         state.submasters.insert("speech".into(), set);
-        let voice = state.strips.get_mut("voice").unwrap();
-        (voice.fader_db, voice.pan) = (-6.0, 0.5);
 
-        let fader = |of: Fader, db| Command::Fader { of, db };
         let mute = |of: Fader, muted| Command::Mute { of, muted };
         let point = |of: Fader, lufs| Command::Point { of, lufs };
-        let pan = |pan| Command::Pan {
-            strip: "voice".into(),
-            pan,
-        };
         let choose = |source: &str| Command::Choose {
             strip: "voice".into(),
             source: source.into(),
@@ -238,13 +229,10 @@ mod tests {
             ..settings
         };
         for (change, wanted) in [
-            (fader(strip(), 0.0), fader(strip(), -6.0)),
-            (fader(group.clone(), 0.0), fader(group.clone(), -2.0)),
             (mute(strip(), true), mute(strip(), false)),
             (mute(group.clone(), false), mute(group.clone(), true)),
             (point(strip(), Some(-20.0)), point(strip(), None)),
             (point(group.clone(), None), point(group, Some(-19.0))),
-            (pan(0.0), pan(0.5)),
             (choose("cable"), choose("radio")),
             (trim("radio", 9.0), trim("radio", -3.0)),
             (trim("cable", 9.0), trim("cable", 1.0)),
@@ -256,6 +244,10 @@ mod tests {
         }
         for change in [
             Command::MeasureAgain,
+            Command::Fader {
+                of: strip(),
+                db: 0.0,
+            },
             Command::Listen { to: Listen::Stream },
             Command::End,
             trim("gone", 0.0),
@@ -327,41 +319,34 @@ mod tests {
     }
 
     #[test]
-    fn faders_pans_and_points_move_as_one_too() {
+    fn points_move_as_one_too() {
         let group = Fader::Submaster("speech".into());
         let point = |of: &Fader, lufs| Command::Point {
             of: of.clone(),
             lufs: Some(lufs),
-        };
-        let fader = |of: &Fader, db| Command::Fader { of: of.clone(), db };
-        let pan = |strip: &str, pan| Command::Pan {
-            strip: strip.into(),
-            pan,
         };
         let mut undo = Undo::default();
         for change in [
             point(&strip(), -1.0),
             point(&strip(), -2.0),
             point(&group, -3.0),
-            fader(&strip(), -1.0),
-            fader(&strip(), -2.0),
-            fader(&group, -3.0),
-            pan("voice", 0.1),
-            pan("voice", 0.2),
-            pan("band", 0.3),
         ] {
             undo.did(change, 0.0);
         }
         let taken: Vec<_> = std::iter::from_fn(|| undo.take()).collect();
-        let wanted = [
-            pan("band", 0.3),
-            pan("voice", 0.1),
-            fader(&group, -3.0),
-            fader(&strip(), -1.0),
-            point(&group, -3.0),
-            point(&strip(), -1.0),
-        ];
-        assert_eq!(taken, wanted);
+        assert_eq!(taken, [point(&group, -3.0), point(&strip(), -1.0)]);
+    }
+
+    #[test]
+    fn what_could_not_be_taken_back_stays() {
+        let mut undo = Undo::default();
+        undo.did(trim("radio", 1.0), 0.0);
+        let back = undo.take().unwrap();
+        undo.keep(back);
+        // It is a change of its own, whatever comes next.
+        undo.did(trim("radio", 2.0), 0.0);
+        assert_eq!(undo.take(), Some(trim("radio", 2.0)));
+        assert_eq!(undo.take(), Some(trim("radio", 1.0)));
     }
 
     #[test]

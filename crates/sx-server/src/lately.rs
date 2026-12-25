@@ -22,17 +22,22 @@ pub struct Lately {
 
 /// What a strip is heard from.
 struct Input {
-    source: usize,
+    /// The source's id.
+    source: Option<String>,
     trim_db: f64,
     /// When one of them changed.
     changed: Option<Instant>,
-    /// The source changed, and no value was taken since.
-    anew: bool,
 }
 
 impl Lately {
     pub fn history(&self) -> &History {
         &self.history
+    }
+
+    /// The mixer is set to `state` at `now`. Gives what the pages have to know at
+    /// once: a strip that is heard from another source has no past.
+    pub fn set(&mut self, now: Instant, desk: &Desk, state: &State) -> Option<ToPage> {
+        self.look(now, desk, state).then(|| self.whole())
     }
 
     /// The engine told `values` at `now`. Gives what the pages have to know, when
@@ -44,15 +49,6 @@ impl Lately {
         state: &State,
         values: &Values,
     ) -> Option<ToPage> {
-        let strips = desk.strips.iter().map(|strip| strip.id.clone()).collect();
-        let submasters = desk.submasters.iter().map(|one| one.id.clone()).collect();
-        let of = (strips, submasters);
-        if self.of != of {
-            *self = Self {
-                of,
-                ..Self::default()
-            };
-        }
         self.look(now, desk, state);
 
         let since = self.last.map(|last| now.duration_since(last));
@@ -68,7 +64,6 @@ impl Lately {
         let silent = Heard {
             strips: vec![None; desk.strips.len()],
             submasters: vec![None; desk.submasters.len()],
-            anew: Vec::new(),
         };
         for _ in 1..steps.min(u64::from(HISTORY_S / HEARD_S)) {
             self.history.hear(&silent);
@@ -78,43 +73,58 @@ impl Lately {
         Some(if steps == 1 && since.is_some() {
             ToPage::Heard(heard)
         } else {
-            ToPage::History(self.history.clone())
+            self.whole()
         })
     }
 
-    /// Notes what changed on the inputs.
-    fn look(&mut self, now: Instant, desk: &Desk, state: &State) {
+    fn whole(&self) -> ToPage {
+        ToPage::History(self.history.clone())
+    }
+
+    /// Notes what changed on the inputs, and whether a strip lost its past.
+    fn look(&mut self, now: Instant, desk: &Desk, state: &State) -> bool {
+        let strips = desk.strips.iter().map(|strip| strip.id.clone()).collect();
+        let submasters = desk.submasters.iter().map(|one| one.id.clone()).collect();
+        let of = (strips, submasters);
+        if self.of != of {
+            *self = Self {
+                of,
+                ..Self::default()
+            };
+        }
         let first = self.inputs.is_empty();
+        let mut lost = false;
         for (nth, strip) in desk.strips.iter().enumerate() {
-            let source = state.chosen(strip);
-            let trim_db = strip.sources.get(source);
-            let trim_db = trim_db.map_or(0.0, |source| state.trim_db(&strip.id, source));
+            let source = strip.sources.get(state.chosen(strip));
+            let trim_db = source.map_or(0.0, |source| state.trim_db(&strip.id, source));
+            let source = source.map(|source| source.id.clone());
             if first {
                 self.inputs.push(Input {
                     source,
                     trim_db,
                     changed: None,
-                    anew: false,
                 });
                 continue;
             }
             let Some(input) = self.inputs.get_mut(nth) else {
                 continue;
             };
-            if (input.source, input.trim_db) != (source, trim_db) {
-                input.anew |= input.source != source;
+            if input.source != source
+                && let Some(past) = self.history.strips.get_mut(nth)
+            {
+                past.clear();
+                lost = true;
+            }
+            if (&input.source, input.trim_db) != (&source, trim_db) {
                 input.changed = Some(now);
                 (input.source, input.trim_db) = (source, trim_db);
             }
         }
+        lost
     }
 
-    fn heard(&mut self, now: Instant, values: &Values) -> Heard {
-        let mut anew = Vec::new();
-        let strips = self.inputs.iter_mut().enumerate().map(|(nth, input)| {
-            if std::mem::take(&mut input.anew) {
-                anew.push(nth);
-            }
+    fn heard(&self, now: Instant, values: &Values) -> Heard {
+        let strips = self.inputs.iter().enumerate().map(|(nth, input)| {
             if input
                 .changed
                 .is_some_and(|at| now.duration_since(at) < MIXED)
@@ -130,7 +140,6 @@ impl Lately {
         Heard {
             strips,
             submasters: submasters.collect(),
-            anew,
         }
     }
 }
@@ -217,9 +226,9 @@ mod tests {
         (begun, lately, state)
     }
 
-    fn strip(told: Option<ToPage>) -> Option<(Option<f32>, Vec<usize>)> {
+    fn strip(told: Option<ToPage>) -> Option<Option<f32>> {
         match told? {
-            ToPage::Heard(heard) => Some((heard.strips[0], heard.anew)),
+            ToPage::Heard(heard) => Some(heard.strips[0]),
             other => panic!("{other:?}"),
         }
     }
@@ -229,7 +238,7 @@ mod tests {
         let (begun, mut lately, state) = begun();
         let mut hear = |ms: u32, voice| {
             let told = lately.hear(begun + MS * ms, &desk(), &state, &values(voice));
-            strip(told).map(|(value, _)| value)
+            strip(told)
         };
         assert_eq!(hear(1_999, Some(-1.0)), None);
         assert_eq!(hear(2_060, Some(-20.04)), Some(Some(-30.0)));
@@ -262,25 +271,44 @@ mod tests {
             strip(told)
         };
         assert_eq!(hear(1_000), None);
-        assert_eq!(hear(2_000), Some((None, vec![])));
-        assert_eq!(hear(4_499), Some((None, vec![])));
-        assert_eq!(hear(6_000), Some((Some(-30.0), vec![])));
+        assert_eq!(hear(2_000), Some(None));
+        assert_eq!(hear(4_499), Some(None));
+        assert_eq!(hear(6_000), Some(Some(-30.0)));
     }
 
     #[test]
     fn another_source_begins_anew() {
         let (begun, mut lately, _) = begun();
         let radio = state("radio", None);
+        // At once: what the page works out of the past and the new trim would
+        // be wrong until the next value.
+        let told = lately.set(begun + MS * 1_000, &desk(), &radio);
+        assert_eq!(told, Some(ToPage::History(lately.history().clone())));
+        assert!(lately.history().strips[0].is_empty());
+        assert_eq!(lately.set(begun + MS * 1_001, &desk(), &radio), None);
         let mut hear = |ms: u32| {
             let told = lately.hear(begun + MS * ms, &desk(), &radio, &values(Some(-14.0)));
             strip(told)
         };
-        assert_eq!(hear(1_000), None);
-        assert_eq!(hear(2_000), Some((None, vec![0])));
-        assert_eq!(hear(4_000), Some((None, vec![])));
-        assert_eq!(hear(6_000), Some((Some(-14.0), vec![])));
+        assert_eq!(hear(2_000), Some(None));
+        assert_eq!(hear(4_000), Some(None));
+        assert_eq!(hear(6_000), Some(Some(-14.0)));
         assert_eq!(lately.history().strips[0], [None, None, Some(-14.0)]);
         assert_eq!(lately.history().submasters[0].len(), 4);
+    }
+
+    #[test]
+    fn another_source_in_the_place_of_the_old_one_has_no_past() {
+        let (begun, mut lately, state) = begun();
+        let mut other = desk();
+        other.strips[0].sources[0].id = "satellite".into();
+        assert!(lately.set(begun + MS, &other, &state).is_some());
+        assert!(lately.history().strips[0].is_empty());
+        // Another trim takes nothing away.
+        let (begun, mut lately, _) = self::begun();
+        let higher = self::state("cable", Some(16.0));
+        assert_eq!(lately.set(begun + MS, &desk(), &higher), None);
+        assert_eq!(lately.history().strips[0].len(), 1);
     }
 
     #[test]

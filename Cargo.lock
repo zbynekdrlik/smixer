@@ -1181,8 +1181,8 @@ dependencies = [
 
 [[package]]
 name = "fohmixer-proto"
-version = "2.0.0"
-source = "git+https://github.com/zbynekdrlik/fohmixer?tag=v2.0.0#bc71e09fcecde295c8be8db6383a2227ee818dec"
+version = "2.1.0"
+source = "git+https://github.com/zbynekdrlik/fohmixer?tag=v2.1.0#9d61cc1765d5ee17c7b28c32e2eb769e5953cb91"
 dependencies = [
  "serde",
  "serde_json",

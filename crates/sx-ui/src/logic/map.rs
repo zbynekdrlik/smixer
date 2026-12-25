@@ -6,7 +6,7 @@
 
 use sx_proto::{ChainState, Desk, InsertId, InsertView, Place, State, Status};
 
-use super::{Doing, brief, chain, device, late_ms_of, way};
+use super::{Doing, brief, chain, device, late_ms_of, takes_ms, way};
 
 /// So wide is a device at least, for its name to have room.
 const BLOCK: f64 = 7.5;
@@ -16,8 +16,9 @@ const WIDE: f64 = 10.5;
 const BEND: f64 = 6.0;
 /// Where a group without devices is together.
 const TOGETHER: f64 = 96.0;
-/// How high a muted row is, compared with one that is heard.
-pub const LOW: f64 = 0.45;
+/// How high a muted row is, compared with one that is heard: its name unmutes
+/// it, so a finger has to find it.
+pub const LOW: f64 = 0.65;
 
 /// A device on a way.
 #[derive(Clone, Debug, PartialEq)]
@@ -69,6 +70,8 @@ impl Row {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Group {
     pub nth: usize,
+    /// The whole of it is muted, whatever its strips are.
+    pub muted: bool,
     /// How high it is: a row that is heard counts 1.
     pub weight: f64,
     pub rows: Vec<Row>,
@@ -117,8 +120,10 @@ pub fn map(desk: &Desk, state: &State, status: Option<&Status>) -> Vec<Group> {
             (Some(first), Some(last)) => f64::midpoint(first.middle(), last.middle()),
             _ => 50.0,
         };
+        let set = state.submasters.get(&submaster.id);
         Group {
             nth,
+            muted: set.is_some_and(|set| set.muted),
             weight,
             rows,
             join,
@@ -211,9 +216,9 @@ fn blocks(desk: &Desk, state: &State, status: Option<&Status>, at: &Place) -> Ve
             _ => Doing::Out,
         };
         Block {
+            ms: takes_ms(status, &id, insert),
             id,
             name: brief(insert),
-            ms: chain.map_or(0.0, |chain| chain.latency_ms),
             doing,
             left: 0.0,
             wide: 0.0,
@@ -262,7 +267,7 @@ pub fn times(desk: &Desk) -> Vec<(f64, String)> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{desk, state, status};
+    use super::super::tests::{desk, state, status, wall};
     use super::*;
     use sx_proto::StripView;
 
@@ -397,11 +402,11 @@ mod tests {
         let of = |group: &Group| group.rows.iter().map(|row| row.strip).collect::<Vec<_>>();
         assert_eq!((of(&groups[0]), of(&groups[1])), (vec![0, 1, 2], vec![3]));
         let group = &groups[0];
-        near(group.weight, 2.45);
-        near(group.rows[0].high, 100.0 / 2.45);
-        near(group.rows[2].top, 200.0 / 2.45);
-        near(group.rows[2].high, 45.0 / 2.45);
-        near(group.middle, 100.0 / 2.45);
+        near(group.weight, 2.65);
+        near(group.rows[0].high, 100.0 / 2.65);
+        near(group.rows[2].top, 200.0 / 2.65);
+        near(group.rows[2].high, 65.0 / 2.65);
+        near(group.middle, 100.0 / 2.65);
         near(groups[1].join, 96.0);
         near(groups[2].middle, 50.0);
         // When nothing is heard, in the middle of all.
@@ -409,6 +414,30 @@ mod tests {
             state.strips.insert(id.into(), muted.clone());
         }
         near(map(&desk, &state, None)[0].middle, 50.0);
+        // The whole group is another matter.
+        let mute = |id: &str, muted| {
+            let set = sx_proto::SubmasterState {
+                fader_db: 0.0,
+                muted,
+                point_lufs: None,
+            };
+            (id.to_owned(), set)
+        };
+        state.submasters = [mute("speech", true), mute("band", false)].into();
+        let muted = map(&desk, &state, None);
+        assert_eq!(
+            muted.iter().map(|g| g.muted).collect::<Vec<_>>(),
+            [true, false, false]
+        );
+    }
+
+    #[test]
+    fn a_device_of_ours_takes_its_look_ahead() {
+        let mut desk = desk();
+        desk.strips[0].inserts.push(wall());
+        let groups = map(&desk, &state(), Some(&status()));
+        let last = groups[0].rows[0].blocks.last().unwrap();
+        assert_eq!((&*last.name, last.ms), ("WALL", 10.0));
     }
 
     #[test]

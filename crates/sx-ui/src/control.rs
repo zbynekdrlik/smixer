@@ -116,10 +116,11 @@ pub fn Turn(knob: Signal<Knob>, set: impl Fn(f64) + Copy + 'static) -> impl Into
                 prop:value=words
                 on:focus:target=|event| event.target().select()
                 on:change:target=move |event| {
-                    match now().read(&event.target().value()) {
-                        Some(value) => set(value),
-                        None => event.target().set_value(&untrack(words)),
+                    if let Some(value) = now().read(&event.target().value()) {
+                        set(value);
                     }
+                    // It may be the value from before, which changes nothing.
+                    event.target().set_value(&untrack(words));
                 }
             />
         </div>
@@ -145,10 +146,10 @@ pub fn Stepper(
                 aria-label=label
                 prop:value=shown
                 on:change:target=move |event| {
-                    match read(&event.target().value(), range) {
-                        Some(value) => held.set(value),
-                        None => event.target().set_value(&untrack(shown)),
+                    if let Some(value) = read(&event.target().value(), range) {
+                        held.set(value);
                     }
+                    event.target().set_value(&untrack(shown));
                 }
             />
             <button class="key" aria-label=format!("{label}: more") on:click=move |_| by(step)>"+"</button>

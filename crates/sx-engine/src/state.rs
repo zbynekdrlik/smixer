@@ -239,7 +239,7 @@ mod tests {
             SubmasterState {
                 fader_db: 1.0,
                 muted: false,
-                point_lufs: Some(-60.0),
+                point_lufs: Some(-40.0),
             },
         );
         saved.listen = Listen::Strip("voice".into());

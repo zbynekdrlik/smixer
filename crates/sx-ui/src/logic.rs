@@ -17,7 +17,7 @@ use sx_proto::{
 pub struct Way {
     /// It arrives later than the others by this.
     pub late: f64,
-    /// The network and our own devices.
+    /// The network and the sound card.
     pub net: f64,
     /// What smixer adds before the source's devices. Less than nothing: it is
     /// heard too late by that.
@@ -25,8 +25,8 @@ pub struct Way {
     /// What smixer adds behind the strip's fader, so that all faders act at the
     /// same moment.
     pub held: f64,
-    /// The plug-ins.
-    pub plugins: f64,
+    /// The devices.
+    pub devices: f64,
     /// All of it together, as it is to be.
     pub total: f64,
 }
@@ -72,26 +72,37 @@ pub fn way(desk: &Desk, state: &State, status: &Status, place: usize, nth: usize
         Place::Strip(id) => *id == strip.id,
         Place::Submaster(id) => *id == strip.submaster,
     };
-    let chains = status.chains.iter();
-    let plugins: f64 = chains
-        .filter(|chain| on_the_way(&chain.insert.at))
-        .map(|chain| chain.latency_ms)
+    let inserts = desk.all_inserts().filter(|(id, _)| on_the_way(&id.at));
+    let devices: f64 = inserts
+        .map(|(id, insert)| takes_ms(Some(status), &id, insert))
         .sum();
     let late = state.late_ms(&strip.id, source);
     Some(Way {
         late,
-        net: (desk.total_ms - late - before - held - plugins).max(0.0),
+        net: (desk.total_ms - late - before - held - devices).max(0.0),
         before,
         held,
-        plugins,
+        devices,
         total: desk.total_ms,
     })
 }
 
-/// A plug-in's name without its maker's prefix.
+/// The name of a plug-in without its maker's word: `smart:comp 2` is `comp 2`,
+/// and so is its file, `smartcomp2`.
 #[must_use]
-pub fn short(name: &str) -> &str {
-    name.split_once(':').map_or(name, |(_, short)| short).trim()
+pub fn short(name: &str) -> String {
+    let name = name.split_once(':').map_or(name, |(_, short)| short).trim();
+    let rest = match name.split_at_checked(5) {
+        Some((maker, rest)) if maker.eq_ignore_ascii_case("smart") && !rest.is_empty() => rest,
+        _ => name,
+    };
+    let number = rest.trim_start_matches(char::is_alphabetic);
+    let word = &rest[..rest.len() - number.len()];
+    if !word.is_empty() && number.starts_with(|first: char| first.is_ascii_digit()) {
+        format!("{word} {number}")
+    } else {
+        rest.to_owned()
+    }
 }
 
 /// How a device of ours is called.
@@ -123,6 +134,18 @@ pub fn brief(insert: &InsertView) -> String {
         InsertView::Compressor { .. } => "COMP".into(),
         InsertView::BrickWall { .. } => "WALL".into(),
         InsertView::Equaliser { .. } => "EQ".into(),
+    }
+}
+
+/// What a device takes, in milliseconds: a chain of plug-ins as it says itself,
+/// one of ours its look-ahead.
+#[must_use]
+pub fn takes_ms(status: Option<&Status>, id: &InsertId, insert: &InsertView) -> f64 {
+    match insert.site() {
+        Some(ours) => ours.look_ahead_ms(),
+        None => status
+            .and_then(|status| chain(status, id))
+            .map_or(0.0, |chain| chain.latency_ms),
     }
 }
 
@@ -260,41 +283,6 @@ pub fn ms(value: f64) -> String {
     format!("{:.1} ms", (value * 10.0).round() / 10.0 + 0.0)
 }
 
-/// A gain in dB as it is written, with its sign.
-#[must_use]
-pub fn gain(db: f64) -> String {
-    let db = (db * 10.0).round() / 10.0 + 0.0;
-    if db > 0.0 {
-        format!("+{db:.1} dB")
-    } else {
-        format!("{db:.1} dB")
-    }
-}
-
-/// A level or a loudness; a dash for nothing.
-#[must_use]
-pub fn number(value: Option<f32>) -> String {
-    match value {
-        Some(value) if value > SILENCE_DB => format!("{value:.1}"),
-        _ => "-".into(),
-    }
-}
-
-/// Where a pan stands.
-#[must_use]
-pub fn pan(value: f64) -> String {
-    let percent = (value * 50.0).round();
-    if percent == 0.0 {
-        "centre".into()
-    } else {
-        format!(
-            "{} {}",
-            percent.abs(),
-            if percent < 0.0 { "L" } else { "R" }
-        )
-    }
-}
-
 /// How much of a meter is lit, from 0 to 1: 60 dB up to full scale.
 #[must_use]
 pub fn lit(peak: [f32; 2]) -> f32 {
@@ -335,22 +323,31 @@ pub fn for_time(seconds: u64) -> String {
     }
 }
 
-/// The headline: how it is, in two or three words, and its colour's name.
+/// The headline: how it is, in two or three words, and its colour's name. `off`
+/// sounds do not come at their point, which is worth a word when nothing worse
+/// is.
 #[must_use]
-pub fn headline(server: &ServerView, status: Option<&Status>) -> (&'static str, &'static str) {
+pub fn headline(
+    server: &ServerView,
+    status: Option<&Status>,
+    off: usize,
+) -> (&'static str, String) {
+    let said = |class, words: &str| (class, words.to_owned());
     let Some(status) = status.filter(|_| server.engine.is_some()) else {
-        return ("bad", "ENGINE DOES NOT RUN");
+        return said("bad", "ENGINE DOES NOT RUN");
     };
     if !status.power {
-        return ("off", "SWITCHED OFF");
+        return said("off", "SWITCHED OFF");
     }
     if status.dante.is_none() {
-        return ("warn", "STARTING");
+        return said("warn", "STARTING");
     }
-    match status.health {
-        Health::Ok => ("ok", "ALL IS WELL"),
-        Health::Warn => ("warn", "LOOK HERE"),
-        Health::Bad => ("bad", "SOMETHING IS WRONG"),
+    match (status.health, off) {
+        (Health::Ok, 0) => said("ok", "ALL IS WELL"),
+        (Health::Ok, 1) => said("warn", "1 INPUT OFF ITS POINT"),
+        (Health::Ok, off) => ("warn", format!("{off} INPUTS OFF THEIR POINT")),
+        (Health::Warn, _) => said("warn", "LOOK HERE"),
+        (Health::Bad, _) => said("bad", "SOMETHING IS WRONG"),
     }
 }
 
@@ -449,6 +446,14 @@ pub(crate) mod tests {
         state
     }
 
+    /// A device of ours that looks 10 ms ahead.
+    pub(crate) fn wall() -> InsertView {
+        let settings = r#"{"threshold_db":-9.0,"ratio":null,"attack_ms":0.1,"release_ms":100.0,"look_ahead_ms":10.0}"#;
+        InsertView::BrickWall {
+            site: Some(serde_json::from_str(settings).unwrap()),
+        }
+    }
+
     pub(crate) fn status() -> Status {
         let strip = Place::Strip("voice".into());
         let elsewhere = Place::Strip("choir".into());
@@ -488,12 +493,17 @@ pub(crate) mod tests {
                 net: 50.0,
                 before: 40.0,
                 held: 20.0,
-                plugins: 220.0,
+                devices: 220.0,
                 total: 500.0
             })
         );
         // The cable does not go through the radio's own plug-ins.
-        assert_eq!(of(0).map(|way| (way.plugins, way.net)), Some((150.0, 50.0)));
+        assert_eq!(of(0).map(|way| (way.devices, way.net)), Some((150.0, 50.0)));
+        // What a device of ours takes is not the network's.
+        let mut ours = desk.clone();
+        ours.strips[0].inserts.push(wall());
+        let with = way(&ours, &state, &status, 0, 0).unwrap();
+        assert_eq!((with.devices, with.net), (160.0, 40.0));
         assert_eq!(of(2), None);
         assert_eq!(way(&desk, &state, &Status::default(), 0, 0), None);
         // The network takes no more because a source comes too late.
@@ -540,18 +550,6 @@ pub(crate) mod tests {
         assert_eq!(
             [ms(12.34), ms(-0.04), ms(500.0)],
             ["12.3 ms", "0.0 ms", "500.0 ms"]
-        );
-        assert_eq!(
-            [gain(1.25), gain(0.0), gain(-0.04), gain(-6.0)],
-            ["+1.3 dB", "0.0 dB", "0.0 dB", "-6.0 dB"]
-        );
-        assert_eq!(
-            [number(Some(-14.32)), number(Some(-120.0)), number(None)],
-            ["-14.3", "-", "-"]
-        );
-        assert_eq!(
-            [pan(0.0), pan(-1.0), pan(0.5), pan(0.004)],
-            ["centre", "50 L", "25 R", "centre"]
         );
     }
 
@@ -611,23 +609,26 @@ pub(crate) mod tests {
             engine: Some(EngineView::default()),
             ..ServerView::default()
         };
-        let say = |status: &Status| headline(&running, Some(status));
-        let gone = ("bad", "ENGINE DOES NOT RUN");
-        assert_eq!(headline(&ServerView::default(), Some(&status())), gone);
-        assert_eq!(headline(&running, None), gone);
-        assert_eq!(say(&Status::default()), ("off", "SWITCHED OFF"));
+        let say = |status: &Status, off| headline(&running, Some(status), off);
+        let is = |class, words: &str| (class, words.to_owned());
+        let gone = is("bad", "ENGINE DOES NOT RUN");
+        assert_eq!(headline(&ServerView::default(), Some(&status()), 1), gone);
+        assert_eq!(headline(&running, None, 0), gone);
+        assert_eq!(say(&Status::default(), 1), is("off", "SWITCHED OFF"));
         let starting = Status {
             power: true,
             ..Status::default()
         };
-        assert_eq!(say(&starting), ("warn", "STARTING"));
-        for (health, class) in [
-            (Health::Ok, "ok"),
-            (Health::Warn, "warn"),
-            (Health::Bad, "bad"),
+        assert_eq!(say(&starting, 1), is("warn", "STARTING"));
+        for (health, off, class, words) in [
+            (Health::Ok, 0, "ok", "ALL IS WELL"),
+            (Health::Ok, 1, "warn", "1 INPUT OFF ITS POINT"),
+            (Health::Ok, 3, "warn", "3 INPUTS OFF THEIR POINT"),
+            (Health::Warn, 3, "warn", "LOOK HERE"),
+            (Health::Bad, 3, "bad", "SOMETHING IS WRONG"),
         ] {
             let status = Status { health, ..status() };
-            assert_eq!(say(&status).0, class);
+            assert_eq!(say(&status, off), is(class, words));
         }
     }
 
@@ -649,7 +650,18 @@ pub(crate) mod tests {
             inside(std::slice::from_ref(speech), 1),
             "behind comp 2 and limit"
         );
-        assert_eq!(short("Plain"), "Plain");
+        for (name, brief) in [
+            ("Plain", "Plain"),
+            ("smart:comp 2", "comp 2"),
+            ("smartcomp2", "comp 2"),
+            ("smartEQ4", "EQ 4"),
+            ("smartdeess", "deess"),
+            ("smart", "smart"),
+            ("sx-testplug", "sx-testplug"),
+            ("1176", "1176"),
+        ] {
+            assert_eq!(short(name), brief);
+        }
         assert_eq!(brief(speech), "COMP 2 + LIMIT");
         let gate = |keyed| InsertView::Gate { keyed, site: None };
         let ours = [

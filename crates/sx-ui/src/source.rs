@@ -11,13 +11,13 @@ use sx_proto::{
 use crate::app::{Place, Step, View, stream_loud};
 use crate::card::Device;
 use crate::control::{Headphones, Held, Stepper, listening};
-use crate::gauge::{Mend, Spring, group_input, is_fine, now, strip_input, trim_of};
+use crate::gauge::{Mend, Spring, group_input, is_fine, strip_input, trim_of};
 use crate::link::Link;
 use crate::logic::input::{
-    ABOVE, BELOW, FINE, Input, as_point, down, is_silent, lines, number, signed,
+    ABOVE, BELOW, FINE, Input, as_point, down, is_silent, lines, now, number, signed,
 };
-use crate::logic::{Way, arrives, brief, chain, device, inside, short, way, words};
-use crate::map::{Upright, level};
+use crate::logic::{Way, arrives, brief, chain, device, inside, short, takes_ms, way, words};
+use crate::map::{Upright, level, lowers};
 
 /// The lowest gain there is a mark for: none of a source that is used is lower.
 const LEAST_GAIN: f64 = -20.0;
@@ -73,6 +73,16 @@ fn view_one(desk: &Desk, one: &One) -> impl IntoView + use<> {
             })
         })
     };
+    // The devices of a source that is not heard any more are not on its way.
+    Effect::new(move |_| {
+        let now = shown.with_value(|(_, one)| places(one, source.get()));
+        let Step::Device(id) = place.step.get_untracked() else {
+            return;
+        };
+        if !now.contains(&Some(id.at)) {
+            place.step.set(Step::Input);
+        }
+    });
     let steps =
         move || shown.with_value(|(desk, one)| view_steps(desk, one, source.get(), input, way));
     let middle = move || {
@@ -224,6 +234,7 @@ fn view_device_step(
         view! { <small class:bad=bad>{words}</small> }.into_any()
     } else {
         let insert = insert.clone();
+        let told = lowers(&insert);
         let on = Memo::new(move |_| {
             link.state
                 .with(|state| device(state, &id, &insert).is_none_or(|(_, on)| on))
@@ -234,6 +245,7 @@ fn view_device_step(
                 .with(|v| v.inserts.get(nth?).map(|i| i.lowers_db));
             Some(match lowers {
                 _ if !on.get() => "off".into(),
+                _ if !told => "on".into(),
                 Some(db) => format!("lowers {} dB", number(f64::from(-db))),
                 None => "-".into(),
             })
@@ -250,9 +262,8 @@ fn view_device_step(
 /// The level between two steps, and the headphones for it.
 fn view_tap(desk: &Desk, at: &At, behind: usize) -> impl IntoView + use<> {
     let link = expect_context::<Link>();
-    let many = desk.all_inserts().count();
     // An engine before 0.9 tells no levels here, and cannot listen here.
-    let deaf = move || link.values.with(|values| values.inserts.len() != many);
+    let deaf = move || link.is_older();
     let words = match at {
         At::Submaster(_) if behind == 0 => "Listen to the whole group before its devices".into(),
         _ => format!("Listen {}", inside(desk.inserts(at), behind)),
@@ -306,6 +317,13 @@ fn view_gain(desk: &Desk, one: &One, nth: usize) -> impl IntoView + use<> {
         link.state
             .with(|state| state.strips.get(&id).is_some_and(|set| set.muted))
     });
+    let group = one.group.id.clone();
+    let group_muted = move || {
+        let muted = link
+            .state
+            .with(|state| state.submasters.get(&group).is_some_and(|set| set.muted));
+        muted.then(|| view! { <small class="bad">"THE GROUP IS MUTED"</small> })
+    };
     let of = Fader::Strip(one.strip.id.clone());
     let mute = move |_| {
         link.ask(Command::Mute {
@@ -361,6 +379,7 @@ fn view_gain(desk: &Desk, one: &One, nth: usize) -> impl IntoView + use<> {
         >
             {move || if muted.get() { "MUTED" } else { "MUTE" }}
         </button>
+        {group_muted}
         <small>"INPUT GAIN"</small>
         {gain}
         {sources}
@@ -512,7 +531,7 @@ fn Picture(
                 <span>
                     {move || {
                         if empty.get() {
-                            "Za posledných 10 minút tu nič neznelo."
+                            "Za posledných 10 minút tu nebolo nič silnejšie než \u{2212}40."
                         } else {
                             "Pri terajšom zosilnení. Pohni ním a pohne sa celá krivka."
                         }
@@ -556,7 +575,7 @@ fn view_time(way: &Way) -> impl IntoView + use<> {
         ("late", way.late, "mešká"),
         ("net", way.net, "sieť a zvuková karta"),
         ("wait", way.before, "čaká na ostatných"),
-        ("proc", way.plugins, "efekty"),
+        ("proc", way.devices, "efekty"),
         ("wait", way.held, "čaká, aby fadre zabrali naraz"),
     ];
     let bar = parts.iter().map(|(class, ms, _)| {
@@ -660,7 +679,7 @@ fn view_chain(id: InsertId, names: &[String]) -> impl IntoView + use<> {
             open,
         };
         let (open, close) = (window(true), window(false));
-        let name = short(name).to_owned();
+        let name = short(name);
         let said = name.clone();
         view! {
             <li>
@@ -738,14 +757,12 @@ fn view_why(desk: &Desk, one: &One, step: &Step) -> impl IntoView + use<> {
                 _ => &one.strip.name,
             };
             said.push(words::whose(&id.at, name));
-            let id = id.clone();
+            let (id, insert) = (id.clone(), insert.clone());
             let ms = Memo::new(move |_| {
-                link.status.with(|status| {
-                    let chain = chain(status.as_ref()?, &id);
-                    Some(chain.map_or(0.0, |chain| chain.latency_ms))
-                })
+                link.status
+                    .with(|status| takes_ms(status.as_ref(), &id, &insert))
             });
-            let takes = move || ms.get().map(words::takes);
+            let takes = move || words::takes(ms.get());
             let said = said.into_iter().map(|text| view! { <p>{text}</p> });
             return view! { {said.collect_view()} <p>{takes}</p> }.into_any();
         }

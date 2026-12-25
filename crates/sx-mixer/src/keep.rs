@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
-use sx_proto::{InsertId, State};
+use sx_proto::{InsertId, Listen, State};
 
 /// A change is written this long after it was made, together with those that
 /// followed it: a fader on its way makes hundreds.
@@ -104,7 +104,13 @@ impl Keep {
     /// Writes what changed at once.
     pub fn write(&mut self) -> io::Result<()> {
         if self.saved != self.written {
-            let text = serde_json::to_vec_pretty(&self.saved).map_err(io::Error::other)?;
+            let mut saved = self.saved.clone();
+            // An engine before 0.9 does not know the places inside a path, and
+            // would put the whole file aside.
+            if let Listen::Inside { .. } = saved.state.listen {
+                saved.state.listen = Listen::Stream;
+            }
+            let text = serde_json::to_vec_pretty(&saved).map_err(io::Error::other)?;
             replace(&self.file, &text)?;
             self.written = self.saved.clone();
         }
@@ -115,7 +121,7 @@ impl Keep {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sx_proto::{Listen, Place};
+    use sx_proto::Place;
 
     fn changed() -> Saved {
         Saved {
@@ -153,6 +159,22 @@ mod tests {
         keep.saved.power = true;
         keep.write().unwrap();
         assert!(Keep::open(file).unwrap().0.saved.power);
+    }
+
+    #[test]
+    fn an_older_engine_understands_what_is_written() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("state.json");
+        let (mut keep, _) = Keep::open(file.clone()).unwrap();
+        keep.saved = changed();
+        keep.saved.state.listen = Listen::Inside {
+            at: Place::Strip("voice".into()),
+            behind: 1,
+        };
+        keep.write().unwrap();
+        let written = Keep::open(file).unwrap().0.saved;
+        assert_eq!(written.state.listen, Listen::Stream);
+        assert_eq!(written.off, changed().off);
     }
 
     #[test]

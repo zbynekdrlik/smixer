@@ -14,8 +14,9 @@ pub const FADER_MAX_DB: f64 = 6.0;
 pub const FADER_MIN_DB: f64 = -90.0;
 /// What a source's level may be corrected by.
 pub const TRIM_DB: (f64, f64) = (-60.0, 40.0);
-/// What a strip's or a submaster's plug-ins may be tuned for, in LUFS.
-pub const POINT_LUFS: (f64, f64) = (-60.0, 0.0);
+/// What a strip's or a submaster's plug-ins may be tuned for, in LUFS. Under the
+/// lowest the engine takes a sound for a pause and tells no loudness.
+pub const POINT_LUFS: (f64, f64) = (-40.0, 0.0);
 /// How much later or earlier than the others a source may arrive.
 pub const LATE_MS: (f64, f64) = (-1000.0, 5000.0);
 

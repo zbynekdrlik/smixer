@@ -2,7 +2,7 @@
 //! sound engineer who did not build the mixer. The keys are in English, as in
 //! fohmixer.
 
-use sx_proto::{ChainState, ChainStatus, InsertView, Place};
+use sx_proto::{ChainState, ChainStatus, InsertView, POINT_LUFS, Place};
 
 use super::input::{Input, number};
 use super::{Way, short};
@@ -25,13 +25,20 @@ pub const LIMITER: &str = "Zachytí to, čo by bolo priveľmi hlasné. V bežnej
 /// How far the sound at the input is from its point, in a sentence.
 #[must_use]
 pub fn strength(input: &Input) -> String {
+    if input.untold {
+        return "Engine, ktorý beží, je starší než stránka a silu na vstupe neposiela. Vymeníš ho v ENGINE."
+            .into();
+    }
     let Some(point) = input.point else {
         return "LUFS. Bod ešte nie je určený: keď efekty hrajú dobre, stlač THIS IS THE POINT."
             .into();
     };
     let point = number(point);
     match input.off() {
-        None => format!("LUFS, vyladené na {point}. Teraz je tu ticho."),
+        None => format!(
+            "LUFS, vyladené na {point}. Teraz tu nie je nič silnejšie než {}.",
+            number(POINT_LUFS.0)
+        ),
         Some(_) if !input.is_off() => {
             format!("LUFS, na vyladenom bode {point}. Efekty dostávajú, čo majú.")
         }
@@ -47,12 +54,11 @@ pub fn strength(input: &Input) -> String {
 #[must_use]
 pub fn sync(way: &Way) -> String {
     let comes = if way.late.abs() < 0.05 {
-        "Tento zdroj prichádza medzi prvými".to_owned()
+        "Tento zdroj prichádza načas".to_owned()
     } else {
-        format!(
-            "Tento zdroj prichádza o {} ms neskôr než tie prvé",
-            number(way.late)
-        )
+        let how = if way.late < 0.0 { "skôr" } else { "neskôr" };
+        let by = number(way.late.abs());
+        format!("Tento zdroj prichádza o {by} ms {how}, než je bežné")
     };
     if way.is_too_late() {
         let by = number(-way.before);
@@ -70,7 +76,7 @@ pub fn sync(way: &Way) -> String {
 pub fn purpose(insert: &InsertView, key: Option<&str>) -> Vec<String> {
     match insert {
         InsertView::Plugins { names } => {
-            let mut said: Vec<_> = names.iter().map(|name| plugin(short(name)).into()).collect();
+            let mut said: Vec<_> = names.iter().map(|name| plugin(&short(name)).into()).collect();
             // Two of the same kind are explained once.
             said.dedup();
             said
@@ -170,6 +176,7 @@ mod tests {
             now: None,
             lately,
             point,
+            untold: false,
         })
     }
 
@@ -184,7 +191,13 @@ mod tests {
         );
         assert!(input(Some(-19.0), Some(-23.0)).contains("4.0 dB silnejšie"));
         assert!(input(Some(-23.5), Some(-23.0)).contains("na vyladenom bode"));
-        assert!(input(None, Some(-23.0)).ends_with("Teraz je tu ticho."));
+        let pause = format!("Teraz tu nie je nič silnejšie než {minus}40.0.");
+        assert!(input(None, Some(-23.0)).ends_with(&pause));
+        let older = Input {
+            untold: true,
+            ..Input::default()
+        };
+        assert!(strength(&older).contains("starší než stránka"));
         assert!(input(Some(-23.0), None).contains("nie je určený"));
     }
 
@@ -197,13 +210,14 @@ mod tests {
         };
         assert_eq!(
             sync(&way(0.0, 401.25)),
-            "Tento zdroj prichádza medzi prvými. Pred efektmi preto čaká 401.3 ms."
+            "Tento zdroj prichádza načas. Pred efektmi preto čaká 401.3 ms."
         );
         assert_eq!(
             sync(&way(199.0, 0.0)),
-            "Tento zdroj prichádza o 199.0 ms neskôr než tie prvé. Pred efektmi preto čaká 0.0 ms."
+            "Tento zdroj prichádza o 199.0 ms neskôr, než je bežné. Pred efektmi preto čaká 0.0 ms."
         );
         assert!(sync(&way(600.0, -12.0)).contains("o 12.0 ms priveľa"));
+        assert!(sync(&way(-5.0, 1.0)).contains("o 5.0 ms skôr, než"));
     }
 
     #[test]

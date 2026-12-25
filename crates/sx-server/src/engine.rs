@@ -9,8 +9,8 @@ use std::time::{Duration, Instant};
 use axum::extract::ws::Utf8Bytes;
 use iem_engine_proto::{FrameError, MAX_FRAME, negotiate, write_frame};
 use sx_proto::{
-    Command, Desk, EngineView, FromEngine, PROTO, ServerView, State, Status, ToEngine, ToPage,
-    Values,
+    Command, Desk, EngineView, FromEngine, History, PROTO, ServerView, State, Status, ToEngine,
+    ToPage, Values,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
@@ -124,7 +124,8 @@ impl Engine {
             now.desk.map(ToPage::Desk),
             now.state.map(ToPage::State),
             now.status.map(ToPage::Status),
-            Some(ToPage::History(history)),
+            // Nothing is known before an engine is there.
+            (history != History::default()).then_some(ToPage::History(history)),
         ];
         let now = messages.into_iter().flatten().filter_map(News::new);
         (now.collect(), news)
@@ -165,7 +166,12 @@ impl Engine {
         match &*news.message {
             ToPage::Server(server) => told.server = server.clone(),
             ToPage::Desk(desk) => told.desk = Some(desk.clone()),
-            ToPage::State(state) => told.state = Some(state.clone()),
+            ToPage::State(state) => {
+                told.state = Some(state.clone());
+                if let Some(desk) = &told.desk {
+                    more = lock(&self.lately).set(Instant::now(), desk, state);
+                }
+            }
             ToPage::Status(status) => {
                 if status.dante.is_none() {
                     told.values = None;

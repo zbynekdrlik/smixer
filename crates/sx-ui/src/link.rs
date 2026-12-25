@@ -227,7 +227,12 @@ impl Link {
     pub fn take_back(self) {
         let back = self.undo.try_update(Undo::take).flatten();
         if let Some(back) = back {
-            self.send(back, |_| {});
+            let again = back.clone();
+            self.send(back, move |done| {
+                if !done {
+                    self.undo.update(|undo| undo.keep(again));
+                }
+            });
         }
     }
 
@@ -302,6 +307,19 @@ fn address() -> Option<String> {
     let host = location.host().ok()?;
     let scheme = if secure { "wss" } else { "ws" };
     Some(format!("{scheme}://{host}/ws"))
+}
+
+impl Link {
+    /// Whether the engine that runs is older than 0.9, and tells neither the
+    /// strength at the inputs nor the levels between the devices. An update
+    /// leaves it as it is until somebody changes it.
+    pub fn is_older(self) -> bool {
+        let inserts = self.desk.with(|desk| desk.all_inserts().count());
+        self.values.with(|values| {
+            let told = !values.strips.is_empty();
+            told && values.inserts.len() != inserts
+        })
+    }
 }
 
 /// The time in milliseconds since the page was opened.

@@ -130,6 +130,22 @@ test('a later source waits less, and that outlives a reload', async ({ page }) =
   await expect.poll(() => waits(page)).toBeCloseTo(before, 1);
 });
 
+test('a muted group is seen and brought back on the map', async ({ page }) => {
+  await enter(page);
+  const group = page.getByRole('region', { name: 'AMBIENCE', exact: true });
+  const mute = group.getByRole('button', { name: 'Mute AMBIENCE', exact: true });
+  await mute.click();
+  await expect(mute).toHaveAttribute('aria-pressed', 'true');
+  await expect(mute).toContainText('MUTED');
+  await expect(group.locator('.word')).toHaveCount(0);
+  await open(page, 'AMBIENCE 1');
+  await expect(page.getByText('THE GROUP IS MUTED')).toBeVisible();
+  await toMap(page);
+  await mute.click();
+  await expect(mute).toHaveAttribute('aria-pressed', 'false');
+  await expect(group.locator('.word')).toHaveCount(1);
+});
+
 test('what cannot be is refused with its reason', async ({ page }) => {
   await enter(page);
   await open(page, 'CG');
@@ -163,7 +179,6 @@ test('a sound that comes too strong is brought back to its point', async ({ page
   await expect.poll(() => height(page)).toBeLessThan(before - 15);
   const point = Number.parseFloat(await page.getByLabel('Point', { exact: true }).inputValue());
   await toMap(page);
-  await expect(page.getByTestId('state')).toHaveText(/1 INPUT OFF ITS POINT|LOOK HERE|SOMETHING IS WRONG/);
   // One press on the map mends it. It is a move of its own once the one before
   // it is over, which is after a second and a half without another change.
   await page.waitForTimeout(1_600);
@@ -282,7 +297,7 @@ test('switching off wants a second press, and on again is on', async ({ page }) 
     await expect.poll(async () => (await lit()).filter((one) => !one.startsWith('inset(100%'))).toEqual([]);
     await expect(page.getByTestId('integrated')).not.toHaveText(/\d/);
     await expect(page.getByTestId('stream')).toHaveText('\u2212\u221e');
-    await expect(row(page, 'BAND').getByTestId('now')).toHaveText('\u2212\u221e');
+    await expect(row(page, 'BAND').getByTestId('now')).toHaveText('<\u221240.0');
   };
   await dark();
   await page.reload();

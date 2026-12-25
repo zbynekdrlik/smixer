@@ -1138,10 +1138,10 @@ fn what_the_inserts_are_tuned_for_is_kept_and_moves_nothing() {
         Fader::Submaster("room".into()),
     );
     rig.control.set_point(&voice, Some(-23.5)).unwrap();
-    rig.control.set_point(&room, Some(-60.0)).unwrap();
+    rig.control.set_point(&room, Some(-40.0)).unwrap();
     for (of, lufs, said) in [
         (&voice, Some(0.1), "at the inserts of 0.1"),
-        (&room, Some(-60.1), "the submaster \"room\""),
+        (&room, Some(-40.1), "the submaster \"room\""),
         (&voice, Some(f64::NAN), "the strip \"voice\""),
         (&Fader::Strip("room".into()), None, "there is no strip"),
         (
@@ -1155,7 +1155,7 @@ fn what_the_inserts_are_tuned_for_is_kept_and_moves_nothing() {
     }
     let state = rig.control.state();
     assert_eq!(state.strips["voice"].point_lufs, Some(-23.5));
-    assert_eq!(state.submasters["room"].point_lufs, Some(-60.0));
+    assert_eq!(state.submasters["room"].point_lufs, Some(-40.0));
     assert_eq!(state.strips["band"].point_lufs, None);
     rig.run(210_000, &|_, _| 0.125);
     assert_eq!(rig.stream(209_000), before);
