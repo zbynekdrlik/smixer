@@ -266,7 +266,7 @@ fn a_window_is_worked_and_the_settings_follow() {
         assert_eq!(gains(&said, lines[4]), [0.75], "{said}");
         for line in [
             "  not done: nothing of the plug-in is at 500, 5",
-            "  what it saves is different, 16 bytes",
+            "  what it saves is different, 32 bytes",
             "  0 Gain: times 0.500 > times 0.750",
             "  GetMessagePos: in the table of 1, asked 3 times, answered with the hand 3 times",
             "  TrackMouseEvent: in the table of 1, asked 1 times, answered with the hand 1 times",

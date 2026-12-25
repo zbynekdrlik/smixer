@@ -749,7 +749,10 @@ fn view_chain(id: InsertId, names: &[String]) -> impl IntoView + use<> {
             />
         </h3>
         <p class:bad=move || matches!(state.get(), Some(ChainState::Failed)) data-testid="health">
-            {move || now.with(|now| now.as_ref().map(words::health))}
+            {move || match now.get() {
+                Some(chain) => Some(words::health(&chain)),
+                None => link.status.with(Option::is_some).then(|| words::RESTS.into()),
+            }}
         </p>
         <ul class="windows">{windows}</ul>
     }
@@ -782,8 +785,11 @@ fn view_why(desk: &Desk, one: &One, step: &Step) -> impl IntoView + use<> {
             said.push(words::whose(&id.at, name));
             let (id, insert) = (id.clone(), insert.clone());
             let ms = Memo::new(move |_| {
-                link.status
-                    .with(|status| takes_ms(status.as_ref(), &id, &insert))
+                link.status.with(|status| {
+                    let status = status.as_ref();
+                    let known = insert.site().is_some() || chain(status?, &id).is_some();
+                    known.then(|| takes_ms(status, &id, &insert))
+                })
             });
             let takes = move || words::takes(ms.get());
             let said = said.into_iter().map(|text| view! { <p>{text}</p> });

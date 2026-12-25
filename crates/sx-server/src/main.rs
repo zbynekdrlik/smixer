@@ -66,7 +66,7 @@ fn main() -> ExitCode {
 fn pin(data: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
     let mut line = String::new();
     std::io::stdin().lock().read_line(&mut line)?;
-    set_pin(data, line.trim())?;
+    set_pin(data, &line)?;
     Ok(())
 }
 

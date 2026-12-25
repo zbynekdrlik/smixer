@@ -494,11 +494,19 @@ test('switching off wants a second press, and on again is on', async ({ page }) 
     await expect(page.getByTestId('integrated')).not.toHaveText(/\d/);
     await expect(page.getByTestId('stream')).toHaveText('\u2212\u221e');
     await expect(row(page, 'BAND').getByTestId('now')).toHaveText('<\u221240.0');
+    // Plug-ins that nobody asks for anything do not fail.
+    await expect(page.getByText('FAILS')).toHaveCount(0);
   };
   await dark();
   await page.reload();
   await expect(page.getByTestId('state')).toHaveText('SWITCHED OFF');
   await dark();
+  // A plug-in of it says why there is nothing to see.
+  await row(page, 'HAND 1').locator('..').getByRole('button', { name: /SX-TESTPLUG/ }).first().click();
+  await expect(page.getByTestId('health')).toHaveText('Mixér je vypnutý. Pluginy sa spustia s ním.');
+  await expect(page.getByText('Koľko času potrebuje, sa ukáže, keď beží.')).toBeVisible();
+  await expect(page.getByText('Nepotrebuje žiadny čas')).toHaveCount(0);
+  await toMap(page);
   await engine.click();
   await page.getByRole('button', { name: 'SWITCH ON' }).click();
   await expect(page.getByTestId('state')).toHaveText(/ALL IS WELL|LOOK HERE|SOMETHING IS WRONG/, {

@@ -324,12 +324,14 @@ fn view_block<O: Fn(leptos::ev::MouseEvent) + 'static>(
     let how = match block.doing {
         Doing::Works => format!("{:.0} ms", block.ms),
         Doing::Out => "OFF".into(),
+        Doing::Starts => "STARTS".into(),
         Doing::Fails => "FAILS".into(),
+        Doing::Rests => "\u{2212}".into(),
     };
     let state = match block.doing {
         Doing::Works => "",
-        Doing::Out => "out",
-        Doing::Fails => "fails",
+        Doing::Out | Doing::Rests => "out",
+        Doing::Starts | Doing::Fails => "fails",
     };
     let zero = if block.ms > 0.0 { "" } else { "zero" };
     view! {
