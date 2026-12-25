@@ -10,9 +10,9 @@ use sx_proto::{
 
 use crate::app::{Place, Step, View, stream_loud};
 use crate::card::Device;
-use crate::compare::tuning;
+use crate::compare::{can_tune, tuning};
 use crate::control::{Headphones, Held, Stepper, listening};
-use crate::gauge::{Mend, Spring, group_input, is_fine, strip_input, trim_of};
+use crate::gauge::{Mend, Spring, auto_of, group_input, is_fine, strip_input, trim_of};
 use crate::link::Link;
 use crate::logic::input::{
     ABOVE, BELOW, FINE, Input, as_point, down, is_silent, lines, now, number, signed,
@@ -339,6 +339,10 @@ fn view_gain(desk: &Desk, one: &One, nth: usize) -> impl IntoView + use<> {
         |state, strip, source| state.trim_db(strip, source),
         |strip, source, db| Command::Trim { strip, source, db },
     );
+    let adds = {
+        let (place, strip) = (one.nth, one.strip.clone());
+        Memo::new(move |_| auto_of(link, place, &strip))
+    };
     let at = places(one, nth)[0].clone();
     let peak = at.map(|at| level(desk, &at, 0));
     let marks = [40.0, 30.0, 20.0, 10.0, 0.0, -10.0, -20.0].map(|db: f64| {
@@ -354,6 +358,7 @@ fn view_gain(desk: &Desk, one: &One, nth: usize) -> impl IntoView + use<> {
         let words = move || format!("{} dB", signed(trim.shown()));
         view! {
             <strong class="db">{words}</strong>
+            {move || adds.get().map(|adds| view! { <small class="auto">{format!("AUTO {} dB", signed(adds))}</small> })}
             <span class="fader">
                 {peak.map(|peak| view! { <Upright peak=peak /> })}
                 <input
@@ -436,7 +441,11 @@ fn view_input(one: &One, input: Signal<Input>) -> impl IntoView + use<> {
         now: None,
         ..input.get()
     });
-    let trim = Memo::new(move |_| strip.with_value(|strip| trim_of(link, strip)));
+    let gain = Memo::new(move |_| {
+        strip.with_value(|strip| {
+            trim_of(link, strip) + auto_of(link, nth, strip).unwrap_or_default()
+        })
+    });
     let middle = Memo::new(move |_| {
         let input = judged.get();
         input.point.or(input.lately).unwrap_or(-23.0)
@@ -444,7 +453,7 @@ fn view_input(one: &One, input: Signal<Input>) -> impl IntoView + use<> {
     let path = move || {
         link.history.with(|history| {
             let strip = history.strips.get(nth);
-            strip.map(|strip| lines(strip, trim.get(), middle.get()))
+            strip.map(|strip| lines(strip, gain.get(), middle.get()))
         })
     };
     let empty = move || {
@@ -470,6 +479,14 @@ fn view_input(one: &One, input: Signal<Input>) -> impl IntoView + use<> {
         lufs: Some(lufs),
     });
     let known = Memo::new(move |_| judged.get().point.is_some());
+    let auto = Memo::new(move |_| judged.get().auto.is_some());
+    let can = can_tune(link);
+    let hold = move |_| {
+        link.ask(Command::Auto {
+            strip: strip.with_value(|strip| strip.id.clone()),
+            on: !auto.get_untracked(),
+        });
+    };
     view! {
         <h3>"Sila na vstupe, posledných 10 minút"</h3>
         <div class="says">
@@ -490,6 +507,18 @@ fn view_input(one: &One, input: Signal<Input>) -> impl IntoView + use<> {
             >
                 "THIS IS THE POINT"
             </button>
+            <Show when=move || can.get()>
+                <button
+                    class="key"
+                    class:on=auto
+                    aria-pressed=move || auto.get().to_string()
+                    title=words::AUTO
+                    disabled=move || !known.get()
+                    on:click=hold
+                >
+                    {move || if auto.get() { "AUTO: HOLDS IT, ±6 dB" } else { "AUTO: OFF" }}
+                </button>
+            </Show>
             <Show when=move || known.get()>
                 <span class="by">"Bod, LUFS" <Stepper label="Point" held=point range=POINT_LUFS step=0.5 /></span>
             </Show>

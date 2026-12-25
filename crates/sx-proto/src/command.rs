@@ -36,6 +36,12 @@ pub enum Command {
         source: String,
         db: f64,
     },
+    /// Has the mixer hold a strip's sound on its point by itself, or not any
+    /// more. What it added then becomes part of the trim, so that nothing jumps.
+    Auto {
+        strip: String,
+        on: bool,
+    },
     /// Keeps how loud the sound comes to a strip's or a submaster's inserts when
     /// they do what they were tuned for, in LUFS; nothing forgets it.
     Point {
@@ -99,6 +105,7 @@ impl Command {
     pub fn tunes(&self) -> bool {
         match self {
             Self::Trim { .. }
+            | Self::Auto { .. }
             | Self::Point { .. }
             | Self::Late { .. }
             | Self::Plugins { .. }

@@ -21,15 +21,21 @@ pub fn tuning(link: Link) -> Memo<TuningStatus> {
     })
 }
 
+/// Whether the engine can save, compare and hold an input: one from before 0.11
+/// cannot.
+pub fn can_tune(link: Link) -> Memo<bool> {
+    Memo::new(move |_| {
+        link.status
+            .with(|status| status.as_ref().is_some_and(|it| it.tuning.is_some()))
+    })
+}
+
 /// The two keys in the bar at the top. An engine that cannot save has none.
 #[component]
 pub fn CompareKeys() -> impl IntoView {
     let link = expect_context::<Link>();
     let now = tuning(link);
-    let can = Memo::new(move |_| {
-        link.status
-            .with(|status| status.as_ref().is_some_and(|it| it.tuning.is_some()))
-    });
+    let can = can_tune(link);
     let busy = move |now: &TuningStatus| now.is_saved || now.is_coming;
     let was_saved = Memo::new(move |_| now.with(|now| now.saved_at.is_some()));
     // What is saved already is not saved again.

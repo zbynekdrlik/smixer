@@ -6,9 +6,11 @@ use std::sync::atomic::Ordering::Relaxed;
 
 use sx_dsp::pan;
 
+use crate::auto::Hold;
 use crate::device::DeviceHand;
 use crate::ears::Ears;
 use crate::engine::{Path, Plan, Settings, SourceSettings, StripSettings, Tap};
+use crate::loudness::Loud;
 use crate::shared::{InsertShared, Shared};
 use crate::site::{Site, SiteError, SourceSite, StripSite, within};
 use crate::state::{as_set, fader, fader_db};
@@ -149,7 +151,13 @@ pub struct Control {
     devices: Vec<DeviceHand>,
     ears: Option<Ears>,
     shared: Arc<Shared>,
+    /// AUTO for every source of every strip.
+    holds: Vec<Vec<Hold>>,
 }
+
+/// What AUTO heard and what it adds, for every source.
+#[derive(Clone, Debug)]
+pub struct Auto(Vec<Vec<Hold>>);
 
 /// Where `place` is in the sound thread.
 fn path(site: &Site, place: &Place) -> Option<Path> {
@@ -168,8 +176,21 @@ fn path(site: &Site, place: &Place) -> Option<Path> {
     }
 }
 
-/// What the sound thread has to know of `state`.
-pub(crate) fn settings(site: &Site, state: &State, network: &Network) -> Settings {
+/// The place of the source that is heard.
+fn chosen(strip: &StripSite, set: Option<&StripState>) -> usize {
+    let mut sources = strip.sources.iter();
+    let place = sources.position(|source| set.is_some_and(|set| set.source == source.id));
+    place.unwrap_or(0)
+}
+
+/// What the sound thread has to know of `state`, with what the `holds` of AUTO
+/// add to the trims.
+pub(crate) fn settings(
+    site: &Site,
+    state: &State,
+    network: &Network,
+    holds: &[Vec<Hold>],
+) -> Settings {
     let strips = site.strips.iter().enumerate().map(|(place, strip)| {
         let set = state.strips.get(&strip.id);
         let (left, right) = pan(set.map_or(0.0, |s| s.pan));
@@ -177,16 +198,15 @@ pub(crate) fn settings(site: &Site, state: &State, network: &Network) -> Setting
             Some(set) if !set.muted => fader(set.fader_db),
             _ => 0.0,
         };
-        let chosen = strip
-            .sources
-            .iter()
-            .position(|source| set.is_some_and(|s| s.source == source.id));
+        let holds = holds.get(place).filter(|_| set.is_some_and(|set| set.auto));
         StripSettings {
             sides: [left * gain, right * gain],
-            source: chosen.unwrap_or(0),
+            source: chosen(strip, set),
             sources: (strip.sources.iter().enumerate())
                 .map(|(nth, source)| {
                     let (trim_db, late_ms) = as_set(source, set);
+                    let hold = holds.and_then(|holds| holds.get(nth));
+                    let trim_db = trim_db + hold.map_or(0.0, Hold::offset_db);
                     SourceSettings {
                         trim: 10_f64.powf(trim_db / 20.0),
                         late: frames(late_ms, site.rate) + network.receive(place, nth),
@@ -229,7 +249,11 @@ impl Control {
         ears: Ears,
         shared: Arc<Shared>,
     ) -> Self {
+        let holds = site.strips.iter();
         Self {
+            holds: holds
+                .map(|strip| vec![Hold::default(); strip.sources.len()])
+                .collect(),
             site,
             state,
             network,
@@ -259,7 +283,7 @@ impl Control {
     }
 
     fn tell(&mut self) {
-        let settings = settings(&self.site, &self.state, &self.network);
+        let settings = settings(&self.site, &self.state, &self.network, &self.holds);
         self.settings.write(settings);
     }
 
@@ -395,8 +419,9 @@ impl Control {
     ///
     /// Fails when there is no such strip or it has no such source.
     pub fn choose(&mut self, strip: &str, source: &str) -> Result<(), ChangeError> {
-        self.source(strip, source)?;
+        let (place, nth, _) = self.source(strip, source)?;
         self.strip(strip)?.source = source.to_owned();
+        self.hold(place, nth, Hold::begin);
         self.tell();
         Ok(())
     }
@@ -409,9 +434,131 @@ impl Control {
     pub fn set_trim(&mut self, strip: &str, source: &str, db: f64) -> Result<(), ChangeError> {
         let who = || format!("the source {source:?} of the strip {strip:?}");
         let db = within(who, "a trim (dB) of", db, TRIM_DB)?;
+        let (place, nth, _) = self.source(strip, source)?;
+        self.hold(place, nth, Hold::changed);
         self.set_source(strip, source, |set, site| {
             set.trim_db = Some(db).filter(|db| *db != site.trim_db);
         })
+    }
+
+    fn hold(&mut self, place: usize, nth: usize, what: fn(&mut Hold)) {
+        let hold = self.holds.get_mut(place).and_then(|it| it.get_mut(nth));
+        hold.into_iter().for_each(what);
+    }
+
+    /// AUTO: has the mixer hold a strip's sound on its point, within
+    /// [`AUTO_DB`](sx_proto::AUTO_DB) of the trim, or not any more. Then the trim
+    /// alone counts again; see also [`keep_auto`](Self::keep_auto).
+    ///
+    /// # Errors
+    ///
+    /// Fails when there is no such strip.
+    pub fn set_auto(&mut self, strip: &str, on: bool) -> Result<(), ChangeError> {
+        self.strip(strip)?.auto = on;
+        self.tell();
+        Ok(())
+    }
+
+    /// Makes what AUTO adds on a strip a part of the trims, so that nothing
+    /// jumps when it is switched off.
+    ///
+    /// # Errors
+    ///
+    /// Fails when there is no such strip.
+    pub fn keep_auto(&mut self, strip: &str) -> Result<(), ChangeError> {
+        if !self.strip(strip)?.auto {
+            return Ok(());
+        }
+        let strips = self.site.strips.iter().zip(&mut self.holds);
+        let mut trims = Vec::new();
+        for (site, holds) in strips.filter(|(site, _)| site.id == strip) {
+            let set = self.state.strips.get(strip);
+            for (source, hold) in site.sources.iter().zip(holds) {
+                let added = hold.take();
+                if added != 0.0 {
+                    let trim = ((as_set(source, set).0 + added) * 10.0).round() / 10.0;
+                    trims.push((source.id.clone(), trim.clamp(TRIM_DB.0, TRIM_DB.1)));
+                }
+            }
+        }
+        for (source, trim) in trims {
+            self.set_trim(strip, &source, trim)?;
+        }
+        Ok(())
+    }
+
+    /// The state of AUTO, to come back to with [`put_auto`](Self::put_auto).
+    #[must_use]
+    pub fn auto(&self) -> Auto {
+        Auto(self.holds.clone())
+    }
+
+    /// AUTO goes on as it was when `auto` was taken.
+    pub fn put_auto(&mut self, auto: Auto) {
+        self.holds = auto.0;
+        let holds = self.holds.iter_mut().flatten();
+        holds.for_each(Hold::changed);
+        self.tell();
+    }
+
+    /// Has AUTO be at once where it would go slowly: after a whole tuning was
+    /// changed, so that this one is heard as it is when it is used.
+    pub fn settle_auto(&mut self) {
+        for (site, holds) in self.site.strips.iter().zip(&mut self.holds) {
+            let set = self.state.strips.get(&site.id);
+            if let Some(set) = set.filter(|set| set.auto)
+                && let Some(point) = set.point_lufs
+            {
+                for (source, hold) in site.sources.iter().zip(holds) {
+                    hold.settle(as_set(source, Some(set)).0, point);
+                }
+            }
+        }
+        self.tell();
+    }
+
+    /// What was heard at the inputs of the strips, `seconds` after the last
+    /// call: AUTO goes by that. It rests where a strip has no point, and where
+    /// nobody hears it, because it is muted or closed.
+    pub fn hold_inputs(&mut self, inputs: &[Loud], seconds: f64) {
+        let mut is_other = false;
+        let strips = self.site.strips.iter().zip(&mut self.holds);
+        for ((site, holds), input) in strips.zip(inputs) {
+            let Some(set) = self.state.strips.get(&site.id) else {
+                continue;
+            };
+            let group = self.state.submasters.get(&site.submaster);
+            let is_heard = |muted: bool, db: f64| !muted && fader(db) > 0.0;
+            if !is_heard(set.muted, set.fader_db)
+                || !group.is_some_and(|group| is_heard(group.muted, group.fader_db))
+            {
+                continue;
+            }
+            let nth = chosen(site, Some(set));
+            if let (Some(point), Some(source), Some(hold)) =
+                (set.point_lufs, site.sources.get(nth), holds.get_mut(nth))
+            {
+                let trim_db = as_set(source, Some(set)).0;
+                let added = if set.auto { hold.offset_db() } else { 0.0 };
+                // Also without AUTO, so that it knows where to go at once.
+                let is_there = hold.hear(seconds, input.voice, [trim_db, added], point);
+                is_other |= is_there && set.auto && hold.go(seconds, trim_db, point);
+            }
+        }
+        if is_other {
+            self.tell();
+        }
+    }
+
+    /// What AUTO adds to the chosen source of each strip now, in dB.
+    #[must_use]
+    pub fn auto_db(&self) -> Vec<f64> {
+        let strips = self.site.strips.iter().zip(&self.holds);
+        let added = strips.map(|(site, holds)| {
+            let set = self.state.strips.get(&site.id).filter(|set| set.auto)?;
+            Some(holds.get(chosen(site, Some(set)))?.offset_db())
+        });
+        added.map(Option::unwrap_or_default).collect()
     }
 
     /// Keeps `lufs` as what the inserts of a strip or a submaster are tuned for,

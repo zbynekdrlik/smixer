@@ -88,6 +88,7 @@ pub fn state_for(site: &Site, saved: &State) -> State {
             source: first.unwrap_or_default(),
             sources: BTreeMap::new(),
             point_lufs: None,
+            auto: false,
         };
         if let Some(saved) = saved.strips.get(&strip.id) {
             if let Ok(db) = fader_db(String::new, saved.fader_db) {
@@ -102,6 +103,7 @@ pub fn state_for(site: &Site, saved: &State) -> State {
             }
             state.sources = sources(strip, saved);
             state.point_lufs = point(saved.point_lufs);
+            state.auto = saved.auto;
         }
         (strip.id.clone(), state)
     });
@@ -192,6 +194,7 @@ mod tests {
         assert_eq!(
             state.strips["voice"],
             StripState {
+                auto: false,
                 fader_db: 0.0,
                 pan: 0.0,
                 muted: true,
@@ -217,6 +220,7 @@ mod tests {
         saved.strips.insert(
             "voice".into(),
             StripState {
+                auto: true,
                 fader_db: -6.5,
                 pan: 0.25,
                 muted: false,
@@ -355,6 +359,7 @@ mod tests {
         let mut saved = state_for(&site(), &State::default());
         let voice = saved.strips.get_mut("voice").unwrap();
         *voice = StripState {
+            auto: false,
             fader_db: 40.0,
             pan: f64::NAN,
             muted: false,

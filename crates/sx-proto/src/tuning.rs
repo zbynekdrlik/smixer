@@ -22,6 +22,8 @@ pub struct Tuning {
     pub strip_points: BTreeMap<String, f64>,
     pub submaster_points: BTreeMap<String, f64>,
     pub devices: Vec<DeviceSet>,
+    /// The strips that AUTO holds on their points.
+    pub auto: BTreeSet<String>,
     /// The chains of plug-ins that are not in the sound.
     pub off: BTreeSet<InsertId>,
 }
@@ -42,9 +44,13 @@ impl Tuning {
                 .filter(|(_, strip)| !strip.sources.is_empty())
                 .map(|(id, strip)| (id.clone(), strip.sources.clone()))
                 .collect(),
-            strip_points: points(&mut strips.map(|(id, strip)| (id, strip.point_lufs))),
+            strip_points: points(&mut strips.clone().map(|(id, strip)| (id, strip.point_lufs))),
             submaster_points: points(&mut submasters.map(|(id, sub)| (id, sub.point_lufs))),
             devices: state.devices.clone(),
+            auto: strips
+                .filter(|(_, strip)| strip.auto)
+                .map(|(id, _)| id.clone())
+                .collect(),
             off: off.clone(),
         }
     }
@@ -54,6 +60,7 @@ impl Tuning {
         for (id, strip) in &mut state.strips {
             strip.sources = self.sources.get(id).cloned().unwrap_or_default();
             strip.point_lufs = self.strip_points.get(id).copied();
+            strip.auto = self.auto.contains(id);
         }
         for (id, submaster) in &mut state.submasters {
             submaster.point_lufs = self.submaster_points.get(id).copied();
@@ -89,6 +96,11 @@ impl Tuning {
     pub fn steps_to(&self, other: &Self, desk: &Desk) -> Vec<Command> {
         let mut steps = Vec::new();
         for strip in &desk.strips {
+            let on = other.auto.contains(&strip.id);
+            if self.auto.contains(&strip.id) != on {
+                let strip = strip.id.clone();
+                steps.push(Command::Auto { strip, on });
+            }
             for source in &strip.sources {
                 let of = |tuning: &Self| {
                     let set = tuning.source(&strip.id, &source.id);
@@ -192,6 +204,7 @@ mod tests {
     /// As the site file says, with faders somewhere.
     fn state() -> State {
         let voice = StripState {
+            auto: false,
             fader_db: -3.0,
             pan: 0.5,
             muted: false,
@@ -221,6 +234,7 @@ mod tests {
         };
         voice.sources = [("cable".to_owned(), cable)].into();
         voice.point_lufs = Some(-20.0);
+        voice.auto = true;
         state.submasters.get_mut("speech").unwrap().point_lufs = Some(-18.0);
         state.devices = vec![DeviceSet {
             insert: on_the_strip(0),
@@ -237,9 +251,13 @@ mod tests {
         assert_eq!(site, Tuning::default());
         let (state, off) = tuned();
         let tuned = Tuning::of(&state, &off);
-        let trim_and_late = |db, ms| {
+        let input = |on, db, ms| {
             let (strip, source) = ("voice".to_owned(), "cable".to_owned());
             [
+                Command::Auto {
+                    strip: strip.clone(),
+                    on,
+                },
                 Command::Trim {
                     strip: strip.clone(),
                     source: source.clone(),
@@ -274,13 +292,13 @@ mod tests {
             ]
         };
         let there = [
-            &trim_and_late(-4.0, 6.0)[..],
+            &input(true, -4.0, 6.0)[..],
             &points(Some(-20.0), Some(-18.0)),
             &inserts(compressor(-30.0), false),
         ];
         assert_eq!(site.steps_to(&tuned, &desk()), there.concat());
         let back = [
-            &trim_and_late(1.0, 5.0)[..],
+            &input(false, 1.0, 5.0)[..],
             &points(None, None),
             &inserts(compressor(-20.0), true),
         ];

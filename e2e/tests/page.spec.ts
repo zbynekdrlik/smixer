@@ -209,6 +209,42 @@ test('a sound that comes too strong is brought back to its point', async ({ page
   await expect(undo).toBeDisabled();
 });
 
+test('auto brings a sound to its point by itself, and is switched off without a jump', async ({ page }) => {
+  await enter(page);
+  await open(page, 'HAND 1');
+  const gain = page.getByLabel('Input gain');
+  const strength = page.getByTestId('strength');
+  const auto = page.getByRole('button', { name: /^AUTO:/ });
+  await expect(gain).toHaveAttribute('aria-valuetext', '0.0 dB');
+  // Without a point there is nothing to hold it on.
+  await expect(auto).toBeDisabled();
+  await page.getByRole('button', { name: 'THIS IS THE POINT' }).click();
+  await expect(strength).toContainText('na vyladenom bode');
+  await gain.focus();
+  for (let nth = 0; nth < 40; nth++) await gain.press('ArrowUp');
+  await expect(gain).toHaveAttribute('aria-valuetext', '+4.0 dB');
+  await expect(strength).toContainText('silnejšie');
+  await auto.click();
+  await expect(auto).toHaveText('AUTO: HOLDS IT, ±6 dB');
+  await expect(strength).toContainText('AUTO ho pomaly vracia na bod');
+  await expect(strength).toContainText('AUTO ho tu drží', { timeout: 40_000 });
+  // What a person set stays, and beside it is what AUTO does.
+  await expect(gain).toHaveAttribute('aria-valuetext', '+4.0 dB');
+  await expect(page.getByText(/^AUTO \u2212[2-6]\.\d dB$/)).toBeVisible();
+  await toMap(page);
+  await expect(row(page, 'HAND 1').getByText('AUTO', { exact: true })).toBeVisible();
+  await open(page, 'HAND 1');
+  await auto.click();
+  await expect(auto).toHaveText('AUTO: OFF');
+  await expect(gain).toHaveAttribute('aria-valuetext', /^(\u2212|\+)?[0-2]\.\d dB$/);
+  await expect(strength).toContainText('na vyladenom bode');
+  const undo = page.getByRole('button', { name: 'UNDO' });
+  while (await undo.isEnabled()) await undo.click();
+  await expect(strength).toContainText('Bod ešte nie je určený');
+  await gain.focus();
+  await gain.fill('0');
+});
+
 test('a sound is heard from another source, and muted', async ({ page }) => {
   await enter(page);
   await open(page, 'MODERATOR');

@@ -87,6 +87,8 @@ p { color: var(--soft); }
 .spring.fine .coil, .spring.fine .mark { stroke: var(--fine); }
 .fix { position: absolute; right: 4px; top: 50%; width: 50px; height: 34px; transform: translateY(-50%); padding: 0; border: 1px solid var(--accent); border-radius: 8px; background: #12302f; color: var(--accent); font: 600 14px/1 var(--mono); }
 .fix:hover { background: #1a4643; }
+.row .auto { position: absolute; right: 4px; top: 50%; width: 50px; transform: translateY(-50%); text-align: center; color: var(--fine); font: 700 13px/1 var(--display); letter-spacing: .4px; }
+.gain .auto { color: var(--fine); }
 
 .ways { position: absolute; inset: 0 8px 0 calc(var(--who) + var(--strong) + 8px); }
 .ways svg { position: absolute; inset: 0; width: 100%; height: 100%; }

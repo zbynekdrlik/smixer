@@ -132,8 +132,9 @@ impl Lately {
             {
                 return None;
             }
-            let voice = values.strips.get(nth)?.sound.input.voice?;
-            Some(tenth(f64::from(voice) - input.trim_db))
+            let strip = values.strips.get(nth)?;
+            let gain = input.trim_db + f64::from(strip.auto_db);
+            Some(tenth(f64::from(strip.sound.input.voice?) - gain))
         });
         let strips = strips.collect();
         let submasters = 0..self.of.1.len();
@@ -183,6 +184,7 @@ mod tests {
             late_ms: None,
         };
         let voice = StripState {
+            auto: false,
             fader_db: 0.0,
             pan: 0.0,
             muted: false,
@@ -247,6 +249,15 @@ mod tests {
         assert_eq!(hear(4_000, None), Some(None));
         assert_eq!(hear(5_999, Some(-1.0)), None);
         assert_eq!(lately.history().strips[0].len(), 3);
+    }
+
+    #[test]
+    fn what_auto_adds_is_no_part_of_the_sound() {
+        let (begun, mut lately, state) = begun();
+        let mut held = values(Some(-20.0));
+        held.strips[0].auto_db = 2.5;
+        let told = lately.hear(begun + MS * 2_000, &desk(), &state, &held);
+        assert_eq!(strip(told), Some(Some(-32.5)));
     }
 
     #[test]

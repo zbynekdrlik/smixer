@@ -70,6 +70,8 @@ pub struct StripValues {
     pub sound: SoundValues,
     /// The levels of all its sources, chosen or not, after trim and inserts.
     pub sources: Vec<[f32; 2]>,
+    /// What AUTO adds to the trim of the chosen source right now, in dB.
+    pub auto_db: f32,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]

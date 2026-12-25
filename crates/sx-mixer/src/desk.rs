@@ -9,7 +9,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use sx_dante::device;
-use sx_engine::{Loud, state_for};
+use sx_engine::{Auto, Loud, state_for};
 use sx_proto::{
     Command, DanteStatus, Desk, DeviceState, FromEngine, InsertId, InsertValues, Receiving,
     Sending, SoundValues, State, Status, StreamValues, StripValues, Tuning, TuningStatus, Values,
@@ -126,6 +126,8 @@ pub struct Mixer {
     together: Option<Together>,
     /// Counts what was done together, so that a late answer is known.
     rounds: u64,
+    /// What AUTO did for the tuning of now, while the saved one is heard.
+    auto: Option<Auto>,
     /// Since when nobody compares any more, while the plug-ins with the saved
     /// settings are still ready.
     ready: Option<Instant>,
@@ -173,6 +175,7 @@ impl Mixer {
             phones,
             together: None,
             rounds: 0,
+            auto: None,
             ready: None,
             judge: Judge::default(),
             ending: false,
@@ -420,6 +423,7 @@ impl Mixer {
                 if self.keep.now.take().is_none() {
                     return Err("the saved tuning is not heard".into());
                 }
+                self.auto = None;
                 running.chains.iter().for_each(Hand::adopt);
                 return Ok(true);
             }
@@ -458,6 +462,11 @@ impl Mixer {
             command => command,
         };
         let control = &mut running.control;
+        if let Command::Auto { strip, on: false } = &command {
+            control
+                .keep_auto(strip)
+                .map_err(|error| error.to_string())?;
+        }
         match moves::change(control, &command) {
             Some(changed) => changed.map_err(|error| error.to_string())?,
             None => return Ok(true),
@@ -537,6 +546,10 @@ impl Mixer {
         let now = Tuning::of(&self.keep.saved.state, &self.keep.saved.off);
         self.change_to(&compared.tuning, true)?;
         self.keep.now = Some(now);
+        if let Phase::On(running) = &mut self.phase {
+            self.auto = Some(running.control.auto());
+            running.control.settle_auto();
+        }
         tracing::info!("the saved tuning is heard");
         Ok(())
     }
@@ -549,6 +562,9 @@ impl Mixer {
         self.change_to(&now, false)?;
         // Word for word, with what is as the site file says.
         now.put(&mut self.keep.saved.state, &mut self.keep.saved.off);
+        if let (Phase::On(running), Some(auto)) = (&mut self.phase, self.auto.take()) {
+            running.control.put_auto(auto);
+        }
         tracing::info!("the tuning of now is heard");
         Ok(())
     }
@@ -584,6 +600,7 @@ impl Mixer {
     /// The mixer stops: it starts again with the tuning of now.
     fn end_comparison(&mut self) {
         self.ready = None;
+        self.auto = None;
         if let Some(now) = self.keep.now.take() {
             now.put(&mut self.keep.saved.state, &mut self.keep.saved.off);
             self.tell_state();
@@ -642,7 +659,8 @@ impl Mixer {
                 self.ready = None;
                 running.chains.iter().for_each(Hand::release);
             }
-            let values = values(running);
+            // AUTO rests while the saved tuning is heard: it is a comparison.
+            let values = values(running, self.keep.now.is_none());
             self.send(&FromEngine::Values(values));
         }
         if status {
@@ -752,12 +770,17 @@ fn sound(peak: [f64; 2], before: Option<[f64; 2]>, loud: Loud, input: Loud) -> S
     }
 }
 
-fn values(running: &mut Running) -> Values {
+fn values(running: &mut Running, holds: bool) -> Values {
     let peaks = running.control.take_peaks();
     let loud = running.loudness.update().unwrap_or_else(|error| {
         tracing::error!(%error, "loudness is not measured");
         sx_engine::Loudnesses::default()
     });
+    if holds {
+        let control = &mut running.control;
+        control.hold_inputs(&loud.strip_inputs, VALUES.as_secs_f64());
+    }
+    let mut added = running.control.auto_db().into_iter();
     let mut strips = loud.strips.into_iter().zip(loud.strip_inputs);
     let mut submasters = loud.submasters.into_iter().zip(loud.submaster_inputs);
     Values {
@@ -768,6 +791,7 @@ fn values(running: &mut Running) -> Values {
                 StripValues {
                     sound: sound(peak, Some(before), loud, input),
                     sources: sources.into_iter().map(|peak| peak.map(level)).collect(),
+                    auto_db: tenth(added.next()).unwrap_or_default(),
                 }
             })
             .collect(),

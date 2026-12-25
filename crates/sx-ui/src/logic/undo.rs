@@ -52,6 +52,11 @@ pub fn back(
             source: source.clone(),
             db: state.trim_db(strip, trim_or_late(strip, source)?),
         },
+        // Nothing jumps: what it added is part of the trim then.
+        Command::Auto { strip, .. } => Command::Auto {
+            strip: strip.clone(),
+            on: state.strips.get(strip)?.auto,
+        },
         Command::Late { strip, source, .. } => Command::Late {
             strip: strip.clone(),
             source: source.clone(),

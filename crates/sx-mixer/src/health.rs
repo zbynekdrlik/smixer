@@ -220,6 +220,7 @@ mod tests {
         };
         let mut state = State::default();
         let strip = StripState {
+            auto: false,
             fader_db: 0.0,
             pan: 0.0,
             muted: false,

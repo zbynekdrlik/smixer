@@ -5,7 +5,7 @@
 use sx_proto::{ChainState, ChainStatus, Ended, InsertView, Missed, POINT_LUFS, Place, Unheard};
 use web_listen::rules::Phase;
 
-use super::input::{Input, number};
+use super::input::{Auto, Input, number};
 use super::window::Over;
 use super::{Way, short};
 
@@ -14,6 +14,9 @@ pub const INPUT: [&str; 2] = [
     "Efekty za vstupom sú vyladené na určitú silu. Keď zdroj príde slabší, kompresor nezaberie a hlas sa stratí. Keď príde silnejší, efekt ho pritlačí viac, než má.",
     "Preto sa tu nemieša fadrom, ale vráti sa vstup na jeho bod. Vyváženie medzi zdrojmi robí fohmixer.",
 ];
+
+/// What holds an input by itself.
+pub const AUTO: &str = "Smixer drží vstup na jeho bode sám: pomaly a najviac o 6 dB. V pauzách a pri stlmenom zdroji nerobí nič. Potrebuje určený bod.";
 
 /// Why the sounds wait for each other.
 pub const SYNC: [&str; 2] = [
@@ -142,7 +145,8 @@ pub fn strength(input: &Input) -> String {
             number(POINT_LUFS.0)
         ),
         Some(_) if !input.is_off() => {
-            format!("LUFS, na vyladenom bode {point}. Efekty dostávajú, čo majú.")
+            let held = input.auto.map_or("", |_| " AUTO ho tu drží.");
+            format!("LUFS, na vyladenom bode {point}. Efekty dostávajú, čo majú.{held}")
         }
         Some(off) => {
             let how = if off.is_sign_negative() {
@@ -151,7 +155,17 @@ pub fn strength(input: &Input) -> String {
                 "silnejšie"
             };
             let by = number(off.abs());
-            format!("LUFS, vyladené na {point}. Do efektov ide o {by} dB {how}, než majú dostať.")
+            let auto = match input.auto_does() {
+                None => "",
+                Some(Auto::Goes) => " AUTO ho pomaly vracia na bod.",
+                Some(Auto::AtEnd) => " AUTO už robí najviac, čo môže. Zvyšok nastav ručne.",
+                Some(Auto::Rests) => {
+                    " Taký slabý zvuk AUTO nedvíha: môže to byť len to, čo do mikrofónu preniká od iných."
+                }
+            };
+            format!(
+                "LUFS, vyladené na {point}. Do efektov ide o {by} dB {how}, než majú dostať.{auto}"
+            )
         }
     }
 }
@@ -337,6 +351,7 @@ mod tests {
             now: None,
             lately,
             point,
+            auto: None,
             untold: false,
         })
     }
@@ -360,6 +375,35 @@ mod tests {
         };
         assert!(strength(&older).contains("starší než stránka"));
         assert!(input(Some(-23.0), None).contains("nie je určený"));
+    }
+
+    #[test]
+    fn what_auto_does_is_told_too() {
+        let with = |lately, auto| {
+            strength(&Input {
+                lately: Some(lately),
+                point: Some(-23.0),
+                auto: Some(auto),
+                ..Input::default()
+            })
+        };
+        for (lately, auto, said) in [
+            (-23.0, 2.0, "AUTO ho tu drží."),
+            (-26.0, 1.0, "AUTO ho pomaly vracia na bod."),
+            (-26.0, 6.0, "Zvyšok nastav ručne."),
+            (-36.0, 0.0, "preniká od iných."),
+        ] {
+            let told = with(lately, auto);
+            assert!(told.ends_with(said), "{told}");
+        }
+        assert!(!input(Some(-26.0), Some(-23.0)).contains("AUTO"));
+        assert!(!input(Some(-23.0), Some(-23.0)).contains("AUTO"));
+    }
+
+    #[test]
+    fn a_moment_is_told_as_in_slovak() {
+        let said = hears_saved(&when(25, 12, 9, 5));
+        assert!(said.contains("uložený 25. 12. o 9:05."), "{said}");
     }
 
     #[test]
