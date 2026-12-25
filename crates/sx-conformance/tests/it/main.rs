@@ -11,10 +11,12 @@ mod hub;
 mod mixing;
 mod smixer;
 
-use std::net::{Ipv4Addr, TcpListener};
+use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
+
+use socket2::{Domain, Socket, Type};
 
 /// A bound on every wait: a fault fails, it does not hang.
 const BOUND: Duration = Duration::from_secs(60);
@@ -39,7 +41,14 @@ fn free_port() -> u16 {
         let nth = GIVEN.fetch_add(1, Ordering::Relaxed);
         let place = std::process::id().wrapping_mul(16).wrapping_add(nth) % 8_000;
         let port = 10_000 + u16::try_from(place).unwrap();
-        if TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_ok() {
+        // Bound, but never listened on: a program that another test starts at
+        // this moment holds a copy of the socket until it runs, and a port
+        // that somebody listens on is given to nobody else.
+        let socket = Socket::new(Domain::IPV4, Type::STREAM, None).unwrap();
+        #[cfg(unix)]
+        socket.set_reuse_address(true).unwrap();
+        let at = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+        if socket.bind(&at.into()).is_ok() {
             return port;
         }
     }

@@ -22,9 +22,9 @@ struct Listener(WebSocket<TcpStream>);
 
 impl Script {
     fn start() -> (Self, u16) {
-        let port = free_port();
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).unwrap();
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         listener.set_nonblocking(true).unwrap();
+        let port = listener.local_addr().unwrap().port();
         (Self { listener }, port)
     }
 
