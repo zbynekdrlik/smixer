@@ -315,7 +315,7 @@ fn a_second_without_sound_or_softer_is_told_when_the_phase_differs() {
     let text = difference(&one, &two, "0");
     for told in [
         "Once one is silent or far softer than the other, 0.99",
-        "Once more one is at least 6 dB louder or softer than usual, ",
+        "Once the second is at least 6 dB louder or softer than usual, ",
         "at 0:00:08.0",
         "Clicks and gaps under a hundredth of a second cannot be told",
     ] {
@@ -326,7 +326,13 @@ fn a_second_without_sound_or_softer_is_told_when_the_phase_differs() {
 /// Half a second of sound, half a second of a soft ground, over and over.
 fn words(ground: i32) -> Vec<i32> {
     (noise().take(ms(10_000)).enumerate())
-        .map(|(n, x)| if n / ms(500) % 2 == 0 { x } else { x / ground })
+        .map(|(n, x)| {
+            if (n / ms(500)).is_multiple_of(2) {
+                x
+            } else {
+                x / ground
+            }
+        })
         .collect()
 }
 

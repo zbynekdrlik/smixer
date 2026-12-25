@@ -14,7 +14,9 @@ use clap::{Args, Parser, Subcommand};
 use sx_dante::compare::difference::difference;
 use sx_dante::compare::{Answer, FARTHEST, compare};
 use sx_dante::device::State;
-use sx_dante::record::{Channel, End, Hole, Plan, Progress, Recorder, Recording, clock_time};
+use sx_dante::record::{
+    Channel, End, Hole, Plan, Progress, Recorder, Recording, clock_moment, clock_time,
+};
 use sx_dante::{Section, Status};
 use tracing_subscriber::EnvFilter;
 
@@ -294,19 +296,16 @@ fn not_come(list: &Recording, channel: &Channel) -> Option<String> {
         .filter(|hole| !hole.why.is_recorders())
         .collect();
     let first = holes.first()?;
-    let rate = f64::from(list.rate);
     let lost: u64 = holes.iter().map(|hole| hole.lost).sum();
-    let at = first.frame as f64 / rate;
     Some(format!(
-        "`{}` did not come over the network {}, {:.3} s in all, at first at {}.{:03} of the recording.",
+        "`{}` did not come over the network {}, {:.3} s in all, at first at {} of the recording.",
         channel.label,
         match holes.len() {
             1 => "once".to_string(),
             times => format!("{times} times"),
         },
-        lost as f64 / rate,
-        clock_time(Duration::from_secs_f64(at)),
-        (at.fract() * 1000.0) as u32
+        lost as f64 / f64::from(list.rate),
+        clock_moment(first.frame, list.rate)
     ))
 }
 
