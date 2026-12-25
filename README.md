@@ -67,6 +67,11 @@ of the desktop, because plug-ins have windows:
 - `smixer-server` has the page, the PIN and the status for other programs.
 - `smixer-tray` shows by its colour how the mixer does and opens the page.
 
+In the page a plug-in's own window can be seen and worked: on the computer it
+opens behind everything else, and its pictures go to the page. The key IN BROWSER
+plays there what the operator's headphones get, a few tenths of a second later;
+whoever chooses another place to listen to chooses it for all.
+
 All three read one site file: `[mixer]`, `[dante]` and `[server]`.
 On a computer that other sound programs use too, `[computer]` says what the mixer
 and the processes with its plug-ins may take of it. That works on Windows only so
