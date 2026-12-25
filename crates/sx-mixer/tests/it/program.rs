@@ -33,6 +33,7 @@ fn log(output: &Output) -> String {
 
 #[test]
 fn a_site_that_cannot_be_ends_the_program_with_the_reason() {
+    let _one = hold();
     let folder = tempfile::tempdir().unwrap();
     let site = folder.path().join("site.toml");
     std::fs::write(&site, "[dante]\n").unwrap();
