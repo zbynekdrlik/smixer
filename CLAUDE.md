@@ -25,4 +25,5 @@ It carries the sound of the stream. Tell fohmixer and dasio on a ticket before a
 - CPUs 0-1 are everyone's, 2-3 are dasio's, 4-11 are Live's: start whatever runs there with `/affinity 3`. An engine goes where `[computer]` in its site file says (beside Live: itself on 0-1, its plug-ins on 0, 1, 4-11 below normal, announced on dasio#24). `sx-probe` opens no sound card and no network; with files it also gets `/low`.
 - `sx-probe live` needs `/normal`: at idle priority its clock starves whenever anything else runs, and it proves nothing. Even on CPUs 0-1 it makes Live's blocks a little longer (dasio's `overruns`), so a long run has a guard that ends it when dasio's `late` or `missed` grows.
 - A file fetched through the gateway may have about 5 MB; fetch a bigger one in parts.
+- By day copy single files there and unpack nothing: unpacking a release lost packets of the network card (dasio#24). End `sx-record` with Ctrl-Break, never by a kill: Live lost three blocks when it was killed.
 - Loading smart:comp 2 or smart:deess rewrites the plug-in's own `default` preset in the user's documents, as Live's start does.
