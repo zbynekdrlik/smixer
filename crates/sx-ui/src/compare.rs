@@ -1,0 +1,120 @@
+//! Saving how the sound is tuned, and hearing what was saved beside what is set
+//! now.
+
+use leptos::prelude::*;
+use sx_proto::{Command, TuningStatus};
+use web_sys::js_sys::Date;
+
+use crate::control::Careful;
+use crate::link::Link;
+use crate::logic::words;
+
+/// How it is with the saved tuning, as every part of the page sees it.
+pub fn tuning(link: Link) -> Memo<TuningStatus> {
+    Memo::new(move |_| {
+        link.status
+            .with(|status| {
+                let status = status.as_ref();
+                status.and_then(|status| status.tuning.clone())
+            })
+            .unwrap_or_default()
+    })
+}
+
+/// Whether the engine can save, compare and hold an input: one from before 0.11
+/// cannot.
+pub fn can_tune(link: Link) -> Memo<bool> {
+    Memo::new(move |_| {
+        link.status
+            .with(|status| status.as_ref().is_some_and(|it| it.tuning.is_some()))
+    })
+}
+
+/// The two keys in the bar at the top. An engine that cannot save has none.
+#[component]
+pub fn CompareKeys() -> impl IntoView {
+    let link = expect_context::<Link>();
+    let now = tuning(link);
+    let can = can_tune(link);
+    let busy = |now: &TuningStatus| now.is_saved || now.is_coming;
+    let was_saved = Memo::new(move |_| now.with(|now| now.saved_at.is_some()));
+    // What is saved already is not saved again.
+    let no_save = Signal::derive(move || {
+        now.with(|now| busy(now) || (now.saved_at.is_some() && !now.differs))
+    });
+    let save = move || link.ask(Command::SaveTuning);
+    let saved = move || now.with(|now| now.is_saved);
+    // While it is loaded, the key calls it off.
+    let compare = move |_| {
+        link.ask(Command::Compare {
+            saved: !now.with_untracked(busy),
+        });
+    };
+    let no_compare = move || now.with(|now| !busy(now) && (now.saved_at.is_none() || !now.differs));
+    view! {
+        <Show when=move || can.get()>
+            {move || match was_saved.get() {
+                true => {
+                    view! { <Careful label="SAVE" sure="OVER THE OLD ONE: SURE?" press=save disabled=no_save /> }
+                        .into_any()
+                }
+                false => {
+                    view! { <button class="key" title=words::SAVE on:click=move |_| save()>"SAVE"</button> }
+                        .into_any()
+                }
+            }}
+            <button
+                class="key compare"
+                class:on=saved
+                aria-pressed=move || saved().to_string()
+                disabled=no_compare
+                title=words::COMPARE
+                on:click=compare
+            >
+                {move || now.with(|now| match (now.is_coming, now.is_saved) {
+                    (true, _) => "COMPARE: LOADING",
+                    (false, true) => "COMPARE: SAVED",
+                    (false, false) => "COMPARE: NOW",
+                })}
+            </button>
+        </Show>
+    }
+}
+
+/// While the saved tuning is heard, or about to be: what that means, and the
+/// ways out.
+#[component]
+pub fn SavedLine() -> impl IntoView {
+    let link = expect_context::<Link>();
+    let now = tuning(link);
+    let coming = Memo::new(move |_| now.with(|now| now.is_coming));
+    let heard = Memo::new(move |_| now.with(|now| now.is_saved.then_some(now.saved_at).flatten()));
+    let back = move |_| link.ask(Command::Compare { saved: false });
+    move || {
+        if coming.get() {
+            let line = view! {
+                <div class="saved" data-testid="saved"><p role="status">{words::COMPARE_COMES}</p></div>
+            };
+            return Some(line.into_any());
+        }
+        let at = Date::new(&(heard.get()? as f64 * 1_000.0).into());
+        let at = words::when(
+            at.get_date(),
+            at.get_month() + 1,
+            at.get_hours(),
+            at.get_minutes(),
+        );
+        let line = view! {
+            <div class="saved" data-testid="saved">
+                <p role="status">{words::hears_saved(&at)}</p>
+                <button class="key go" on:click=back>"BACK TO NOW"</button>
+                <Careful
+                    label="USE THE SAVED ONE"
+                    sure="NOW IS FORGOTTEN: SURE?"
+                    press=move || link.ask(Command::UseSaved)
+                />
+            </div>
+        };
+        Some(line.into_any())
+    }
+}

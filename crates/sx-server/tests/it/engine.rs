@@ -36,6 +36,7 @@ fn desk() -> Desk {
 /// Everything open.
 fn state(desk: &Desk) -> State {
     let strip = |strip: &StripView| StripState {
+        auto: false,
         fader_db: 0.0,
         pan: 0.0,
         muted: false,

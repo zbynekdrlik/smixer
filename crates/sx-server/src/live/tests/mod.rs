@@ -68,6 +68,7 @@ fn section() -> Section {
 
 fn state() -> State {
     let strip = |fader_db, pan, muted| StripState {
+        auto: false,
         fader_db,
         pan,
         muted,

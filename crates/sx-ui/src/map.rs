@@ -11,7 +11,7 @@ use crate::gauge::{Mend, Spring, is_fine, strip_input};
 use crate::link::Link;
 use crate::logic::input::{now, number};
 use crate::logic::map::{Block, Group, Row, line, map, times};
-use crate::logic::{Doing, arrives, lit, ms, told};
+use crate::logic::{Doing, arrives, lit, ms, told, words};
 
 #[component]
 pub fn Map() -> impl IntoView {
@@ -171,7 +171,15 @@ fn view_row(desk: &Desk, row: &Row) -> impl IntoView + use<> {
     });
     let input = strip_input(link, row.strip, &strip);
     let id = strip.id.clone();
-    let mend = (!muted).then(|| view! { <Mend strip=strip.clone() input=input /> });
+    let held = Memo::new(move |_| input.with(|input| input.auto.is_some() && !input.needs_hand()));
+    let mend = (!muted).then(|| {
+        view! {
+            <Mend strip=strip.clone() input=input />
+            <Show when=move || held.get()>
+                <small class="auto" title=words::AUTO>"AUTO"</small>
+            </Show>
+        }
+    });
     view! {
         <div
             class="row"
@@ -316,12 +324,14 @@ fn view_block<O: Fn(leptos::ev::MouseEvent) + 'static>(
     let how = match block.doing {
         Doing::Works => format!("{:.0} ms", block.ms),
         Doing::Out => "OFF".into(),
+        Doing::Starts => "STARTS".into(),
         Doing::Fails => "FAILS".into(),
+        Doing::Rests => "\u{2212}".into(),
     };
     let state = match block.doing {
         Doing::Works => "",
-        Doing::Out => "out",
-        Doing::Fails => "fails",
+        Doing::Out | Doing::Rests => "out",
+        Doing::Starts | Doing::Fails => "fails",
     };
     let zero = if block.ms > 0.0 { "" } else { "zero" };
     view! {

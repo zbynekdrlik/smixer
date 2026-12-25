@@ -12,7 +12,8 @@ use sx_proto::{FromWindow, InsertId, Missed, PictureHead, ToWindow, WindowKey};
 use wasm_bindgen_futures::spawn_local;
 use web_sys::{Blob, BlobPropertyBag, Url, js_sys};
 
-use crate::link::{address, next};
+use crate::compare::tuning;
+use crate::link::{Link, address, next};
 use crate::logic::window::{Over, key, notches, spot};
 use crate::logic::words;
 
@@ -145,7 +146,14 @@ fn view_window(opened: &Opened) -> impl IntoView + use<> {
             forget(&url);
         }
     });
+    let link = expect_context::<Link>();
+    let saved = tuning(link);
+    let saved = Memo::new(move |_| saved.with(|saved| saved.is_saved));
     let ask = move |message: ToWindow| {
+        // What is changed here is the tuning of now, which nobody hears then.
+        if saved.get_untracked() && !matches!(message, ToWindow::Release { .. }) {
+            return;
+        }
         // Whoever passes over it or lifts the finger still wants to read it.
         if !matches!(message, ToWindow::Move { .. } | ToWindow::Release { .. }) {
             shown.missed.set(None);
@@ -257,7 +265,8 @@ fn view_window(opened: &Opened) -> impl IntoView + use<> {
         let over = shown.ended.get();
         let bad = over.is_some();
         let missed = || shown.missed.get().map(words::missed);
-        let why = over.map(words::over).or_else(missed)?;
+        let is_saved = || saved.get().then_some(words::WINDOW_SAVED);
+        let why = over.map(words::over).or_else(is_saved).or_else(missed)?;
         Some(view! { <p role="status" class:bad=bad>{why}</p> })
     };
     view! {

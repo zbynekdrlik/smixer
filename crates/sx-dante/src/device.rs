@@ -10,6 +10,8 @@
 
 mod arrivals;
 mod status;
+#[cfg(windows)]
+mod threads;
 
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
@@ -84,6 +86,8 @@ pub(crate) fn start_with<P: Process + 'static>(
         let link = Link::start_on(&config, place, map.clone(), shell, clock)?;
         // Set once, just here.
         let _ = media.set(Arc::clone(link.media()));
+        #[cfg(windows)]
+        threads::go_first(link.media());
         Ok(link)
     })
     .map_err(|error| StartError::Thread(error.to_string()))?;

@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use sx_dsp::{Device, DeviceSettings, Insert, SettingError};
+use sx_dsp::{Device, DeviceSettings, Insert, SettingError, is_due};
 use sx_proto::InsertId;
 
 use crate::shared::Lowest;
@@ -11,6 +11,8 @@ use crate::shared::Lowest;
 struct Set {
     settings: DeviceSettings,
     on: bool,
+    /// From this moment of the stream on.
+    at: u64,
 }
 
 /// A device in the sound thread. It takes the newest of what it was set to
@@ -18,6 +20,10 @@ struct Set {
 pub(crate) struct Played {
     device: Device,
     set: triple_buffer::Output<Set>,
+    /// What it was set to waits for its moment.
+    waits: bool,
+    /// When the next block is in the stream.
+    heard: u64,
     lowest: Arc<Lowest>,
 }
 
@@ -39,10 +45,16 @@ pub(crate) fn played(
 ) -> Result<(Played, DeviceHand), SettingError> {
     let mut device = Device::new(&settings, rate)?;
     device.set(&settings, on);
-    let (input, output) = triple_buffer::triple_buffer(&Set { settings, on });
+    let (input, output) = triple_buffer::triple_buffer(&Set {
+        settings,
+        on,
+        at: 0,
+    });
     let played = Played {
         device,
         set: output,
+        waits: false,
+        heard: 0,
         lowest,
     };
     let hand = DeviceHand {
@@ -54,8 +66,9 @@ pub(crate) fn played(
 }
 
 impl DeviceHand {
-    pub fn set(&mut self, settings: DeviceSettings, on: bool) {
-        self.set.write(Set { settings, on });
+    /// Sets it from the moment `at` of the stream on, 0 for at once.
+    pub fn set(&mut self, settings: DeviceSettings, on: bool, at: u64) {
+        self.set.write(Set { settings, on, at });
     }
 }
 
@@ -65,12 +78,18 @@ impl Insert for Played {
     }
 
     fn process(&mut self, sound: [&mut [f64]; 2], key: [&[f64]; 2]) {
-        if self.set.update() {
-            let set = self.set.output_buffer();
+        self.waits |= self.set.update();
+        let set = self.set.output_buffer();
+        if self.waits && is_due(set.at, self.heard) {
             self.device.set(&set.settings, set.on);
+            self.waits = false;
         }
         self.device.process(sound, key);
         self.lowest.add(self.device.take_lowest());
+    }
+
+    fn heard_at(&mut self, time: u64) {
+        self.heard = time;
     }
 
     fn restart(&mut self) {

@@ -156,8 +156,13 @@ pub enum Doing {
     Works,
     /// Taken out of the sound.
     Out,
-    /// A plug-in that does not run, or not yet.
+    /// Plug-ins that are being loaded; the sound goes past them.
+    Starts,
+    /// Plug-ins that do not run, though they should.
     Fails,
+    /// Nobody tells anything of the plug-ins: the mixer is off or does not
+    /// answer.
+    Rests,
 }
 
 /// What a device of ours is set to, and whether it is in the sound; `None` for
@@ -440,6 +445,7 @@ pub(crate) mod tests {
             late_ms: Some(170.0),
         };
         let voice = StripState {
+            auto: false,
             fader_db: 0.0,
             pan: 0.0,
             muted: false,
@@ -732,6 +738,7 @@ pub(crate) mod tests {
         };
         let values = Values {
             strips: vec![StripValues {
+                auto_db: 0.0,
                 sound: sound(-20.0),
                 sources: vec![[-30.0, -31.0], [-40.0, -41.0]],
             }],

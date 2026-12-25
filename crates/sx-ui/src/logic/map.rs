@@ -210,7 +210,9 @@ fn blocks(desk: &Desk, state: &State, status: Option<&Status>, at: &Place) -> Ve
             InsertView::Plugins { .. } => match chain.map(|chain| chain.state) {
                 Some(ChainState::Running) => Doing::Works,
                 Some(ChainState::Off) => Doing::Out,
-                _ => Doing::Fails,
+                Some(ChainState::Starting) => Doing::Starts,
+                Some(ChainState::Failed) => Doing::Fails,
+                None => Doing::Rests,
             },
             ours if device(state, &id, ours).is_none_or(|(_, on)| on) => Doing::Works,
             _ => Doing::Out,
@@ -284,6 +286,24 @@ mod tests {
     }
 
     #[test]
+    fn plug_ins_of_a_mixer_that_is_off_do_not_fail() {
+        let doing = |status: Option<&Status>| {
+            let groups = map(&desk(), &state(), status);
+            groups[0].blocks[0].doing
+        };
+        let mut told = status();
+        assert_eq!(doing(Some(&told)), Doing::Fails);
+        for chain in &mut told.chains {
+            chain.state = ChainState::Starting;
+        }
+        assert_eq!(doing(Some(&told)), Doing::Starts);
+        // Switched off, and before the engine has said anything.
+        told.chains.clear();
+        assert_eq!(doing(Some(&told)), Doing::Rests);
+        assert_eq!(doing(None), Doing::Rests);
+    }
+
+    #[test]
     fn everything_is_where_its_time_is() {
         let group = group();
         // The last 100 ms of 500 ms, for one chain.
@@ -335,7 +355,7 @@ mod tests {
         let group = &groups[0];
         near(group.join, 89.5);
         near(group.blocks[0].wide, 10.5);
-        assert_eq!(group.blocks[0].doing, Doing::Fails);
+        assert_eq!(group.blocks[0].doing, Doing::Rests);
         let row = &group.rows[0];
         assert_eq!(row.waits, None);
         near(row.bend, 83.5);

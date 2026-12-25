@@ -67,6 +67,18 @@ fn the_settings_are_told_in_the_plug_ins_own_words() {
     assert!(said.contains("0\t0\tGain\ttimes 0.500"), "{said}");
 }
 
+#[test]
+fn a_plug_in_that_saves_other_bytes_each_time_is_told() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let plugin = sx_testplug::install(folder.path()).expect("the test plug-in was built");
+    let said = success(&["same", text(&plugin)]);
+    assert!(
+        said.contains("saved again OTHERS: 32 bytes and 32"),
+        "{said}"
+    );
+    assert!(said.contains("from a new one OTHERS: 32 bytes"), "{said}");
+}
+
 /// Checks the level of chain `number` in the last report of `sx-probe live`: as
 /// many decibels as `gain` under `input`, as far as the plug-ins were heard.
 fn check_level(said: &str, number: &str, input: f64, gain: f64) {
@@ -254,7 +266,7 @@ fn a_window_is_worked_and_the_settings_follow() {
         assert_eq!(gains(&said, lines[4]), [0.75], "{said}");
         for line in [
             "  not done: nothing of the plug-in is at 500, 5",
-            "  what it saves is different, 16 bytes",
+            "  what it saves is different, 32 bytes",
             "  0 Gain: times 0.500 > times 0.750",
             "  GetMessagePos: in the table of 1, asked 3 times, answered with the hand 3 times",
             "  TrackMouseEvent: in the table of 1, asked 1 times, answered with the hand 1 times",

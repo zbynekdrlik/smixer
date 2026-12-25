@@ -14,14 +14,14 @@ use crate::stage::{PLAYED, RATE, Stage};
 use crate::{hold, unique, until, write_site};
 
 /// The engine in a thread of the test.
-struct Engine {
-    address: SocketAddr,
+pub struct Engine {
+    pub address: SocketAddr,
     end: End,
     thread: JoinHandle<()>,
 }
 
 impl Engine {
-    fn start(site: &Path, data: &Path) -> Self {
+    pub fn start(site: &Path, data: &Path) -> Self {
         let options = Options {
             data: data.to_path_buf(),
             port: 0,
@@ -35,17 +35,17 @@ impl Engine {
         }
     }
 
-    fn stop(self) {
+    pub fn stop(self) {
         self.end.end();
         self.thread.join().unwrap();
     }
 }
 
-fn voice() -> Fader {
+pub fn voice() -> Fader {
     Fader::Strip("voice".into())
 }
 
-fn open(of: Fader) -> Command {
+pub fn open(of: Fader) -> Command {
     Command::Mute { of, muted: false }
 }
 
@@ -278,15 +278,14 @@ fn plug_ins_that_did_not_start_are_tried_again_until_they_do() {
     stage.stop();
 }
 
-/// The processors, one bit each, and the priority of the processes this one has
-/// started from the engine's program, as Windows itself says it.
+/// The processors, one bit each, and the priority of the processes that `parent`
+/// has started from the engine's program, as Windows itself says it.
 #[cfg(windows)]
-fn processes_with_plug_ins() -> Vec<String> {
+pub fn processes_with_plug_ins(parent: u32) -> Vec<String> {
     let ask = format!(
-        "Get-CimInstance Win32_Process -Filter \"ParentProcessId={} AND Name='smixer-engine.exe'\" | \
+        "Get-CimInstance Win32_Process -Filter \"ParentProcessId={parent} AND Name='smixer-engine.exe'\" | \
          ForEach-Object {{ $p = Get-Process -Id $_.ProcessId; \
-         \"$($p.ProcessorAffinity) $($p.PriorityClass)\" }}",
-        std::process::id()
+         \"$($p.ProcessorAffinity) $($p.PriorityClass)\" }}"
     );
     let told = std::process::Command::new("powershell.exe")
         .args(["-NoProfile", "-Command", &ask])
@@ -313,8 +312,22 @@ fn the_plug_ins_run_where_the_site_says() {
     let engine = Engine::start(&site, &folder.path().join("data"));
     let mut client = Client::listening(engine.address);
     client.status(|status| (status.chains.iter()).any(|c| c.state == ChainState::Running));
-    assert_eq!(processes_with_plug_ins(), ["1 BelowNormal"]);
+    assert_eq!(
+        processes_with_plug_ins(std::process::id()),
+        ["1 BelowNormal"]
+    );
     engine.stop();
+}
+
+/// Waits until the stream has the impulse at this level, always in its place in
+/// time. On a busy computer the plug-ins may be late, and the dry sound is heard
+/// instead for a moment.
+pub fn hears(stage: &Stage, level: f64) {
+    until("the level is heard", || {
+        let [left, right] = stage.next();
+        assert_eq!((left.1, right.1), (RATE / 2, RATE / 2));
+        (left.2 / level - 1.0).abs() < 0.001
+    });
 }
 
 #[test]
@@ -348,15 +361,7 @@ fn plug_ins_are_heard_at_the_same_moment_and_can_be_taken_out() {
 
     client.ask(open(voice())).unwrap();
     client.ask(open(Fader::Submaster("speech".into()))).unwrap();
-    // On a busy computer the plug-ins may be late, and the dry sound is heard
-    // instead for a moment.
-    let heard = |level: f64| {
-        crate::until("the level is heard", || {
-            let [left, right] = stage.next();
-            assert_eq!((left.1, right.1), (RATE / 2, RATE / 2));
-            (left.2 / level - 1.0).abs() < 0.001
-        });
-    };
+    let heard = |level| hears(&stage, level);
     heard(PLAYED * 0.5);
     let switch = |on| Command::Plugins {
         insert: InsertId {

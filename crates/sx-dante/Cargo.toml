@@ -35,3 +35,10 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 assert_no_alloc.workspace = true
 tempfile = "3"
 tokio = { version = "1", features = ["rt", "time", "net"] }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_Threading",
+] }

@@ -136,10 +136,9 @@ start_engine = ["schtasks", "/run", "/tn", '\smixer\engine']
     Assert ($rights -match 'BUILTIN\\Users:\(OI\)\(CI\)\(RX\)') 'users may only read the programs'
 
     Write-Host '=== The PIN'
-    Set-Content "$work\pin" '2468'
-    $set = Start-Process "$root\app\$version\smixer-server.exe" -ArgumentList 'pin', '--data', "$root\data" `
-        -RedirectStandardInput "$work\pin" -Wait -PassThru
-    Assert ($set.ExitCode -eq 0) 'the PIN is taken'
+    # Not with Start-Process: it fails when the program has ended before it looks.
+    '2468' | & "$root\app\$version\smixer-server.exe" pin --data "$root\data" | Out-Host
+    Assert ($LASTEXITCODE -eq 0) 'the PIN is taken'
     $entered = Invoke-WebRequest "$api/login" -Method Post -Body '{"pin":"2468"}' -ContentType 'application/json' -UseBasicParsing
     Assert ($entered.StatusCode -eq 204) 'and opens the page'
 

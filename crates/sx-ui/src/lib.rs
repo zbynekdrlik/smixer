@@ -11,6 +11,7 @@
 
 mod app;
 mod card;
+mod compare;
 mod control;
 mod engine;
 mod gauge;

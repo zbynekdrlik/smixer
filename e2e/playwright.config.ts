@@ -39,6 +39,6 @@ export default defineConfig({
     env: { DSTACK_TEST_LOOPBACK: '1', SX_TESTPLUG_WINDOW: '1' },
     url: `http://127.0.0.1:${PORT}/`,
     timeout: 120_000,
-    gracefulShutdown: { signal: 'SIGTERM', timeout: 5_000 },
+    gracefulShutdown: { signal: 'SIGTERM', timeout: 10_000 },
   },
 });

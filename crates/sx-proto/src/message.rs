@@ -152,6 +152,7 @@ mod tests {
         state.strips.insert(
             "voice".into(),
             StripState {
+                auto: false,
                 fader_db: 0.0,
                 pan: 0.0,
                 muted: true,

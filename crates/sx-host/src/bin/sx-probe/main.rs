@@ -4,6 +4,7 @@
 //! It opens no sound card and no network.
 
 mod live;
+mod same;
 mod steps;
 mod window;
 
@@ -29,6 +30,9 @@ struct Cli {
 enum Command {
     /// Loads the chain and prints its delay and the size of the settings it saves back
     Load(ChainArgs),
+    /// Tells whether plug-ins whose settings nobody touched save the same ones
+    /// again, and whether new ones that are given them do
+    Same(same::SameArgs),
     /// Loads the chain and prints the settings of every plug-in
     Settings(ChainArgs),
     /// Runs a stereo WAV file through the chain and prints how long it took
@@ -88,13 +92,17 @@ impl ChainArgs {
             .iter()
             .map(|argument| plugin(argument))
             .collect::<Result<Vec<_>, _>>()?;
+        Ok((self.start(&plugins)?, plugins))
+    }
+
+    fn start(&self, plugins: &[Plugin]) -> Result<Chain, Box<dyn Error>> {
         let started = Instant::now();
         let sound = Sound {
             rate: self.rate,
             block: self.block,
             live: !self.offline,
         };
-        let chain = Chain::open(&std::env::current_exe()?, &plugins, sound)?;
+        let chain = Chain::open(&std::env::current_exe()?, plugins, sound)?;
         println!(
             "looked up and loaded in {:.2} s, process {}, delay {} frames = {:.3} ms",
             started.elapsed().as_secs_f64(),
@@ -105,7 +113,7 @@ impl ChainArgs {
         for name in chain.names() {
             println!("  {name}");
         }
-        Ok((chain, plugins))
+        Ok(chain)
     }
 }
 
@@ -140,6 +148,7 @@ fn run(command: &Command) -> Result<(), Box<dyn Error>> {
                 );
             }
         }
+        Command::Same(args) => same::run(args)?,
         Command::Settings(args) => {
             let (mut chain, plugins) = args.open()?;
             for slot in 0..plugins.len() {

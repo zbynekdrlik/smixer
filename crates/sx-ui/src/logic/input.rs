@@ -2,10 +2,12 @@
 
 use std::collections::VecDeque;
 
-use sx_proto::{HEARD_S, HISTORY_S, POINT_LUFS, SILENCE_DB, TRIM_DB};
+use sx_proto::{AUTO_DB, HEARD_S, HISTORY_S, POINT_LUFS, SILENCE_DB, SPILL_LU, TRIM_DB};
 
 /// So near to its point a sound is as it should be, in LU, as in fohmixer.
 pub const FINE: f64 = 1.0;
+/// From here on AUTO adds all it may, as the page rounds it, in dB.
+const AT_END_DB: f64 = AUTO_DB - 0.05;
 /// The spring's room below the point and above it, in LU.
 pub const ROOM: (f64, f64) = (-13.0, 9.0);
 /// What is judged: so many values, and none of them older than so many.
@@ -24,8 +26,21 @@ pub struct Input {
     pub lately: Option<f64>,
     /// What its devices were tuned for; nothing until somebody says it.
     pub point: Option<f64>,
+    /// What AUTO adds to the trim right now, in dB; nothing while it is off.
+    pub auto: Option<f64>,
     /// The engine is older than 0.9 and tells no strength.
     pub untold: bool,
+}
+
+/// What AUTO does about a sound that is off its point.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Auto {
+    /// It is on its way.
+    Goes,
+    /// It does all it may.
+    AtEnd,
+    /// So soft a sound may be somebody else's.
+    Rests,
 }
 
 impl Input {
@@ -39,6 +54,26 @@ impl Input {
     #[must_use]
     pub fn is_off(&self) -> bool {
         self.off().is_some_and(|off| off.abs() > FINE)
+    }
+
+    /// What AUTO does about it; nothing while it is off.
+    #[must_use]
+    pub fn auto_does(&self) -> Option<Auto> {
+        let (adds, off) = (self.auto?, self.off()?);
+        Some(if off - adds < -SPILL_LU {
+            Auto::Rests
+        } else if adds.abs() > AT_END_DB && adds * off < 0.0 {
+            Auto::AtEnd
+        } else {
+            Auto::Goes
+        })
+    }
+
+    /// Whether it needs a hand: it is off its point, and AUTO does not bring it
+    /// there.
+    #[must_use]
+    pub fn needs_hand(&self) -> bool {
+        self.is_off() && self.auto_does() != Some(Auto::Goes)
     }
 
     /// How far it is right now.
@@ -200,6 +235,7 @@ mod tests {
             now: Some(-20.0),
             lately: Some(lately),
             point,
+            auto: None,
             untold: false,
         }
     }
@@ -235,6 +271,41 @@ mod tests {
             ..weak
         };
         assert!(!silent.is_off());
+    }
+
+    #[test]
+    fn auto_needs_a_hand_where_it_can_do_no_more() {
+        let does = |lately, auto| {
+            let input = Input {
+                auto,
+                ..input(lately, Some(-23.0))
+            };
+            (input.auto_does(), input.needs_hand())
+        };
+        assert_eq!(does(-26.0, None), (None, true));
+        assert_eq!(does(-23.5, None), (None, false));
+        assert_eq!(does(-26.0, Some(0.0)), (Some(Auto::Goes), false));
+        assert_eq!(does(-26.0, Some(5.9)), (Some(Auto::Goes), false));
+        assert_eq!(does(-26.0, Some(6.0)), (Some(Auto::AtEnd), true));
+        assert_eq!(does(-20.0, Some(-6.0)), (Some(Auto::AtEnd), true));
+        // It has added enough, and it is on its way back.
+        assert_eq!(does(-20.0, Some(6.0)), (Some(Auto::Goes), false));
+        assert_eq!(does(-26.0, Some(-6.0)), (Some(Auto::Goes), false));
+        assert_eq!(does(-23.5, Some(6.0)), (Some(Auto::AtEnd), false));
+        // It is where it should be.
+        assert_eq!(does(-23.0, Some(6.0)), (Some(Auto::Goes), false));
+        assert_eq!(does(-23.0, Some(-6.0)), (Some(Auto::Goes), false));
+        // As the page rounds it, this is not yet the end.
+        assert_eq!(does(-26.0, Some(AT_END_DB)), (Some(Auto::Goes), false));
+        // Ten under the point without what AUTO adds.
+        assert_eq!(does(-31.0, Some(2.0)), (Some(Auto::Goes), false));
+        assert_eq!(does(-31.1, Some(2.0)), (Some(Auto::Rests), true));
+        let silent = Input {
+            lately: None,
+            auto: Some(1.0),
+            ..input(0.0, Some(-23.0))
+        };
+        assert_eq!((silent.auto_does(), silent.needs_hand()), (None, false));
     }
 
     #[test]

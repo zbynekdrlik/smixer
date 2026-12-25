@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use plughost::{
     BlockContext, Events, FallbackReason, RealtimeConfig, RealtimeEndpoint, RealtimeOutput,
 };
-use sx_dsp::Insert;
+use sx_dsp::{Choice, Insert};
 
 use crate::chain::{Chain, HostError, Plugin, Sound};
 use crate::cover::Cover;
@@ -34,7 +34,7 @@ pub(crate) const fn added(quantum: usize) -> usize {
 /// What the two halves tell each other, without a lock.
 pub(crate) struct Shared {
     /// The plug-ins are wanted; off, the dry sound is heard.
-    pub(crate) on: AtomicBool,
+    pub(crate) on: Choice,
     /// The plug-ins do not run, or are about to start again: what comes from
     /// them does not belong to `latency`. Set before the start and taken back
     /// when `latency` is that of the new start.
@@ -132,11 +132,12 @@ impl LiveChain {
             return Err(HostError::TooLong { frames: latency });
         }
         let shared = Arc::new(Shared {
-            on: AtomicBool::new(true),
+            on: Choice::default(),
             unsettled: AtomicBool::new(false),
             latency: AtomicUsize::new(latency),
             dry: AtomicU64::new(0),
         });
+        shared.on.set(true, 0);
         let player = Player {
             endpoint,
             shared: Arc::clone(&shared),
@@ -148,6 +149,8 @@ impl LiveChain {
             latency,
             since: Since::Opened,
             missed: false,
+            wanted: true,
+            heard: 0,
         };
         let keeper = Keeper::start(chain, snapshot, shared, longest)?;
         Ok((Self { gather, player }, keeper))
@@ -163,6 +166,10 @@ impl Insert for LiveChain {
         let player = &mut self.player;
         self.gather
             .run(sound, |coming, heard| player.next(coming, heard));
+    }
+
+    fn heard_at(&mut self, time: u64) {
+        self.player.heard = time;
     }
 
     /// The plug-ins are not started again, which would take them out for
@@ -199,6 +206,10 @@ struct Player {
     since: Since,
     /// The last quantum was not done in time.
     missed: bool,
+    /// The plug-ins are wanted.
+    wanted: bool,
+    /// When what is played now is in the stream.
+    heard: u64,
 }
 
 impl Player {
@@ -226,13 +237,15 @@ impl Player {
             self.latency = latency;
         }
         let there = self.there(&outcome, frames) && settled && !moved;
-        let wanted = self.shared.on.load(Ordering::Relaxed);
-        if wanted && !there {
+        if let Some(wanted) = self.shared.on.due(self.heard) {
+            self.wanted = wanted;
+        }
+        if self.wanted && !there {
             self.shared.dry.fetch_add(1, Ordering::Relaxed);
         }
         let plugins = there.then_some(&self.played);
         self.cover
-            .play(coming, plugins, wanted, self.latency, heard);
+            .play(coming, plugins, self.wanted, self.latency, heard);
     }
 
     /// Whether `played` holds sound of the plug-ins that can be heard.

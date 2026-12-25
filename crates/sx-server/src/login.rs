@@ -66,6 +66,9 @@ pub enum Refusal {
 ///
 /// Fails when it is no PIN and when it cannot be written.
 pub fn set_pin(data: &Path, pin: &str) -> Result<(), PinError> {
+    // Windows PowerShell puts a byte order mark before what it hands over, when
+    // its console is set to UTF-8.
+    let pin = pin.trim_start_matches('\u{feff}').trim();
     if !(4..=12).contains(&pin.len()) || !pin.bytes().all(|b| b.is_ascii_digit()) {
         return Err(PinError::Digits);
     }
@@ -314,7 +317,9 @@ mod tests {
         for wrong in ["123", "1234567890123", "12a4", "", "１２３４"] {
             assert!(matches!(set_pin(&data, wrong), Err(PinError::Digits)));
         }
-        set_pin(&data, "123456").unwrap();
+        // As Windows PowerShell hands it over: a mark before it, a line's end
+        // behind it.
+        set_pin(&data, "\u{feff}123456\r\n").unwrap();
         assert!(login.has_pin());
         // As OWASP wants it at least.
         let kept = std::fs::read_to_string(data.join("pin")).unwrap();
