@@ -6,6 +6,8 @@ use sx_proto::{AUTO_DB, HEARD_S, HISTORY_S, POINT_LUFS, SILENCE_DB, SPILL_LU, TR
 
 /// So near to its point a sound is as it should be, in LU, as in fohmixer.
 pub const FINE: f64 = 1.0;
+/// From here on AUTO adds all it may, as the page rounds it, in dB.
+const AT_END_DB: f64 = AUTO_DB - 0.05;
 /// The spring's room below the point and above it, in LU.
 pub const ROOM: (f64, f64) = (-13.0, 9.0);
 /// What is judged: so many values, and none of them older than so many.
@@ -60,7 +62,7 @@ impl Input {
         let (adds, off) = (self.auto?, self.off()?);
         Some(if off - adds < -SPILL_LU {
             Auto::Rests
-        } else if adds.abs() > AUTO_DB - 0.05 && (adds > 0.0) == (off < 0.0) {
+        } else if adds.abs() > AT_END_DB && adds * off < 0.0 {
             Auto::AtEnd
         } else {
             Auto::Goes
@@ -290,6 +292,11 @@ mod tests {
         assert_eq!(does(-20.0, Some(6.0)), (Some(Auto::Goes), false));
         assert_eq!(does(-26.0, Some(-6.0)), (Some(Auto::Goes), false));
         assert_eq!(does(-23.5, Some(6.0)), (Some(Auto::AtEnd), false));
+        // It is where it should be.
+        assert_eq!(does(-23.0, Some(6.0)), (Some(Auto::Goes), false));
+        assert_eq!(does(-23.0, Some(-6.0)), (Some(Auto::Goes), false));
+        // As the page rounds it, this is not yet the end.
+        assert_eq!(does(-26.0, Some(AT_END_DB)), (Some(Auto::Goes), false));
         // Ten under the point without what AUTO adds.
         assert_eq!(does(-31.0, Some(2.0)), (Some(Auto::Goes), false));
         assert_eq!(does(-31.1, Some(2.0)), (Some(Auto::Rests), true));

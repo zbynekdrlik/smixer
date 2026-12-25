@@ -267,7 +267,8 @@ impl<I: Insert> Insert for Seat<I> {
 }
 
 fn fade(gain: &mut Ramp, left: &mut [f64], right: &mut [f64]) {
-    if gain.is_moving() || gain.value() != 1.0 {
+    // It rests at one only: after a hole it rises at once.
+    if gain.is_moving() {
         for (left, right) in left.iter_mut().zip(right) {
             let gain = gain.tick();
             *left *= gain;

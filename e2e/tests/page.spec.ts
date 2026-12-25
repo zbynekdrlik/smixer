@@ -365,7 +365,9 @@ test("a plug-in's own window is worked in the page @windows", async ({ page }) =
   await expect(picture).toBeVisible();
   // How far the slider is filled, from 0 to 1.
   const filled = () =>
-    picture.evaluate((image: HTMLImageElement) => {
+    picture.evaluate(async (image: HTMLImageElement) => {
+      // Between two pictures there is none for a moment.
+      while (!image.naturalWidth) await new Promise(requestAnimationFrame);
       const canvas = document.createElement('canvas');
       [canvas.width, canvas.height] = [image.naturalWidth, image.naturalHeight];
       const pen = canvas.getContext('2d')!;
