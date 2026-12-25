@@ -260,5 +260,5 @@ input[type=range]::-moz-range-thumb { pointer-events: auto; width: 18px; height:
   .engine { align-items: stretch; }
   .pan { overflow: visible; } .gain { order: 1; } .why { order: 2; }
   .fader { flex: none; width: 100%; height: 300px; } .st { min-width: 128px; } .turns { grid-template-columns: 1fr; }
-  .scr { flex: none; height: 240px; } .tag span:nth-child(2) { display: none; }
+  .scr { flex: none; height: 240px; } .tag span:nth-child(2), .levels i:last-child { display: none; }
 }

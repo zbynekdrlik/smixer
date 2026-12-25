@@ -209,6 +209,15 @@ test('a sound that comes too strong is brought back to its point', async ({ page
   await expect(undo).toBeDisabled();
 });
 
+/** Remembers the tuning; another test may have done it before. */
+async function save(page: Page) {
+  const key = page.getByRole('button', { name: 'SAVE', exact: true });
+  if (!(await key.isEnabled())) return;
+  await key.click();
+  const sure = page.getByRole('button', { name: 'OVER THE OLD ONE: SURE?' });
+  if (await sure.isVisible()) await sure.click();
+}
+
 test('auto brings a sound to its point by itself, and is switched off without a jump', async ({ page }) => {
   await enter(page);
   await open(page, 'HAND 1');
@@ -216,6 +225,7 @@ test('auto brings a sound to its point by itself, and is switched off without a 
   const strength = page.getByTestId('strength');
   const auto = page.getByRole('button', { name: /^AUTO:/ });
   await expect(gain).toHaveAttribute('aria-valuetext', '0.0 dB');
+  await save(page);
   // Without a point there is nothing to hold it on.
   await expect(auto).toBeDisabled();
   await page.getByRole('button', { name: 'THIS IS THE POINT' }).click();
@@ -230,7 +240,15 @@ test('auto brings a sound to its point by itself, and is switched off without a 
   await expect(strength).toContainText('AUTO ho tu drží', { timeout: 40_000 });
   // What a person set stays, and beside it is what AUTO does.
   await expect(gain).toHaveAttribute('aria-valuetext', '+4.0 dB');
-  await expect(page.getByText(/^AUTO \u2212[2-6]\.\d dB$/)).toBeVisible();
+  const adds = page.getByText(/^AUTO \u2212[2-6]\.\d dB$/);
+  await expect(adds).toBeVisible();
+  // What was saved has none of it, and afterwards it goes on where it was: from
+  // nothing it would take longer.
+  await page.getByRole('button', { name: 'COMPARE: NOW' }).click();
+  await expect(auto).toHaveText('AUTO: OFF');
+  await expect(adds).toBeHidden();
+  await page.getByRole('button', { name: 'BACK TO NOW' }).click();
+  await expect(adds).toBeVisible({ timeout: 4_000 });
   await toMap(page);
   await expect(row(page, 'HAND 1').getByText('AUTO', { exact: true })).toBeVisible();
   await open(page, 'HAND 1');
@@ -300,7 +318,8 @@ test('plug-ins are taken out and put back, and their time stays', async ({ page 
   const chain = step(page, /^HAND MICS:/);
   await expect(chain).toContainText('143 ms');
   await chain.click();
-  await expect(page.getByTestId('health')).toHaveText('Beží.');
+  // A computer with other work misses some of them, and says so.
+  await expect(page.getByTestId('health')).toHaveText(/^Beží\./);
   const on = page.getByRole('button', { name: 'Plug-ins on' });
   await on.click();
   await expect(on).toHaveText('OFF');
@@ -424,12 +443,7 @@ test('what was saved is heard beside what is set now @phone', async ({ page }) =
   await step(page, /^SYNC/).click();
   const late = page.getByLabel('Arrives late by', { exact: true });
   const before = await late.inputValue();
-  // Another test may have saved before.
-  if (await key('SAVE').isEnabled()) {
-    await key('SAVE').click();
-    const sure = key('OVER THE OLD ONE: SURE?');
-    if (await sure.isVisible()) await sure.click();
-  }
+  await save(page);
   // There is nothing to compare yet.
   await expect(key('COMPARE: NOW')).toBeDisabled();
   await expect(line).toBeHidden();

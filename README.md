@@ -72,6 +72,13 @@ opens and goes at once behind everything else, without taking the keyboard; its
 pictures go to the page. Several pages may look at one window, and while one of
 them holds something in it the others only watch.
 
+The devices of a source are tuned for a certain strength at the input, its
+point. AUTO keeps a source there by itself: at most 6 dB up or down, by a
+quarter of a decibel in a second, judged by the last twenty seconds in which it was
+heard, and not in pauses, while it is muted, or for what is more than 10 LU under
+the point. The gain that was set stays as it is; when AUTO is switched off, what
+it added becomes part of that gain.
+
 SAVE remembers how the sound is tuned: the gains and points at the inputs, how
 late the sources are, our own devices and what is set in the plug-ins. COMPARE
 lets the stream sound as it was saved, and back, without a gap: plug-ins whose
