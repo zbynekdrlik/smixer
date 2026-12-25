@@ -260,6 +260,7 @@ fn processes_with_plug_ins() -> Vec<String> {
         .args(["-NoProfile", "-Command", &ask])
         .output()
         .unwrap();
+    assert!(told.status.success(), "{told:?}");
     let told = String::from_utf8_lossy(&told.stdout).into_owned();
     told.lines().map(|line| line.trim().to_string()).collect()
 }

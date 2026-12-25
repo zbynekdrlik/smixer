@@ -59,7 +59,7 @@ pub struct DanteStatus {
     pub clock: bool,
     pub receive: Vec<Receiving>,
     pub send: Vec<Sending>,
-    /// Blocks the sound thread came too late for.
+    /// Blocks that were not ready when they should have been sent.
     pub lost_blocks: u64,
     /// Blocks that took longer than they last, and the longest one.
     pub overruns: u64,

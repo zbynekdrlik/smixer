@@ -173,7 +173,8 @@ pub struct Transmitting {
 pub struct Blocks {
     pub run: u64,
     /// Skipped, or done only after they should have been sent: the sound thread
-    /// came too late, or the time it has was made shorter meanwhile.
+    /// woke or finished too late, or the schedule moved, for a shorter latency
+    /// or a clock set anew.
     pub lost: u64,
     /// How often the schedule started again.
     pub restarts: u64,
@@ -190,7 +191,7 @@ pub struct Blocks {
 }
 
 impl Blocks {
-    fn of(pump: &PumpView) -> Self {
+    fn of(pump: &PumpView, failed: Option<String>) -> Self {
         Self {
             run: pump.blocks,
             lost: pump.missed + pump.writes_after_send,
@@ -198,7 +199,7 @@ impl Blocks {
             overruns: pump.overruns,
             longest_us: pump.max_process_us,
             behind_us: (pump.wake_behind_minute_max_us).unwrap_or(pump.wake_behind_max_us),
-            failed: None,
+            failed,
         }
     }
 }
@@ -287,12 +288,10 @@ impl Live {
                 .filter(|flow| flow.live != 0)
                 .map(|flow| flow.tx_channels.into_iter().flatten().collect())
                 .collect(),
-            blocks: Blocks {
-                failed: media
-                    .engine_stats()
-                    .and_then(|pump| pump.stream_stats().fault),
-                ..Blocks::of(&pump)
-            },
+            blocks: Blocks::of(
+                &pump,
+                (media.engine_stats()).and_then(|pump| pump.stream_stats().fault),
+            ),
         }
     }
 
@@ -325,12 +324,13 @@ mod tests {
             overruns: 5,
             longest_us: 600,
             behind_us: 7_000,
-            failed: None,
+            failed: Some("it broke".into()),
         };
-        assert_eq!(Blocks::of(&pump), blocks);
+        let of = |pump: &PumpView| Blocks::of(pump, Some("it broke".into()));
+        assert_eq!(of(&pump), blocks);
         // Once there is a whole minute, only that one counts.
         pump.wake_behind_minute_max_us = Some(800);
         blocks.behind_us = 800;
-        assert_eq!(Blocks::of(&pump), blocks);
+        assert_eq!(of(&pump), blocks);
     }
 }

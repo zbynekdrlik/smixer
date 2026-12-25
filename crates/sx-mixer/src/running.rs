@@ -7,12 +7,12 @@ use std::path::PathBuf;
 use sx_dante::{Device, NetworkTime};
 use sx_dsp::Insert;
 use sx_engine::{
-    BuildError, Control, InsertSite, Loudness, PluginsSite, Site, State, Surroundings, build,
+    BuildError, Control, InsertSite, Loudness, PluginsSite, State, Surroundings, build,
 };
-use sx_host::Room;
+use sx_host::{QUANTUM, Setting};
 use sx_proto::InsertId;
 
-use crate::hand::{self, Hand, Set};
+use crate::hand::{self, Hand};
 use crate::site::SiteFile;
 
 /// The longest block the mixer computes at once.
@@ -25,8 +25,6 @@ pub struct Places {
     pub plugins: PathBuf,
     /// The program itself: the plug-ins run in further processes of it.
     pub application: PathBuf,
-    /// Where those processes run.
-    pub room: Room,
 }
 
 /// Why the mixer does not run.
@@ -49,26 +47,27 @@ pub struct Running {
     network: Option<NetworkTime>,
 }
 
-/// The chains of plug-ins, in the order of the site. Each has a turn of its own.
-fn wanted<'a>(site: &'a Site, off: &BTreeSet<InsertId>) -> Vec<(InsertId, &'a PluginsSite, Set)> {
-    let mut wanted: Vec<_> = (site.inserts())
+/// The chains of plug-ins, in the order of the site. Those that are there when
+/// the sound begins take turns with it.
+fn chains_of(site: &SiteFile) -> Vec<(InsertId, &PluginsSite, Setting)> {
+    let plugins: Vec<_> = (site.mixer.inserts())
         .filter_map(|(id, insert)| match insert {
             InsertSite::Plugins(plugins) => Some((id, plugins)),
             _ => None,
         })
-        .enumerate()
-        .map(|(place, (id, plugins))| {
-            let set = Set {
-                on: !off.contains(&id),
-                rate: site.rate,
-                turn: (place, 0),
-            };
-            (id, plugins, set)
-        })
         .collect();
-    let of = wanted.len();
-    wanted.iter_mut().for_each(|(_, _, set)| set.turn.1 = of);
-    wanted
+    let of = plugins.len();
+    let chains = plugins.into_iter().enumerate();
+    let chains = chains.map(|(place, (id, plugins))| {
+        let setting = Setting {
+            rate: site.mixer.rate,
+            quantum: QUANTUM,
+            turn: (place, of),
+            room: site.computer.plugins.clone(),
+        };
+        (id, plugins, setting)
+    });
+    chains.collect()
 }
 
 impl Running {
@@ -79,9 +78,10 @@ impl Running {
         places: &Places,
     ) -> Result<Self, StartError> {
         let (mut seats, mut chains) = (Vec::new(), Vec::new());
-        for (id, plugins, set) in wanted(&site.mixer, off) {
+        for (id, plugins, setting) in chains_of(site) {
+            let on = !off.contains(&id);
             let (seat, hand) =
-                hand::open(id.clone(), plugins, set, places).map_err(StartError::Thread)?;
+                hand::open(id.clone(), plugins, setting, on, places).map_err(StartError::Thread)?;
             seats.push((id, seat));
             chains.push(hand);
         }
@@ -152,38 +152,56 @@ impl Running {
 
 #[cfg(test)]
 mod tests {
+    use sx_host::{Priority, Room};
+    use sx_proto::Place;
+
     use super::*;
 
     #[test]
-    fn every_chain_has_a_turn_of_its_own() {
+    fn every_chain_has_its_turn_and_runs_where_the_site_says() {
         let plugins = "[[INSERT]]\nkind = \"plugins\"\n[[INSERT.plugin]]\nfile = \"a.vst3\"\n";
-        let strip = |id: &str, inserts: &str| {
-            format!(
-                "[[strip]]\nid = \"{id}\"\nname = \"{id}\"\nsubmaster = \"all\"\n{inserts}\
-                 [[strip.source]]\nid = \"s\"\nname = \"S\"\nchannels = [\"{id}\"]\n"
-            )
-        };
-        let own = plugins.replace("INSERT", "strip.insert");
-        let site: Site = toml::from_str(&format!(
-            "rate = 96000\ntotal_ms = 500.0\n\
-             [[submaster]]\nid = \"all\"\nname = \"All\"\n{}{}{}{}",
-            plugins.replace("INSERT", "submaster.insert"),
-            strip("a", &own),
-            strip("b", ""),
-            strip("c", &own),
-        ))
-        .unwrap();
-        let all: Vec<_> = wanted(&site, &BTreeSet::new())
-            .into_iter()
-            .map(|(id, _, set)| (id, set))
+        // The mixer's own inserts take no turn.
+        let own = "[[INSERT]]\nkind = \"equaliser\"\n[[INSERT.band]]\n\
+                   shape = \"low-shelf\"\nhz = 40.0\ngain_db = 0.5\n";
+        let mut strips = String::new();
+        let mut receive = String::new();
+        for (id, inserts) in [("a", own.to_owned() + plugins), ("b", own.into())] {
+            strips += &format!(
+                "[[mixer.strip]]\nid = \"{id}\"\nname = \"{id}\"\nsubmaster = \"all\"\n{}\
+                 [[mixer.strip.source]]\nid = \"s\"\nname = \"S\"\nchannels = [\"{id}\"]\n",
+                inserts.replace("INSERT", "mixer.strip.insert")
+            );
+            receive += &format!("[[dante.receive]]\nlabel = \"{id}\"\n");
+        }
+        let text = format!(
+            "[mixer]\nrate = 96000\ntotal_ms = 500.0\n\
+             [[mixer.submaster]]\nid = \"all\"\nname = \"All\"\n{}{strips}\
+             [dante]\nname = \"mixer\"\nstate = \"mixer.toml\"\naddress = \"127.0.0.1\"\n\
+             {receive}[[dante.transmit]]\nlabel = \"L\"\n[[dante.transmit]]\nlabel = \"R\"\n\
+             [computer]\nplugins = {{ processors = [0, 5], priority = \"below normal\" }}\n",
+            plugins.replace("INSERT", "mixer.submaster.insert"),
+        );
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("site.toml");
+        std::fs::write(&file, text).unwrap();
+        let site = SiteFile::read(&file).unwrap();
+
+        let found: Vec<_> = (chains_of(&site).into_iter())
+            .map(|(id, _, setting)| (id, setting))
             .collect();
-        let turns: Vec<_> = all.iter().map(|(_, set)| set.turn).collect();
-        assert_eq!(turns, [(0, 3), (1, 3), (2, 3)]);
-        assert!(all.iter().all(|(_, set)| set.on && set.rate == 96_000));
-        // One that is off keeps its turn, so that the others keep theirs.
-        let off = BTreeSet::from([all[1].0.clone()]);
-        let set = wanted(&site, &off).into_iter().map(|(_, _, set)| set);
-        let set: Vec<_> = set.map(|set| (set.on, set.turn)).collect();
-        assert_eq!(set, [(true, (0, 3)), (false, (1, 3)), (true, (2, 3))]);
+        let chain = |at, nth, place| {
+            let setting = Setting {
+                rate: 96_000,
+                quantum: 1_024,
+                turn: (place, 2),
+                room: Room::new(Some(&[0, 5]), Some(Priority::BelowNormal)).unwrap(),
+            };
+            (InsertId { at, nth }, setting)
+        };
+        let expected = [
+            chain(Place::Strip("a".into()), 1, 0),
+            chain(Place::Submaster("all".into()), 0, 1),
+        ];
+        assert_eq!(found, expected);
     }
 }

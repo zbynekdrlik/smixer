@@ -60,7 +60,7 @@ pub struct LiveChain {
 }
 
 /// How a chain is given its sound, and where it runs.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Setting {
     /// Frames a second.
     pub rate: u32,
@@ -101,6 +101,8 @@ impl LiveChain {
             turn: (place, of),
             ref room,
         } = setting;
+        let mut gather = Gather::new(quantum);
+        gather.take_turn(place, of);
         let sound = Sound {
             rate,
             block: quantum,
@@ -137,8 +139,6 @@ impl LiveChain {
             missed: false,
         };
         let keeper = Keeper::start(chain, snapshot, shared, longest)?;
-        let mut gather = Gather::new(quantum);
-        gather.take_turn(place, of);
         Ok((Self { gather, player }, keeper))
     }
 }

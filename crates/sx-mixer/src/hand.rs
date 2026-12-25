@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use rtrb::Producer;
 use sx_engine::PluginsSite;
-use sx_host::{Event, Failure, HostError, Keeper, LiveChain, Plugin, QUANTUM, SavedState, Setting};
+use sx_host::{Event, Failure, HostError, Keeper, LiveChain, Plugin, SavedState, Setting};
 use sx_proto::{ChainState, ChainStatus, InsertId};
 
 use crate::keep::replace;
@@ -105,26 +105,17 @@ pub fn plugins(
     plugins.collect()
 }
 
-/// How a chain is to run.
-#[derive(Clone, Copy)]
-pub struct Set {
-    pub on: bool,
-    /// Frames a second.
-    pub rate: u32,
-    /// Which of the mixer's chains it is, and how many there are: those that are
-    /// there when the sound begins take turns with it.
-    pub turn: (usize, usize),
-}
-
 /// Has a thread start the plug-ins of `site` ([`plugins`]) and look after them.
-/// Those that do not start are tried again until they do.
+/// Those that do not start are tried again until they do. They are heard when
+/// they are `on`.
 pub fn open(
     id: InsertId,
     site: &PluginsSite,
-    set: Set,
+    setting: Setting,
+    on: bool,
     places: &Places,
 ) -> io::Result<(Seat<LiveChain>, Hand)> {
-    let Set { on, rate, turn } = set;
+    let rate = setting.rate;
     let (way, seat) = Seat::new(rate);
     let known = Arc::new(Mutex::new(Known {
         on,
@@ -135,8 +126,7 @@ pub fn open(
     let watch = Watch {
         id: id.clone(),
         site: site.clone(),
-        rate,
-        turn,
+        setting,
         places: places.clone(),
         way,
         keeper: None,
@@ -228,8 +218,7 @@ impl Drop for Hand {
 struct Watch {
     id: InsertId,
     site: PluginsSite,
-    rate: u32,
-    turn: (usize, usize),
+    setting: Setting,
     places: Places,
     /// To the chain's place in the sound.
     way: Producer<LiveChain>,
@@ -279,17 +268,8 @@ impl Watch {
     fn start(&mut self) -> Result<(), String> {
         let plugins = plugins(&self.id, &self.site, &self.places.plugins)?;
         let (files, plugins): (Vec<_>, Vec<_>) = plugins.into_iter().unzip();
-        let Places {
-            application, room, ..
-        } = &self.places;
-        let setting = Setting {
-            rate: self.rate,
-            quantum: QUANTUM,
-            turn: self.turn,
-            room: room.clone(),
-        };
-        let (sound, keeper) =
-            LiveChain::open(application, &plugins, &setting).map_err(|error| error.to_string())?;
+        let (sound, keeper) = LiveChain::open(&self.places.application, &plugins, &self.setting)
+            .map_err(|error| error.to_string())?;
         let keeper = Arc::new(keeper);
         self.files = files;
         self.saved = plugins.into_iter().map(|plugin| plugin.state).collect();
