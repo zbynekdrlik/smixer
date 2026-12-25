@@ -290,29 +290,91 @@ fn a_second_without_sound_is_told_in_a_softer_mix() {
     assert!(text.contains(ALL_ALIKE), "{text}");
 }
 
-/// Nor does an all-pass filter, which turns the sound and leaves its level.
-#[test]
-fn a_second_without_sound_is_told_when_the_phase_differs() {
-    let one: Vec<i32> = noise().take(ms(10_000)).collect();
+/// An all-pass filter: it turns the sound and leaves its level.
+fn turned(samples: &[i32]) -> Vec<i32> {
     let mut before = [0.0; 2];
-    let mut two: Vec<i32> = (one.iter())
+    (samples.iter())
         .map(|x| {
             let x = f64::from(*x);
             let y = -0.5 * x + before[0] + 0.5 * before[1];
             before = [x, y];
             y as i32
         })
-        .collect();
+        .collect()
+}
+
+#[test]
+fn a_second_without_sound_or_softer_is_told_when_the_phase_differs() {
+    let one: Vec<i32> = noise().take(ms(10_000)).collect();
+    let mut two = turned(&one);
     two[ms(5000)..ms(6000)].fill(0);
+    // By 7 dB.
+    two[ms(8000)..ms(9000)]
+        .iter_mut()
+        .for_each(|x| *x = *x * 10 / 22);
     let text = difference(&one, &two, "0");
-    assert!(
-        text.contains("Once one is silent or far softer than the other, 0.99"),
-        "{text}"
-    );
-    assert!(
-        text.contains("Clicks and gaps under a hundredth of a second cannot be told"),
-        "{text}"
-    );
+    for told in [
+        "Once one is silent or far softer than the other, 0.99",
+        "Once more one is at least 6 dB louder or softer than usual, ",
+        "at 0:00:08.0",
+        "Clicks and gaps under a hundredth of a second cannot be told",
+    ] {
+        assert!(text.contains(told), "{told}: {text}");
+    }
+}
+
+/// Half a second of sound, half a second of a soft ground, over and over.
+fn words(ground: i32) -> Vec<i32> {
+    (noise().take(ms(10_000)).enumerate())
+        .map(|(n, x)| if n / ms(500) % 2 == 0 { x } else { x / ground })
+        .collect()
+}
+
+/// The pauses are more than the words, and softer in the second one.
+#[test]
+fn what_is_usual_is_told_by_the_loud_parts() {
+    let (one, mut two) = (words(20), words(100));
+    // Of one word 300 ms, so that the pauses are more.
+    two[ms(5100)..ms(5400)].fill(0);
+    let text = difference(&one, &two, "0");
+    assert!(text.contains("the second is usually +0.00 dB"), "{text}");
+    let list = text.find("far softer than the other").unwrap();
+    let first = text[list..].lines().nth(1).unwrap();
+    assert!(first.contains("at 0:00:05.10"), "{text}");
+}
+
+#[test]
+fn what_lies_far_apart_is_not_one_fault() {
+    let mut one: Vec<i32> = noise().take(ms(10_000)).collect();
+    // Silence for five seconds between two gaps.
+    one[ms(2000)..ms(7000)].fill(0);
+    let mut two = one.clone();
+    two[ms(1900)..ms(2000)].fill(0);
+    two[ms(7000)..ms(7100)].fill(0);
+    let text = difference(&one, &two, "0");
+    assert!(text.contains("2 times one is silent"), "{text}");
+    // In a pause of one second it is one, but not when the other one is away.
+    one[ms(2000)..ms(6000)].copy_from_slice(&two[ms(8000)..ms(9000)].repeat(4));
+    two[ms(2000)..ms(6000)].copy_from_slice(&one[ms(2000)..ms(6000)]);
+    let text = difference(&one, &two, "0");
+    assert!(text.contains("2 times one is silent"), "{text}");
+    two[ms(5900)..ms(6000)].fill(0);
+    let text = difference(&one, &two, "0");
+    assert!(text.contains("2 times one is silent"), "{text}");
+    two[ms(5900)..ms(6000)].copy_from_slice(&one[ms(5900)..ms(6000)]);
+    one[ms(5900)..ms(6000)].fill(0);
+    let text = difference(&one, &two, "0");
+    assert!(text.contains("3 times one is silent"), "{text}");
+}
+
+#[test]
+fn a_usual_difference_that_is_large_is_named_before_the_faults() {
+    let one: Vec<i32> = noise().take(ms(10_000)).collect();
+    let mut two = one.clone();
+    two[ms(4000)..].iter_mut().for_each(|x| *x /= 30);
+    let text = difference(&one, &two, "0");
+    let remark = "Usually the second is -29.5 dB: what follows is what differs from that.";
+    assert!(text.contains(remark), "{text}");
 }
 
 #[test]
