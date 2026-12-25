@@ -179,5 +179,6 @@ mod tests {
         for (from, to) in [(FADER_MIN_DB, FADER_MAX_DB), TRIM_DB, LATE_MS] {
             assert!((from..to).contains(&-1.0) && (from..to).contains(&1.0));
         }
+        assert!((POINT_LUFS.0..POINT_LUFS.1).contains(&-23.0));
     }
 }

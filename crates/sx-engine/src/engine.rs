@@ -10,6 +10,7 @@ use sx_dsp::sanitize::sanitize;
 use sx_dsp::{Delay, Insert, Limiter};
 use sx_proto::{LISTEN_OUTPUTS, STREAM_OUTPUTS};
 
+use crate::loudness::mesh;
 use crate::shared::{InsertShared, Shared};
 
 /// How long the headphones take to go out and to come in again.
@@ -562,18 +563,8 @@ impl Engine {
         let submaster_inputs = self.submasters.iter().map(|s| &s.input);
         let inputs = strip_inputs.chain(submaster_inputs);
         let all = strips.chain(submasters).chain(inputs).chain([&self.stream]);
-        let (first, second) = room.as_mut_slices();
-        // The ring holds whole frames, so none is cut in two.
-        let cut = first.len() / (sounds * 2);
-        for (place, side) in all.flat_map(|sound| sound.first(frames)).enumerate() {
-            let (early, late) = side.split_at(cut.min(side.len()));
-            for (slots, samples) in [(&mut *first, early), (&mut *second, late)] {
-                let slots = slots.iter_mut().skip(place).step_by(sounds * 2);
-                for (slot, sample) in slots.zip(samples) {
-                    *slot = *sample as f32;
-                }
-            }
-        }
+        let sides = all.flat_map(|sound| sound.first(frames));
+        mesh(room.as_mut_slices().into(), sounds * 2, sides);
         room.commit_all();
     }
 }

@@ -367,4 +367,20 @@ mod tests {
             assert!(error.starts_with(said), "{error}");
         }
     }
+
+    #[test]
+    fn set_anew_it_opens_and_closes_at_the_new_levels() {
+        let mut gate = Gate::new(&settings(), RATE).unwrap();
+        let settings = GateSettings {
+            threshold_db: -20.0,
+            hold_ms: 0.0,
+            ..settings()
+        };
+        gate.set(&settings, true);
+        let mut last = |level| *gains(&mut gate, level, 300 * MS).last().unwrap();
+        assert!(db(last(0.099)) < -9.9);
+        assert_eq!(last(0.101), 1.0);
+        assert_eq!(last(0.0502), 1.0);
+        assert!(db(last(0.0500)) < -9.9);
+    }
 }

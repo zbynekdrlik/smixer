@@ -77,3 +77,42 @@ impl Insert for Played {
         self.device.restart();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use sx_dsp::CompressorSettings;
+    use sx_proto::Place;
+
+    use super::*;
+
+    #[test]
+    fn begun_anew_it_holds_no_sound() {
+        let settings = DeviceSettings::Compressor(CompressorSettings {
+            threshold_db: -30.0,
+            ratio: 4.0,
+            attack_ms: 1.0,
+            release_ms: 1_000.0,
+            knee_db: 0.0,
+            gain_db: 0.0,
+            look_ahead_ms: 1.0,
+        });
+        let insert = InsertId {
+            at: Place::Strip("voice".into()),
+            nth: 0,
+        };
+        let set = (settings.clone(), true);
+        let lowest = Arc::new(Lowest::default());
+        let (mut played, _) = played(insert, settings, set, 48_000, lowest).unwrap();
+        let first = |played: &mut Played| {
+            let (mut left, mut right) = ([0.001; 480], [0.001; 480]);
+            played.process([&mut left, &mut right], [&[], &[]]);
+            assert_eq!(left[479], 0.001);
+            left[0]
+        };
+        // The sound waits for a millisecond in it.
+        assert_eq!(first(&mut played), 0.0);
+        assert_eq!(first(&mut played), 0.001);
+        played.restart();
+        assert_eq!(first(&mut played), 0.0);
+    }
+}

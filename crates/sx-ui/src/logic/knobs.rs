@@ -127,7 +127,7 @@ impl Knob {
         let value = self.value + 0.0;
         match self.unit {
             Unit::Db => format!("{value:.1} dB"),
-            Unit::Ratio if value.is_infinite() => "inf : 1".into(),
+            // "inf" for a wall.
             Unit::Ratio => format!("{value:.1} : 1"),
             Unit::Hz if value >= 1_000.0 => format!("{:.2} kHz", value / 1_000.0),
             Unit::Hz => format!("{value:.0} Hz"),
@@ -387,6 +387,23 @@ mod tests {
     }
 
     #[test]
+    fn a_line_goes_once_through_the_whole_picture() {
+        let line = draw(|part| part);
+        assert!(line.starts_with("M0 0.0L"), "{line}");
+        let (width, height) = PICTURE;
+        let end = format!(
+            "L{:.0} {:.1}L{width:.0} {height:.1}",
+            width * 109.0 / 110.0,
+            height * 109.0 / 110.0
+        );
+        assert!(line.ends_with(&end), "{line}");
+        assert_eq!(
+            (line.matches('M').count(), line.matches('L').count()),
+            (1, 110)
+        );
+    }
+
+    #[test]
     fn a_knob_turns_its_own_setting_and_no_other() {
         for device in [gate(), compressor(), equaliser()] {
             let all = knobs(&device);
@@ -483,6 +500,7 @@ mod tests {
         };
         let (gate, compressor, equaliser) = (gate(), compressor(), equaliser());
         assert_eq!(of(&gate, "Threshold", -36.0), [-36.1, -35.9]);
+        assert_eq!(of(&compressor, "Output", 9.0), [8.9, 9.1]);
         assert_eq!(of(&gate, "Attack", 0.02), [0.01, 0.03]);
         assert_eq!(of(&gate, "Attack", 0.01), [0.01, 0.02]);
         assert_eq!(of(&gate, "Attack", 3.0), [2.9, 3.1]);

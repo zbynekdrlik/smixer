@@ -372,7 +372,10 @@ pub fn plugins(desk: &Desk, status: &Status) -> (usize, usize) {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use sx_proto::{DanteStatus, EngineView, Receiving, SourceState, StripState, SubmasterView};
+    use sx_proto::{
+        DanteStatus, DeviceSet, EngineView, InsertValues, Receiving, SoundValues, SourceState,
+        StripState, StripValues, SubmasterView,
+    };
 
     fn chain_at(at: Place, state: ChainState, latency_ms: f64) -> ChainStatus {
         ChainStatus {
@@ -451,6 +454,20 @@ pub(crate) mod tests {
         let settings = r#"{"threshold_db":-9.0,"ratio":null,"attack_ms":0.1,"release_ms":100.0,"look_ahead_ms":10.0}"#;
         InsertView::BrickWall {
             site: Some(serde_json::from_str(settings).unwrap()),
+        }
+    }
+
+    /// It behind the plug-ins of the strip, taken out of the sound.
+    pub(crate) fn out(wall: &InsertView) -> DeviceSet {
+        let settings = wall.site().unwrap();
+        DeviceSet {
+            insert: InsertId {
+                at: Place::Strip("voice".into()),
+                nth: 1,
+            },
+            from: settings.clone(),
+            settings,
+            on: false,
         }
     }
 
@@ -644,6 +661,124 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_device_of_ours_is_as_the_site_says_until_it_is_set() {
+        let (wall, mut state) = (wall(), state());
+        let site = wall.site().unwrap();
+        let of = |state: &State, nth| {
+            let at = Place::Strip("voice".into());
+            device(state, &InsertId { at, nth }, &wall)
+        };
+        assert_eq!(of(&state, 1), Some((site.clone(), true)));
+        state.devices = vec![out(&wall)];
+        assert_eq!(of(&state, 1), Some((site.clone(), false)));
+        assert_eq!(of(&state, 0), Some((site, true)));
+        let plugins = &desk().strips[0].inserts[0];
+        let id = InsertId {
+            at: Place::Strip("voice".into()),
+            nth: 0,
+        };
+        assert_eq!(device(&state, &id, plugins), None);
+    }
+
+    #[test]
+    fn a_level_in_a_path_is_told_beside_its_inserts() {
+        let mut desk = desk();
+        desk.strips[0].inserts.push(wall());
+        let strip = |id: &str| Place::Strip(id.into());
+        let speech = |id: &str| Place::Submaster(id.into());
+        // Before them come those of the radio.
+        for (at, behind, wanted) in [
+            (radio(), 0, Told::Before(0)),
+            (radio(), 1, Told::Behind(0)),
+            (strip("voice"), 0, Told::Before(1)),
+            (strip("voice"), 1, Told::Behind(1)),
+            (strip("voice"), 2, Told::Behind(2)),
+            (speech("speech"), 1, Told::Behind(3)),
+        ] {
+            assert_eq!(told(&desk, &at, behind), Some(wanted));
+        }
+        // Without inserts it is the level of the source, the strip or the group.
+        desk.submasters[0].inserts.clear();
+        desk.strips[0].inserts.clear();
+        desk.strips[0].sources[1].inserts.clear();
+        let mut choir = desk.strips[0].clone();
+        choir.id = "choir".into();
+        desk.strips.push(choir);
+        let band = SubmasterView {
+            id: "band".into(),
+            ..SubmasterView::default()
+        };
+        desk.submasters.push(band);
+        for (at, wanted) in [
+            (radio(), Some(Told::Source(0, 1))),
+            (strip("voice"), Some(Told::Strip(0))),
+            (strip("choir"), Some(Told::Strip(1))),
+            (strip("gone"), None),
+            (speech("speech"), Some(Told::Submaster(0))),
+            (speech("band"), Some(Told::Submaster(1))),
+            (speech("gone"), None),
+        ] {
+            assert_eq!(told(&desk, &at, 0), wanted);
+        }
+    }
+
+    #[test]
+    fn a_level_is_read_where_it_is_told() {
+        let sound = |db| SoundValues {
+            before: Some([db, db - 1.0]),
+            ..SoundValues::default()
+        };
+        let values = Values {
+            strips: vec![StripValues {
+                sound: sound(-20.0),
+                sources: vec![[-30.0, -31.0], [-40.0, -41.0]],
+            }],
+            submasters: vec![sound(-50.0)],
+            inserts: vec![InsertValues {
+                before: [-60.0, -61.0],
+                behind: [-70.0, -71.0],
+                lowers_db: 0.0,
+            }],
+            ..Values::default()
+        };
+        for (told, db) in [
+            (Told::Before(0), -60.0),
+            (Told::Behind(0), -70.0),
+            (Told::Source(0, 1), -40.0),
+            (Told::Strip(0), -20.0),
+            (Told::Submaster(0), -50.0),
+        ] {
+            assert_eq!(told.level(&values), [db, db - 1.0], "{told:?}");
+            assert_eq!(told.level(&Values::default()), [SILENCE_DB; 2]);
+        }
+    }
+
+    #[test]
+    fn what_the_headphones_get_is_said_by_its_name() {
+        let mut desk = desk();
+        desk.strips[0].name = "VOICE".into();
+        desk.submasters[0].name = "SPEECH".into();
+        let inside = |at, behind| Listen::Inside { at, behind };
+        for (listen, wanted) in [
+            (Listen::Stream, "the stream"),
+            (Listen::Strip("voice".into()), "VOICE"),
+            (Listen::Strip("gone".into()), "gone"),
+            (Listen::Submaster("speech".into()), "SPEECH"),
+            (inside(radio(), 1), "VOICE, behind deess"),
+            (
+                inside(Place::Strip("voice".into()), 1),
+                "VOICE, behind EQ 4",
+            ),
+            (
+                inside(Place::Submaster("speech".into()), 1),
+                "SPEECH, behind comp 2 and limit",
+            ),
+        ] {
+            assert_eq!(heard(&desk, &listen), wanted);
+        }
+    }
+
+    #[test]
     fn inserts_have_short_names() {
         let speech = &desk().submasters[0].inserts[0];
         assert_eq!(
@@ -671,6 +806,11 @@ pub(crate) mod tests {
             InsertView::BrickWall { site: None },
             InsertView::Equaliser { site: None },
         ];
+        assert_eq!(
+            ours.each_ref().map(named),
+            ["Gate", "Ducking", "Compressor", "Brick wall", "Equaliser"]
+        );
+        assert_eq!(named(speech), "Plug-ins");
         let ours = ours.each_ref().map(brief);
         assert_eq!(ours, ["GATE", "DUCK", "COMP", "WALL", "EQ"]);
         let found = chain(

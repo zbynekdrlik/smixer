@@ -301,4 +301,20 @@ mod tests {
         }
         assert_eq!(last, 1.0);
     }
+
+    #[test]
+    fn a_share_goes_out_from_all_that_the_device_does() {
+        let mut share = Share::new(true, 96_000);
+        assert_eq!(share.of(0.5, 4.0), 2.0);
+        share.set(false);
+        let mut last = 2.0;
+        while last != 1.0 {
+            let now = share.of(0.5, 4.0);
+            assert!((1.0..last).contains(&now), "{now} after {last}");
+            last = now;
+        }
+        assert_eq!(share.take_lowest(), 0.5);
+        assert_eq!(share.of(0.5, 4.0), 1.0);
+        assert_eq!(share.take_lowest(), 1.0);
+    }
 }

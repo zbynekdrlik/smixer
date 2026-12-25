@@ -111,7 +111,8 @@ pub fn told(lufs: Option<f32>) -> Option<f64> {
 /// A loudness or a gain in words, with a real minus.
 #[must_use]
 pub fn number(value: f64) -> String {
-    let value = tenth(value) + 0.0;
+    let value = tenth(value);
+    // Not for "-0.0".
     let sign = if value < 0.0 { "\u{2212}" } else { "" };
     format!("{sign}{:.1}", value.abs())
 }
