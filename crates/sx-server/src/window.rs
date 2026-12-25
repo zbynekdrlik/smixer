@@ -61,6 +61,32 @@ impl Holder {
         self.0.is_none_or(|holder| holder == who)
     }
 
+    /// Has `hand` do it for `who`, and says why not when it cannot be done.
+    fn act(
+        &mut self,
+        who: u64,
+        input: &Input,
+        hand: impl FnOnce(&Input) -> Result<(), WindowError>,
+    ) -> Result<Option<Missed>, Ended> {
+        if !self.lets(who) {
+            // A pointer that only passes wanted nothing.
+            let passes = matches!(input, Input::Move(_) | Input::Release(_));
+            return Ok((!passes).then_some(Missed::Held));
+        }
+        match hand(input) {
+            Ok(()) => {
+                self.did(who, input);
+                Ok(None)
+            }
+            Err(WindowError::Nothing(_)) => Ok(Some(Missed::Nothing)),
+            Err(WindowError::NoField) => Ok(Some(Missed::NoField)),
+            Err(error) => {
+                tracing::warn!(%error, "a plug-in's window cannot be worked any more");
+                Err(ended(&error))
+            }
+        }
+    }
+
     /// `who` did it.
     fn did(&mut self, who: u64, input: &Input) {
         match input {
@@ -106,32 +132,6 @@ impl Shown {
         })
     }
 
-    fn is_good(&self) -> bool {
-        let has_ended = matches!(*self.look.borrow(), Look::Ended(_));
-        !has_ended && !self.is_replaced.load(Ordering::Relaxed)
-    }
-
-    fn act(&self, who: u64, input: &Input) -> Result<Option<Missed>, Ended> {
-        let (hand, holder) = &mut *lock(&self.hand);
-        if !holder.lets(who) {
-            // A pointer that only passes wanted nothing.
-            let passes = matches!(input, Input::Move(_) | Input::Release(_));
-            return Ok((!passes).then_some(Missed::Held));
-        }
-        match hand.act(input) {
-            Ok(()) => {
-                holder.did(who, input);
-                Ok(None)
-            }
-            Err(WindowError::Nothing(_)) => Ok(Some(Missed::Nothing)),
-            Err(WindowError::NoField) => Ok(Some(Missed::NoField)),
-            Err(error) => {
-                tracing::warn!(%error, "a plug-in's window cannot be worked any more");
-                Err(ended(&error))
-            }
-        }
-    }
-
     /// `who` goes, and what they held is let go.
     fn leaves(&self, who: u64) {
         let (hand, holder) = &mut *lock(&self.hand);
@@ -162,7 +162,8 @@ impl View {
     ///
     /// Fails when the window cannot be worked any more.
     pub fn act(&self, input: &Input) -> Result<Option<Missed>, Ended> {
-        self.shown.act(self.who, input)
+        let (hand, holder) = &mut *lock(&self.shown.hand);
+        holder.act(self.who, input, |input| hand.act(input))
     }
 
     /// Why it ended, when nothing more is known of it than `why`.
@@ -173,6 +174,11 @@ impl View {
             why
         }
     }
+}
+
+/// Whether somebody who comes now can look at it too.
+fn is_good(look: &Look, is_replaced: bool) -> bool {
+    !is_replaced && !matches!(look, Look::Ended(_))
 }
 
 struct Open<S> {
@@ -253,7 +259,8 @@ impl Windows {
             shown,
             who: self.views.fetch_add(1, Ordering::Relaxed),
         };
-        if let Some(shown) = open.join(of, Shown::is_good) {
+        let good = |it: &Shown| is_good(&it.look.borrow(), it.is_replaced.load(Ordering::Relaxed));
+        if let Some(shown) = open.join(of, good) {
             return Ok(view(shown));
         }
         // The engine closes them.
@@ -374,6 +381,37 @@ mod tests {
         assert!(holder.leaves(2));
         assert!(!holder.leaves(2));
         assert!(holder.lets(1));
+    }
+
+    #[test]
+    fn why_nothing_was_done_is_told_to_who_wanted_something() {
+        let mut holder = Holder::default();
+        let press = Input::Press(HERE);
+        // Nothing lies there, so nothing is held.
+        for (error, why) in [
+            (WindowError::Nothing(HERE), Missed::Nothing),
+            (WindowError::NoField, Missed::NoField),
+        ] {
+            assert_eq!(holder.act(1, &press, |_| Err(error)), Ok(Some(why)));
+            assert!(holder.lets(2));
+        }
+        let gone = holder.act(1, &press, |_| Err(WindowError::Gone));
+        assert_eq!(gone, Err(Ended::Gone));
+        assert_eq!(holder.act(1, &press, |_| Ok(())), Ok(None));
+        let never = |input: &Input| panic!("{input:?} of somebody else");
+        assert_eq!(holder.act(2, &press, never), Ok(Some(Missed::Held)));
+        for passes in [Input::Move(HERE), Input::Release(HERE)] {
+            assert_eq!(holder.act(2, &passes, never), Ok(None));
+        }
+        assert_eq!(holder.act(1, &Input::Release(HERE), |_| Ok(())), Ok(None));
+        assert_eq!(holder.act(2, &press, |_| Ok(())), Ok(None));
+    }
+
+    #[test]
+    fn nobody_is_shown_a_window_that_has_ended() {
+        assert!(is_good(&Look::Coming, false));
+        assert!(!is_good(&Look::Coming, true));
+        assert!(!is_good(&Look::Ended(Ended::Gone), false));
     }
 
     #[test]
