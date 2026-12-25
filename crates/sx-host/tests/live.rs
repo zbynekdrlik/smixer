@@ -122,6 +122,8 @@ struct Run {
     /// Quanta that are with the plug-ins, and frames of the one after them.
     quanta: u64,
     gathered: usize,
+    /// Frames of the first quantum that count as through.
+    begin: usize,
     /// The delay the chain told, quantum by quantum, before it was heard.
     latencies: Vec<usize>,
     events: Vec<Event>,
@@ -147,6 +149,7 @@ impl Run {
             heard: Vec::new(),
             quanta: 0,
             gathered: 0,
+            begin: 0,
             latencies: Vec::new(),
             events: Vec::new(),
             due: Instant::now(),
@@ -178,9 +181,17 @@ impl Run {
         }
     }
 
+    /// Takes one of the turns of several chains, which moves nothing in the
+    /// sound.
+    fn take_turn(&mut self, place: usize, of: usize) {
+        self.chain.take_turn(place, of);
+        self.begin = QUANTUM * place / of;
+        self.gathered = self.begin;
+    }
+
     fn restart(&mut self) {
         assert_no_alloc(|| self.chain.restart());
-        self.gathered = 0;
+        self.gathered = self.begin;
     }
 
     /// Waits until the plug-ins are done with every quantum they got: then
@@ -384,6 +395,7 @@ fn a_live_chain_and_a_steady_one_give_the_same_samples_at_the_delay_they_tell() 
     ];
     let latency = ADDED + 480 + 1000;
     let mut run = Run::open(&settings);
+    run.take_turn(3, 11);
     let mut steady =
         SteadyChain::open(helper(), &run.plugins, RATE, QUANTUM).expect("the chain starts");
     assert_eq!(run.chain.latency(), latency);
