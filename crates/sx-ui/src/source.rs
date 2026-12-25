@@ -10,6 +10,7 @@ use sx_proto::{
 
 use crate::app::{Place, Step, View, stream_loud};
 use crate::card::Device;
+use crate::compare::tuning;
 use crate::control::{Headphones, Held, Stepper, listening};
 use crate::gauge::{Mend, Spring, group_input, is_fine, strip_input, trim_of};
 use crate::link::Link;
@@ -674,6 +675,7 @@ fn view_chain(id: InsertId, names: &[String]) -> impl IntoView + use<> {
     let state = Memo::new(move |_| now.with(|now| now.as_ref().map(|now| now.state)));
     let usable = move || matches!(state.get(), Some(ChainState::Running | ChainState::Off));
     let place = expect_context::<Place>();
+    let saved = tuning(link);
     let windows = names.iter().enumerate().map(|(plugin, name)| {
         let opened = Opened {
             insert: id.clone(),
@@ -686,7 +688,7 @@ fn view_chain(id: InsertId, names: &[String]) -> impl IntoView + use<> {
                 <strong>{name.clone()}</strong>
                 <button
                     class="key go"
-                    disabled=move || !usable()
+                    disabled=move || !usable() || saved.with(|saved| saved.is_saved)
                     aria-label=format!("Open the window of {name}")
                     on:click=move |_| place.window.set(Some(opened.clone()))
                 >

@@ -4,6 +4,7 @@
 use leptos::prelude::*;
 use sx_proto::{Command, InsertId, Listen};
 
+use crate::compare::{CompareKeys, SavedLine};
 use crate::engine::Engine;
 use crate::link::{Entry, Link};
 use crate::listen::{Hearing, ListenKey, ListenLine};
@@ -95,6 +96,7 @@ fn Desk() -> impl IntoView {
     view! {
         <main class="app">
             <Top />
+            <SavedLine />
             <ListenLine />
             <Show when=move || !link.there.get()>
                 <div class="gone" role="alert">"The server does not answer. Looking for it."</div>
@@ -174,6 +176,7 @@ fn Top() -> impl IntoView {
             >
                 "UNDO"
             </button>
+            <CompareKeys />
             <button
                 class="ears"
                 class:elsewhere=elsewhere

@@ -10,7 +10,9 @@ use gloo_net::http::Request;
 use gloo_net::websocket::{Message, WebSocketError, futures::WebSocket};
 use gloo_timers::future::TimeoutFuture;
 use leptos::prelude::*;
-use sx_proto::{Ask, Command, Desk, History, ServerView, State, Status, ToPage, Values};
+use sx_proto::{
+    Ask, Command, Desk, History, ServerView, State, Status, ToPage, TuningStatus, Values,
+};
 use wasm_bindgen_futures::spawn_local;
 
 use crate::logic::undo::{Undo, back};
@@ -168,6 +170,16 @@ impl Link {
                 // Nothing sounds, and no further values come.
                 if status.dante.is_none() {
                     self.values.set(Values::default());
+                }
+                // The saved tuning has become the one of now: what was changed
+                // before that cannot be taken back any more.
+                let used = |now: &TuningStatus| !now.is_saved && !now.differs;
+                let was = self.status.with_untracked(|status| {
+                    let tuning = status.as_ref()?.tuning.as_ref()?;
+                    Some(tuning.is_saved)
+                });
+                if was == Some(true) && status.tuning.as_ref().is_some_and(used) {
+                    self.undo.set(Undo::default());
                 }
                 self.status.set(Some(status));
             }

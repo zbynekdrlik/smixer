@@ -25,6 +25,29 @@ pub const SYNC: [&str; 2] = [
 pub const WINDOW: &str =
     "Toto je okno pluginu na mixážnom počítači. Čo v ňom zmeníš, počuť hneď a smixer si to uloží.";
 pub const WINDOW_COMES: &str = "Okno sa otvára…";
+/// Why nothing can be changed in it while the saved tuning is heard.
+pub const WINDOW_SAVED: &str =
+    "Práve počuješ uložený zvuk, preto sa v okne nič nemení. Zatvor ho a daj BACK TO NOW.";
+
+/// What saving is for.
+pub const SAVE: &str = "Zapamätá si, ako je zvuk vyladený teraz: silu vstupov, oneskorenia, efekty a pluginy. \
+     S týmto stavom potom COMPARE porovnáva.";
+/// What comparing is.
+pub const COMPARE: &str = "Prepína stream medzi terajším a uloženým vyladením. Dá sa použiť, keď sa od SAVE niečo zmenilo.";
+pub const COMPARE_COMES: &str =
+    "Uložený zvuk sa pripravuje, pluginy sa načítavajú. Zatiaľ hrá terajší.";
+
+/// A day and a time, as they are written in Slovak.
+#[must_use]
+pub fn when(day: u32, month: u32, hour: u32, minute: u32) -> String {
+    format!("{day}. {month}. o {hour}:{minute:02}")
+}
+
+/// What it means that the tuning saved `at` some time is heard.
+#[must_use]
+pub fn hears_saved(at: &str) -> String {
+    format!("V streame hrá zvuk uložený {at}. Fadre a mute fungujú, vyladenie sa teraz meniť nedá.")
+}
 
 /// Why the last thing done in the window did nothing.
 #[must_use]

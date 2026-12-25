@@ -191,6 +191,7 @@ pub fn Careful(
     label: &'static str,
     sure: &'static str,
     press: impl Fn() + 'static,
+    #[prop(optional, into)] disabled: Signal<bool>,
 ) -> impl IntoView {
     let asked = RwSignal::new(false);
     let pressed = move |_| {
@@ -208,7 +209,7 @@ pub fn Careful(
         }
     };
     view! {
-        <button class="key careful" class:on=asked on:click=pressed>
+        <button class="key careful" class:on=asked disabled=disabled on:click=pressed>
             {move || if asked.get() { sure } else { label }}
         </button>
     }
