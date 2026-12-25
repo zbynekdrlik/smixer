@@ -9,6 +9,11 @@ const PORT = Number(process.env.E2E_PORT ?? 18490);
 // package alone needs less of its dependencies.
 const BUILD = 'cargo build --locked -p sx-mixer -p sx-server --bins --example rehearsal';
 const TARGET = process.env.CARGO_TARGET_DIR ?? '../target';
+const WINDOWS = process.platform === 'win32';
+// Without the shell in between, it is this program that is told to end.
+const RUN = WINDOWS
+  ? `${TARGET}/debug/examples/rehearsal.exe`.replaceAll('/', '\\')
+  : `exec ${TARGET}/debug/examples/rehearsal`;
 
 export default defineConfig({
   testDir: 'tests',
@@ -23,12 +28,12 @@ export default defineConfig({
       name: 'desktop',
       use: { ...devices['Desktop Chrome'], viewport: { width: 1500, height: 1000 } },
       // The windows of plug-ins are Windows'.
-      ...(process.platform === 'win32' ? { grep: /@windows/ } : { grepInvert: /@windows/ }),
+      ...(WINDOWS ? { grep: /@windows/ } : { grepInvert: /@windows/ }),
     },
-    { name: 'phone', use: { ...devices['Pixel 7'] }, grep: /@phone/ },
+    ...(WINDOWS ? [] : [{ name: 'phone', use: { ...devices['Pixel 7'] }, grep: /@phone/ }]),
   ],
   webServer: {
-    command: `${BUILD} && exec ${TARGET}/debug/examples/rehearsal ${PORT} ${PORT + 1}`,
+    command: `${BUILD} && ${RUN} ${PORT} ${PORT + 1}`,
     // What cargo runs has it from .cargo/config.toml: no Dante device of a test
     // shows up in the network.
     env: { DSTACK_TEST_LOOPBACK: '1', SX_TESTPLUG_WINDOW: '1' },

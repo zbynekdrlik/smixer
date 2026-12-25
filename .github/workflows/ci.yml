@@ -89,6 +89,35 @@ jobs:
           name: page-traces
           path: e2e/test-results
 
+  # The same page with a real window of a plug-in, which only Windows has.
+  windows:
+    needs: [page]
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust toolchain (rust-toolchain.toml)
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: page
+          path: crates/sx-ui/dist
+      - run: cargo build --locked -p sx-mixer -p sx-server --bins --example rehearsal
+      - run: npm ci --no-fund --no-audit
+        working-directory: e2e
+      - run: npx playwright install chromium
+        working-directory: e2e
+      - run: npx playwright test --reporter=list
+        working-directory: e2e
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: failure()
+        with:
+          name: windows-traces
+          path: e2e/test-results
+
   # The hub the operators have, at the tag Cargo.toml names, with smixer in the
   # place of Live.
   fohmixer:
@@ -162,7 +191,7 @@ jobs:
   # What is on main is a release: the computer looks for it by itself.
   release:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [fmt, test, page, fohmixer, programs, coverage, speed]
+    needs: [fmt, test, page, windows, fohmixer, programs, coverage, speed]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
