@@ -284,6 +284,20 @@ mod tests {
     }
 
     #[test]
+    fn plug_ins_of_a_mixer_that_is_off_do_not_fail() {
+        let doing = |status: Option<&Status>| {
+            let groups = map(&desk(), &state(), status);
+            groups[0].blocks[0].doing
+        };
+        let mut told = status();
+        assert_eq!(doing(Some(&told)), Doing::Fails);
+        // Switched off, and before the engine has said anything.
+        told.chains.clear();
+        assert_ne!(doing(Some(&told)), Doing::Fails);
+        assert_ne!(doing(None), Doing::Fails);
+    }
+
+    #[test]
     fn everything_is_where_its_time_is() {
         let group = group();
         // The last 100 ms of 500 ms, for one chain.

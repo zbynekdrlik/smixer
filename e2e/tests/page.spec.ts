@@ -494,6 +494,8 @@ test('switching off wants a second press, and on again is on', async ({ page }) 
     await expect(page.getByTestId('integrated')).not.toHaveText(/\d/);
     await expect(page.getByTestId('stream')).toHaveText('\u2212\u221e');
     await expect(row(page, 'BAND').getByTestId('now')).toHaveText('<\u221240.0');
+    // Plug-ins that nobody asks for anything do not fail.
+    await expect(page.getByText('FAILS')).toHaveCount(0);
   };
   await dark();
   await page.reload();
