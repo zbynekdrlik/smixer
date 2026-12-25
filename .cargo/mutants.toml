@@ -9,8 +9,8 @@ exclude_globs = [
   # The engine's program on its device, and the hand on its plug-ins.
   "crates/sx-mixer/src/{desk,hand,main,running}.rs",
   # What only a browser shows; e2e/ looks at it there. What the page works out
-  # is in logic.rs.
-  "crates/sx-ui/src/{app,below,card,control,link,login,main,tracks}.rs",
+  # is in logic.rs and logic/.
+  "crates/sx-ui/src/{app,card,control,engine,gauge,link,login,main,map,source}.rs",
   # What only the taskbar of Windows shows; no other system builds it. What the
   # icon says is in view.rs.
   "crates/sx-tray/src/{main,windows_tray}.rs",

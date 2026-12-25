@@ -36,11 +36,26 @@ async function enter(page: Page) {
 }
 
 const row = (page: Page, name: string) =>
-  page.locator('.row').filter({ has: page.getByText(name, { exact: true }) });
+  page.getByTestId('row').filter({ has: page.getByRole('button', { name: `Mute ${name}`, exact: true }) });
 
-/// Milliseconds as the panel says them.
-async function told(page: Page) {
-  return Number.parseFloat(await page.getByTestId('wait').innerText());
+const open = (page: Page, name: string) =>
+  page.getByRole('button', { name: `Input of ${name}`, exact: true }).click();
+
+const step = (page: Page, name: string | RegExp) =>
+  page.getByRole('navigation').getByRole('button', { name });
+
+const toMap = (page: Page) => page.getByRole('button', { name: 'BACK TO MAP' }).click();
+
+/// How long the source waits for the others, in milliseconds.
+async function waits(page: Page) {
+  const line = page.getByRole('listitem').filter({ hasText: 'čaká na ostatných' });
+  return Number.parseFloat(await line.locator('strong').innerText());
+}
+
+/// What the page's lines of the last ten minutes begin with, from above.
+async function height(page: Page) {
+  const path = (await page.getByTestId('history').getAttribute('d')) ?? '';
+  return Number.parseFloat(path.split(/[ ,]/).at(-1) ?? '');
 }
 
 test('only the PIN opens the page, and it stays open @phone', async ({ page, allowed }) => {
@@ -53,47 +68,72 @@ test('only the PIN opens the page, and it stays open @phone', async ({ page, all
   const version = /^version = "(.*)"/m.exec(readFileSync('../Cargo.toml', 'utf8'))?.[1];
   await expect(page.getByTestId('version')).toHaveText(`v${version}`);
   await page.reload();
-  await expect(page.locator('.row')).toHaveCount(7);
-  // Nothing is wider than the screen.
-  const wide = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
-  expect(wide).toBeLessThanOrEqual(0);
-  // What was picked is on the screen, also where the panel is below the list.
-  await row(page, 'HAND 1').click();
+  await expect(page.getByTestId('row')).toHaveCount(7);
+  // Nothing is wider than the screen, neither here nor in a sound's own view.
+  const wide = () => page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+  expect(await wide()).toBeLessThanOrEqual(0);
+  await open(page, 'HAND 1');
   await expect(page.getByRole('heading', { name: 'HAND 1' })).toBeInViewport();
-  await page.getByTestId('state').click();
+  await expect(page.getByTestId('strength')).toBeInViewport();
+  expect(await wide()).toBeLessThanOrEqual(0);
+  await toMap(page);
+  await page.getByRole('button', { name: 'ENGINE' }).click();
   await page.getByRole('button', { name: 'LOG OUT' }).click();
   await expect(page.getByLabel('PIN')).toBeVisible();
 });
 
+test('the map shows every way, and leads into it', async ({ page }) => {
+  await enter(page);
+  const hands = page.getByRole('region', { name: 'HAND MICS' });
+  await expect(hands).toContainText('každý sa vyčistí sám');
+  await expect(hands.getByTestId('row')).toHaveCount(3);
+  await expect(hands).toContainText('30 ms neskôr');
+  await expect(hands).toContainText(/čaká \d+ ms/);
+  // The word goes along every way, unless somebody wants no movement.
+  await expect(hands.locator('.word').first()).toBeVisible();
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await expect(hands.locator('.word').first()).toBeHidden();
+  // What a device does is told where it stands on the way.
+  await page.getByRole('region', { name: 'AMBIENCE' }).getByRole('button', { name: /^DUCK/ }).click();
+  await expect(page.getByTestId('device')).toContainText('Ducking');
+  await expect(page.getByRole('region', { name: 'AMBIENCE 1' })).toContainText('Keď hrá HAND MICS');
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('region', { name: 'Map' })).toBeVisible();
+});
+
 test('a later source waits less, and that outlives a reload', async ({ page }) => {
   await enter(page);
-  await row(page, 'BAND 2').click();
+  await open(page, 'BAND 2');
+  await step(page, /^SYNC/).click();
   const late = page.getByLabel('Arrives late by', { exact: true });
   await expect(late).toHaveValue('235.0');
-  const before = await told(page);
+  const before = await waits(page);
   await page.getByRole('button', { name: 'Arrives late by: more' }).click();
   await expect(late).toHaveValue('236.0');
-  await expect.poll(() => told(page)).toBeCloseTo(before - 1, 1);
+  await expect.poll(() => waits(page)).toBeCloseTo(before - 1, 1);
   await late.fill('135,5');
   await late.press('Enter');
   await expect(late).toHaveValue('135.5');
-  await expect.poll(() => told(page)).toBeCloseTo(before + 99.5, 1);
-  await expect(row(page, 'BAND 2').locator('.late')).toHaveText('136');
+  await expect.poll(() => waits(page)).toBeCloseTo(before + 99.5, 1);
   // What is no number changes nothing.
   await late.fill('soon');
   await late.press('Enter');
   await expect(late).toHaveValue('135.5');
+  await toMap(page);
+  await expect(page.getByRole('region', { name: 'ALREADY MASTERED' })).toContainText('136 ms neskôr');
   await page.reload();
-  await row(page, 'BAND 2').click();
+  await open(page, 'BAND 2');
+  await step(page, /^SYNC/).click();
   await expect(late).toHaveValue('135.5');
   await late.fill('235');
   await late.press('Enter');
-  await expect.poll(() => told(page)).toBeCloseTo(before, 1);
+  await expect.poll(() => waits(page)).toBeCloseTo(before, 1);
 });
 
 test('what cannot be is refused with its reason', async ({ page }) => {
   await enter(page);
-  await row(page, 'CG').click();
+  await open(page, 'CG');
+  await step(page, /^SYNC/).click();
   const late = page.getByLabel('Arrives late by', { exact: true });
   await expect(late).toHaveValue('60.0');
   await late.fill('600');
@@ -105,53 +145,120 @@ test('what cannot be is refused with its reason', async ({ page }) => {
   await expect(why).toBeHidden();
 });
 
-test('a strip is moved, muted and heard from another source', async ({ page }) => {
+test('a sound that comes too strong is brought back to its point', async ({ page }) => {
   await enter(page);
-  const moderator = row(page, 'MODERATOR');
-  await moderator.click();
-  await expect(moderator).toHaveAttribute('aria-pressed', 'true');
-  await page.getByRole('button', { name: /^wi-fi/ }).click();
-  await expect(moderator.locator('.src')).toHaveText('wi-fi');
-  await expect(moderator.locator('.late')).toHaveText('199');
+  await open(page, 'HAND 2');
+  const gain = page.getByLabel('Input gain');
+  await expect(gain).toHaveAttribute('aria-valuetext', '0.0 dB');
+  await page.getByRole('button', { name: 'THIS IS THE POINT' }).click();
+  await expect(page.getByLabel('Point', { exact: true })).toHaveValue(/^-\d+\.\d$/);
+  const strength = page.getByTestId('strength');
+  await expect(strength).toContainText('na vyladenom bode');
+  const before = await height(page);
+  // Six decibels more; the whole curve goes up with them at once.
+  await gain.focus();
+  for (let nth = 0; nth < 60; nth++) await gain.press('ArrowUp');
+  await expect(gain).toHaveAttribute('aria-valuetext', '+6.0 dB');
+  await expect(strength).toContainText('silnejšie');
+  await expect.poll(() => height(page)).toBeLessThan(before - 15);
+  const point = Number.parseFloat(await page.getByLabel('Point', { exact: true }).inputValue());
+  await toMap(page);
+  await expect(page.getByTestId('state')).toHaveText(/1 INPUT OFF ITS POINT|LOOK HERE|SOMETHING IS WRONG/);
+  // One press on the map mends it. It is a move of its own once the one before
+  // it is over, which is after a second and a half without another change.
+  await page.waitForTimeout(1_600);
+  const mend = row(page, 'HAND 2').getByRole('button', { name: /^Set the input of HAND 2 by/ });
+  await expect(mend).toHaveText(/^\u2212[4-8]\.\d$/);
+  await mend.click();
+  await expect
+    .poll(async () => {
+      const now = await row(page, 'HAND 2').getByTestId('now').innerText();
+      return Math.abs(Number.parseFloat(now.replace('\u2212', '-')) - point);
+    })
+    .toBeLessThan(3);
+  await open(page, 'HAND 2');
+  await expect(gain).toHaveAttribute('aria-valuetext', /^(\u2212|\+)?[0-2]\.\d dB$/);
+  // It is taken back as one step, and so is each one before it.
+  const undo = page.getByRole('button', { name: 'UNDO' });
+  await undo.click();
+  await expect(gain).toHaveAttribute('aria-valuetext', '+6.0 dB');
+  await undo.click();
+  await expect(gain).toHaveAttribute('aria-valuetext', '0.0 dB');
+  await undo.click();
+  await expect(strength).toContainText('Bod ešte nie je určený');
+  await expect(undo).toBeDisabled();
+});
 
-  const fader = page.getByLabel('Fader');
-  await expect(moderator.locator('.lu')).toHaveText(/^-\d+\.\d$/);
-  await fader.focus();
-  await fader.press('End');
-  await expect(fader).toHaveAttribute('aria-valuetext', '+6.0 dB');
-  await fader.press('ArrowLeft');
-  await fader.press('ArrowLeft');
-  await expect(fader).toHaveAttribute('aria-valuetext', '+5.8 dB');
-  await fader.press('Home');
-  await expect(fader).toHaveAttribute('aria-valuetext', 'off');
-
-  const mute = page.getByRole('button', { name: 'MUTE' });
+test('a sound is heard from another source, and muted', async ({ page }) => {
+  await enter(page);
+  await open(page, 'MODERATOR');
+  const wifi = page.getByRole('button', { name: 'wi-fi' });
+  await wifi.click();
+  await expect(wifi).toHaveAttribute('aria-pressed', 'true');
+  await toMap(page);
+  await expect(page.getByRole('region', { name: 'HAND MICS' })).toContainText('199 ms neskôr');
+  const mute = page.getByRole('button', { name: 'Mute MODERATOR' });
   await mute.click();
   await expect(mute).toHaveAttribute('aria-pressed', 'true');
-  await expect(moderator).toHaveClass(/muted/);
+  await expect(row(page, 'MODERATOR')).toContainText('MUTED');
   // Another browser sees the same.
   const other = await page.context().newPage();
   await other.goto('/');
-  await expect(row(other, 'MODERATOR')).toHaveClass(/muted/);
+  await expect(row(other, 'MODERATOR')).toContainText('MUTED');
   await other.close();
   await mute.click();
-  await expect(moderator).not.toHaveClass(/muted/);
+  await expect(row(page, 'MODERATOR')).not.toContainText('MUTED');
+  await open(page, 'MODERATOR');
+  await page.getByRole('button', { name: 'cable' }).click();
+});
+
+test('a device is set by hand, heard between the steps, and put back', async ({ page }) => {
+  await enter(page);
+  await open(page, 'MODERATOR');
+  await step(page, /^EQ/).click();
+  const gain = page.getByLabel('1 bell, gain').first();
+  const picture = page.locator('.curve .line');
+  const before = await picture.getAttribute('d');
+  await gain.focus();
+  await gain.press('End');
+  await expect.poll(() => picture.getAttribute('d')).not.toBe(before);
+  await page.getByRole('button', { name: 'RESET' }).click();
+  await expect.poll(() => picture.getAttribute('d')).toBe(before);
+  const on = page.getByRole('button', { name: 'Equaliser on' });
+  await on.click();
+  await expect(on).toHaveAttribute('aria-pressed', 'false');
+  await expect(step(page, /^EQ/)).toContainText('off');
+  await on.click();
+  await expect(on).toHaveAttribute('aria-pressed', 'true');
+  const ears = page.getByTitle('Back to the stream');
+  await expect(ears).toContainText('the stream');
+  await step(page, 'Listen behind the equaliser').click();
+  await expect(ears).toContainText('MODERATOR');
+  await ears.click();
+  await expect(ears).toContainText('the stream');
 });
 
 test('plug-ins are taken out and put back, and their time stays', async ({ page }) => {
   await enter(page);
-  await page.getByRole('button', { name: 'HAND MICS' }).click();
-  const chain = page.getByTestId('chain');
-  await expect(chain).toContainText('heard, 142.7 ms');
-  await chain.getByRole('button', { name: 'IN', exact: true }).click();
-  await expect(chain).toContainText('taken out, 142.7 ms');
+  await open(page, 'HAND 1');
+  const chain = step(page, /^HAND MICS:/);
+  await expect(chain).toContainText('143 ms');
+  await chain.click();
+  await expect(page.getByTestId('health')).toHaveText('Beží.');
+  const on = page.getByRole('button', { name: 'Plug-ins on' });
+  await on.click();
+  await expect(on).toHaveText('OFF');
+  await expect(chain).toContainText('off');
   await page.getByTestId('state').click();
   await expect(page.getByTestId('problems')).toContainText('switched off');
-  await page.getByRole('button', { name: 'HAND MICS' }).click();
-  await chain.getByRole('button', { name: 'OUT', exact: true }).click();
-  await expect(chain).toContainText('heard, 142.7 ms');
+  await page.getByRole('button', { name: 'MAP' }).click();
+  await expect(page.getByRole('region', { name: 'HAND MICS' })).toContainText('OFF');
+  await open(page, 'HAND 1');
+  await chain.click();
+  await on.click();
+  await expect(chain).toContainText('143 ms');
   // The test plug-in has no window. That is said, and can be put away.
-  await chain.getByRole('button', { name: /^Open the window/ }).first().click();
+  await page.getByRole('button', { name: /^Open the window/ }).first().click();
   const why = page.getByRole('alert');
   await expect(why).toBeVisible();
   await why.click();
@@ -160,28 +267,34 @@ test('plug-ins are taken out and put back, and their time stays', async ({ page 
 
 test('switching off wants a second press, and on again is on', async ({ page }) => {
   await enter(page);
-  await page.getByTestId('state').click();
+  const engine = page.getByRole('button', { name: 'ENGINE', exact: true });
+  await engine.click();
   await page.getByRole('button', { name: 'SWITCH OFF' }).click();
   await expect(page.getByTestId('state')).not.toHaveText('SWITCHED OFF');
   await page.getByRole('button', { name: /SURE\?/ }).click();
   await expect(page.getByTestId('state')).toHaveText('SWITCHED OFF');
+  await page.getByRole('button', { name: 'MAP' }).click();
   // Nothing sounds, so nothing is lit: not the last levels, and not a page
   // that comes only now.
   const lit = () =>
-    page.locator('.meter > span').evaluateAll((all) => all.map((one) => (one as HTMLElement).style.transform));
+    page.locator('.upright > span').evaluateAll((all) => all.map((one) => (one as HTMLElement).style.clipPath));
   const dark = async () => {
-    await expect.poll(async () => (await lit()).filter((one) => one !== 'scaleX(0)')).toEqual([]);
+    await expect.poll(async () => (await lit()).filter((one) => !one.startsWith('inset(100%'))).toEqual([]);
     await expect(page.getByTestId('integrated')).not.toHaveText(/\d/);
+    await expect(page.getByTestId('stream')).toHaveText('\u2212\u221e');
+    await expect(row(page, 'BAND').getByTestId('now')).toHaveText('\u2212\u221e');
   };
   await dark();
   await page.reload();
   await expect(page.getByTestId('state')).toHaveText('SWITCHED OFF');
   await dark();
+  await engine.click();
   await page.getByRole('button', { name: 'SWITCH ON' }).click();
   await expect(page.getByTestId('state')).toHaveText(/ALL IS WELL|LOOK HERE|SOMETHING IS WRONG/, {
     timeout: 30_000,
   });
-  await expect(page.getByTestId('integrated')).toHaveText(/^-\d+\.\d$/);
+  await page.getByRole('button', { name: 'MAP' }).click();
+  await expect(page.getByTestId('integrated')).toHaveText(/^\u2212\d+\.\d$/);
 });
 
 test('a server that says nothing any more is missed, and found again', async ({ page }) => {

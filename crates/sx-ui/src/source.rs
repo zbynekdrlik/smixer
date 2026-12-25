@@ -149,8 +149,8 @@ fn view_steps(
     let devices: Vec<_> = devices.collect();
     let waits = move || match way.get() {
         None => "-".into(),
-        Some(way) if way.is_too_late() => format!("{} ms late", number(-way.before)),
-        Some(way) => format!("waits {} ms", number(way.before)),
+        Some(way) if way.is_too_late() => format!("{:.0} ms late", -way.before),
+        Some(way) => format!("waits {:.0} ms", way.before),
     };
     let late = Memo::new(move |_| way.get().is_some_and(|way| way.is_too_late()));
     view! {
@@ -161,7 +161,7 @@ fn view_steps(
             <small class:bad=late data-testid="wait">{waits}</small>
         </Key>
         {devices}
-        <button class="st grp" on:click=move |_| place.view.set(View::Map)>
+        <button class="st shared" on:click=move |_| place.view.set(View::Map)>
             "STREAM"
             <small>{move || stream_loud(link).map_or("\u{2212}\u{221e}".into(), number)} " LUFS"</small>
         </button>
@@ -183,7 +183,7 @@ fn Key(
         <button
             class="st"
             class:on=on
-            class:grp=group
+            class:shared=group
             aria-pressed=move || on.get().to_string()
             on:click=move |_| place.step.set(step.clone())
         >
@@ -323,7 +323,7 @@ fn view_gain(desk: &Desk, one: &One, nth: usize) -> impl IntoView + use<> {
     let peak = at.map(|at| level(desk, &at, 0));
     let marks = [40.0, 30.0, 20.0, 10.0, 0.0, -10.0, -20.0].map(|db: f64| {
         let up = (db - LEAST_GAIN) / (TRIM_DB.1 - LEAST_GAIN) * 100.0;
-        view! { <i style:bottom=format!("{up:.1}%")>{format!("{db:+.0}")}</i> }
+        view! { <i style:bottom=format!("{up:.1}%")>{if db == 0.0 { "0".into() } else { format!("{db:+.0}") }}</i> }
     });
     let gain = trim.map(|trim| {
         let moved = move |text: String| {

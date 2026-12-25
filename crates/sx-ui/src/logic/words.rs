@@ -32,7 +32,9 @@ pub fn strength(input: &Input) -> String {
     let point = number(point);
     match input.off() {
         None => format!("LUFS, vyladené na {point}. Teraz je tu ticho."),
-        Some(_) if !input.is_off() => format!("LUFS, presne na vyladenom bode {point}."),
+        Some(_) if !input.is_off() => {
+            format!("LUFS, na vyladenom bode {point}. Efekty dostávajú, čo majú.")
+        }
         Some(off) => {
             let how = if off < 0.0 { "slabšie" } else { "silnejšie" };
             let by = number(off.abs());
@@ -68,7 +70,10 @@ pub fn sync(way: &Way) -> String {
 pub fn purpose(insert: &InsertView, key: Option<&str>) -> Vec<String> {
     match insert {
         InsertView::Plugins { names } => {
-            names.iter().map(|name| plugin(short(name)).into()).collect()
+            let mut said: Vec<_> = names.iter().map(|name| plugin(short(name)).into()).collect();
+            // Two of the same kind are explained once.
+            said.dedup();
+            said
         }
         InsertView::Gate { keyed: false, .. } => vec![
             "Keď nikto nehovorí, stíši mikrofón, aby do streamu nešiel ruch z pódia. Keď zaznie hlas, otvorí sa."
@@ -178,7 +183,7 @@ mod tests {
             )
         );
         assert!(input(Some(-19.0), Some(-23.0)).contains("4.0 dB silnejšie"));
-        assert!(input(Some(-23.5), Some(-23.0)).contains("presne na"));
+        assert!(input(Some(-23.5), Some(-23.0)).contains("na vyladenom bode"));
         assert!(input(None, Some(-23.0)).ends_with("Teraz je tu ticho."));
         assert!(input(Some(-23.0), None).contains("nie je určený"));
     }
