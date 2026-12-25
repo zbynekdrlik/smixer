@@ -36,6 +36,10 @@ exclude_re = [
   "crates/sx-server/src/web.rs.* delete ! in Server::open",
   # A recording has no gap after which its plug-ins would begin anew.
   "crates/sx-mixer/src/render.rs.* replace <impl Insert for Watched>::restart",
+  # What needs a window, or a process of its own: tests/window.rs on Windows.
+  "crates/sx-window/src/answers.rs.* replace serve ",
+  "crates/sx-window/src/input.rs.* replace Hand::act ",
+  "crates/sx-window/src/pictures.rs.* replace <impl Drop for Pictures>::drop ",
   # The render's steps; its tests run the program on files.
   "crates/sx-mixer/src/bin/sx-render.rs.* (in|replace) (main|run)\\b",
 ]

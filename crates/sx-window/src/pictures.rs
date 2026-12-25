@@ -416,22 +416,33 @@ mod tests {
     }
 
     #[test]
-    fn it_ends_while_it_waits_for_the_next_picture() {
+    fn it_ends_while_it_waits() {
+        let long = Duration::from_secs(600);
         let bell = Bell::default();
         assert!(bell.rest(ms(1)));
         std::thread::scope(|scope| {
-            let waits = scope.spawn(|| bell.rest(Duration::from_secs(600)));
+            let rests = scope.spawn(|| bell.rest(long));
             bell.change();
             bell.stop();
-            assert!(!waits.join().unwrap());
+            assert!(!rests.join().unwrap());
         });
         assert_eq!(bell.wait(ms(0)), None);
+
+        let bell = Bell::default();
+        std::thread::scope(|scope| {
+            let waits = scope.spawn(|| bell.wait(long));
+            std::thread::sleep(ms(20));
+            bell.stop();
+            assert_eq!(waits.join().unwrap(), None);
+        });
     }
 
     #[test]
     fn the_bell_is_heard_once_and_the_rest_forgets_it() {
         let bell = Bell::default();
-        assert_eq!(bell.wait(ms(1)), Some(false));
+        let start = Instant::now();
+        assert_eq!(bell.wait(ms(20)), Some(false));
+        assert!(start.elapsed() >= ms(20));
         bell.change();
         bell.change();
         assert_eq!(bell.wait(Duration::from_secs(600)), Some(true));

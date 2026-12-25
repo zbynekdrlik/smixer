@@ -41,18 +41,17 @@ pub enum Key {
 }
 
 impl Key {
-    /// Windows' code of it, and the place on the keyboard with the mark of the
-    /// keys that the first keyboards did not have.
+    /// Windows' code of it, and its place on the keyboard. The first keyboards
+    /// had no arrows of their own, so Windows counts them from 0x100 on.
     fn codes(self) -> (usize, u32) {
-        const LATER: u32 = 1 << 8;
         match self {
-            Self::Enter => (0x0d, 0x1c),
-            Self::Escape => (0x1b, 0x01),
-            Self::Backspace => (0x08, 0x0e),
-            Self::Left => (0x25, 0x4b | LATER),
-            Self::Up => (0x26, 0x48 | LATER),
-            Self::Right => (0x27, 0x4d | LATER),
-            Self::Down => (0x28, 0x50 | LATER),
+            Self::Enter => (0x0d, 0x01c),
+            Self::Escape => (0x1b, 0x001),
+            Self::Backspace => (0x08, 0x00e),
+            Self::Left => (0x25, 0x14b),
+            Self::Up => (0x26, 0x148),
+            Self::Right => (0x27, 0x14d),
+            Self::Down => (0x28, 0x150),
         }
     }
 }
@@ -187,7 +186,7 @@ impl<D: Desktop> Grip<D> {
                 let held = if self.holds { LEFT_BUTTON } else { 0 };
                 // Of all of these the wheel alone counts from the desktop's
                 // corner.
-                self.marked(window, &[Post::Own(WHEEL, turn | held, packed(spot))])
+                self.marked(window, &[Post::Own(WHEEL, turn + held, packed(spot))])
             }
             Input::Text(text) => {
                 let posts: Vec<_> = text
@@ -201,8 +200,8 @@ impl<D: Desktop> Grip<D> {
             }
             Input::Key(key) => {
                 let (code, place) = key.codes();
-                let press = 1 | place << 16;
-                let release = press | 0b11 << 30;
+                let press = 1 + (place << 16);
+                let release = press + (0b11 << 30);
                 let window = self.keyboard()?;
                 self.marked(
                     window,
@@ -322,7 +321,7 @@ impl<D: Desktop> Drop for Grip<D> {
 /// A place in one value, as Windows packs it: 16 bits for each side.
 pub(crate) fn packed(spot: Spot) -> isize {
     let side = |value: i32| u32::from((value as i16).cast_unsigned());
-    (side(spot.y) << 16 | side(spot.x)) as isize
+    ((side(spot.y) << 16) + side(spot.x)) as isize
 }
 
 /// The place in such a value.

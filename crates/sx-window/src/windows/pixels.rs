@@ -72,7 +72,7 @@ impl Pixels {
         Ok(Self {
             window,
             bell: Arc::clone(bell),
-            capture: Capture::start(found, bell)?,
+            capture: Capture::start(found, bell, None)?,
             inside: None,
             menus: Vec::new(),
             new_menus: false,
@@ -96,8 +96,11 @@ impl Source for Pixels {
         let area = client(window).ok_or(WindowError::Gone)?;
         match self.capture.newest(window, &area)? {
             Newest::Raster(raster) => self.inside = Some(raster),
-            // A new capture begins with a frame of the new size.
-            Newest::OtherSize => self.capture = Capture::start(window, &self.bell)?,
+            // Only a new capture begins with a frame at once. One with more room
+            // would wait until the window changes again.
+            Newest::OtherSize(size) => {
+                self.capture = Capture::start(window, &self.bell, Some(size))?;
+            }
             Newest::None => {}
         }
         let Some(inside) = &self.inside else {
@@ -128,8 +131,8 @@ impl Source for Pixels {
 enum Newest {
     None,
     Raster(Raster),
-    /// The window has another size than the capture was begun for.
-    OtherSize,
+    /// The window has another size than the capture has room for: this one.
+    OtherSize(SizeInt32),
 }
 
 struct Capture {
@@ -143,7 +146,8 @@ struct Capture {
 }
 
 impl Capture {
-    fn start(window: HWND, bell: &Arc<Bell>) -> Result<Self, WindowError> {
+    /// With room for frames of `size`, or of the size Windows says.
+    fn start(window: HWND, bell: &Arc<Bell>, size: Option<SizeInt32>) -> Result<Self, WindowError> {
         if !GraphicsCaptureSession::IsSupported().unwrap_or(false) {
             return Err(WindowError::NoPicture(
                 "this Windows has no Windows Graphics Capture".into(),
@@ -155,7 +159,9 @@ impl Capture {
         // SAFETY: Windows itself checks the handle.
         let item: GraphicsCaptureItem = unsafe { interop.CreateForWindow(window) }
             .map_err(no_picture("it refuses this window"))?;
-        let size = item.Size().map_err(no_picture("the window has no size"))?;
+        let size = size
+            .map_or_else(|| item.Size(), Ok)
+            .map_err(no_picture("the window has no size"))?;
         let format = DirectXPixelFormat::B8G8R8A8UIntNormalized;
         let pool =
             Direct3D11CaptureFramePool::CreateFreeThreaded(&for_capture, format, FRAMES, size)
@@ -214,7 +220,7 @@ impl Capture {
         let raster = (|| {
             let size = frame.ContentSize().map_err(&failed)?;
             if size != self.size {
-                return Ok(Newest::OtherSize);
+                return Ok(Newest::OtherSize(size));
             }
             let whole = bounds(window)?;
             let side = |length: i32| u32::try_from(length).unwrap_or(0);

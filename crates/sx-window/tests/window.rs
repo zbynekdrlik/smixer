@@ -1,5 +1,9 @@
 //! The hand, the pictures and the answers with a real window of another
-//! process: the example `window`.
+//! process: the example `window`. It is built with all of the crate's tests, but
+//! not anew for `--test window` alone.
+//!
+//! Where Windows gives no pictures their test checks that it says why, and
+//! passes. `--nocapture` shows which it was.
 #![cfg(windows)]
 #![allow(clippy::unwrap_used, clippy::panic)]
 
