@@ -231,7 +231,9 @@ pub fn build(
             sources.push(Source {
                 channels: source.inputs(on.inputs),
                 trim: gain_ramp(rate, set.trim),
-                late: set.late,
+                before: *set,
+                set: *set,
+                turn: 0,
                 line: Delay::new(rate, longest, block),
                 inserts,
                 sound: Stereo::new(block),

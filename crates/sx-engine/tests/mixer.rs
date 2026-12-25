@@ -5,10 +5,11 @@
 mod common;
 
 use std::sync::atomic::Ordering::Relaxed;
+use std::time::Duration;
 
 use common::{
-    BELL, DUCKING, Dice, INPUTS, NETWORK, RATE, RECEIVE, SEND, TOTAL, WALL, insert, inserts, open,
-    rig, site, try_rig,
+    BELL, DUCKING, Dice, INPUTS, LOUDER, NETWORK, RATE, RECEIVE, SEND, TOTAL, WALL, insert,
+    inserts, open, rig, site, try_rig,
 };
 use sx_dsp::{CompressorSettings, DeviceSettings};
 use sx_engine::{ChangeError, DeviceSet, Fader, InsertId, Listen, Loud, Place, State, StripState};
@@ -1336,6 +1337,90 @@ fn auto_is_at_once_where_it_belongs_when_a_whole_tuning_changes() {
     rig.control.set_trim("voice", "cable", 9.0).unwrap();
     rig.control.settle_auto();
     close(&rig.control.auto_db(), [slow, 0.0, 0.0]);
+}
+
+/// Makes the sound a quarter as loud.
+const QUARTER: f64 = -12.041_199_826_559_248;
+
+#[test]
+fn a_whole_tuning_is_in_the_stream_from_one_moment_on() {
+    let mut site = site();
+    site.faders_ahead_ms = 100.0;
+    site.strips[0].sources[0].inserts = vec![insert("a"), insert("turns"), insert("b")];
+    site.strips[0].inserts = vec![insert("c"), insert("turns"), insert("d")];
+    site.submasters[1].inserts = vec![insert("e"), insert("turns")];
+    site.submasters[1].inserts.extend(inserts(LOUDER));
+    site.submasters[1].inserts.push(insert("f"));
+    let late = [
+        ("a", 7),
+        ("b", 4_096),
+        ("c", 6_144),
+        ("d", 700),
+        ("e", 50),
+        ("f", 301),
+    ];
+    let mut rig = rig(&site, &late);
+    let margin = Duration::from_millis(10);
+    assert_eq!(rig.control.begin_turn(margin), (0, Duration::ZERO));
+    assert_eq!(rig.control.turn(), 0, "there is no sound");
+    rig.run(100_000, &voice);
+    let trim = |rig: &mut common::Rig, db| rig.control.set_trim("voice", "cable", db).unwrap();
+    let device = InsertId {
+        at: Place::Submaster("speech".into()),
+        nth: 2,
+    };
+    let louder = |rig: &mut common::Rig, db| {
+        let from = site.submasters[1].inserts[2].device().unwrap();
+        let DeviceSettings::Compressor(settings) = from.clone() else {
+            panic!("it is a compressor");
+        };
+        let set = DeviceSettings::Compressor(CompressorSettings {
+            gain_db: db,
+            ..settings
+        });
+        rig.control.set_device(&device, set, true).unwrap();
+    };
+    // From the trim to the stream, with what is held behind the strip's fader.
+    let held = 9_600 - SEND as u64 - 144 - (50 + 301);
+    let way = 7 + 4_096 + 6_144 + 700 + held + 50 + 301;
+    let mut level = 0.1;
+    // Eight times by those that double, a quarter by the trim, and the device.
+    for (is_double, db, by) in [(true, 6.0, 0.0), (false, -6.0, 3.0), (true, 1.0, -3.0)] {
+        let (at, left) = rig.control.begin_turn(margin);
+        assert_eq!((at, rig.control.turn()), (rig.at + way + 960, at));
+        assert_eq!(left.as_micros() / 100, u128::from((way + 960) * 10 / 96));
+        rig.turn.set(is_double, at);
+        louder(&mut rig, db);
+        // Set in between, a part of it all the same.
+        trim(&mut rig, 5.0);
+        rig.run(rig.at + 500, &voice);
+        trim(&mut rig, by + QUARTER);
+        rig.run(at + 5_000, &voice);
+        let was = level;
+        let of = |db: f64| 10_f64.powf(db / 20.0);
+        level = 0.1 * if is_double { 8.0 } else { 1.0 } * of(db + by) / 4.0;
+        for (time, heard) in rig.heard.iter().filter(|(time, _)| *time + 20_000 > at) {
+            let heard = heard[0];
+            if *time < at {
+                assert!(
+                    (heard - was).abs() < 1e-7,
+                    "{heard}, not {was}, {time} for {at}"
+                );
+            } else if *time > at + 128 + 2_000 {
+                assert!(
+                    (heard - level).abs() < 1e-6,
+                    "{heard}, not {level}, {time} for {at}"
+                );
+            }
+        }
+        assert_eq!(rig.control.turn(), 0);
+    }
+    // From then on everything counts at once.
+    trim(&mut rig, 0.0);
+    let from = rig.at;
+    rig.run(from + 30_000, &voice);
+    // The limiter looks ahead.
+    assert_eq!(changes(&rig, from - 1), Some(from + way + 144));
 }
 
 #[test]

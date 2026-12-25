@@ -90,6 +90,8 @@ pub(crate) struct Shared {
     pub stream: Peak,
     pub limiter: Lowest,
     pub blocks: AtomicU64,
+    /// The media time of the next block; 0 before the first one.
+    pub time: AtomicU64,
     pub lost_frames: AtomicU64,
     pub restarts: AtomicU64,
     pub broken: AtomicU64,

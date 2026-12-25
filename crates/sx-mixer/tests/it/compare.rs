@@ -79,9 +79,11 @@ impl Set {
     fn again(self, what: impl FnOnce(PathBuf)) -> Self {
         self.engine.stop();
         let kept = std::fs::read_dir(self.folder.path().join("data/plugins")).unwrap();
-        let kept: Vec<_> = kept.map(|file| file.unwrap().path()).collect();
+        let kept = kept.map(|file| file.unwrap().path());
+        let is_saved = |file: &PathBuf| file.extension().unwrap() == "saved";
+        let kept: Vec<_> = kept.filter(is_saved).collect();
         let [saved] = &kept[..] else {
-            panic!("only the saved settings: {kept:?}");
+            panic!("they are saved once: {kept:?}");
         };
         assert_eq!(std::fs::read(saved).unwrap(), settings(0.5));
         let name = saved.file_name().unwrap().to_str().unwrap();

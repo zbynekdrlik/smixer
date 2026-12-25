@@ -716,13 +716,13 @@ fn switched_off_and_on_the_sound_stays_in_its_place() {
     run.until_plugins();
     let process = run.keeper().status().process;
     assert!(run.keeper().is_on());
-    run.keeper().set_on(false);
+    run.keeper().set_on(false, 0);
     for _ in 0..12 {
         run.send(None);
     }
     let dry = run.latencies.len() - 8..run.latencies.len();
     assert!(dry.clone().all(|quantum| run.judge(quantum) == Heard::Dry));
-    run.keeper().set_on(true);
+    run.keeper().set_on(true, 0);
     run.until_plugins();
     let heard = run.verdict();
     assert!(heard[dry.end..].contains(&Heard::Rise), "{heard:?}");

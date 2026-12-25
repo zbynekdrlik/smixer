@@ -3,13 +3,14 @@
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering::Relaxed;
+use std::time::Duration;
 
-use sx_dsp::pan;
+use sx_dsp::{is_due, pan};
 
 use crate::auto::Hold;
 use crate::device::DeviceHand;
 use crate::ears::Ears;
-use crate::engine::{Path, Plan, Settings, SourceSettings, StripSettings, Tap};
+use crate::engine::{Path, Plan, Settings, SourceSettings, StripSettings, Tap, Turn};
 use crate::loudness::Loud;
 use crate::shared::{InsertShared, Shared};
 use crate::site::{Site, SiteError, SourceSite, StripSite, within};
@@ -153,6 +154,8 @@ pub struct Control {
     shared: Arc<Shared>,
     /// AUTO for every source of every strip.
     holds: Vec<Vec<Hold>>,
+    /// A whole tuning on its way into the stream.
+    turn: Option<Turn>,
 }
 
 /// What AUTO heard and what it adds, for every source.
@@ -236,6 +239,7 @@ pub(crate) fn settings(
         submasters: submasters.collect(),
         listen: listen.unwrap_or_default(),
         plan: network.plan(site),
+        turn: None,
     }
 }
 
@@ -261,6 +265,7 @@ impl Control {
             devices,
             ears: Some(ears),
             shared,
+            turn: None,
         }
     }
 
@@ -282,9 +287,57 @@ impl Control {
         &self.state
     }
 
+    fn settings(&self) -> Settings {
+        settings(&self.site, &self.state, &self.network, &self.holds)
+    }
+
     fn tell(&mut self) {
-        let settings = settings(&self.site, &self.state, &self.network, &self.holds);
+        if self.turn() == 0 {
+            self.turn = None;
+        }
+        let mut settings = self.settings();
+        settings.turn.clone_from(&self.turn);
         self.settings.write(settings);
+    }
+
+    /// Has a whole tuning in the stream from one moment on, which is `margin`
+    /// after the time the sound needs from its first change to the stream:
+    /// everything that is set until then, trims, lateness and devices, counts
+    /// from that moment. It is told, for the plug-ins, which are changed by
+    /// whoever has them, and how long it takes. Without sound it is over at once.
+    pub fn begin_turn(&mut self, margin: Duration) -> (u64, Duration) {
+        let time = self.shared.time.load(Relaxed);
+        if time == 0 {
+            return (0, Duration::ZERO);
+        }
+        let plan = self.network.plan(&self.site);
+        let strips = self.site.strips.iter().zip(&self.shared.strips);
+        let longest = strips.map(|(site, strip)| {
+            let sources = strip.sources.iter();
+            let source = sources.map(|source| source.latency.load(Relaxed)).max();
+            let after = self.behind(site);
+            source.unwrap_or(0) + strip.latency.load(Relaxed) + after + plan.held(after)
+        });
+        let longest = longest.max();
+        let rate = f64::from(self.site.rate);
+        let margin = (margin.as_secs_f64() * rate) as u64;
+        let left = longest.and_then(|it| u64::try_from(it).ok()).unwrap_or(0) + margin;
+        let at = time + left;
+        let before = self.settings().strips.into_iter();
+        self.turn = Some(Turn {
+            at,
+            before: before.map(|strip| strip.sources).collect(),
+        });
+        (at, Duration::from_secs_f64(left as f64 / rate))
+    }
+
+    /// The moment of a tuning that is not in the stream yet; 0 when there is
+    /// none.
+    #[must_use]
+    pub fn turn(&self) -> u64 {
+        let time = self.shared.time.load(Relaxed);
+        let turn = self.turn.as_ref().map(|turn| turn.at);
+        turn.filter(|at| !is_due(*at, time)).unwrap_or(0)
     }
 
     fn strip(&mut self, id: &str) -> Result<&mut StripState, ChangeError> {
@@ -644,6 +697,7 @@ impl Control {
         settings: DeviceSettings,
         on: bool,
     ) -> Result<(), ChangeError> {
+        let turn = self.turn();
         let InsertId { at, nth } = insert.clone();
         let mut hands = self.devices.iter_mut();
         let Some(hand) = hands.find(|hand| hand.insert == *insert) else {
@@ -666,7 +720,7 @@ impl Control {
                 on,
             });
         }
-        hand.set(settings, on);
+        hand.set(settings, on, turn);
         Ok(())
     }
 

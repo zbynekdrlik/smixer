@@ -16,8 +16,9 @@ const LEAST: usize = 3;
 /// From one value to the next, in seconds in which something is heard.
 const EVERY: f64 = 2.0;
 /// The loudness is that of three seconds. So long after a change it is that of
-/// both, the sound before and the one behind it.
-const MIXED: f64 = 3.0;
+/// both, the sound before and the one behind it, and a whole tuning may need
+/// another second until it is there.
+const MIXED: f64 = 4.0;
 
 /// Holds one source.
 #[derive(Clone, Debug, Default)]
@@ -242,14 +243,14 @@ mod tests {
         hold(&mut auto, Some(POINT), 0.0, 30.0);
         auto.changed();
         // The window still has the sound from before.
-        assert_eq!(hold(&mut auto, Some(POINT + 9.0), 0.0, 2.9), None);
+        assert_eq!(hold(&mut auto, Some(POINT + 9.0), 0.0, 3.9), None);
         assert_eq!(auto.heard, [POINT; JUDGED]);
         // Against the new trim it judges at once: the sound is known.
         let first = hold(&mut auto, Some(POINT), 3.0, 1.0);
         assert_eq!(first, Some(0.0));
         auto.begin();
-        // Three seconds, and then three values.
-        assert_eq!(hold(&mut auto, Some(POINT + 5.0), 0.0, 6.9), None);
+        // Four seconds, and then three values.
+        assert_eq!(hold(&mut auto, Some(POINT + 5.0), 0.0, 7.9), None);
         assert!(hold(&mut auto, Some(POINT + 5.0), 0.0, 0.5).is_some());
     }
 

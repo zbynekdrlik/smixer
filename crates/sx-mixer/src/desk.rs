@@ -39,6 +39,11 @@ const STATUS: u32 = 8;
 /// So long after somebody compared the plug-ins with the saved settings stay
 /// ready: they take as much of the computer as those that are heard.
 const READY: Duration = Duration::from_secs(300);
+/// The time to tell everyone of a change that is heard as one.
+const MARGIN: Duration = Duration::from_millis(100);
+/// A change that is not heard this long after its time is not waited for: there
+/// is no sound.
+const STANDS: Duration = Duration::from_secs(1);
 
 /// What the program is started with.
 #[derive(Clone, Debug)]
@@ -93,11 +98,11 @@ enum Phase {
     Failed(String),
 }
 
-/// Something that all chains of plug-ins have to do their part of.
+/// Something that all chains of plug-ins have to do their part of, or that waits
+/// until the last change is heard.
 struct Together {
-    /// Who asked, and the number of the question.
-    peer: u64,
-    id: u64,
+    /// Who asked, and the numbers of the questions.
+    askers: Vec<(u64, u64)>,
     what: What,
     /// So many chains are not done.
     left: usize,
@@ -108,6 +113,12 @@ enum What {
     Save(Compared),
     /// The saved tuning shall be heard.
     Hear,
+    /// It was called off; what is loaded is loaded all the same.
+    CalledOff,
+    /// The tuning of now shall be heard.
+    HearNow,
+    /// The saved tuning shall take its place.
+    Use,
 }
 
 /// The mixer's program without its command line.
@@ -128,6 +139,10 @@ pub struct Mixer {
     rounds: u64,
     /// What AUTO did for the tuning of now, while the saved one is heard.
     auto: Option<Auto>,
+    /// Until when a tuning is on its way into the stream, at the longest.
+    turning: Option<Instant>,
+    /// How often the saved tuning took the place of the one of now.
+    used: u64,
     /// Since when nobody compares any more, while the plug-ins with the saved
     /// settings are still ready.
     ready: Option<Instant>,
@@ -166,6 +181,7 @@ impl Mixer {
             places: Places {
                 plugins,
                 application: options.application.clone(),
+                saved_at: None,
             },
             keep,
             unread,
@@ -176,6 +192,8 @@ impl Mixer {
             together: None,
             rounds: 0,
             auto: None,
+            turning: None,
+            used: 0,
             ready: None,
             judge: Judge::default(),
             ending: false,
@@ -241,6 +259,10 @@ impl Mixer {
             (Phase::Off, true) => {
                 let (site, places) = (self.site.clone(), self.places.clone());
                 let saved = self.keep.saved.clone();
+                let places = Places {
+                    saved_at: saved.compared.as_ref().map(|compared| compared.at),
+                    ..places
+                };
                 let phones = self.phones.clone();
                 self.aside("sx-start", move || {
                     let running = Running::start(&site, &saved.state, &saved.off, &places, &phones);
@@ -405,34 +427,22 @@ impl Mixer {
                     at: at.unwrap_or_default().as_secs(),
                     tuning: Tuning::of(&saved.state, &saved.off),
                 };
-                return self.together(peer, id, What::Save(compared), Hand::save);
+                return self.together(peer, id, What::Save(compared));
             }
-            Command::Compare { saved: true } => {
-                if self.keep.now.is_some() {
-                    return Ok(true);
-                }
-                if self.keep.saved.compared.is_none() {
-                    return Err("no tuning was saved yet".into());
-                }
-                return self.together(peer, id, What::Hear, Hand::prepare);
-            }
-            Command::Compare { saved: false } => {
-                return self.hear_now().map(|()| true);
-            }
+            Command::Compare { saved } => return self.compare(peer, id, saved),
             Command::UseSaved => {
-                if self.keep.now.take().is_none() {
+                if self.keep.now.is_none() {
                     return Err("the saved tuning is not heard".into());
                 }
-                self.auto = None;
-                running.chains.iter().for_each(Hand::adopt);
-                return Ok(true);
+                return self.together(peer, id, What::Use);
             }
             Command::MeasureAgain => {
                 running.loudness.begin_again();
                 return Ok(true);
             }
             Command::Plugins { insert, on } => {
-                running.hand(&insert)?.set_on(on);
+                let at = running.control.turn();
+                running.hand(&insert)?.set_on(on, at);
                 if on {
                     self.keep.saved.off.remove(&insert);
                 } else {
@@ -477,66 +487,159 @@ impl Mixer {
         Ok(true)
     }
 
+    /// Lets the saved tuning be heard, or the one of now. Whoever does not want
+    /// to wait until it is loaded calls it off.
+    fn compare(&mut self, peer: u64, id: u64, saved: bool) -> Result<bool, String> {
+        if let Some(together) = &mut self.together {
+            match (&together.what, saved) {
+                (What::Hear | What::CalledOff, true) => {
+                    together.what = What::Hear;
+                    together.askers.push((peer, id));
+                    self.tell_status(Instant::now());
+                    return Ok(false);
+                }
+                (What::Hear | What::CalledOff, false) => {
+                    together.what = What::CalledOff;
+                    self.tell_status(Instant::now());
+                    return Ok(true);
+                }
+                (What::HearNow, false) => {
+                    together.askers.push((peer, id));
+                    return Ok(false);
+                }
+                _ => {}
+            }
+        }
+        if saved == self.keep.now.is_some() {
+            return Ok(true);
+        }
+        if !saved {
+            return self.together(peer, id, What::HearNow);
+        }
+        if self.keep.saved.compared.is_none() {
+            return Err("no tuning was saved yet".into());
+        }
+        self.together(peer, id, What::Hear)
+    }
+
     /// Has all chains do their part of `what`; the answer comes when the last
-    /// one has.
-    fn together(
-        &mut self,
-        peer: u64,
-        id: u64,
-        what: What,
-        part: impl Fn(&Hand, crate::hand::Answer),
-    ) -> Result<bool, String> {
+    /// one has, and when the change before is heard.
+    fn together(&mut self, peer: u64, id: u64, what: What) -> Result<bool, String> {
         if self.together.is_some() {
             return Err("the plug-ins are not done yet; try again in a moment".into());
         }
-        let Phase::On(running) = &self.phase else {
-            return Err("it is switched off".into());
+        self.together = Some(Together {
+            askers: vec![(peer, id)],
+            what,
+            left: 0,
+            problem: None,
+        });
+        self.ready = None;
+        self.ask_chains();
+        self.finish();
+        Ok(false)
+    }
+
+    /// Asks every chain for its part of what is done together.
+    fn ask_chains(&mut self) {
+        let (Some(together), Phase::On(running)) = (&mut self.together, &self.phase) else {
+            return;
         };
         self.rounds += 1;
-        self.ready = None;
         let round = self.rounds;
         for hand in &running.chains {
             let tell = self.tell.clone();
             let answer = move |result| {
                 let _ = tell.send(Event::Part { round, result });
             };
-            part(hand, Box::new(answer));
+            match &together.what {
+                What::Save(compared) => hand.save(compared.at, Box::new(answer)),
+                What::Hear | What::CalledOff => hand.prepare(Box::new(answer)),
+                What::HearNow | What::Use => continue,
+            }
+            together.left += 1;
         }
-        self.together = Some(Together {
-            peer,
-            id,
-            what,
-            left: running.chains.len(),
-            problem: None,
-        });
-        self.finish();
-        Ok(false)
+    }
+
+    /// Whether the last change of a whole tuning is not heard yet.
+    fn turns(&mut self) -> bool {
+        let Phase::On(running) = &self.phase else {
+            return false;
+        };
+        let is_over = running.control.turn() == 0;
+        self.turning = self
+            .turning
+            .filter(|until| !is_over && Instant::now() < *until);
+        self.turning.is_some()
     }
 
     /// Ends what was done together, once every chain has done its part.
     fn finish(&mut self) {
-        let Some(together) = self.together.take_if(|together| together.left == 0) else {
+        if (self.together.as_ref()).is_none_or(|together| together.left > 0) || self.turns() {
+            return;
+        }
+        let Some(mut together) = self.together.take() else {
             return;
         };
-        let result = match (together.problem, together.what) {
-            (None, What::Save(compared)) => {
-                self.keep.saved.compared = Some(compared);
+        let is_heard = matches!(together.what, What::Hear);
+        if is_heard
+            && together.problem.is_none()
+            && let Phase::On(running) = &self.phase
+            && running.chains.iter().any(Hand::is_unprepared)
+        {
+            // Somebody has worked in a window meanwhile.
+            self.together = Some(together);
+            self.ask_chains();
+            return;
+        }
+        let result = match (together.problem.take(), together.what) {
+            (Some(problem), _) => Err(problem),
+            (None, What::Save(compared)) => self.saved(compared),
+            (None, What::Hear) => self.hear_saved(),
+            (None, What::CalledOff) => Ok(()),
+            (None, What::HearNow) => self.hear_now(),
+            (None, What::Use) => {
+                self.use_saved();
                 Ok(())
             }
-            (None, What::Hear) => self.hear_saved(),
-            (Some(problem), what) => {
-                if let What::Hear = what {
-                    self.ready = Some(Instant::now());
-                }
-                Err(problem)
-            }
         };
+        match &result {
+            Ok(()) if is_heard => {}
+            _ => self.ready = Some(Instant::now()),
+        }
         if let Err(why) = &result {
             tracing::warn!(why, "saving or comparing did not work");
         }
         self.tell_state();
         self.tell_status(Instant::now());
-        self.done(together.peer, together.id, result);
+        for (peer, id) in together.askers {
+            self.done(peer, id, result.clone());
+        }
+    }
+
+    /// Every chain has kept its settings: with the rest they are the saved
+    /// tuning from now on. The settings saved before go only when the file says
+    /// so.
+    fn saved(&mut self, compared: Compared) -> Result<(), String> {
+        let before = self.keep.saved.compared.replace(compared);
+        if let Err(error) = self.keep.write() {
+            self.keep.saved.compared = before;
+            return Err(format!("{STATE}: {error}"));
+        }
+        if let Phase::On(running) = &self.phase {
+            running.chains.iter().for_each(Hand::saved);
+        }
+        Ok(())
+    }
+
+    fn use_saved(&mut self) {
+        self.keep.now = None;
+        self.auto = None;
+        self.used += 1;
+        if let Phase::On(running) = &self.phase {
+            running.chains.iter().for_each(Hand::adopt);
+        }
+        tracing::info!("the saved tuning is the one of now");
     }
 
     fn hear_saved(&mut self) -> Result<(), String> {
@@ -558,7 +661,6 @@ impl Mixer {
         let Some(now) = self.keep.now.take() else {
             return Ok(());
         };
-        self.ready = Some(Instant::now());
         self.change_to(&now, false)?;
         // Word for word, with what is as the site file says.
         now.put(&mut self.keep.saved.state, &mut self.keep.saved.off);
@@ -569,19 +671,22 @@ impl Mixer {
         Ok(())
     }
 
-    /// Lets `tuning` be heard, with the plug-ins that have it.
+    /// Lets `tuning` be heard, with the plug-ins that have it, all of it from
+    /// one moment of the stream on.
     fn change_to(&mut self, tuning: &Tuning, saved: bool) -> Result<(), String> {
         let sounds = Tuning::of(&self.keep.saved.state, &self.keep.saved.off);
         let Phase::On(running) = &mut self.phase else {
             return Err("it is switched off".into());
         };
+        let (at, left) = running.control.begin_turn(MARGIN);
+        self.turning = Some(Instant::now() + left + STANDS);
         for hand in &running.chains {
-            hand.hear(saved);
+            hand.hear(saved, at);
         }
         for step in sounds.steps_to(tuning, &self.desk) {
             let done = match &step {
                 Command::Plugins { insert, on } => running.hand(insert).map(|hand| {
-                    hand.set_on(*on);
+                    hand.set_on(*on, at);
                 }),
                 step => moves::change(&mut running.control, step)
                     .unwrap_or(Ok(()))
@@ -601,13 +706,16 @@ impl Mixer {
     fn end_comparison(&mut self) {
         self.ready = None;
         self.auto = None;
+        self.turning = None;
         if let Some(now) = self.keep.now.take() {
             now.put(&mut self.keep.saved.state, &mut self.keep.saved.off);
             self.tell_state();
         }
         if let Some(together) = self.together.take() {
-            let why = "the mixer was switched off meanwhile".to_owned();
-            self.done(together.peer, together.id, Err(why));
+            for (peer, id) in together.askers {
+                let why = "the mixer was switched off meanwhile".to_owned();
+                self.done(peer, id, Err(why));
+            }
         }
     }
 
@@ -633,7 +741,7 @@ impl Mixer {
             }),
             is_saved: self.keep.now.is_some(),
             is_coming: self.together.as_ref().is_some_and(hear),
-            used: 0,
+            used: self.used,
         }
     }
 
@@ -664,6 +772,7 @@ impl Mixer {
             let values = values(running, self.keep.now.is_none());
             self.send(&FromEngine::Values(values));
         }
+        self.finish();
         if status {
             self.tell_status(now);
         }

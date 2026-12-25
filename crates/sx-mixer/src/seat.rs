@@ -5,11 +5,10 @@
 //! untreated is better than none.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use rtrb::{Consumer, Producer, RingBuffer};
-use sx_dsp::Insert;
 use sx_dsp::ramp::{GAIN_MS, Ramp, samples};
+use sx_dsp::{Choice, Insert};
 
 /// So many may be on their way at once. They pile up only while there is no
 /// sound.
@@ -32,15 +31,18 @@ pub struct Way<I> {
 
 /// Which of the two is wanted, for whoever switches between them.
 #[derive(Clone, Default)]
-pub struct Heard(Arc<AtomicUsize>);
+pub struct Heard(Arc<Choice>);
 
 impl Heard {
-    pub fn set(&self, place: usize) {
-        self.0.store(place, Ordering::Relaxed);
+    /// Has the one in `place`, 0 or 1, heard from the moment `at` of the stream
+    /// on, 0 for at once.
+    pub fn set(&self, place: usize, at: u64) {
+        self.0.set(place == 1, at);
     }
 
+    /// The place that was wanted last.
     pub fn get(&self) -> usize {
-        self.0.load(Ordering::Relaxed)
+        self.0.get().into()
     }
 }
 
@@ -88,6 +90,8 @@ pub struct Seat<I> {
     /// The one that is heard; without any the sound goes through as it is.
     now: Option<usize>,
     wanted: Heard,
+    /// When the next block is in the stream.
+    heard: u64,
     change: Change,
     /// The share of the next one.
     share: Ramp,
@@ -110,6 +114,7 @@ impl<I: Insert> Seat<I> {
             leaves: [false; 2],
             now: None,
             wanted: heard.clone(),
+            heard: 0,
             change: Change::No,
             share: Ramp::new(0.0, ramp),
             gain: Ramp::new(1.0, ramp),
@@ -164,7 +169,9 @@ impl<I: Insert> Seat<I> {
 
     /// Begins a change if another one is wanted and there.
     fn begin(&mut self) {
-        let wanted = self.wanted.get();
+        let Some(wanted) = self.wanted.0.due(self.heard).map(usize::from) else {
+            return;
+        };
         if self.now == Some(wanted) || self.inserts[wanted].is_none() || self.leaves[wanted] {
             return;
         }
@@ -184,6 +191,13 @@ impl<I: Insert> Seat<I> {
 impl<I: Insert> Insert for Seat<I> {
     fn latency(&self) -> usize {
         self.latency_of(self.now)
+    }
+
+    fn heard_at(&mut self, time: u64) {
+        self.heard = time;
+        for insert in self.inserts.iter_mut().flatten() {
+            insert.heard_at(time);
+        }
     }
 
     fn process(&mut self, [left, right]: [&mut [f64]; 2], key: [&[f64]; 2]) {
@@ -280,6 +294,7 @@ mod tests {
         latency: usize,
         heard: Vec<f64>,
         restarts: usize,
+        told: u64,
         /// Hears when it is dropped.
         _here: Sender<()>,
     }
@@ -291,6 +306,7 @@ mod tests {
             latency,
             heard: Vec::new(),
             restarts: 0,
+            told: 0,
             _here,
         };
         (marks, gone)
@@ -307,6 +323,10 @@ mod tests {
             self.heard.extend_from_slice(left);
             left.fill(self.mark);
             right.fill(self.mark);
+        }
+
+        fn heard_at(&mut self, time: u64) {
+            self.told = time;
         }
 
         fn restart(&mut self) {
@@ -393,7 +413,7 @@ mod tests {
     fn two_in_the_same_place_in_time_go_over_into_each_other() {
         let (way, mut seat, _gone) = two(7);
         let sound = |seat: &mut Seat<Marks>, wanted, rises_to: fn(&[f64]) -> bool| {
-            way.heard().set(wanted);
+            way.heard().set(wanted, 0);
             // Over two blocks.
             let mut out = run(seat, 4);
             out.extend(run(seat, FADE));
@@ -419,9 +439,22 @@ mod tests {
     }
 
     #[test]
+    fn the_other_one_waits_for_its_moment() {
+        let (way, mut seat, _gone) = two(7);
+        way.heard().set(1, 5_000);
+        assert_eq!(way.heard().get(), 1);
+        seat.heard_at(4_999);
+        assert_eq!(run(&mut seat, 4), [9.0; 4]);
+        seat.heard_at(5_000);
+        assert!(falls(&run(&mut seat, 4)));
+        // Everyone in it is told the same.
+        assert!(seat.inserts.iter().flatten().all(|it| it.told == 5_000));
+    }
+
+    #[test]
     fn one_with_another_delay_takes_over_between_two_fades() {
         let (way, mut seat, _gone) = two(8);
-        way.heard().set(1);
+        way.heard().set(1, 0);
         let out = run(&mut seat, FADE + 2);
         assert!(out[0] < 9.0 && falls(&out[..FADE]), "{out:?}");
         assert_eq!(out[FADE - 1..], [0.0; 3]);
@@ -449,7 +482,7 @@ mod tests {
         run(&mut seat, 2);
         way.clear();
         assert!(!is_gone(&one), "it is heard");
-        way.heard().set(1);
+        way.heard().set(1, 0);
         run(&mut seat, FADE);
         assert!(seat.inserts[0].is_some(), "it still sounded in this block");
         run(&mut seat, 1);
@@ -458,7 +491,7 @@ mod tests {
         way.clear();
         assert!(is_gone(&one) && !is_gone(&other));
         // Nobody is there yet who could take over.
-        way.heard().set(0);
+        way.heard().set(0, 0);
         run(&mut seat, 1);
         run(&mut seat, FADE);
         assert_eq!(run(&mut seat, 2), [3.0; 2]);
