@@ -297,7 +297,8 @@ fn every_page_hears_the_headphones_over_one_connection_that_ends_with_the_last()
         let packet = until("a packet", || heard(page).ok());
         assert!((20..1_000).contains(&packet), "{packet} bytes");
     }
-    assert_eq!(engine.hearing().0 - engine.hearing().1, 1);
+    let so_far = engine.hearing();
+    assert_eq!(so_far.0 - so_far.1, 1);
 
     // Switched off, it says so; on again, it sounds without another press.
     engine.change(|now| now.power = false);
@@ -305,6 +306,7 @@ fn every_page_hears_the_headphones_over_one_connection_that_ends_with_the_last()
     assert_eq!(why, r#""off""#);
     engine.change(|now| now.power = true);
     until("a packet", || heard(&mut one).ok());
+    assert_eq!(engine.hearing(), so_far, "still the same connection");
 
     drop(one);
     until("the other hears on", || heard(&mut other).ok());

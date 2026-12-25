@@ -73,10 +73,9 @@ impl Listen {
         if self.is_on() {
             return self.end(Phase::Off);
         }
-        // A wait of the time before is over too.
-        let turn = self.turn + 1;
         *self = Self {
-            turn,
+            // So that a wait of the time before is never due again.
+            turn: self.turn,
             ..Self::default()
         };
         if !can {

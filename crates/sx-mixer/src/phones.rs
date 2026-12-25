@@ -251,7 +251,7 @@ mod tests {
         // Switched off and on again, it is heard without another word.
         drop(hearing);
         while second.try_recv().is_ok() {}
-        play(&mut engine, 0.125);
+        (0..10).for_each(|_| play(&mut engine, 0.125));
         assert!(second.recv_timeout(10 * LOOK).is_err());
         let (mut engine, mut control) = mixer();
         let _hearing = phones.start(control.take_ears().unwrap()).unwrap();
@@ -292,7 +292,8 @@ mod tests {
         let frame: Frame = Arc::from([1, 2, 3]);
         for _ in 0..=WAITING {
             phones.give(&frame);
-            assert_eq!(quick.recv().unwrap(), frame);
+            let heard = quick.recv_timeout(Duration::from_secs(10));
+            assert_eq!(heard.unwrap(), frame);
         }
         assert_eq!(slow.iter().count(), WAITING);
         assert!(phones.is_wanted());

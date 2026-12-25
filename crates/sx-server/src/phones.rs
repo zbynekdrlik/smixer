@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use axum::body::Bytes;
 use iem_engine_proto::{FrameError, negotiate, read_frame, read_media, write_frame};
-use sx_proto::{FromEngine, PROTO, ToEngine, Unheard};
+use sx_proto::{FromEngine, PROTO, Status, ToEngine, Unheard};
 use tokio::sync::broadcast::{self, Receiver, Sender};
 use web_listen::encode::Encoder;
 
@@ -116,7 +116,7 @@ impl Phones {
         let mut body = Vec::new();
         match read_frame(&mut stream, &mut body) {
             Ok(()) => {}
-            Err(FrameError::Io(error)) if is_limit(&error) => return Err(error),
+            Err(FrameError::Io(error)) => return Err(error),
             // An engine that does not know what is asked ends the connection.
             Err(_) => return Err(ErrorKind::Unsupported.into()),
         }
@@ -150,17 +150,54 @@ impl Phones {
     }
 
     fn why(&self, error: &io::Error) -> Unheard {
-        match self.engine.told().status {
-            None => Unheard::NoEngine,
-            Some(_) if error.kind() == ErrorKind::Unsupported => Unheard::Older,
-            Some(status) if !status.power => Unheard::Off,
-            Some(status) if status.dante.is_none() => Unheard::Starts,
-            Some(_) => Unheard::Silent,
-        }
+        why(self.engine.told().status.as_ref(), error)
+    }
+}
+
+/// Why nothing is heard of an engine that tells `status` of itself, when a try
+/// to hear it ended with `error`.
+fn why(status: Option<&Status>, error: &io::Error) -> Unheard {
+    match status {
+        None => Unheard::NoEngine,
+        Some(_) if error.kind() == ErrorKind::Unsupported => Unheard::Older,
+        Some(status) if !status.power => Unheard::Off,
+        Some(status) if status.dante.is_none() => Unheard::Starts,
+        Some(_) => Unheard::Silent,
     }
 }
 
 /// Whether nothing came for as long as a read may wait.
 fn is_limit(error: &io::Error) -> bool {
     matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut)
+}
+
+#[cfg(test)]
+mod tests {
+    use sx_proto::DanteStatus;
+
+    use super::*;
+
+    #[test]
+    fn what_keeps_the_sound_away_is_told() {
+        let off = Status::default();
+        let starts = Status {
+            power: true,
+            ..off.clone()
+        };
+        let on = Status {
+            dante: Some(DanteStatus::default()),
+            ..starts.clone()
+        };
+        let quiet = io::Error::from(ErrorKind::WouldBlock);
+        for (status, expected) in [
+            (None, Unheard::NoEngine),
+            (Some(&off), Unheard::Off),
+            (Some(&starts), Unheard::Starts),
+            (Some(&on), Unheard::Silent),
+        ] {
+            assert_eq!(why(status, &quiet), expected);
+        }
+        let ended = io::Error::from(ErrorKind::Unsupported);
+        assert_eq!(why(Some(&on), &ended), Unheard::Older);
+    }
 }

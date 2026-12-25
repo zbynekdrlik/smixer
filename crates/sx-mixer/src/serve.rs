@@ -297,9 +297,8 @@ fn give(mut stream: &TcpStream, frames: &Receiver<Arc<[u8]>>) -> io::Result<()> 
             Err(RecvTimeoutError::Disconnected) => return Err(ErrorKind::TimedOut.into()),
             // The mixer is off.
             Err(RecvTimeoutError::Timeout) => match stream.read(&mut [0; 16]) {
-                Ok(0) => return Ok(()),
-                Err(error) if !is_limit(&error) => return Err(error),
-                _ => {}
+                Err(error) if is_limit(&error) => {}
+                ended => return ended.map(|_| ()),
             },
         }
     }
@@ -378,6 +377,15 @@ mod tests {
         assert_eq!(error.kind(), ErrorKind::ConnectionReset);
     }
 
+    fn ended(given: std::thread::JoinHandle<io::Result<()>>) -> io::Result<()> {
+        let begun = std::time::Instant::now();
+        while !given.is_finished() {
+            assert!(begun.elapsed() < Duration::from_secs(10), "it goes on");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        given.join().unwrap()
+    }
+
     #[test]
     fn who_listens_gets_the_frames_as_they_are_until_too_many_wait() {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
@@ -401,7 +409,16 @@ mod tests {
         std::thread::sleep(LOOK + LOOK / 2);
         assert!(!given.is_finished());
         drop(theirs);
-        given.join().unwrap().unwrap();
+        ended(given).unwrap();
+
+        // Gone with a frame not taken, it broke off; that is an end too.
+        let (stream, theirs) = connect();
+        let frames = phones.listen();
+        let given = std::thread::spawn(move || give(&stream, &frames));
+        phones.give(&Arc::from([8]));
+        theirs.peek(&mut [0]).unwrap();
+        drop(theirs);
+        ended(given).unwrap_err();
 
         // Whoever did not take them in time is let go once they have the rest.
         let (stream, mut theirs) = connect();

@@ -34,6 +34,7 @@ exclude_re = [
   # At 10 and at 100 a value is on the finer grid and on the coarser one.
   "crates/sx-ui/src/logic/knobs.rs.* replace < with <= in Knob::grid",
   # What is written into the log, and whether once or each time.
+  "crates/sx-server/src/phones.rs.* replace != with == in Phones::run",
   "crates/sx-server/src/live/loudness.rs.* (with \\|\\||delete !) in send",
   "crates/sx-server/src/live/follow.rs.* != with == in follow\\b",
   "crates/sx-server/src/engine.rs.* (!= with == in Engine::keep|guard status.success\\(\\)|(in|replace) Engine::heard)",
@@ -44,6 +45,9 @@ exclude_re = [
   "crates/sx-window/src/answers.rs.* replace serve ",
   "crates/sx-window/src/input.rs.* replace Hand::act ",
   "crates/sx-window/src/pictures.rs.* replace <impl Drop for Pictures>::drop ",
+  # Linux tells once that a connection broke, and then its end; Windows repeats
+  # it for ever.
+  "crates/sx-server/src/phones.rs.* replace is_limit -> bool with true",
   # The render's steps; its tests run the program on files.
   "crates/sx-mixer/src/bin/sx-render.rs.* (in|replace) (main|run)\\b",
 ]
