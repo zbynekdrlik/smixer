@@ -24,6 +24,8 @@ pub struct Input {
     pub lately: Option<f64>,
     /// What its devices were tuned for; nothing until somebody says it.
     pub point: Option<f64>,
+    /// The engine is older than 0.9 and tells no strength.
+    pub untold: bool,
 }
 
 impl Input {
@@ -50,6 +52,17 @@ impl Input {
     pub fn mended(&self, trim: f64) -> Option<f64> {
         let trim = tenth(trim - self.off()?);
         Some(trim.clamp(TRIM_DB.0, TRIM_DB.1))
+    }
+}
+
+/// What comes now, in words. Under the lowest point the engine takes a sound for a
+/// pause, and nobody knows whether something soft is there.
+#[must_use]
+pub fn now(input: &Input) -> String {
+    match input.now {
+        _ if input.untold => "?".into(),
+        Some(now) => number(now),
+        None => format!("<{}", number(POINT_LUFS.0)),
     }
 }
 
@@ -186,7 +199,18 @@ mod tests {
             now: Some(-20.0),
             lately: Some(lately),
             point,
+            untold: false,
         }
+    }
+
+    #[test]
+    fn what_comes_now_is_a_number_or_why_not() {
+        let mut input = input(-29.4, None);
+        assert_eq!(now(&input), "\u{2212}20.0");
+        input.now = None;
+        assert_eq!(now(&input), "<\u{2212}40.0");
+        input.untold = true;
+        assert_eq!(now(&input), "?");
     }
 
     #[test]
@@ -214,7 +238,7 @@ mod tests {
 
     #[test]
     fn a_point_can_be_kept_as_it_is_heard() {
-        assert_eq!([-23.04, 3.0, -99.0].map(as_point), [-23.0, 0.0, -60.0]);
+        assert_eq!([-23.04, 3.0, -99.0].map(as_point), [-23.0, 0.0, -40.0]);
     }
 
     #[test]

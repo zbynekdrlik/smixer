@@ -203,7 +203,7 @@ const S = (name, from, late, gain, tuned, off, devs, muted = false) => ({ name, 
 const G = [
   { name: 'HANDS', c: '#f4d35e', state: 'Surové hlasy', say: 'každý sa vyčistí sám, potom idú spolu do kompresora a limitera', devs: D('comp', 'limit'), tuned: -21, list: [
     S('HAND 1', 'Dante, kábel', 0, 17, -23, -.1, D('deess')), S('HAND 2', 'Dante, kábel', 0, 14, -23, -6.4, D('deess')), S('HAND 3', 'Dante, kábel', 0, 15, -23, 0, [], true), S('HAND 4', 'Dante, kábel', 0, 12, -23, 0, [], true),
-    S('PRESENTER 1', 'Wi-Fi mikrofón', 199, 21.5, -23, .4, D('eq4', 'gate')), S('PRESENTER 2', 'Dante, kábel', 30, 16, -23, 3.8, D('eq4', 'gate')), S('PRESENTER 3', 'Dante, kábel', 30, 30, -23, 0, D('eq', 'eq4', 'gate'), true)] },
+    S('SPEAKER 1', 'Wi-Fi mikrofón', 199, 21.5, -23, .4, D('eq4', 'gate')), S('SPEAKER 2', 'Dante, kábel', 30, 16, -23, 3.8, D('eq4', 'gate')), S('SPEAKER 3', 'Dante, kábel', 30, 30, -23, 0, D('eq', 'eq4', 'gate'), true)] },
   { name: 'BAND', c: '#ff9f5a', state: 'Zmes z pódia', say: 'nástroje a spev už pokope, treba ich spojiť a dotiahnuť', devs: D('comp', 'limit'), tuned: -18, list: [S('BAND', 'zmes z FOH', 0, 2, -18, -.6, [])] },
   { name: 'AMBIENCE', c: '#4ecdc4', state: 'Priestor', say: 'sála; pri reči ustúpi, aby bolo rozumieť', devs: D('glue', 'duck'), tuned: -30, list: [
     S('AMBIENCE 1', 'mikrofón v sále', 0, 10, -32, .3, D('eq4', 'wall')), S('AMBIENCE 2', 'mikrofón v sále', 0, 6.5, -32, -2.7, D('eq4', 'wall')), S('AMBIENCE 3', 'mikrofón v sále', 0, 0, -32, 0, D('eq4', 'wall'), true), S('AMBIENCE 4', 'mikrofón v sále', 0, 0, -32, 0, D('eq4', 'wall'), true)] },

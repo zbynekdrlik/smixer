@@ -67,10 +67,6 @@ pub struct History {
 pub struct Heard {
     pub strips: Vec<Option<f32>>,
     pub submasters: Vec<Option<f32>>,
-    /// The strips that are heard from another source now: what was before does
-    /// not count any more.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub anew: Vec<usize>,
 }
 
 /// From one value of a history to the next, in seconds.
@@ -81,11 +77,6 @@ pub const HISTORY_S: u32 = 600;
 impl History {
     /// Takes the next values in, and lets go of the oldest.
     pub fn hear(&mut self, heard: &Heard) {
-        for strip in &heard.anew {
-            if let Some(strip) = self.strips.get_mut(*strip) {
-                strip.clear();
-            }
-        }
         let longest = (HISTORY_S / HEARD_S) as usize;
         for (all, new) in [
             (&mut self.strips, &heard.strips),
@@ -115,12 +106,11 @@ mod tests {
     use crate::FromEngine;
 
     #[test]
-    fn a_history_keeps_the_newest_and_forgets_another_source() {
+    fn a_history_keeps_the_newest() {
         let mut history = History::default();
         let values = |value: f32| Heard {
             strips: vec![Some(value), None],
             submasters: vec![Some(-value)],
-            anew: Vec::new(),
         };
         for value in 0..301 {
             history.hear(&values(value as f32));
@@ -131,13 +121,6 @@ mod tests {
         assert_eq!(ends(&history.strips[0]), (Some(1.0), Some(300.0)));
         assert_eq!(ends(&history.submasters[0]), (Some(-1.0), Some(-300.0)));
         assert!(history.strips[1].iter().all(Option::is_none));
-        let anew = Heard {
-            anew: vec![0, 7],
-            ..values(5.0)
-        };
-        history.hear(&anew);
-        assert_eq!(history.strips[0], [Some(5.0)]);
-        assert_eq!(history.strips[1].len(), 300);
     }
 
     /// The server hands the engine's messages on without looking into them.

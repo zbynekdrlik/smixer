@@ -132,20 +132,21 @@ fn Top() -> impl IntoView {
             .with(|state| link.desk.with(|desk| heard(desk, &state.listen)))
     };
     let elsewhere = move || link.state.with(|state| state.listen != Listen::Stream);
-    let head = Memo::new(move |_| {
-        link.server
-            .with(|server| link.status.with(|status| headline(server, status.as_ref())))
-    });
-    // Beside the program itself: what somebody has to do on the map.
     let off = inputs_off(link);
-    let said = move || match (head.get(), off.get()) {
-        (("ok", _), 1) => ("warn", "1 INPUT OFF ITS POINT".to_owned()),
-        (("ok", _), off) if off > 1 => ("warn", format!("{off} INPUTS OFF THEIR POINT")),
-        ((class, words), _) => (class, words.to_owned()),
-    };
+    let said = Memo::new(move |_| {
+        link.server.with(|server| {
+            link.status
+                .with(|status| headline(server, status.as_ref(), off.get()))
+        })
+    });
+    // What is wrong is told there; an input is mended on the map.
     let go = move |_| {
-        let well = head.get_untracked().0 == "ok";
-        place.view.set(if well { View::Map } else { View::Engine });
+        let fine = link.status.with_untracked(|status| {
+            status
+                .as_ref()
+                .is_some_and(|status| status.power && status.problems.is_empty())
+        });
+        place.view.set(if fine { View::Map } else { View::Engine });
     };
     view! {
         <header class="top">
@@ -170,11 +171,11 @@ fn Top() -> impl IntoView {
                 "Headphones: "<b>{ears}</b>
             </button>
             <button
-                class=move || format!("well {}", said().0)
+                class=move || format!("well {}", said.get().0)
                 data-testid="state"
                 on:click=go
             >
-                {move || said().1}
+                {move || said.get().1}
             </button>
         </header>
     }
@@ -220,8 +221,9 @@ fn inputs_off(link: Link) -> Memo<usize> {
             let strips = desk.strips.iter().enumerate();
             let off = strips.filter(|(nth, strip)| {
                 let muted = link.state.with(|state| {
-                    let set = state.strips.get(&strip.id);
-                    set.is_none_or(|set| set.muted)
+                    let group = state.submasters.get(&strip.submaster);
+                    state.strips.get(&strip.id).is_none_or(|set| set.muted)
+                        || group.is_some_and(|set| set.muted)
                 });
                 !muted && crate::gauge::strip_lately(link, *nth, strip).is_off()
             });

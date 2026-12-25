@@ -3,13 +3,13 @@
 //! does.
 
 use leptos::prelude::*;
-use sx_proto::{Command, Desk, Fader, Listen, Place as At, SILENCE_DB};
+use sx_proto::{Command, Desk, Fader, InsertView, Listen, Place as At, SILENCE_DB};
 
 use crate::app::{Place, Step, stream_loud};
 use crate::control::listening;
-use crate::gauge::{Mend, Spring, is_fine, now, strip_input};
+use crate::gauge::{Mend, Spring, is_fine, strip_input};
 use crate::link::Link;
-use crate::logic::input::number;
+use crate::logic::input::{now, number};
 use crate::logic::map::{Block, Group, Row, line, map, times};
 use crate::logic::{Doing, arrives, lit, ms, told};
 
@@ -71,13 +71,19 @@ pub fn Map() -> impl IntoView {
 
 fn view_group(desk: &Desk, group: &Group) -> impl IntoView + use<> {
     let place = expect_context::<Place>();
+    let link = expect_context::<Link>();
     let submaster = &desk.submasters[group.nth];
+    let muted = group.muted;
+    let mute = Command::Mute {
+        of: Fader::Submaster(submaster.id.clone()),
+        muted: !muted,
+    };
     let rows = group.rows.iter().map(|row| view_row(desk, row));
     let ways = group.rows.iter().map(|row| {
         let line = line(row, group);
         let middle = format!("{:.2}", row.middle());
         view! {
-            <g class:mut=row.muted>
+            <g class:mut=row.muted || muted>
                 {(row.late > 0.05)
                     .then(|| {
                         view! {
@@ -104,14 +110,26 @@ fn view_group(desk: &Desk, group: &Group) -> impl IntoView + use<> {
         };
         view_block(desk, block, group.middle, "big", open)
     });
-    let silent = group.rows.iter().all(|row| row.muted);
+    let silent = muted || group.rows.iter().all(|row| row.muted);
     view! {
         <section
             class=format!("grp c{}", group.nth % 6)
+            class:mut=muted
             style=("--rows", format!("{:.2}", group.weight))
             aria-label=submaster.name.clone()
         >
-            <h3>{submaster.name.clone()}<small>{submaster.about.clone()}</small></h3>
+            <h3>
+                <button
+                    aria-pressed=muted.to_string()
+                    aria-label=format!("Mute {}", submaster.name)
+                    title="Stlmí celú skupinu"
+                    on:click=move |_| link.ask(mute.clone())
+                >
+                    {submaster.name.clone()}
+                    {muted.then(|| view! { <b>"MUTED"</b> })}
+                </button>
+                <small>{submaster.about.clone()}</small>
+            </h3>
             <div class="rows">
                 {rows.collect_view()}
                 <div class="ways">
@@ -201,6 +219,7 @@ fn view_way(desk: &Desk, row: &Row, group: &Group) -> impl IntoView + use<> {
     if row.muted {
         return enter.into_any();
     }
+    let moves = !group.muted;
     let say = |from: f64, to: f64, class: &'static str, words: String| {
         // Where there is no room it is in the source's own view.
         (to - from > 11.0).then(|| {
@@ -241,7 +260,7 @@ fn view_way(desk: &Desk, row: &Row, group: &Group) -> impl IntoView + use<> {
     let going = going
         .map(|(name, value)| format!("{name}:{value:.2}"))
         .join(";");
-    let hidden = (row.late > 0.05).then(|| {
+    let hidden = (moves && row.late > 0.05).then(|| {
         view! {
             <span class="veil" style:clip-path=format!("inset(0 {:.2}% 0 0)", 100.0 - row.enter)>
                 <i class="word ghost" style=going.clone()></i>
@@ -251,13 +270,24 @@ fn view_way(desk: &Desk, row: &Row, group: &Group) -> impl IntoView + use<> {
     view! {
         {late} {waits}
         {hidden}
-        <span class="veil" style:clip-path=format!("inset(0 0 0 {:.2}%)", row.enter)>
-            <i class="word" style=going></i>
-        </span>
+        {moves
+            .then(|| {
+                view! {
+                    <span class="veil" style:clip-path=format!("inset(0 0 0 {:.2}%)", row.enter)>
+                        <i class="word" style=going></i>
+                    </span>
+                }
+            })}
         {enter}
         {blocks.collect_view()}
     }
     .into_any()
+}
+
+/// Whether it is told how much the device lowers the sound: an equaliser has no
+/// such number, nor has an engine before 0.9.
+pub fn lowers(insert: &InsertView) -> bool {
+    insert.site().is_some() && !matches!(insert, InsertView::Equaliser { .. })
 }
 
 /// A device: its name, what it takes, and what it does right now.
@@ -272,9 +302,9 @@ fn view_block<O: Fn(leptos::ev::MouseEvent) + 'static>(
     let nth = desk.all_inserts().position(|(id, _)| id == block.id);
     let ours = matches!(
         desk.inserts(&block.id.at).get(block.id.nth),
-        Some(insert) if insert.site().is_some()
+        Some(insert) if lowers(insert)
     );
-    let lowers = (ours && class == "big").then(|| {
+    let down = (ours && class == "big").then(|| {
         let db = move || {
             let lowers = link
                 .values
@@ -305,7 +335,7 @@ fn view_block<O: Fn(leptos::ev::MouseEvent) + 'static>(
         >
             {block.name.clone()}
             <small>{how}</small>
-            {lowers}
+            {down}
         </button>
     }
 }
