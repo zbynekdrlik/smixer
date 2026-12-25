@@ -287,7 +287,7 @@ test('a plug-in without a window says so in the page', async ({ page }) => {
   await opens.click();
   const window = page.getByRole('dialog', { name: /^The window of/ });
   // The test plug-in has one on Windows only.
-  await expect(window.getByRole('status')).toContainText('editor');
+  await expect(window.getByRole('status')).toContainText('nepodarilo otvoriť');
   await window.getByRole('button', { name: 'CLOSE' }).click();
   await expect(window).toBeHidden();
   await opens.click();
@@ -419,9 +419,13 @@ test('a server that says nothing any more is missed, and found again', async ({ 
 
 test('what the headphones get is heard in the browser too @phone', async ({ page }) => {
   const connections: WebSocketRoute[] = [];
+  let deaf = false;
   await page.routeWebSocket('**/ws/listen', (socket) => {
     connections.push(socket);
-    socket.connectToServer();
+    const server = socket.connectToServer();
+    server.onMessage((message) => {
+      if (!deaf) socket.send(message);
+    });
   });
   await enter(page);
   const key = page.getByRole('button', { name: 'Listen in this browser' });
@@ -434,7 +438,7 @@ test('what the headphones get is heard in the browser too @phone', async ({ page
   const played = async () => (await player())?.played ?? 0;
   await key.click();
   await expect(key).toHaveAttribute('aria-pressed', 'true');
-  await expect(line).toContainText('Počuješ to, čo majú slúchadlá');
+  await expect(line).toContainText('Počuješ to isté, čo hrá v slúchadlách');
   await expect.poll(played).toBeGreaterThan(100);
   expect(await player()).toMatchObject({ running: true, limited: true, error: null });
   await expect.poll(async () => (await player())?.level).toBeGreaterThan(-50);
@@ -448,6 +452,11 @@ test('what the headphones get is heard in the browser too @phone', async ({ page
   expect(connections).toHaveLength(2);
   const before = await played();
   await expect.poll(played).toBeGreaterThan(before + 50);
+  // The same when nothing comes any more though nobody said goodbye.
+  deaf = true;
+  await expect(line).toContainText('Spojenie vypadlo');
+  deaf = false;
+  await expect(line).toContainText('Počuješ to');
 
   await page.getByRole('button', { name: 'ENGINE', exact: true }).click();
   await page.getByRole('button', { name: 'SWITCH OFF' }).click();
