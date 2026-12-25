@@ -9,9 +9,10 @@ use sx_dsp::Insert;
 use sx_engine::{
     BuildError, Control, InsertSite, Loudness, PluginsSite, State, Surroundings, build,
 };
+use sx_host::Room;
 use sx_proto::InsertId;
 
-use crate::hand::{self, Hand};
+use crate::hand::{self, Hand, Set};
 use crate::site::SiteFile;
 
 /// The longest block the mixer computes at once.
@@ -24,6 +25,8 @@ pub struct Places {
     pub plugins: PathBuf,
     /// The program itself: the plug-ins run in further processes of it.
     pub application: PathBuf,
+    /// Where those processes run.
+    pub room: Room,
 }
 
 /// Why the mixer does not run.
@@ -54,14 +57,23 @@ impl Running {
         places: &Places,
     ) -> Result<Self, StartError> {
         let (mut seats, mut chains) = (Vec::new(), Vec::new());
-        for (id, insert) in site.mixer.inserts() {
-            if let InsertSite::Plugins(plugins) = insert {
-                let on = !off.contains(&id);
-                let (seat, hand) = hand::open(id.clone(), plugins, on, site.mixer.rate, places)
-                    .map_err(StartError::Thread)?;
-                seats.push((id, seat));
-                chains.push(hand);
-            }
+        let wanted: Vec<_> = (site.mixer.inserts())
+            .filter_map(|(id, insert)| match insert {
+                InsertSite::Plugins(plugins) => Some((id, plugins)),
+                _ => None,
+            })
+            .collect();
+        let of = wanted.len();
+        for (place, (id, plugins)) in wanted.into_iter().enumerate() {
+            let set = Set {
+                on: !off.contains(&id),
+                rate: site.mixer.rate,
+                turn: (place, of),
+            };
+            let (seat, hand) =
+                hand::open(id.clone(), plugins, set, places).map_err(StartError::Thread)?;
+            seats.push((id, seat));
+            chains.push(hand);
         }
         // They start at the same time: each takes seconds.
         for ((_, seat), hand) in seats.iter_mut().zip(&chains) {

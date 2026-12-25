@@ -18,4 +18,4 @@ pub mod serve;
 mod site;
 mod view;
 
-pub use site::{SiteFile, SiteFileError};
+pub use site::{Computer, SiteFile, SiteFileError};
