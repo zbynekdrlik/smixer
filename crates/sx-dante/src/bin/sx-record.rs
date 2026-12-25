@@ -13,7 +13,7 @@ use chrono::{DateTime, Days, Local, NaiveTime, TimeZone};
 use clap::{Args, Parser, Subcommand};
 use sx_dante::compare::difference::difference;
 use sx_dante::compare::{Answer, FARTHEST, compare};
-use sx_dante::device::State;
+use sx_dante::device::{State, Transmitting};
 use sx_dante::play::{Played, Player};
 use sx_dante::record::{
     Channel, End, Hole, Plan, Progress, Recorder, Recording, clock_moment, clock_time,
@@ -185,7 +185,7 @@ fn play(args: &PlayArgs) -> Result<ExitCode, Box<dyn Error>> {
             Ok(()) | Err(RecvTimeoutError::Disconnected) => break,
         }
         let (status, played) = player.status();
-        let state = Some(state(&status));
+        let state = Some((state(&status), unheard(&status)));
         if ended || second == TELL - 1 || state != last {
             say(&played_line(&status, played));
             last = state;
@@ -200,14 +200,26 @@ fn play(args: &PlayArgs) -> Result<ExitCode, Box<dyn Error>> {
 
 fn played_line(status: &Status, played: Played) -> String {
     let time = |frames| clock_time(Duration::from_secs(frames / u64::from(status.rate)));
+    let unheard = match &unheard(status)[..] {
+        [] => String::new(),
+        labels => format!("; nobody receives `{}`", labels.join("`, `")),
+    };
     format!(
-        "{} of {}{}, {} frames late{}",
+        "{} of {}{}, {} blocks missed, {} frames read too late{unheard}{}",
         time(played.frames),
         time(played.of),
         hindrance(status),
+        status.blocks.lost,
         played.late,
         trouble(status),
     )
+}
+
+/// The channels that nobody receives.
+fn unheard(status: &Status) -> Vec<String> {
+    let nobody = |channel: &&Transmitting| channel.receivers == 0;
+    let labels = status.transmit.iter().filter(nobody);
+    labels.map(|channel| channel.label.clone()).collect()
 }
 
 /// The next `time` of day after `now`.
@@ -482,6 +494,38 @@ mod tests {
         without.error = None;
         without.blocks.failed = Some("broken".to_string());
         assert!(told(&without).ends_with("; last error: broken"));
+    }
+
+    #[test]
+    fn a_line_of_the_player_tells_how_far_it_is_and_who_hears_nothing() {
+        let mut status = status([true, true]);
+        let rate = u64::from(status.rate);
+        let played = Played {
+            frames: 65 * rate,
+            of: 186 * rate,
+            late: 7,
+        };
+        let told = |status: &Status| played_line(status, played);
+        let far = "0:01:05 of 0:03:06";
+        let end = "0 blocks missed, 7 frames read too late";
+        assert_eq!(told(&status), format!("{far}, {end}"));
+        status.transmit = [("A", 0), ("B", 2), ("C", 0)]
+            .map(|(label, receivers)| Transmitting {
+                label: label.to_string(),
+                receivers,
+            })
+            .to_vec();
+        status.blocks.lost = 3;
+        status.clock = None;
+        assert_eq!(
+            told(&status),
+            format!(
+                "{far}, no clock on the network yet, 3 blocks missed, 7 frames read too late; \
+                 nobody receives `A`, `C`"
+            )
+        );
+        status.error = Some("no port".to_string());
+        assert!(told(&status).ends_with("`C`; last error: no port"));
     }
 
     #[test]

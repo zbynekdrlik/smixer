@@ -75,9 +75,11 @@ sx-record play --site player.toml --from recordings/2026-01-31_19-45-00
 ```
 
 It sends the channels in step and to the sample, once, or with `--again` until
-Ctrl-C. Two mixers that receive them get the same sound at the same moment:
-record what both make of it and compare the two with `difference`. It says how
-many frames it could not send in time; there should be none.
+Ctrl-C. It begins as soon as it has the network's clock, whoever receives it
+then: with `--again` nobody misses anything. Two mixers that receive it get the
+same sound at the same moment: record what both make of it and compare the two
+with `difference`. It says which channels nobody receives, and what it could not
+send in time, which should be nothing.
 
 ## The mixer
 

@@ -46,7 +46,9 @@ pub enum PlayError {
 /// How far it is, in frames.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Played {
-    /// Sent so far; with every new beginning it goes on counting.
+    /// Sent so far; with every new beginning it goes on counting. What the device
+    /// itself missed ([`crate::device::Blocks::lost`]) is not in it and is sent
+    /// afterwards.
     pub frames: u64,
     /// In the recording.
     pub of: u64,
@@ -154,7 +156,7 @@ impl Files {
             return Err(PlayError::Empty(folder.to_path_buf()));
         }
         let files = section.transmit.iter().map(|channel| {
-            let channel = list.channel(&channel.label)?;
+            let channel = list.labelled(&channel.label)?;
             Ok(Mono::open(&folder.join(&channel.file))?)
         });
         Ok(Self {
@@ -229,6 +231,10 @@ struct Deck {
 impl Process for Deck {
     fn process(&mut self, block: &mut Block<'_>) {
         block.zero_outputs();
+        if block.start().is_none() {
+            // Without the network's clock nobody gets it.
+            return;
+        }
         let all_read = self.shared.all_read.load(Relaxed);
         let there = self.sound.slots() / self.channels;
         let frames = block.frames().min(there);
@@ -306,7 +312,8 @@ mod tests {
     /// A block of `frames` for B and A, in 24 bits.
     fn play(deck: &mut Deck, frames: usize) -> [Vec<i32>; 2] {
         let mut out = vec![9.0; 2 * frames];
-        assert_no_alloc::assert_no_alloc(|| deck.process(&mut Block::new(frames, &[], &mut out)));
+        let mut block = Block::new(frames, &[], &mut out).at(0);
+        assert_no_alloc::assert_no_alloc(|| deck.process(&mut block));
         let bits = |x: &f64| (x * 8_388_608.0) as i32;
         let (b, a) = out.split_at(frames);
         [b.iter().map(bits).collect(), a.iter().map(bits).collect()]
@@ -322,6 +329,10 @@ mod tests {
         assert_eq!(play(&mut deck, 5), [[0; 5], [0; 5]]);
         files.read_into(ring, false, &shared).unwrap();
         assert!(shared.all_read.load(Relaxed));
+        // Without a clock it waits, and is silent.
+        let mut out = [9.0; 10];
+        deck.process(&mut Block::new(5, &[], &mut out));
+        assert_eq!((out, shared.played.load(Relaxed)), ([0.0; 10], 0));
         let mut at = 0;
         for frames in [7, 128, 100] {
             let [b, a] = play(&mut deck, frames);
@@ -373,7 +384,10 @@ mod tests {
             Ok(_) => panic!("it can be played"),
             Err(error) => error.to_string(),
         };
-        assert!(refused(&sends(&["A", "C"])).contains("no channel `C`"));
+        for other in ["C", "1"] {
+            let said = refused(&sends(&["A", other]));
+            assert!(said.contains(&format!("no channel `{other}`")), "{said}");
+        }
         let receives = "[[dante.receive]]\nlabel = \"In\"\n[[dante.transmit]]\nlabel = \"A\"\n";
         assert!(refused(&section(receives)).contains("only sends"));
         let mut other = sends(&["A"]);
