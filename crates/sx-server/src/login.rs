@@ -66,6 +66,9 @@ pub enum Refusal {
 ///
 /// Fails when it is no PIN and when it cannot be written.
 pub fn set_pin(data: &Path, pin: &str) -> Result<(), PinError> {
+    // Windows PowerShell puts a byte order mark before what it hands over, when
+    // its console is set to UTF-8.
+    let pin = pin.trim_start_matches('\u{feff}').trim();
     if !(4..=12).contains(&pin.len()) || !pin.bytes().all(|b| b.is_ascii_digit()) {
         return Err(PinError::Digits);
     }

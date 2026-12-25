@@ -256,16 +256,19 @@ pub fn whose(at: &Place, name: &str) -> String {
 
 /// What a device costs in time.
 #[must_use]
-pub fn takes(ms: f64) -> String {
-    if ms > 0.05 {
-        format!(
+pub fn takes(ms: Option<f64>) -> String {
+    match ms {
+        Some(ms) if ms > 0.05 => format!(
             "Potrebuje na prácu {} ms. Ostatné zdroje o to dlhšie čakajú, takže súlad ostáva aj po vypnutí.",
             number(ms)
-        )
-    } else {
-        "Nepotrebuje žiadny čas navyše.".into()
+        ),
+        Some(_) => "Nepotrebuje žiadny čas navyše.".into(),
+        None => "Koľko času potrebuje, sa ukáže, keď beží.".into(),
     }
 }
+
+/// How every chain of plug-ins is when the engine has none.
+pub const RESTS: &str = "Mixér je vypnutý. Pluginy sa spustia s ním.";
 
 /// How a chain of plug-ins is.
 #[must_use]
@@ -461,9 +464,10 @@ mod tests {
         assert!(whose(&group, "SPEECH").contains("celú skupinu SPEECH"));
         let strip = Place::Strip("voice".into());
         assert_eq!(whose(&strip, "VOICE"), "Má ho VOICE len pre seba.");
-        assert!(takes(142.7).contains("142.7 ms"));
-        assert!(takes(0.06).contains("0.1 ms"));
-        assert!(takes(0.05).contains("žiadny"));
+        assert!(takes(Some(142.7)).contains("142.7 ms"));
+        assert!(takes(Some(0.06)).contains("0.1 ms"));
+        assert!(takes(Some(0.05)).contains("žiadny"));
+        assert!(takes(None).contains("keď beží"));
     }
 
     #[test]
