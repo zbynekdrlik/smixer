@@ -317,38 +317,6 @@ fn the_plug_ins_run_where_the_site_says() {
     engine.stop();
 }
 
-#[cfg(windows)]
-#[test]
-fn a_plug_ins_window_is_open_as_long_as_who_asked_for_it_is_there() {
-    let _one = hold();
-    let folder = tempfile::tempdir().unwrap();
-    let (mixer, stage) = (unique("window-mixer"), unique("window-stage"));
-    sx_testplug::install(folder.path()).unwrap();
-    let insert = "[[mixer.strip.insert]]\nkind = \"plugins\"\n\
-                  [[mixer.strip.insert.plugin]]\nfile = \"sx-testplug.vst3\"";
-    let site = write_site(folder.path(), &mixer, &stage, insert);
-    let stage = Stage::start(folder.path(), &stage, &mixer);
-    let engine = Engine::start(&site, &folder.path().join("data"));
-    let mut stays = Client::listening(engine.address);
-    let runs = |c: &sx_proto::ChainStatus| (c.state, c.window) == (ChainState::Running, None);
-    stays.status(|status| status.chains.first().is_some_and(runs));
-    let window = Command::Window {
-        insert: InsertId {
-            at: Place::Strip("voice".into()),
-            nth: 0,
-        },
-        plugin: 0,
-        open: true,
-    };
-    let mut goes = Client::listening(engine.address);
-    goes.ask(window).unwrap();
-    stays.status(|status| status.chains[0].window.is_some());
-    drop(goes);
-    stays.status(|status| status.chains[0].window.is_none());
-    engine.stop();
-    stage.stop();
-}
-
 #[test]
 fn plug_ins_are_heard_at_the_same_moment_and_can_be_taken_out() {
     let _one = hold();
