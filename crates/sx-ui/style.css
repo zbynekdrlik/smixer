@@ -232,7 +232,9 @@ input[type=range]::-moz-range-thumb { pointer-events: auto; width: 18px; height:
 
 /* An iPad upright: the explanation goes below. */
 @media (max-width: 1000px) {
+  .top { flex-wrap: wrap; padding: 6px 8px; } .top > * { flex-shrink: 0; } .top .ears { flex-shrink: 1; }
   .map { --strong: 220px; grid-template-columns: var(--who) var(--strong) minmax(0, 1fr) 104px; }
+  .axis span:nth-last-child(2) { display: none; }
   .about { display: none; }
   .one { grid-template-columns: 150px minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; }
   .why { grid-column: 1 / -1; }
@@ -240,7 +242,7 @@ input[type=range]::-moz-range-thumb { pointer-events: auto; width: 18px; height:
 /* A phone: who comes too weak or too strong, and the key that mends it. */
 @media (max-width: 700px) {
   .app { height: auto; min-height: 100dvh; }
-  .top { flex-wrap: wrap; padding: 6px 8px; } .top .ears { order: 9; flex: 1; text-align: left; } .top .well { margin-left: 0; }
+  .top .ears { order: 9; flex: 1; text-align: left; } .top .well { margin-left: 0; }
   .hearing { flex-wrap: wrap; padding: 8px 12px; } .hearing p { flex: 1 1 100%; } .hearing label { flex: 1; } .hearing input { flex: 1; }
   .map { --who: 104px; --strong: minmax(0, 1fr); display: flex; flex-direction: column; }
   .hd, .axis, .ways, .tall, .stream .key { display: none; }

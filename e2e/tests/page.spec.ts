@@ -76,6 +76,11 @@ test('only the PIN opens the page, and it stays open @phone', async ({ page, all
   await expect(page.getByRole('heading', { name: 'HAND 1' })).toBeInViewport();
   await expect(page.getByTestId('strength')).toBeInViewport();
   expect(await wide()).toBeLessThanOrEqual(0);
+  // Nor on a small tablet held upright, whose bar has the least room.
+  const { width, height } = page.viewportSize() ?? { width: 0, height: 0 };
+  await page.setViewportSize({ width: 744, height: 1133 });
+  expect(await wide()).toBeLessThanOrEqual(0);
+  await page.setViewportSize({ width, height });
   await toMap(page);
   await page.getByRole('button', { name: 'ENGINE' }).click();
   await page.getByRole('button', { name: 'LOG OUT' }).click();
