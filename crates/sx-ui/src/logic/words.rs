@@ -2,9 +2,11 @@
 //! sound engineer who did not build the mixer. The keys are in English, as in
 //! fohmixer.
 
-use sx_proto::{ChainState, ChainStatus, InsertView, POINT_LUFS, Place};
+use sx_proto::{ChainState, ChainStatus, Ended, InsertView, Missed, POINT_LUFS, Place, Unheard};
+use web_listen::rules::Phase;
 
 use super::input::{Input, number};
+use super::window::Over;
 use super::{Way, short};
 
 /// Why the strength at the input matters.
@@ -19,8 +21,77 @@ pub const SYNC: [&str; 2] = [
     "Smixer si čakanie počíta sám. Zadáva sa len to, o koľko zdroj mešká.",
 ];
 
+/// What a plug-in's window in the page is.
+pub const WINDOW: &str =
+    "Toto je okno pluginu na mixážnom počítači. Čo v ňom zmeníš, počuť hneď a smixer si to uloží.";
+pub const WINDOW_COMES: &str = "Okno sa otvára…";
+
+/// Why the last thing done in the window did nothing.
+#[must_use]
+pub fn missed(why: Missed) -> &'static str {
+    match why {
+        Missed::Nothing => "Na tom mieste plugin nič nemá.",
+        Missed::NoField => "Plugin nemá kam písať. Najprv v okne ťukni na políčko s hodnotou.",
+        Missed::Held => "V okne práve niečo drží niekto iný. Skús to, keď to pustí.",
+    }
+}
+
+/// Why the window is not shown any more.
+#[must_use]
+pub fn over(why: Over) -> &'static str {
+    match why {
+        Over::Ended(Ended::NotOpened) => {
+            "Okno sa nepodarilo otvoriť. Skús RELOAD. Príčinu má mixér v zázname."
+        }
+        Over::Ended(Ended::Older) => {
+            "Engine, ktorý beží, je starší než stránka a okno neukáže. Vymeníš ho v ENGINE."
+        }
+        Over::Ended(Ended::Gone) => "Okno sa na mixážnom počítači zavrelo. RELOAD ho otvorí znova.",
+        Over::Ended(Ended::LoggedOut) => "Prihlásenie sa skončilo. Prihlás sa znova.",
+        Over::Lost => "Spojenie so serverom vypadlo. RELOAD to skúsi znova.",
+    }
+}
+
+/// What the key does that has the browser sound.
+pub const LISTEN: &str = "V tomto prehliadači počuješ to isté, čo hrá v slúchadlách pri mixéri, \
+    len o niekoľko desatín sekundy neskôr.";
+/// What is heard while it plays.
+const LISTENS: &str = "Počuješ to isté, čo hrá v slúchadlách pri mixéri, o niekoľko desatín \
+    sekundy neskôr. Iné miesto vyberieš tak, že otvoríš zvuk a ťukneš na slúchadlá medzi jeho \
+    krokmi. Zmení sa to všetkým, ktorí počúvajú.";
+
 /// What the safety limiter is for.
 pub const LIMITER: &str = "Zachytí to, čo by bolo priveľmi hlasné. V bežnej prevádzke nerobí nič.";
+
+/// How it stands with the sound in the browser, and whether that is well;
+/// nothing when it is not wanted.
+#[must_use]
+pub fn listening(phase: &Phase) -> Option<(bool, String)> {
+    let said = match phase {
+        Phase::Off => return None,
+        Phase::Playing => return Some((true, LISTENS.into())),
+        Phase::Opening => return Some((true, "Pripája sa…".into())),
+        Phase::Silent(why) => {
+            let why = match serde_json::from_str(why) {
+                Ok(Unheard::NoEngine) => "engine nebeží",
+                Ok(Unheard::Off) => "mixér je vypnutý",
+                Ok(Unheard::Starts) => "mixér sa spúšťa",
+                Ok(Unheard::Older) => "engine je starší než stránka, vymeníš ho v ENGINE",
+                Ok(Unheard::Silent) | Err(_) => "engine ho neposiela",
+            };
+            format!("Zvuk teraz neprichádza: {why}.")
+        }
+        Phase::Lost => "Spojenie vypadlo, skúša sa znova.".into(),
+        Phase::Stopped => "Prehliadač zvuk zastavil. Ťukni kamkoľvek na stránku.".into(),
+        Phase::Fault => "Prehliadač zvuk neprehral. Vypni IN BROWSER a zapni ho znova.".into(),
+        Phase::TooOld => "Tento prehliadač je na počúvanie starý. Skús novší.".into(),
+        Phase::NotSecure => {
+            "Prehliadač dovolí zvuk len na stránke, ktorej adresa sa začína https://.".into()
+        }
+        Phase::NoServer => "Server zvuk nedáva. Skús to znova o chvíľu.".into(),
+    };
+    Some((false, said))
+}
 
 /// How far the sound at the input is from its point, in a sentence.
 #[must_use]
@@ -179,6 +250,55 @@ mod tests {
     use super::*;
     use sx_proto::InsertId;
 
+    #[test]
+    fn how_it_stands_with_the_sound_in_the_browser_is_said() {
+        assert_eq!(listening(&Phase::Off), None);
+        let well = |phase| listening(&phase).unwrap().0;
+        assert!(well(Phase::Opening) && well(Phase::Playing));
+        let mut said = Vec::new();
+        for phase in [
+            Phase::Lost,
+            Phase::Stopped,
+            Phase::Fault,
+            Phase::TooOld,
+            Phase::NotSecure,
+            Phase::NoServer,
+        ] {
+            let (well, this) = listening(&phase).unwrap();
+            assert!(!well && !said.contains(&this), "{phase:?}: {this}");
+            said.push(this);
+        }
+        assert!(said[4].contains("https://"));
+        said.clear();
+        for why in ["no-engine", "off", "starts", "older", "silent"] {
+            let (well, this) = listening(&Phase::Silent(format!("\"{why}\""))).unwrap();
+            assert!(!well && !said.contains(&this), "{why}: {this}");
+            said.push(this);
+        }
+        assert!(said[1].contains("vypnutý"));
+        // A newer server may know more.
+        let other = listening(&Phase::Silent("else".into())).unwrap();
+        assert_eq!(other.1, said[4]);
+    }
+
+    #[test]
+    fn every_end_of_a_window_and_all_that_was_not_done_has_its_words() {
+        let ends = [
+            Ended::NotOpened,
+            Ended::Older,
+            Ended::Gone,
+            Ended::LoggedOut,
+        ];
+        let ends = ends.map(Over::Ended).into_iter().chain([Over::Lost]);
+        let missed = [Missed::Nothing, Missed::NoField, Missed::Held].map(super::missed);
+        let mut said: Vec<_> = ends.map(over).chain(missed).collect();
+        let all = said.len();
+        said.sort_unstable();
+        said.dedup();
+        assert_eq!(said.len(), all);
+        assert!(said.iter().all(|said| said.ends_with('.')));
+    }
+
     fn input(lately: Option<f64>, point: Option<f64>) -> String {
         strength(&Input {
             now: None,
@@ -282,6 +402,7 @@ mod tests {
             problem: None,
             restarts: 0,
             missed: 0,
+            window: None,
         };
         assert_eq!(health(&chain), "Beží.");
         (chain.missed, chain.restarts) = (3, 1);

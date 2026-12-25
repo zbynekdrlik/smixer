@@ -71,6 +71,7 @@ pub fn run(args: &LiveArgs) -> Result<(), Box<dyn Error>> {
             quantum: args.quantum,
             turn: (place, given.len()),
             room: Room::default(),
+            variables: Vec::new(),
         };
         let (chain, keeper) = LiveChain::open(&application, plugins, &setting)?;
         println!("chain {}: {}", place + 1, keeper.names().join(", "));
@@ -109,7 +110,7 @@ fn open_windows(keepers: &[Keeper]) {
     for (number, keeper) in (1..).zip(keepers) {
         for (slot, name) in keeper.names().iter().enumerate() {
             match keeper.open_window(slot) {
-                Ok(()) => println!("chain {number}: the window of {name} is open"),
+                Ok(_) => println!("chain {number}: the window of {name} is open"),
                 Err(error) => println!("chain {number}: no window of {name}: {error}"),
             }
         }

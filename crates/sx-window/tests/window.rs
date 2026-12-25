@@ -138,9 +138,12 @@ fn a_window_that_is_gone_is_said() {
     assert_eq!(started.err(), Some(WindowError::Gone));
 }
 
-/// A window that asks Windows where the pointer is gets the place of the hand.
+/// A window that asks Windows where the pointer is gets the place of the hand,
+/// also when it is under another one.
 fn asks(answers: Answers) -> (Sample, Hand) {
     let sample = Sample::asking(answers);
+    let _cover = Sample::new();
+    sample.window.to_the_back().unwrap();
     let mut hand = Hand::with_answers(sample.window).unwrap();
     act(&mut hand, drag());
     let expected: Vec<i32> = (1..=10).map(|step| step * 10).collect();
@@ -158,7 +161,7 @@ fn asks(answers: Answers) -> (Sample, Hand) {
         let mut functions = report.functions.iter();
         functions.find(|function| function.name == name).unwrap()
     };
-    for name in ["GetMessagePos", "TrackMouseEvent"] {
+    for name in ["GetMessagePos", "TrackMouseEvent", "WindowFromPoint"] {
         let function = function(name);
         assert_eq!(function.answered_in, 1, "{report:?}");
         assert!(function.asked > 0, "{report:?}");
@@ -199,13 +202,13 @@ fn a_file_that_is_not_the_plug_in_is_left_alone() {
     let mut command = Command::new(sample_file());
     let other = std::env::current_exe().unwrap();
     command.arg("asks");
-    command.env(answers::VARIABLE, Answers::Hand.variable(&other));
+    command.env(answers::VARIABLE, Answers::Hand.variable([&*other]));
     let sample = Sample::start(&mut command);
     let mut hand = Hand::with_answers(sample.window).unwrap();
-    // Not with the wheel: what comes of it depends on where the computer's own
-    // pointer is.
-    act(&mut hand, [Input::Press(at(30, 30))]);
-    assert_eq!(values(&sample.says("slider 10")), [10]);
+    // Not the slider: what comes of it depends on where the computer's own
+    // pointer is, and on the windows of the other tests.
+    act(&mut hand, [Input::Press(at(250, 30))]);
+    sample.says("menu opened");
     let report = answers::report(sample.window.process).unwrap();
     assert_eq!(report.files, 0);
     let mut functions = report.functions.iter();

@@ -5,6 +5,7 @@ pub mod input;
 pub mod knobs;
 pub mod map;
 pub mod undo;
+pub mod window;
 pub mod words;
 
 use sx_proto::{
@@ -385,6 +386,7 @@ pub(crate) mod tests {
             problem: None,
             restarts: 0,
             missed: 0,
+            window: None,
         }
     }
 

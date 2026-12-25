@@ -20,13 +20,9 @@ pub(super) const RESERVED: [&str; 4] = [BUS, STREAM_TRACK, NO_PARENT, ""];
 pub struct Section {
     /// Where fohmixer's hub on the same computer finds it.
     pub port: u16,
-    /// Where that hub takes loudness.
+    /// Where that hub takes loudness. It is sent while a hub is connected.
     #[serde(default = "loudness")]
     pub loudness: SocketAddr,
-    /// Whether loudness is sent there. Off as long as Live's own devices send
-    /// it: the hub shall not hear two mixers.
-    #[serde(default)]
-    pub send_loudness: bool,
     /// The port of the control script in Live, as long as Live mixes too: what
     /// is done to its faders, mutes and pans is done here as well.
     #[serde(default)]
@@ -177,7 +173,6 @@ mod tests {
         )
         .unwrap();
         assert_eq!(section.loudness.to_string(), "127.0.0.1:39110");
-        assert!(!section.send_loudness);
         assert_eq!(section.follow, None);
         let of: Vec<_> = section.tracks.iter().map(|track| &track.of).collect();
         assert_eq!(

@@ -7,6 +7,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use plughost::{ChainCanceller, ChainSlot, RealtimeStatus, Timeouts};
+use sx_window::Window;
 
 use crate::SavedState;
 use crate::chain::{Chain, HostError, whole};
@@ -54,8 +55,9 @@ pub struct Keeper {
 
 enum Command {
     Save(Answer<Vec<Option<SavedState>>>),
-    Window(usize, bool, Answer<()>),
-    Windows(Answer<bool>),
+    Open(usize, Answer<Window>),
+    Close(usize, Answer<()>),
+    HasWindow(Answer<bool>),
     End,
 }
 
@@ -175,17 +177,19 @@ impl Keeper {
         self.ask(Command::Save)
     }
 
-    /// Opens the window of the plug-in at `slot` on the desktop, or brings it to
-    /// the front, and waits for that. A process started again has its windows
-    /// closed. Nobody looks after the process while the plug-in makes its
-    /// window: should it fail then, the dry sound is heard for longer.
+    /// Opens the window of the plug-in at `slot` on the desktop, if it is not
+    /// open, and waits for that. It does not get the keyboard. Those of the
+    /// other plug-ins are closed: the menus a plug-in opens do not say whose
+    /// they are. A process started again has its windows closed. Nobody looks
+    /// after the process while the plug-in makes its window: should it fail
+    /// then, the dry sound is heard for longer.
     ///
     /// # Errors
     ///
     /// Fails while the plug-ins do not run, for a plug-in without a window, and
     /// where there is no desktop.
-    pub fn open_window(&self, slot: usize) -> Result<(), HostError> {
-        self.ask(|answer| Command::Window(slot, true, answer))
+    pub fn open_window(&self, slot: usize) -> Result<Window, HostError> {
+        self.ask(|answer| Command::Open(slot, answer))
     }
 
     /// Closes the window of the plug-in at `slot`, if it is open.
@@ -194,7 +198,7 @@ impl Keeper {
     ///
     /// Fails while the plug-ins do not run.
     pub fn close_window(&self, slot: usize) -> Result<(), HostError> {
-        self.ask(|answer| Command::Window(slot, false, answer))
+        self.ask(|answer| Command::Close(slot, answer))
     }
 
     /// Whether a window of one of the plug-ins is open. Whoever works with it
@@ -204,7 +208,7 @@ impl Keeper {
     ///
     /// Fails while the plug-ins do not run: then none is.
     pub fn has_window(&self) -> Result<bool, HostError> {
-        self.ask(Command::Windows)
+        self.ask(Command::HasWindow)
     }
 
     fn ask<T>(&self, command: impl FnOnce(Answer<T>) -> Command) -> Result<T, HostError> {
@@ -326,18 +330,23 @@ impl Watch {
             Command::Save(answer) => {
                 let _ = answer.send(self.running().and_then(Self::save));
             }
-            Command::Window(slot, open, answer) => {
+            Command::Open(slot, answer) => {
                 let _ = answer.send(self.running().and_then(|watch| {
-                    let chain = &mut watch.chain.inner;
-                    if open {
-                        chain.open_editor(slot)?;
-                    } else {
-                        chain.close_editor(slot)?;
+                    let chain = &mut watch.chain;
+                    for other in (0..chain.names().len()).filter(|other| *other != slot) {
+                        chain.close_window(other)?;
                     }
-                    Ok(())
+                    Ok(Window {
+                        handle: chain.open_window(slot)?,
+                        process: chain.process_id(),
+                    })
                 }));
             }
-            Command::Windows(answer) => {
+            Command::Close(slot, answer) => {
+                let closed = |watch: &mut Self| watch.chain.close_window(slot);
+                let _ = answer.send(self.running().and_then(closed));
+            }
+            Command::HasWindow(answer) => {
                 let _ = answer.send(self.running().and_then(|watch| {
                     for slot in 0..watch.chain.names().len() {
                         if watch.chain.inner.editor_open(slot)? {

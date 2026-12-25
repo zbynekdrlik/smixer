@@ -34,11 +34,14 @@ sx-engine = { path = "../sx-engine" }
 sx-host = { path = "../sx-host" }
 sx-log = { path = "../sx-log" }
 sx-proto = { path = "../sx-proto" }
+sx-window = { path = "../sx-window" }
 thiserror = "2"
 toml = "1"
 tracing = "0.1"
+web-listen = { path = "../web-listen", default-features = false, features = ["frames"] }
 
 [dev-dependencies]
+dstack-audio-io.workspace = true
 fohmixer-proto.workspace = true
 socket2 = "0.6"
 sx-testplug = { path = "../sx-testplug" }

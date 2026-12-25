@@ -46,6 +46,7 @@ fn setting() -> Setting {
         quantum: QUANTUM,
         turn: (0, 1),
         room: Room::default(),
+        variables: Vec::new(),
     }
 }
 

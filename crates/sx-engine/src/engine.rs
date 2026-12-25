@@ -198,6 +198,8 @@ pub struct Engine {
     pub(crate) phones: Ramp,
     pub(crate) settings: triple_buffer::Output<Settings>,
     pub(crate) meters: Producer<f32>,
+    /// The headphones for another thread, while it wants them.
+    pub(crate) ears: Producer<f32>,
     pub(crate) shared: Arc<Shared>,
 }
 
@@ -547,6 +549,21 @@ impl Engine {
         }
     }
 
+    /// Hands the headphones to whoever listens to them on another thread.
+    fn let_hear(&mut self, frames: usize) {
+        if !self.shared.heard.load(Relaxed) {
+            return;
+        }
+        let Ok(mut room) = self.ears.write_chunk(frames * 2) else {
+            // The other thread is behind; it hears a gap, and nobody else does.
+            Shared::count(&self.shared.unheard, frames as u64);
+            return;
+        };
+        let sides = self.headphones.first(frames).into_iter();
+        mesh(room.as_mut_slices().into(), 2, sides);
+        room.commit_all();
+    }
+
     /// Hands the sound that is measured to the thread that measures it, frame
     /// by frame: left and right of every strip and every submaster, the same as
     /// they come to their inserts, and the stream.
@@ -579,6 +596,7 @@ impl Process for Engine {
         while from < frames {
             let now = self.block.min(frames - from);
             self.compute(Some(block), from, now, start.saturating_add(from as u64));
+            self.let_hear(now);
             for (outputs, sound) in [
                 (STREAM_OUTPUTS, &self.stream),
                 (LISTEN_OUTPUTS, &self.headphones),

@@ -67,6 +67,17 @@ of the desktop, because plug-ins have windows:
 - `smixer-server` has the page, the PIN and the status for other programs.
 - `smixer-tray` shows by its colour how the mixer does and opens the page.
 
+In the page a plug-in's own window can be seen and worked. On the computer it
+opens and goes at once behind everything else, without taking the keyboard; its
+pictures go to the page. Several pages may look at one window, and while one of
+them holds something in it the others only watch.
+
+The key IN BROWSER plays in the page what the operator's headphones get, a few
+tenths of a second later; whoever chooses another place to listen to chooses it
+for all. A browser lets only a page sound that was opened with `https://` (or on
+the mixing computer itself), so the page needs a way in that has it, such as a
+tunnel.
+
 All three read one site file: `[mixer]`, `[dante]` and `[server]`.
 On a computer that other sound programs use too, `[computer]` says what the mixer
 and the processes with its plug-ins may take of it. That works on Windows only so
@@ -117,8 +128,7 @@ the site file turns it on:
 ```toml
 [fohmixer]
 port = 39121                   # where the hub on this computer finds it
-# loudness = "127.0.0.1:39110" # where that hub takes loudness
-# send_loudness = true         # only once Live's own devices are silent
+# loudness = "127.0.0.1:39110" # where that hub takes loudness, while it is connected
 # follow = 39103               # Live's control script, as long as both mix: the
                                # faders, mutes and pans go with those of Live
 

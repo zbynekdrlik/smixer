@@ -53,7 +53,7 @@ struct Live {
     /// The set, and the desk of the engine it was made for.
     set: Mutex<Option<(sx_proto::Desk, Arc<Set>)>>,
     written: Mutex<Written>,
-    /// Says when it ends.
+    /// Says when it ends, to every connection.
     end: watch::Sender<()>,
 }
 
@@ -79,6 +79,11 @@ impl Live {
     /// The same, and nothing either while the engine hangs.
     fn now_for_sure(&self) -> Option<(Arc<Set>, Moment)> {
         self.now().filter(|(_, moment)| !moment.hangs())
+    }
+
+    /// Whether a hub is connected. A hub that talks to Live is not.
+    fn is_asked(&self) -> bool {
+        self.end.receiver_count() > 0
     }
 }
 
@@ -119,7 +124,7 @@ impl Service {
         });
         let served = tokio::select! {
             served = async { axum::serve(listener, router).await } => served,
-            failed = loud(&live) => failed,
+            failed = loudness::send(&live, live.section.loudness) => failed,
             () = follow::follow(&live.engine, &live.section) => Ok(()),
             () = end => Ok(()),
         };
@@ -127,15 +132,6 @@ impl Service {
         // Those that take longer are cut off.
         let _ = tokio::time::timeout(LAST_WORDS, live.end.closed()).await;
         served
-    }
-}
-
-/// Sends the loudness, when it is to be sent.
-async fn loud(live: &Live) -> std::io::Result<()> {
-    if live.section.send_loudness {
-        loudness::send(live, live.section.loudness).await
-    } else {
-        std::future::pending().await
     }
 }
 
