@@ -61,7 +61,7 @@ pub enum CompareError {
     Rates(u32, u32),
     #[error("the shorter file has {0:.2} s; at least {SHORTEST:.0} s are needed")]
     Short(f64),
-    #[error("only {0:.2} s are in both")]
+    #[error("only {0:.2} s can be compared")]
     Little(f64),
     #[error("{0} s is no offset to look for")]
     Farthest(f64),

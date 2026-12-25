@@ -177,7 +177,7 @@ fn difference(one: &[i32], two: &[i32], later: &str) -> String {
 }
 
 /// What is told when there is nothing to tell.
-const NONE_ABSENT: &str = "Nowhere is the sound of one missing.";
+const NONE_ABSENT: &str = "Nowhere is one silent or far softer than the other.";
 const ALL_ALIKE: &str = "Everywhere else it is the same sound.";
 
 /// The frame after so many milliseconds.
@@ -197,15 +197,15 @@ fn dropouts_and_clicks_are_told_and_the_longest_first() {
     let text = difference(&one, &two, "0");
     let at = |what: &str| text.find(what).unwrap_or_else(|| panic!("{what}: {text}"));
     let places = [
-        "2 times the sound of one is missing",
-        "at 0:00:06.99",
+        "2 times one is silent or far softer than the other",
+        "at 0:00:07.00",
         "at 0:00:01.01",
         "2 times it is not the same sound",
     ]
     .map(at);
     assert!(places.is_sorted(), "{text}");
     let other = places[3];
-    assert!(other < at("at 0:00:01.99") && other < at("at 0:00:02.99"));
+    assert!(other < at("at 0:00:02.000") && other < at("at 0:00:02.99"));
 }
 
 #[test]
@@ -266,7 +266,7 @@ fn what_did_not_come_over_the_network_is_a_fault() {
     let text = with_a_hole(Why::Network);
     assert!(!text.contains("are not compared"), "{text}");
     assert!(
-        text.contains("Once the sound of one is missing, 0.2"),
+        text.contains("Once one is silent or far softer than the other, 0.19"),
         "{text}"
     );
     assert!(text.contains("at 0:00:05.0"), "{text}");
@@ -283,10 +283,10 @@ fn a_second_without_sound_is_told_in_a_softer_mix() {
     two[ms(5000)..ms(6000)].fill(0);
     let text = difference(&one, &two, "0");
     assert!(
-        text.contains("Once the sound of one is missing, 1.0"),
+        text.contains("Once one is silent or far softer than the other, 0.99"),
         "{text}"
     );
-    assert!(text.contains("at 0:00:04.99"), "{text}");
+    assert!(text.contains("at 0:00:05.00"), "{text}");
     assert!(text.contains(ALL_ALIKE), "{text}");
 }
 
@@ -306,7 +306,7 @@ fn a_second_without_sound_is_told_when_the_phase_differs() {
     two[ms(5000)..ms(6000)].fill(0);
     let text = difference(&one, &two, "0");
     assert!(
-        text.contains("Once the sound of one is missing, 1.0"),
+        text.contains("Once one is silent or far softer than the other, 0.99"),
         "{text}"
     );
     assert!(

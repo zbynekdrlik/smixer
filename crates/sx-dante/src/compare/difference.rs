@@ -3,10 +3,16 @@
 //! octave, and at which moments they are not the same sound.
 //!
 //! Both are laid on each other by the offset that [`compare`](super::compare)
-//! found. Their levels are compared in short parts. Faults are looked for in
-//! much shorter moments, by what is left when the one is taken from the other:
-//! there a dropout, a click, turned polarity or a jump in time leaves much,
-//! whatever the levels are.
+//! found. Their levels are compared in short parts; the usual difference, half
+//! of the parts being above it, is no fault. Faults are looked for in much
+//! shorter moments, in two ways that do not mix:
+//!
+//! - The sound of one is missing: it is far softer than usual. That can always
+//!   be told.
+//! - It is not the same sound, by what is left when one is taken from the
+//!   other. That finds a click, a very short gap or a jump in time, but only
+//!   when the two are otherwise alike to the sample: a filter that turns the
+//!   phase leaves much as well.
 
 use std::fmt;
 use std::ops::Range;
@@ -28,13 +34,18 @@ const PARTS: usize = 8;
 const MOMENTS: usize = 16;
 /// Where neither has more than this (-60 dB) it is silent.
 const SOUND: f64 = 1e-6;
-/// A moment is a fault when what is left has so much of the louder one's
+/// The sound of one is missing when it has only so much of the power of the
+/// other, -12 dB, the usual difference taken off.
+const ABSENT: f64 = 1.0 / 16.0;
+/// It is not the same sound when what is left has so much of the louder one's
 /// power, or its highest sample so much of the square of the louder one's
-/// highest. A level that is half or twice as high, 6 dB, leaves that much.
-const FAR: f64 = 0.25;
+/// highest. A level that is half or twice as high leaves that much.
+const UNLIKE: f64 = 0.25;
+/// When as much as this is usually left, -12 dB, more of it tells nothing.
+const ALIKE: f64 = 1.0 / 16.0;
 /// Nothing is softer than this (-120 dB): silence has a level too.
 const FLOOR: f64 = 1e-12;
-/// The faults written out; of the others only the number is told.
+/// The faults of one kind written out; of the others only the number is told.
 const WRITTEN: usize = 20;
 
 /// What two recordings of the same mix have in common and what not. Levels are
@@ -45,7 +56,7 @@ pub struct Difference {
     /// The frames compared, of those that both have.
     pub frames: u64,
     /// The frames left out because one of the two has a hole there.
-    pub missing: u64,
+    pub left_out: u64,
     pub levels: [f64; 2],
     /// How much louder the second one is in the parts in which both have sound,
     /// dB: the least, a twentieth of the parts below it, half of them, a
@@ -54,8 +65,19 @@ pub struct Difference {
     /// What is left of the second one without the first, dB under the first.
     pub rest: f64,
     pub octaves: Vec<Octave>,
-    /// The heaviest first: the one that leaves the most, by level and length.
-    pub faults: Vec<Fault>,
+    /// Where the sound of one is missing.
+    pub absent: Vec<Fault>,
+    /// Where both have sound and it is not the same.
+    pub unlike: Unlike,
+}
+
+/// The faults of the second kind, if they can be told.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Unlike {
+    At(Vec<Fault>),
+    /// So much is usually left when one is taken from the other, dB under the
+    /// louder one.
+    Unknown(f64),
 }
 
 /// The level of both in an octave around `middle` Hz.
@@ -65,15 +87,18 @@ pub struct Octave {
     pub levels: [f64; 2],
 }
 
-/// A time in which the two are not the same sound.
+/// A time in which something is wrong. Of several the heaviest is the first,
+/// by how far what is left is above silence, and for how long.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Fault {
     /// Its first frame, in the first recording.
     pub at: u64,
     pub frames: u64,
-    /// The level of both, and of what is left when one is taken from the other.
+    /// The level of both, and of what is left when one is taken from the other
+    /// and the usual difference is taken off.
     pub levels: [f64; 2],
     pub rest: f64,
+    weight: f64,
 }
 
 /// How the channel in the file `b` differs from the one in `a`, when it is
@@ -103,44 +128,51 @@ pub fn difference(
                 .all(|hole| hole.end <= begin || end <= hole.start)
         })
     };
-    let (places, missing): (Vec<u64>, Vec<u64>) = (0..frames / size as u64)
+    let (places, left_out): (Vec<u64>, Vec<u64>) = (0..frames / size as u64)
         .map(|piece| piece * size as u64)
         .partition(|at| whole(*at));
-    let missing = (missing.len() * size) as u64;
+    let left_out = (left_out.len() * size) as u64;
     if places.is_empty() {
-        return Err(CompareError::Little((frames - missing) as f64 / rate));
+        return Err(CompareError::Little((frames - left_out) as f64 / rate));
     }
 
-    let mut spectra = Spectra::new(size);
-    let mut found = Found::default();
     let part = size / PARTS;
-    let moment = part / MOMENTS;
+    let mut spectra = Spectra::new(size);
+    let mut levels = Levels::default();
+    let mut both = |at: u64| -> Result<[Vec<f64>; 2], CompareError> {
+        Ok([a.read(from[0] + at, size)?, b.read(from[1] + at, size)?])
+    };
     for at in &places {
-        let first = a.read(from[0] + at, size)?;
-        let second = b.read(from[1] + at, size)?;
-        let rest: Vec<f64> = first.iter().zip(&second).map(|(a, b)| b - a).collect();
+        let [first, second] = both(*at)?;
         for (one, two) in first.chunks(part).zip(second.chunks(part)) {
-            found.part([power(one), power(two)]);
-        }
-        let both = first.chunks(moment).zip(second.chunks(moment));
-        for (nth, ((one, two), rest)) in both.zip(rest.chunks(moment)).enumerate() {
-            let at = from[0] + at + (nth * moment) as u64;
-            found.moment(at, part as u64, [one, two, rest]);
+            levels.part(one, two);
         }
         spectra.add([first, second])?;
     }
+    let gain = levels.gain();
+    // Once more, now that the usual difference is known.
+    let mut faults = Faults::new(
+        part / MOMENTS,
+        gain.map_or(0.0, |[_, _, usual, _, _]| usual),
+    );
+    for at in &places {
+        let [first, second] = both(*at)?;
+        faults.look(from[0] + at, &first, &second);
+    }
+    let (absent, unlike) = faults.found(part as u64);
     let pieces = places.len() as u64;
     let frames = pieces * size as u64;
-    let [one, two, rest] = found.sums.map(|sum| db(sum / frames as f64));
+    let [one, two, rest] = levels.sums.map(|sum| db(sum / frames as f64));
     Ok(Difference {
         rate: a.rate,
         frames,
-        missing,
+        left_out,
         levels: [one, two],
-        gain: found.gain(),
+        gain,
         rest: rest - one,
         octaves: spectra.octaves(rate, pieces),
-        faults: found.faults(),
+        absent,
+        unlike,
     })
 }
 
@@ -163,56 +195,23 @@ fn db(power: f64) -> f64 {
     10.0 * power.max(FLOOR).log10()
 }
 
-/// What the parts and the moments said so far.
+/// What the parts said so far.
 #[derive(Default)]
-struct Found {
+struct Levels {
     /// The sums of the squares of both and of what is left.
     sums: [f64; 3],
     gains: Vec<f64>,
-    faults: Vec<Sums>,
 }
 
-/// A fault that may still go on.
-struct Sums {
-    /// Its first frame, and the first one after it.
-    at: u64,
-    end: u64,
-    /// The frames of its moments, and the sums of the squares in them.
-    frames: u64,
-    sums: [f64; 3],
-}
-
-impl Found {
-    fn part(&mut self, powers: [f64; 2]) {
-        if powers.iter().all(|power| *power >= SOUND) {
+impl Levels {
+    fn part(&mut self, one: &[f64], two: &[f64]) {
+        let rest: Vec<f64> = one.iter().zip(two).map(|(one, two)| two - one).collect();
+        let powers = [one, two, &rest].map(power);
+        for (sum, power) in self.sums.iter_mut().zip(powers) {
+            *sum += power * one.len() as f64;
+        }
+        if powers[0].min(powers[1]) >= SOUND {
             self.gains.push(db(powers[1]) - db(powers[0]));
-        }
-    }
-
-    /// Takes the samples of both, and what is left, from the frame `at` on. A
-    /// fault that begins less than `near` frames after another belongs to it.
-    fn moment(&mut self, at: u64, near: u64, samples: [&[f64]; 3]) {
-        let powers = samples.map(power);
-        let frames = samples[0].len() as u64;
-        let sums = powers.map(|power| power * frames as f64);
-        add(&mut self.sums, sums);
-        let far = |[one, two, rest]: [f64; 3]| rest >= FAR * one.max(two);
-        if powers[0].max(powers[1]) < SOUND || !(far(powers) || far(samples.map(height))) {
-            return;
-        }
-        let end = at + frames;
-        match self.faults.last_mut() {
-            Some(last) if at - last.end < near => {
-                last.end = end;
-                last.frames += frames;
-                add(&mut last.sums, sums);
-            }
-            _ => self.faults.push(Sums {
-                at,
-                end,
-                frames,
-                sums,
-            }),
         }
     }
 
@@ -221,27 +220,124 @@ impl Found {
         let last = self.gains.len().checked_sub(1)?;
         Some([0, 5, 50, 95, 100].map(|percent| self.gains[last * percent / 100]))
     }
+}
 
-    fn faults(mut self) -> Vec<Fault> {
-        self.faults
-            .sort_by(|one, two| two.sums[2].total_cmp(&one.sums[2]));
-        let fault = |fault: &Sums| {
-            let [one, two, rest] = fault.sums.map(|sum| db(sum / fault.frames as f64));
-            Fault {
-                at: fault.at,
-                frames: fault.end - fault.at,
-                levels: [one, two],
-                rest,
-            }
+/// A moment that is a fault.
+struct Moment {
+    at: u64,
+    /// The mean powers of both and of what is left.
+    powers: [f64; 3],
+    /// So many moments before it had the sound of both.
+    sound: usize,
+}
+
+/// Looks for faults, moment by moment.
+struct Faults {
+    /// The frames of a moment.
+    size: usize,
+    /// By this the second one is as loud as the first one, usually.
+    scale: f64,
+    absent: Vec<Moment>,
+    unlike: Vec<Moment>,
+    /// How much was left in every moment with the sound of both, of the power
+    /// of the louder one.
+    left: Vec<f64>,
+}
+
+impl Faults {
+    /// For a second one that is usually `gain` dB louder.
+    fn new(size: usize, gain: f64) -> Faults {
+        Faults {
+            size,
+            scale: 10f64.powf(-gain / 20.0),
+            absent: vec![],
+            unlike: vec![],
+            left: vec![],
+        }
+    }
+
+    /// Takes the samples of both from the frame `at` on.
+    fn look(&mut self, at: u64, first: &[f64], second: &[f64]) {
+        let moments = first.chunks(self.size).zip(second.chunks(self.size));
+        for (nth, (one, two)) in moments.enumerate() {
+            self.moment(at + (nth * self.size) as u64, one, two);
+        }
+    }
+
+    fn moment(&mut self, at: u64, one: &[f64], two: &[f64]) {
+        let rest = one.iter().zip(two).map(|(one, two)| two * self.scale - one);
+        let rest: Vec<f64> = rest.collect();
+        let powers = [one, two, &rest].map(power);
+        let alike = |one: f64, two: f64| (one, two * self.scale * self.scale);
+        let (first, second) = alike(powers[0], powers[1]);
+        let louder = first.max(second);
+        if louder < SOUND {
+            return;
+        }
+        let moment = Moment {
+            at,
+            powers,
+            sound: self.left.len(),
         };
-        self.faults.iter().map(fault).collect()
+        if first.min(second) <= ABSENT * louder {
+            self.absent.push(moment);
+            return;
+        }
+        self.left.push(powers[2] / louder);
+        let (first, second) = alike(height(one), height(two));
+        if powers[2] >= UNLIKE * louder || height(&rest) >= UNLIKE * first.max(second) {
+            self.unlike.push(moment);
+        }
+    }
+
+    /// The faults of both kinds. Those of one kind that begin less than `near`
+    /// frames after each other are one, and so are the moments without the
+    /// sound of one when there is only silence between them.
+    fn found(mut self, near: u64) -> (Vec<Fault>, Unlike) {
+        let size = self.size as u64;
+        let close = |one: &Moment, next: &Moment| next.at - one.at < near;
+        let mut absent = joined(&self.absent, size, |one, next| {
+            one.sound == next.sound || close(one, next)
+        });
+        // The moments in which it goes and comes back belong to it.
+        self.unlike.retain(|moment| {
+            let next = absent.partition_point(|fault| fault.at + fault.frames < moment.at);
+            (absent.get(next)).is_none_or(|fault| moment.at + size < fault.at)
+        });
+        let mut unlike = joined(&self.unlike, size, close);
+        for faults in [&mut absent, &mut unlike] {
+            faults.sort_by(|one, two| two.weight.total_cmp(&one.weight));
+        }
+        self.left.sort_by(f64::total_cmp);
+        let usual = self.left.get(self.left.len() / 2).copied();
+        let unlike = match usual {
+            Some(usual) if usual >= ALIKE => Unlike::Unknown(db(usual)),
+            _ => Unlike::At(unlike),
+        };
+        (absent, unlike)
     }
 }
 
-fn add(sums: &mut [f64; 3], more: [f64; 3]) {
-    for (sum, more) in sums.iter_mut().zip(more) {
-        *sum += more;
-    }
+/// The faults that these `moments` of `size` frames are, in their order; those
+/// that `belong` together are one.
+fn joined(moments: &[Moment], size: u64, belong: impl Fn(&Moment, &Moment) -> bool) -> Vec<Fault> {
+    (moments.chunk_by(belong))
+        .filter_map(|moments| {
+            let (first, last) = (moments.first()?, moments.last()?);
+            let mean = |of: usize| {
+                let sum: f64 = moments.iter().map(|moment| moment.powers[of]).sum();
+                db(sum / moments.len() as f64)
+            };
+            let above = |moment: &Moment| (db(moment.powers[2]) - db(SOUND)).max(0.0);
+            Some(Fault {
+                at: first.at,
+                frames: last.at + size - first.at,
+                levels: [mean(0), mean(1)],
+                rest: mean(2),
+                weight: moments.iter().map(above).sum(),
+            })
+        })
+        .collect()
 }
 
 /// The sums of the powers of both in every bin.
@@ -322,11 +418,11 @@ impl fmt::Display for Difference {
             clock(self.frames),
             two - one
         )?;
-        if self.missing > 0 {
+        if self.left_out > 0 {
             writeln!(
                 f,
                 "{} are not compared: the recorder lost frames there.",
-                clock(self.missing)
+                clock(self.left_out)
             )?;
         }
         if let Some([least, low, middle, high, most]) = self.gain {
@@ -341,30 +437,49 @@ impl fmt::Display for Difference {
             "Taken from each other they leave {:.1} dB, seen from the first.",
             self.rest
         )?;
-        if self.faults.is_empty() {
-            return write!(f, "No faults: nowhere do they differ by half or more.");
-        }
-        let count = self.faults.len();
-        write!(
-            f,
-            "{count} fault{}, {:.3} s in all, where they differ by half or more:",
-            if count == 1 { "" } else { "s" },
-            seconds(self.faults.iter().map(|fault| fault.frames).sum())
-        )?;
-        for fault in self.faults.iter().take(WRITTEN) {
-            let [one, two] = fault.levels;
-            write!(
+        let list = |f: &mut fmt::Formatter<'_>, faults: &[Fault], what: &str| {
+            let times = match faults.len() {
+                1 => "Once".to_string(),
+                times => format!("{times} times"),
+            };
+            let all = seconds(faults.iter().map(|fault| fault.frames).sum());
+            write!(f, "{times} {what}, {all:.3} s in all:")?;
+            for fault in faults.iter().take(WRITTEN) {
+                let [one, two] = fault.levels;
+                write!(
+                    f,
+                    "\n  at {} of the first, for {:.3} s: {one:.1} dB and {two:.1} dB, {:.1} dB are left",
+                    clock(fault.at),
+                    seconds(fault.frames),
+                    fault.rest
+                )?;
+            }
+            match faults.len().checked_sub(WRITTEN) {
+                None | Some(0) => Ok(()),
+                Some(more) => write!(f, "\n  and {more} lighter ones"),
+            }
+        };
+        if self.absent.is_empty() {
+            write!(f, "Nowhere is one silent or far softer than the other.")?;
+        } else {
+            list(
                 f,
-                "\n  at {} of the first, for {:.3} s: {one:.1} dB and {two:.1} dB, {:.1} dB are left",
-                clock(fault.at),
-                seconds(fault.frames),
-                fault.rest
+                &self.absent,
+                "one is silent or far softer than the other",
             )?;
         }
-        if count > WRITTEN {
-            write!(f, "\n  and {} lighter ones", count - WRITTEN)?;
+        writeln!(f)?;
+        match &self.unlike {
+            Unlike::At(faults) if faults.is_empty() => {
+                write!(f, "Everywhere else it is the same sound.")
+            }
+            Unlike::At(faults) => list(f, faults, "it is not the same sound"),
+            Unlike::Unknown(usual) => write!(
+                f,
+                "Clicks and gaps under a hundredth of a second cannot be told: \
+                 the two are never quite alike, {usual:.1} dB are usually left."
+            ),
         }
-        Ok(())
     }
 }
 
