@@ -17,7 +17,9 @@ static ALLOCATOR: AllocDisabler = AllocDisabler;
 #[test]
 fn a_block_takes_no_memory_whatever_happens() {
     let mut site = site();
+    site.faders_ahead_ms = 30.0;
     site.strips[0].inserts = vec![insert("a"), insert("broken")];
+    site.submasters[2].inserts = vec![insert("a")];
     site.submasters[0].inserts = vec![insert("key")];
     site.submasters[0].inserts.extend(inserts(DUCKING));
     site.strips[1].inserts = inserts(WALL);

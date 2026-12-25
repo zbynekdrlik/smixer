@@ -20,6 +20,13 @@ pub struct Site {
     /// in milliseconds. One value for the whole mixer; the picture is lined up
     /// to it.
     pub total_ms: f64,
+    /// How long before the stream leaves the mixer the sound passes the strips'
+    /// faders, in milliseconds. A move reaches the stream that much later, and
+    /// meets sound that is that much younger: who mutes a voice after its last
+    /// word does not cut the word. Submasters whose inserts need longer have
+    /// their strips' faders earlier.
+    #[serde(default)]
+    pub faders_ahead_ms: f64,
     #[serde(rename = "submaster")]
     pub submasters: Vec<SubmasterSite>,
     #[serde(rename = "strip")]
@@ -259,6 +266,12 @@ impl Site {
         if !(1.0..=5000.0).contains(&self.total_ms) {
             return Err(SiteError::Total(self.total_ms));
         }
+        within(
+            || "the mixer".to_owned(),
+            "a time (ms) from the strips' faders to the stream of",
+            self.faders_ahead_ms,
+            (0.0, self.total_ms),
+        )?;
         unique("submaster", self.submasters.iter().map(|s| &s.id))?;
         unique("strip", self.strips.iter().map(|s| &s.id))?;
         self.order()?;
@@ -609,6 +622,12 @@ mod tests {
             (refused(|s| s.rate = 8_000), "8000"),
             (refused(|s| s.total_ms = f64::NAN), "NaN ms"),
             (refused(|s| s.total_ms = 5000.5), "5000.5 ms"),
+            (
+                refused(|s| s.faders_ahead_ms = 1000.5),
+                "faders to the stream of 1000.5 is not between 0 and 1000",
+            ),
+            (refused(|s| s.faders_ahead_ms = -0.5), "-0.5 is not"),
+            (refused(|s| s.faders_ahead_ms = f64::NAN), "NaN is not"),
             (refused(|s| s.strips.clear()), "there is no strip"),
             (refused(|s| s.submasters.clear()), "there is no submaster"),
             (

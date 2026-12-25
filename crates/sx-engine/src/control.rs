@@ -59,8 +59,9 @@ pub struct Health {
     pub restarts: u64,
     /// Blocks an insert returned broken and that were silenced.
     pub broken: u64,
-    /// What each source of each strip waits, in frames. Less than nothing: its
-    /// path needs that much more time than there is, and it is heard late.
+    /// What each source of each strip waits, in frames, before the strip's
+    /// fader and behind it. Less than nothing: its path needs that much more
+    /// time than there is, and it is heard late.
     pub waits: Vec<Vec<i64>>,
 }
 
@@ -414,9 +415,13 @@ impl Control {
         let shared = &self.shared;
         let waits = self.site.strips.iter().enumerate().map(|(place, strip)| {
             let set = self.state.strips.get(&strip.id);
+            let held = shared.strips.get(place);
+            let held = held.map_or(0, |strip| strip.held.load(Relaxed));
             let sources = strip.sources.iter().enumerate().map(|(nth, source)| {
                 let (_, late_ms) = as_set(source, set);
-                self.room(place, nth) - frames(late_ms, self.site.rate)
+                let wait = self.room(place, nth) - frames(late_ms, self.site.rate);
+                // What is held behind the fader makes nobody punctual.
+                if wait < 0 { wait } else { wait + held }
             });
             sources.collect()
         });

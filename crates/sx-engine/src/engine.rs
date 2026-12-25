@@ -103,6 +103,8 @@ pub(crate) struct Strip {
 
 pub(crate) struct Submaster {
     pub key: Option<usize>,
+    /// Holds the sum of the strips until it is time for the inserts.
+    pub line: Delay,
     pub inserts: Vec<Box<dyn Insert>>,
     pub gain: Ramp,
     /// The sound before the fader.
@@ -118,6 +120,9 @@ pub struct Engine {
     /// Frames between a sample's stamp and the stream that are left for the
     /// sources' lateness, the inserts and the waiting.
     pub(crate) budget: i64,
+    /// Frames from the strips' faders to the limiter, unless the inserts of
+    /// the submaster need more.
+    pub(crate) faders_ahead: i64,
     /// The time of the next block, if nothing is lost, and whether the last
     /// one brought a time of its own.
     pub(crate) next: Option<u64>,
@@ -156,6 +161,12 @@ pub(crate) fn phones_ramp(rate: u32) -> Ramp {
 /// Frames all of `inserts` add.
 pub(crate) fn latency(inserts: &[Box<dyn Insert>]) -> i64 {
     inserts.iter().map(|insert| insert.latency() as i64).sum()
+}
+
+/// Frames a submaster holds the sum of its strips, so that it passed their
+/// faders `faders_ahead` frames before it leaves `inserts`.
+pub(crate) fn held(inserts: &[Box<dyn Insert>], faders_ahead: i64) -> i64 {
+    (faders_ahead - latency(inserts)).max(0)
 }
 
 /// How many sounds are measured: every strip and submaster, and the stream.
@@ -277,8 +288,8 @@ impl Engine {
         self.listen_next = new.listen;
     }
 
-    /// Everything that holds sound forgets it, except the waits of the
-    /// sources, which know what belongs where.
+    /// Everything that holds sound forgets it, except the lines of the sources
+    /// and the submasters, which know what belongs where.
     fn restart(&mut self) {
         for strip in &mut self.strips {
             let sources = strip.sources.iter_mut().flat_map(|s| &mut s.inserts);
@@ -332,7 +343,9 @@ impl Engine {
             let Some(submaster) = self.submasters.get_mut(strip.submaster) else {
                 continue;
             };
-            let after = latency(&strip.inserts) + latency(&submaster.inserts);
+            let held = held(&submaster.inserts, self.faders_ahead);
+            said.held.store(held, Relaxed);
+            let after = latency(&strip.inserts) + held + latency(&submaster.inserts);
             for (source, said) in strip.sources.iter_mut().zip(&said.sources) {
                 for (side, channel) in source
                     .sound
@@ -378,6 +391,10 @@ impl Engine {
                     None => continue,
                 },
             };
+            let held = held(&submaster.inserts, self.faders_ahead);
+            let line = &mut submaster.line;
+            line.set_wait(usize::try_from(held).unwrap_or(0));
+            line.process(start, submaster.sound.first_mut(frames));
             run(
                 &mut submaster.inserts,
                 &mut submaster.sound,

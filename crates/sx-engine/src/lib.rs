@@ -19,6 +19,7 @@ mod site;
 mod state;
 
 use std::sync::Arc;
+use std::sync::atomic::AtomicI64;
 
 use sx_dsp::{Compressor, Delay, Equaliser, Gate, Insert, Limiter};
 
@@ -143,6 +144,8 @@ pub fn build(
     let limiter = Limiter::new(rate, 10_f64.powf(CEILING_DB / 20.0), ahead);
     let total = frames(site.total_ms, rate);
     let budget = total - on.network as i64 - limiter.latency() as i64;
+    let faders_ahead = frames(site.faders_ahead_ms, rate) - limiter.latency() as i64;
+    let faders_ahead = faders_ahead.max(0);
 
     let mut submasters = Vec::with_capacity(site.submasters.len());
     for (submaster, gain) in site.submasters.iter().zip(&settings.submasters) {
@@ -152,6 +155,7 @@ pub fn build(
         };
         submasters.push(Submaster {
             key,
+            line: Delay::new(rate, usize::try_from(faders_ahead).unwrap_or(0), block),
             inserts: make(
                 maker,
                 rate,
@@ -168,7 +172,11 @@ pub fn build(
     for (strip, set) in site.strips.iter().zip(&settings.strips) {
         let submaster = site.submaster(&strip.submaster, String::new)?;
         let inserts = make(maker, rate, Place::Strip(strip.id.clone()), &strip.inserts)?;
+        let held = submasters.get(submaster).map_or(0, |submaster| {
+            engine::held(&submaster.inserts, faders_ahead)
+        });
         let after = latency(&inserts)
+            + held
             + submasters
                 .get(submaster)
                 .map_or(0, |submaster| latency(&submaster.inserts));
@@ -194,6 +202,7 @@ pub fn build(
             });
         }
         said.push(StripShared {
+            held: AtomicI64::new(held),
             sources: rooms.into_iter().map(SourceShared::new).collect(),
             ..StripShared::default()
         });
@@ -228,6 +237,7 @@ pub fn build(
     let engine = Engine {
         block,
         budget,
+        faders_ahead,
         next: None,
         timed: false,
         strips,

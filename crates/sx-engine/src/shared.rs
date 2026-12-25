@@ -68,6 +68,8 @@ pub(crate) struct Levels {
 #[derive(Debug, Default)]
 pub(crate) struct StripShared {
     pub levels: Levels,
+    /// Frames its sound is held behind its fader.
+    pub held: AtomicI64,
     pub sources: Vec<SourceShared>,
 }
 

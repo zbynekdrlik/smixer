@@ -39,6 +39,7 @@ fn site() -> Site {
     Site {
         rate: RATE,
         total_ms: 1000.0,
+        faders_ahead_ms: 350.0,
         submasters: (0..5).map(submaster).collect(),
         strips: (0..STRIPS).map(strip).collect(),
     }
