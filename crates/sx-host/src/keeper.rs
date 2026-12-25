@@ -139,14 +139,16 @@ impl Keeper {
     /// Switches the plug-ins on or off. Off, the dry sound is heard from the
     /// same place in time; the plug-ins go on working, so that switching them on
     /// again is heard at once.
-    pub fn set_on(&self, on: bool) {
-        self.shared.on.store(on, Ordering::Relaxed);
+    ///
+    /// The change is heard from the moment `at` of the stream on, 0 for at once.
+    pub fn set_on(&self, on: bool, at: u64) {
+        self.shared.on.set(on, at);
     }
 
     /// Whether the plug-ins are switched on.
     #[must_use]
     pub fn is_on(&self) -> bool {
-        self.shared.on.load(Ordering::Relaxed)
+        self.shared.on.get()
     }
 
     /// The chain in numbers, a few hundredths of a second old.

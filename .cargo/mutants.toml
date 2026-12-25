@@ -10,7 +10,7 @@ exclude_globs = [
   "crates/sx-mixer/src/{desk,hand,main,running}.rs",
   # What only a browser shows; e2e/ looks at it there. What the page works out
   # is in logic.rs and logic/.
-  "crates/sx-ui/src/{app,card,control,engine,gauge,link,listen,login,main,map,source,window}.rs",
+  "crates/sx-ui/src/{app,card,compare,control,engine,gauge,link,listen,login,main,map,source,window}.rs",
   # The browser's player; what is to be done is in rules.rs.
   "crates/web-listen/src/play.rs",
   # What only the taskbar of Windows shows; no other system builds it. What the
@@ -56,4 +56,4 @@ exclude_re = [
   # The render's steps; its tests run the program on files.
   "crates/sx-mixer/src/bin/sx-render.rs.* (in|replace) (main|run)\\b",
 ]
-additional_cargo_test_args = ["-E", "not ((package(sx-dante) and (binary(it) or test(sound_thread))) or (package(sx-mixer) and test(/^(mixer|program|desk)::/)))"]
+additional_cargo_test_args = ["-E", "not ((package(sx-dante) and (binary(it) or test(sound_thread))) or (package(sx-mixer) and test(/^(mixer|compare|program|desk)::/)))"]

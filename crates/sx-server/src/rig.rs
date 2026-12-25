@@ -349,6 +349,7 @@ mod tests {
             ..StripView::default()
         };
         let set = |source: &str| StripState {
+            auto: false,
             fader_db: 0.0,
             pan: 0.0,
             muted: false,

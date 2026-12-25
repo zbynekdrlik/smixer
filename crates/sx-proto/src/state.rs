@@ -14,6 +14,11 @@ pub const FADER_MAX_DB: f64 = 6.0;
 pub const FADER_MIN_DB: f64 = -90.0;
 /// What a source's level may be corrected by.
 pub const TRIM_DB: (f64, f64) = (-60.0, 40.0);
+/// AUTO adds at most so much to a trim, in dB, or takes it away.
+pub const AUTO_DB: f64 = 6.0;
+/// What is so far under the point, in LU, AUTO leaves alone: it is what others
+/// spill into an open microphone.
+pub const SPILL_LU: f64 = 10.0;
 /// What a strip's or a submaster's plug-ins may be tuned for, in LUFS. Under the
 /// lowest the engine takes a sound for a pause and tells no loudness.
 pub const POINT_LUFS: (f64, f64) = (-40.0, 0.0);
@@ -89,6 +94,10 @@ pub struct StripState {
     /// tuned for. Nothing: nobody said it yet.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub point_lufs: Option<f64>,
+    /// AUTO: the mixer holds the sound on its point by itself, within
+    /// [`AUTO_DB`] of the trim.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub auto: bool,
 }
 
 /// What was set on a source; the site file says the rest.
@@ -151,6 +160,7 @@ mod tests {
             late_ms: Some(170.0),
         };
         let voice = StripState {
+            auto: false,
             fader_db: 0.0,
             pan: 0.0,
             muted: false,

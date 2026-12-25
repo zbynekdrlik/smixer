@@ -12,6 +12,10 @@
 //! control script of Live whose faders are followed. Without the third and the
 //! fourth nothing is there for fohmixer.
 //!
+//! A program that was built and is started by itself wants
+//! `DSTACK_TEST_LOOPBACK=1`, which `cargo run` sets: the devices of a rehearsal
+//! have nothing to do on a real network.
+//!
 //! The PIN is 2468. Everything it writes is in a folder that goes with it. The
 //! engine is started again whenever it ends, as on the real computer.
 
@@ -252,6 +256,23 @@ impl Process for Tones {
 /// A program that ends with this one.
 struct Running(Child);
 
+impl Running {
+    /// Tells it to end, and gives it the time: a device that is killed leaves its
+    /// name behind on the network.
+    fn end(mut self) -> std::io::Result<()> {
+        if cfg!(unix) {
+            Command::new("kill").arg(self.0.id().to_string()).status()?;
+            for _ in 0..100 {
+                if self.0.try_wait()?.is_some() {
+                    return Ok(());
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+        Ok(())
+    }
+}
+
 impl Drop for Running {
     fn drop(&mut self) {
         // It may have ended already.
@@ -273,6 +294,9 @@ fn program(name: &str) -> Result<PathBuf, Box<dyn Error>> {
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
+    if std::env::var_os("DSTACK_TEST_LOOPBACK").is_none() {
+        return Err("a rehearsal is not for a real network: set DSTACK_TEST_LOOPBACK=1".into());
+    }
     let mut ports = std::env::args().skip(1).map(|port| port.parse::<u16>());
     let port = ports.next().unwrap_or(Ok(8490))?;
     let engine_port = ports.next().unwrap_or(Ok(39301))?;
@@ -346,5 +370,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             running = run_engine()?;
         }
     }
+    drop(serving);
+    running.end()?;
     Ok(())
 }

@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 use dstack_audio_io::{Block, Planar, Process};
-use sx_dsp::Insert;
+use sx_dsp::{Choice, Insert};
 use sx_engine::{
     BuildError, Control, Engine, InsertId, InsertSite, Loudness, PluginSite, PluginsSite, Site,
     State, Surroundings, build,
@@ -126,6 +126,16 @@ pub const WALL: &str = r#"
     look_ahead_ms = 10.0
 "#;
 
+/// Makes only louder what it gets.
+pub const LOUDER: &str = r#"
+    [[insert]]
+    kind = "compressor"
+    threshold_db = 0.0
+    ratio = 1.0
+    attack_ms = 1.0
+    release_ms = 100.0
+"#;
+
 /// 6 dB more in the middle.
 pub const BELL: &str = r#"
     [[insert]]
@@ -217,6 +227,31 @@ impl Insert for Double {
     fn restart(&mut self) {}
 }
 
+/// Doubles the sound from a moment of the stream on.
+struct Turns {
+    turn: Arc<Choice>,
+    heard: u64,
+    doubles: bool,
+}
+
+impl Insert for Turns {
+    fn latency(&self) -> usize {
+        0
+    }
+
+    fn process(&mut self, sound: [&mut [f64]; 2], _key: [&[f64]; 2]) {
+        self.doubles = self.turn.due(self.heard).unwrap_or(self.doubles);
+        let gain = if self.doubles { 2.0 } else { 1.0 };
+        sound.into_iter().flatten().for_each(|x| *x *= gain);
+    }
+
+    fn heard_at(&mut self, time: u64) {
+        self.heard = time;
+    }
+
+    fn restart(&mut self) {}
+}
+
 /// Breaks the sound that is over a half.
 pub struct Broken;
 
@@ -239,6 +274,8 @@ pub struct Rig {
     pub loudness: Loudness,
     /// The delays of the inserts called `late-<name>`.
     pub late: BTreeMap<String, Arc<AtomicUsize>>,
+    /// What inserts called `turns` follow.
+    pub turn: Arc<Choice>,
     /// The media time of the next block, and whether the block says it.
     pub at: u64,
     pub timed: bool,
@@ -261,12 +298,18 @@ pub fn try_rig(site: &Site, state: &State, late: &[(&str, usize)]) -> Result<Rig
         .iter()
         .map(|(name, frames)| ((*name).to_owned(), Arc::new(AtomicUsize::new(*frames))))
         .collect();
+    let turn = Arc::new(Choice::default());
     let mut maker = |_: &InsertId, chain: &PluginsSite| -> Result<Box<dyn Insert>, _> {
         let name = chain.plugins[0].file.to_str().unwrap();
         Ok(match name {
             "key" => Box::new(Key),
             "double" => Box::new(Double),
             "broken" => Box::new(Broken),
+            "turns" => Box::new(Turns {
+                turn: Arc::clone(&turn),
+                heard: 0,
+                doubles: false,
+            }),
             _ => match late.get(name) {
                 Some(frames) => Box::new(Late::new(Arc::clone(frames))),
                 None => return Err(format!("{name} is not there").into()),
@@ -279,6 +322,7 @@ pub fn try_rig(site: &Site, state: &State, late: &[(&str, usize)]) -> Result<Rig
         control,
         loudness,
         late,
+        turn,
         at: 0,
         timed: true,
         inputs: INPUTS.len(),

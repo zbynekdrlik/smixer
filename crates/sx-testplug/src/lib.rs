@@ -72,7 +72,8 @@ const MAGIC: [u8; 4] = *b"sxtp";
 const STATE_BYTES: usize = 16;
 
 impl Settings {
-    /// The state the plug-in saves for these settings.
+    /// A state with these settings. The plug-in itself puts something behind it
+    /// that is another one each time, as the stream's real ones do.
     #[must_use]
     pub fn to_state(self) -> Vec<u8> {
         let mut state = MAGIC.to_vec();
@@ -87,7 +88,7 @@ impl Settings {
         let settings = state.strip_prefix(&MAGIC)?;
         let (delay, gain) = settings.split_first_chunk()?;
         Some(Self {
-            gain: f64::from_le_bytes(gain.try_into().ok()?),
+            gain: f64::from_le_bytes(*gain.first_chunk()?),
             delay: u32::from_le_bytes(*delay),
         })
     }

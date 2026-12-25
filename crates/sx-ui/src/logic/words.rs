@@ -5,7 +5,7 @@
 use sx_proto::{ChainState, ChainStatus, Ended, InsertView, Missed, POINT_LUFS, Place, Unheard};
 use web_listen::rules::Phase;
 
-use super::input::{Input, number};
+use super::input::{Auto, Input, number};
 use super::window::Over;
 use super::{Way, short};
 
@@ -14,6 +14,9 @@ pub const INPUT: [&str; 2] = [
     "Efekty za vstupom sú vyladené na určitú silu. Keď zdroj príde slabší, kompresor nezaberie a hlas sa stratí. Keď príde silnejší, efekt ho pritlačí viac, než má.",
     "Preto sa tu nemieša fadrom, ale vráti sa vstup na jeho bod. Vyváženie medzi zdrojmi robí fohmixer.",
 ];
+
+/// What holds an input by itself.
+pub const AUTO: &str = "Smixer drží vstup na jeho bode sám: pomaly a najviac o 6 dB. V pauzách a pri stlmenom zdroji nerobí nič. Potrebuje určený bod.";
 
 /// Why the sounds wait for each other.
 pub const SYNC: [&str; 2] = [
@@ -25,6 +28,28 @@ pub const SYNC: [&str; 2] = [
 pub const WINDOW: &str =
     "Toto je okno pluginu na mixážnom počítači. Čo v ňom zmeníš, počuť hneď a smixer si to uloží.";
 pub const WINDOW_COMES: &str = "Okno sa otvára…";
+/// Why nothing can be changed in it while the saved tuning is heard.
+pub const WINDOW_SAVED: &str =
+    "Práve počuješ uložený zvuk, preto sa v okne nič nemení. Zatvor ho a daj BACK TO NOW.";
+
+/// What saving is for.
+pub const SAVE: &str = "Zapamätá si, ako je zvuk vyladený teraz: silu vstupov, oneskorenia, efekty a pluginy. \
+     S týmto stavom potom COMPARE porovnáva.";
+/// What comparing is.
+pub const COMPARE: &str = "Prepína stream medzi terajším a uloženým vyladením. Dá sa použiť, keď sa od SAVE niečo zmenilo alebo sa otvorilo okno pluginu.";
+pub const COMPARE_COMES: &str = "Uložený zvuk sa pripravuje, pluginy sa načítavajú. Zatiaľ hrá terajší. Ďalšie stlačenie COMPARE to zruší.";
+
+/// A day and a time, as they are written in Slovak.
+#[must_use]
+pub fn when(day: u32, month: u32, hour: u32, minute: u32) -> String {
+    format!("{day}. {month}. o {hour}:{minute:02}")
+}
+
+/// What it means that the tuning saved `at` some time is heard.
+#[must_use]
+pub fn hears_saved(at: &str) -> String {
+    format!("V streame hrá zvuk uložený {at}. Fadre a mute fungujú, vyladenie sa teraz meniť nedá.")
+}
 
 /// Why the last thing done in the window did nothing.
 #[must_use]
@@ -119,7 +144,8 @@ pub fn strength(input: &Input) -> String {
             number(POINT_LUFS.0)
         ),
         Some(_) if !input.is_off() => {
-            format!("LUFS, na vyladenom bode {point}. Efekty dostávajú, čo majú.")
+            let held = input.auto.map_or("", |_| " AUTO ho tu drží.");
+            format!("LUFS, na vyladenom bode {point}. Efekty dostávajú, čo majú.{held}")
         }
         Some(off) => {
             let how = if off.is_sign_negative() {
@@ -128,7 +154,17 @@ pub fn strength(input: &Input) -> String {
                 "silnejšie"
             };
             let by = number(off.abs());
-            format!("LUFS, vyladené na {point}. Do efektov ide o {by} dB {how}, než majú dostať.")
+            let auto = match input.auto_does() {
+                None => "",
+                Some(Auto::Goes) => " AUTO ho pomaly vracia na bod.",
+                Some(Auto::AtEnd) => " AUTO už robí najviac, čo môže. Zvyšok nastav ručne.",
+                Some(Auto::Rests) => {
+                    " Taký slabý zvuk AUTO nedvíha: môže to byť len to, čo do mikrofónu preniká od iných."
+                }
+            };
+            format!(
+                "LUFS, vyladené na {point}. Do efektov ide o {by} dB {how}, než majú dostať.{auto}"
+            )
         }
     }
 }
@@ -314,6 +350,7 @@ mod tests {
             now: None,
             lately,
             point,
+            auto: None,
             untold: false,
         })
     }
@@ -337,6 +374,35 @@ mod tests {
         };
         assert!(strength(&older).contains("starší než stránka"));
         assert!(input(Some(-23.0), None).contains("nie je určený"));
+    }
+
+    #[test]
+    fn what_auto_does_is_told_too() {
+        let with = |lately, auto| {
+            strength(&Input {
+                lately: Some(lately),
+                point: Some(-23.0),
+                auto: Some(auto),
+                ..Input::default()
+            })
+        };
+        for (lately, auto, said) in [
+            (-23.0, 2.0, "AUTO ho tu drží."),
+            (-26.0, 1.0, "AUTO ho pomaly vracia na bod."),
+            (-26.0, 6.0, "Zvyšok nastav ručne."),
+            (-36.0, 0.0, "preniká od iných."),
+        ] {
+            let told = with(lately, auto);
+            assert!(told.ends_with(said), "{told}");
+        }
+        assert!(!input(Some(-26.0), Some(-23.0)).contains("AUTO"));
+        assert!(!input(Some(-23.0), Some(-23.0)).contains("AUTO"));
+    }
+
+    #[test]
+    fn a_moment_is_told_as_in_slovak() {
+        let said = hears_saved(&when(25, 12, 9, 5));
+        assert!(said.contains("uložený 25. 12. o 9:05."), "{said}");
     }
 
     #[test]

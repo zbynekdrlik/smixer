@@ -2,7 +2,7 @@
 //! were tuned for and what comes, as fohmixer draws it for the loudness.
 
 use leptos::prelude::*;
-use sx_proto::{Command, StripView};
+use sx_proto::{Command, State, StripView, Values};
 
 use crate::link::Link;
 use crate::logic::input::{FINE, Input, along, lately, signed, spring, told};
@@ -15,6 +15,16 @@ pub fn trim_of(link: Link, strip: &StripView) -> f64 {
     })
 }
 
+/// What AUTO adds to the trim of the strip `nth` right now; nothing while it is
+/// off.
+pub fn auto_of(link: Link, nth: usize, strip: &StripView) -> Option<f64> {
+    let on = |state: &State| state.strips.get(&strip.id).is_some_and(|set| set.auto);
+    let adds = |values: &Values| values.strips.get(nth).map(|strip| f64::from(strip.auto_db));
+    link.state
+        .with(on)
+        .then(|| link.values.with(adds).unwrap_or_default())
+}
+
 /// What a decision about the strip `nth` rests on. It changes every other
 /// second.
 pub fn strip_lately(link: Link, nth: usize, strip: &StripView) -> Input {
@@ -24,10 +34,13 @@ pub fn strip_lately(link: Link, nth: usize, strip: &StripView) -> Input {
     let point = link
         .state
         .with(|state| state.strips.get(&strip.id)?.point_lufs);
+    let auto = auto_of(link, nth, strip);
+    let gain = trim_of(link, strip) + auto.unwrap_or_default();
     Input {
         now: None,
-        lately: was.map(|was| was + trim_of(link, strip)),
+        lately: was.map(|was| was + gain),
         point,
+        auto,
         untold: link.is_older(),
     }
 }
@@ -57,6 +70,7 @@ pub fn group_input(link: Link, nth: usize, id: String) -> Signal<Input> {
         point: link
             .state
             .with(|state| state.submasters.get(&id)?.point_lufs),
+        auto: None,
         untold: link.is_older(),
     });
     Signal::derive(move || {
@@ -109,14 +123,14 @@ pub fn Spring(input: Signal<Input>) -> impl IntoView {
     }
 }
 
-/// Brings the sound to its point, when it was off it lately.
+/// Brings the sound to its point, when it was off it lately and AUTO does not.
 #[component]
 pub fn Mend(strip: StripView, input: Signal<Input>, #[prop(optional)] long: bool) -> impl IntoView {
     let link = expect_context::<Link>();
     let strip = StoredValue::new(strip);
     let by = Memo::new(move |_| {
         let input = input.get();
-        if !input.is_off() {
+        if !input.needs_hand() {
             return None;
         }
         let trim = strip.with_value(|strip| trim_of(link, strip));

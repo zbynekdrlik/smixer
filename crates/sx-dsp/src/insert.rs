@@ -16,6 +16,11 @@ pub trait Insert: Send {
     /// call to call up to the block the mixer was made for.
     fn process(&mut self, sound: [&mut [f64]; 2], key: [&[f64]; 2]);
 
+    /// The media time at which the next block is in the stream when it has come
+    /// through here, for what changes at a moment ([`Choice`](crate::Choice)).
+    /// Told before every block. Who is never told changes everything at once.
+    fn heard_at(&mut self, _time: u64) {}
+
     /// Forgets all sound it holds: what comes next does not follow on what
     /// came before (a long hole, a clock that was set). Afterwards it gives
     /// silence for as long as [`Insert::latency`] says, as at the start.

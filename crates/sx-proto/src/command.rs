@@ -36,6 +36,12 @@ pub enum Command {
         source: String,
         db: f64,
     },
+    /// Has the mixer hold a strip's sound on its point by itself, or not any
+    /// more. What it added then becomes part of the trim, so that nothing jumps.
+    Auto {
+        strip: String,
+        on: bool,
+    },
     /// Keeps how loud the sound comes to a strip's or a submaster's inserts when
     /// they do what they were tuned for, in LUFS; nothing forgets it.
     Point {
@@ -67,6 +73,16 @@ pub enum Command {
         settings: DeviceSettings,
         on: bool,
     },
+    /// Keeps the tuning as it is now, to compare with. The one saved before is
+    /// forgotten.
+    SaveTuning,
+    /// Lets the saved tuning be heard, or again the one of now. Until then
+    /// nothing of the tuning can be changed.
+    Compare {
+        saved: bool,
+    },
+    /// The saved tuning, which is heard, becomes the one of now.
+    UseSaved,
     /// Opens a plug-in's window on the computer's screen, or closes it.
     Window {
         insert: InsertId,
@@ -81,4 +97,31 @@ pub enum Command {
     /// Ends the engine's program once everything that was set is saved: how a
     /// new version takes its place.
     End,
+}
+
+impl Command {
+    /// Whether it changes what is saved and compared ([`crate::Tuning`]).
+    #[must_use]
+    pub fn tunes(&self) -> bool {
+        match self {
+            Self::Trim { .. }
+            | Self::Auto { .. }
+            | Self::Point { .. }
+            | Self::Late { .. }
+            | Self::Plugins { .. }
+            | Self::Device { .. } => true,
+            Self::Fader { .. }
+            | Self::Mute { .. }
+            | Self::Pan { .. }
+            | Self::Choose { .. }
+            | Self::Listen { .. }
+            | Self::MeasureAgain
+            | Self::SaveTuning
+            | Self::Compare { .. }
+            | Self::UseSaved
+            | Self::Window { .. }
+            | Self::Power { .. }
+            | Self::End => false,
+        }
+    }
 }

@@ -10,7 +10,7 @@ use std::collections::VecDeque;
 use std::ffi::{c_char, c_void};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use vst3::Steinberg::PClassInfo_::ClassCardinality_::kManyInstances;
 use vst3::Steinberg::PFactoryInfo_::FactoryFlags_::kUnicode;
@@ -271,6 +271,8 @@ impl IComponentTrait for Effect {
             return kInvalidArgument;
         };
         let mut state = lock(&self.settings).to_state();
+        let now = SystemTime::now().duration_since(UNIX_EPOCH);
+        state.extend_from_slice(&now.unwrap_or_default().as_nanos().to_le_bytes());
         let mut written = 0;
         // SAFETY: `state` holds the bytes offered, and the stream only reads them.
         unsafe { stream.write(state.as_mut_ptr().cast(), int(state.len()), &mut written) }

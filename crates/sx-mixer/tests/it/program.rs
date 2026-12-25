@@ -12,7 +12,7 @@ use crate::client::Client;
 use crate::free_port::free_port;
 use crate::{hold, unique, until, write_site};
 
-fn start(site: &Path, data: &Path, port: u16) -> Child {
+pub fn start(site: &Path, data: &Path, port: u16) -> Child {
     Command::new(env!("CARGO_BIN_EXE_smixer-engine"))
         .arg("--site")
         .arg(site)
@@ -43,7 +43,7 @@ fn a_site_that_cannot_be_ends_the_program_with_the_reason() {
 }
 
 /// Somebody who listens to the program as soon as it can be heard.
-fn listening(port: u16) -> Client {
+pub fn listening(port: u16) -> Client {
     let address = (Ipv4Addr::LOCALHOST, port).into();
     until("it listens", || TcpStream::connect(address).is_ok());
     Client::listening(address)

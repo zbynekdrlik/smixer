@@ -556,9 +556,16 @@ fn failure(sample: f64, how: Failure, missing: usize) {
     assert_eq!(run.failures().len(), 1, "{:?}", run.events);
     // Another process with the same settings.
     assert_ne!(run.keeper().status().process, before);
+    assert_eq!(saves(&run), settings);
+}
+
+/// The settings that the only plug-in saves now.
+fn saves(run: &Run) -> Settings {
     let saved = run.keeper().save().expect("the plug-in saves");
-    let saved = saved[0].as_ref().map(SavedState::as_bytes);
-    assert_eq!(saved, Some(settings.to_state().as_slice()));
+    let [Some(saved)] = &saved[..] else {
+        panic!("one plug-in that saves: {saved:?}");
+    };
+    Settings::from_state(saved.as_bytes()).expect("its settings")
 }
 
 #[test]
@@ -651,8 +658,7 @@ fn the_settings_saved_last_come_back() {
     run.provoke(LONGER, "the delay is another", |run| {
         run.chain.latency() == ADDED + 960
     });
-    let saved = run.keeper().save().expect("the plug-in saves");
-    assert_eq!(saved, [Some(SavedState::raw(changed.to_state()))]);
+    assert_eq!(saves(&run), changed);
     run.until_plugins();
     run.fail(CRASH, 1);
     run.until_back(1);
@@ -710,13 +716,13 @@ fn switched_off_and_on_the_sound_stays_in_its_place() {
     run.until_plugins();
     let process = run.keeper().status().process;
     assert!(run.keeper().is_on());
-    run.keeper().set_on(false);
+    run.keeper().set_on(false, 0);
     for _ in 0..12 {
         run.send(None);
     }
     let dry = run.latencies.len() - 8..run.latencies.len();
     assert!(dry.clone().all(|quantum| run.judge(quantum) == Heard::Dry));
-    run.keeper().set_on(true);
+    run.keeper().set_on(true, 0);
     run.until_plugins();
     let heard = run.verdict();
     assert!(heard[dry.end..].contains(&Heard::Rise), "{heard:?}");

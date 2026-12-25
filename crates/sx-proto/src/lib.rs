@@ -16,6 +16,7 @@ mod message;
 mod page;
 mod state;
 mod status;
+mod tuning;
 mod unheard;
 mod values;
 mod window;
@@ -25,16 +26,17 @@ pub use desk::{Desk, Fader, InsertId, InsertView, Place, SourceView, StripView, 
 pub use message::{FromEngine, PROTO, ToEngine};
 pub use page::{Ask, EngineView, HEARD_S, HISTORY_S, Heard, History, ServerView, ToPage};
 pub use state::{
-    DeviceSet, FADER_MAX_DB, FADER_MIN_DB, LATE_MS, Listen, POINT_LUFS, SourceState, State,
-    StripState, SubmasterState, TRIM_DB,
+    AUTO_DB, DeviceSet, FADER_MAX_DB, FADER_MIN_DB, LATE_MS, Listen, POINT_LUFS, SPILL_LU,
+    SourceState, State, StripState, SubmasterState, TRIM_DB,
 };
 pub use status::{
     ChainState, ChainStatus, DanteStatus, DeviceState, Health, LISTEN_OUTPUTS, Receiving,
-    STREAM_OUTPUTS, Sending, Status, WindowView,
+    STREAM_OUTPUTS, Sending, Status, TuningStatus, WindowView,
 };
 pub use sx_dsp::{
     BandSettings, CompressorSettings, DeviceSettings, EqualiserSettings, GateSettings, Shape,
 };
+pub use tuning::Tuning;
 pub use unheard::Unheard;
 pub use values::{
     InsertValues, Loud, SILENCE_DB, SoundValues, StreamValues, StripValues, Values, level,

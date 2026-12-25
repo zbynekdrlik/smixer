@@ -3,7 +3,7 @@ members = ["crates/*"]
 resolver = "2"
 
 [workspace.package]
-version = "0.10.0"
+version = "0.11.0"
 edition = "2024"
 authors = ["smixer contributors"]
 license = "MIT OR Apache-2.0"
@@ -12,11 +12,11 @@ repository = "https://github.com/zbynekdrlik/smixer"
 [workspace.dependencies]
 # Our own audio crates, reused at a tag (design 5.1).
 # All of dstack from one tag.
-dlink = { git = "https://github.com/zbynekdrlik/dstack", tag = "v0.6.333" }
-dstack = { git = "https://github.com/zbynekdrlik/dstack", tag = "v0.6.333" }
-dstack-endpoint = { git = "https://github.com/zbynekdrlik/dstack", tag = "v0.6.333" }
-dstack-audio-io = { git = "https://github.com/zbynekdrlik/dstack", tag = "v0.6.333" }
-dstack-resample = { git = "https://github.com/zbynekdrlik/dstack", tag = "v0.6.333" }
+dlink = { git = "https://github.com/zbynekdrlik/dstack", tag = "v1.0.6" }
+dstack = { git = "https://github.com/zbynekdrlik/dstack", tag = "v1.0.6" }
+dstack-endpoint = { git = "https://github.com/zbynekdrlik/dstack", tag = "v1.0.6" }
+dstack-audio-io = { git = "https://github.com/zbynekdrlik/dstack", tag = "v1.0.6" }
+dstack-resample = { git = "https://github.com/zbynekdrlik/dstack", tag = "v1.0.6" }
 iem-dsp = { git = "https://github.com/zbynekdrlik/iemmixer", tag = "v3.3.12" }
 iem-engine-proto = { git = "https://github.com/zbynekdrlik/iemmixer", tag = "v3.3.12" }
 # What fohmixer's hub and Live's control script say to each other.

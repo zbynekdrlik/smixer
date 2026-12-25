@@ -17,7 +17,7 @@ use crate::phones::{Hearing, Phones};
 use crate::site::SiteFile;
 
 /// The longest block the mixer computes at once.
-const BLOCK: usize = 1_024;
+pub(crate) const BLOCK: usize = 1_024;
 
 /// Where the program finds things.
 #[derive(Clone, Debug)]
@@ -26,6 +26,8 @@ pub struct Places {
     pub plugins: PathBuf,
     /// The program itself: the plug-ins run in further processes of it.
     pub application: PathBuf,
+    /// When the settings of plug-ins to compare with were saved.
+    pub saved_at: Option<u64>,
 }
 
 /// Why the mixer does not run.

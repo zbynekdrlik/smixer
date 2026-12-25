@@ -169,6 +169,13 @@ impl Link {
                 if status.dante.is_none() {
                     self.values.set(Values::default());
                 }
+                let used = status.tuning.as_ref().map_or(0, |now| now.used);
+                self.server.with_untracked(|server| {
+                    if let Some(engine) = &server.engine {
+                        let run = &engine.run;
+                        self.undo.update(|undo| undo.follow(run, used));
+                    }
+                });
                 self.status.set(Some(status));
             }
             ToPage::Done { id, error } => {

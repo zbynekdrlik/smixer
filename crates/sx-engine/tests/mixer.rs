@@ -5,13 +5,14 @@
 mod common;
 
 use std::sync::atomic::Ordering::Relaxed;
+use std::time::Duration;
 
 use common::{
-    BELL, DUCKING, Dice, INPUTS, NETWORK, RATE, RECEIVE, SEND, TOTAL, WALL, insert, inserts, open,
-    rig, site, try_rig,
+    BELL, DUCKING, Dice, INPUTS, LOUDER, NETWORK, RATE, RECEIVE, SEND, TOTAL, WALL, insert,
+    inserts, open, rig, site, try_rig,
 };
 use sx_dsp::{CompressorSettings, DeviceSettings};
-use sx_engine::{ChangeError, DeviceSet, Fader, InsertId, Listen, Place, State, StripState};
+use sx_engine::{ChangeError, DeviceSet, Fader, InsertId, Listen, Loud, Place, State, StripState};
 
 /// The media time at which a moment is heard: the block it leaves in carries
 /// the time of its inputs.
@@ -378,6 +379,7 @@ fn faders_pans_and_trims_do_what_they_say() {
     state.strips.insert(
         "voice".into(),
         StripState {
+            auto: false,
             fader_db: -6.0,
             pan: 1.0,
             muted: false,
@@ -1221,6 +1223,241 @@ fn what_the_inserts_are_tuned_for_is_kept_and_moves_nothing() {
     assert_eq!(rig.stream(209_000), before);
     rig.control.set_point(&voice, None).unwrap();
     assert_eq!(rig.control.state().strips["voice"].point_lufs, None);
+}
+
+/// Tells AUTO for `seconds` that the voice comes with `voice` LUFS before its
+/// gains, and nothing of the others.
+fn tell_auto(control: &mut sx_engine::Control, voice: f64, trim: f64, seconds: u32) {
+    let strips = control.site().strips.clone();
+    for _ in 0..seconds * 10 {
+        let added = control.auto_db();
+        let inputs = strips.iter().zip(&added).map(|(strip, added)| Loud {
+            voice: (strip.id == "voice").then_some(voice + trim + added),
+            ..Loud::default()
+        });
+        control.hold_inputs(&inputs.collect::<Vec<_>>(), 0.1);
+    }
+}
+
+fn close(is: &[f64], wanted: [f64; 3]) {
+    let near = |(a, b): (&f64, &f64)| (a - b).abs() < 1e-6;
+    assert!(is.iter().zip(&wanted).all(near), "{is:?}, not {wanted:?}");
+}
+
+#[test]
+fn auto_holds_a_voice_on_its_point_and_leaves_the_trim_alone() {
+    let mut rig = rig(&site(), &[]);
+    let point = Fader::Strip("voice".into());
+    let trim = |rig: &common::Rig| rig.control.state().strips["voice"].sources.clone();
+    // Without a point nobody knows where to go.
+    rig.control.set_auto("voice", true).unwrap();
+    tell_auto(&mut rig.control, -26.0, 0.0, 60);
+    close(&rig.control.auto_db(), [0.0; 3]);
+    rig.control.set_point(&point, Some(-23.0)).unwrap();
+    rig.run(100_000, &voice);
+    let before = rig.stream(99_000);
+    for (muted, wanted) in [(true, 0.0), (false, 3.0)] {
+        rig.control.mute_strip("voice", muted).unwrap();
+        tell_auto(&mut rig.control, -26.0, 0.0, 60);
+        close(&rig.control.auto_db(), [wanted, 0.0, 0.0]);
+    }
+    assert!(trim(&rig).is_empty(), "nobody set it: {:?}", trim(&rig));
+    rig.run(200_000, &voice);
+    let gain = 10_f64.powf(3.0 / 20.0);
+    assert!(near(rig.stream(199_000), before.map(|side| side * gain)));
+
+    // It rests while nobody hears the group either, and with a closed fader.
+    let submaster = rig.control.site().strips[0].submaster.clone();
+    rig.control.mute_submaster(&submaster, true).unwrap();
+    tell_auto(&mut rig.control, -20.0, 0.0, 60);
+    rig.control.mute_submaster(&submaster, false).unwrap();
+    rig.control.set_strip_fader("voice", -90.0).unwrap();
+    tell_auto(&mut rig.control, -20.0, 0.0, 60);
+    rig.control.set_strip_fader("voice", 0.0).unwrap();
+    close(&rig.control.auto_db(), [3.0, 0.0, 0.0]);
+
+    // Off, the trim alone counts, and on again what it added is back.
+    rig.control.set_auto("voice", false).unwrap();
+    close(&rig.control.auto_db(), [0.0; 3]);
+    rig.run(300_000, &voice);
+    assert!(near(rig.stream(299_000), before));
+    rig.control.set_auto("voice", true).unwrap();
+    close(&rig.control.auto_db(), [3.0, 0.0, 0.0]);
+    // Unless it became a part of the trim before.
+    rig.control.keep_auto("voice").unwrap();
+    rig.control.set_auto("voice", false).unwrap();
+    close(&rig.control.auto_db(), [0.0; 3]);
+    assert_eq!(trim(&rig)["cable"].trim_db, Some(3.0));
+    rig.run(400_000, &voice);
+    assert!(near(rig.stream(399_000), before.map(|side| side * gain)));
+    // What it does not hold it does not touch.
+    rig.control.keep_auto("voice").unwrap();
+    assert_eq!(trim(&rig)["cable"].trim_db, Some(3.0));
+    for refused in [
+        rig.control.set_auto("room", true),
+        rig.control.keep_auto("room"),
+    ] {
+        let error = refused.unwrap_err().to_string();
+        assert!(error.contains("there is no strip"), "{error}");
+    }
+}
+
+#[test]
+fn auto_is_at_once_where_it_belongs_when_a_whole_tuning_changes() {
+    let mut rig = rig(&site(), &[]);
+    let point = Fader::Strip("voice".into());
+    rig.control.set_point(&point, Some(-23.0)).unwrap();
+    // It listens also while it is off.
+    tell_auto(&mut rig.control, -25.0, 0.0, 10);
+    rig.control.set_auto("voice", true).unwrap();
+    tell_auto(&mut rig.control, -25.0, 0.0, 4);
+    let slow = rig.control.auto_db()[0];
+    assert!((0.9..1.1).contains(&slow), "{slow} dB in four seconds");
+    let now = rig.control.auto();
+    rig.control.set_trim("voice", "cable", 5.0).unwrap();
+    rig.control.settle_auto();
+    close(&rig.control.auto_db(), [-3.0, 0.0, 0.0]);
+    rig.control.set_trim("voice", "cable", 0.0).unwrap();
+    rig.control.put_auto(now);
+    close(&rig.control.auto_db(), [slow, 0.0, 0.0]);
+    rig.run(100_000, &voice);
+    let before = rig.stream(99_000);
+    rig.control.set_auto("voice", false).unwrap();
+    rig.control.settle_auto();
+    rig.run(200_000, &voice);
+    let gain = 10_f64.powf(slow / 20.0);
+    let without = rig.stream(199_000).map(|side| side * gain);
+    assert!(near(before, without), "{before:?}, not {without:?}");
+
+    // Another source is another sound.
+    rig.control.set_auto("voice", true).unwrap();
+    rig.control.choose("voice", "radio").unwrap();
+    close(&rig.control.auto_db(), [0.0; 3]);
+    rig.control.choose("voice", "cable").unwrap();
+    rig.control.set_trim("voice", "cable", 9.0).unwrap();
+    rig.control.settle_auto();
+    close(&rig.control.auto_db(), [slow, 0.0, 0.0]);
+}
+
+/// Makes the sound a quarter as loud.
+const QUARTER: f64 = -12.041_199_826_559_248;
+
+#[test]
+fn a_whole_tuning_is_in_the_stream_from_one_moment_on() {
+    let mut site = site();
+    site.faders_ahead_ms = 100.0;
+    site.strips[0].sources[0].inserts = vec![insert("a"), insert("turns"), insert("b")];
+    site.strips[0].inserts = vec![insert("c"), insert("turns"), insert("d")];
+    site.submasters[1].inserts = vec![insert("e"), insert("turns")];
+    site.submasters[1].inserts.extend(inserts(LOUDER));
+    site.submasters[1].inserts.push(insert("f"));
+    let late = [
+        ("a", 7),
+        ("b", 4_096),
+        ("c", 6_144),
+        ("d", 700),
+        ("e", 50),
+        ("f", 301),
+    ];
+    let mut rig = rig(&site, &late);
+    let margin = Duration::from_millis(10);
+    assert_eq!(rig.control.begin_turn(margin), (0, Duration::ZERO));
+    assert_eq!(rig.control.turn(), 0, "there is no sound");
+    rig.run(100_000, &voice);
+    let trim = |rig: &mut common::Rig, db| rig.control.set_trim("voice", "cable", db).unwrap();
+    let device = InsertId {
+        at: Place::Submaster("speech".into()),
+        nth: 2,
+    };
+    let louder = |rig: &mut common::Rig, db| {
+        let from = site.submasters[1].inserts[2].device().unwrap();
+        let DeviceSettings::Compressor(settings) = from.clone() else {
+            panic!("it is a compressor");
+        };
+        let set = DeviceSettings::Compressor(CompressorSettings {
+            gain_db: db,
+            ..settings
+        });
+        rig.control.set_device(&device, set, true).unwrap();
+    };
+    // From the trim to the stream, with what is held behind the strip's fader.
+    let held = 9_600 - SEND as u64 - 144 - (50 + 301);
+    let way = 7 + 4_096 + 6_144 + 700 + held + 50 + 301;
+    let mut level = 0.1;
+    // Eight times by those that double, a quarter by the trim, and the device.
+    for (is_double, db, by) in [(true, 6.0, 0.0), (false, -6.0, 3.0), (true, 1.0, -3.0)] {
+        let (at, left) = rig.control.begin_turn(margin);
+        assert_eq!((at, rig.control.turn()), (rig.at + way + 960, at));
+        assert_eq!(left.as_micros() / 100, u128::from((way + 960) * 10 / 96));
+        rig.turn.set(is_double, at);
+        louder(&mut rig, db);
+        // Set in between, a part of it all the same.
+        trim(&mut rig, 5.0);
+        rig.run(rig.at + 500, &voice);
+        trim(&mut rig, by + QUARTER);
+        rig.run(at + 5_000, &voice);
+        let was = level;
+        let of = |db: f64| 10_f64.powf(db / 20.0);
+        level = 0.1 * if is_double { 8.0 } else { 1.0 } * of(db + by) / 4.0;
+        for (time, heard) in rig.heard.iter().filter(|(time, _)| *time + 20_000 > at) {
+            let heard = heard[0];
+            if *time < at {
+                assert!(
+                    (heard - was).abs() < 1e-7,
+                    "{heard}, not {was}, {time} for {at}"
+                );
+            } else if *time > at + 128 + 2_000 {
+                assert!(
+                    (heard - level).abs() < 1e-6,
+                    "{heard}, not {level}, {time} for {at}"
+                );
+            }
+        }
+        assert_eq!(rig.control.turn(), 0);
+    }
+    // From then on everything counts at once.
+    trim(&mut rig, 0.0);
+    let from = rig.at;
+    rig.run(from + 30_000, &voice);
+    // The limiter looks ahead.
+    assert_eq!(changes(&rig, from - 1), Some(from + way + 144));
+}
+
+#[test]
+fn a_lateness_changes_with_the_tuning_and_for_good() {
+    let mut site = site();
+    site.strips[0].inserts = vec![insert("a")];
+    let mut rig = rig(&site, &[("a", 4_096)]);
+    // What is heard says when it came in.
+    let sound = |input: &str, at: u64| match input {
+        "Voice" => (at % 100_000) as f64 * 1e-6,
+        _ => 0.0,
+    };
+    let behind = |rig: &common::Rig, at: u64| {
+        let came = (rig.stream(at)[0] * 1e6).round() as u64;
+        (at - came) % 100_000
+    };
+    let begin = 3_000_000;
+    rig.at = begin;
+    rig.run(begin + 99_968, &sound);
+    let from = rig.at;
+    let (at, _) = rig.control.begin_turn(Duration::from_millis(100));
+    assert_eq!(at, from + 4_096 + 9_600);
+    rig.control.put_late("voice", "cable", 10.0).unwrap();
+    // The network takes longer from now on, for the tuning before as well.
+    let receive = [RECEIVE + 100; INPUTS.len()];
+    rig.control.set_network(&receive, SEND);
+    rig.run(at + 20_000, &sound);
+    let all = TOTAL - NETWORK as u64;
+    assert_eq!(behind(&rig, from), all);
+    assert_eq!(behind(&rig, from + 4_096 + 2_500), all - 100);
+    assert_eq!(behind(&rig, at), all - 100);
+    assert_eq!(behind(&rig, at + 2_500), all - 100 - 960);
+    assert_eq!(rig.control.turn(), 0);
+    // The clock is set back to long before that moment.
+    rig.at = begin - 1_000_000;
+    rig.run(begin - 800_000, &sound);
+    assert_eq!(behind(&rig, begin - 800_100), all - 100 - 960);
 }
 
 #[test]
