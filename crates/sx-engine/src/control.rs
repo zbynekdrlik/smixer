@@ -7,6 +7,7 @@ use std::sync::atomic::Ordering::Relaxed;
 use sx_dsp::pan;
 
 use crate::device::DeviceHand;
+use crate::ears::Ears;
 use crate::engine::{Path, Plan, Settings, SourceSettings, StripSettings, Tap};
 use crate::shared::{InsertShared, Shared};
 use crate::site::{Site, SiteError, SourceSite, StripSite, within};
@@ -146,6 +147,7 @@ pub struct Control {
     network: Network,
     settings: triple_buffer::Input<Settings>,
     devices: Vec<DeviceHand>,
+    ears: Option<Ears>,
     shared: Arc<Shared>,
 }
 
@@ -224,6 +226,7 @@ impl Control {
         network: Network,
         settings: triple_buffer::Input<Settings>,
         devices: Vec<DeviceHand>,
+        ears: Ears,
         shared: Arc<Shared>,
     ) -> Self {
         Self {
@@ -232,8 +235,15 @@ impl Control {
             network,
             settings,
             devices,
+            ears: Some(ears),
             shared,
         }
+    }
+
+    /// The operator's headphones for a thread of their own. There is one pair:
+    /// whoever asks first has it.
+    pub fn take_ears(&mut self) -> Option<Ears> {
+        self.ears.take()
     }
 
     /// The site, as the mixer was built from it.

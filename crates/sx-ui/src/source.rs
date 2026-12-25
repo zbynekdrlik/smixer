@@ -18,6 +18,7 @@ use crate::logic::input::{
 };
 use crate::logic::{Way, arrives, brief, chain, device, inside, short, takes_ms, way, words};
 use crate::map::{Upright, level, lowers};
+use crate::window::Opened;
 
 /// The lowest gain there is a mark for: none of a source that is used is lower.
 const LEAST_GAIN: f64 = -20.0;
@@ -672,33 +673,24 @@ fn view_chain(id: InsertId, names: &[String]) -> impl IntoView + use<> {
     };
     let state = Memo::new(move |_| now.with(|now| now.as_ref().map(|now| now.state)));
     let usable = move || matches!(state.get(), Some(ChainState::Running | ChainState::Off));
+    let place = expect_context::<Place>();
     let windows = names.iter().enumerate().map(|(plugin, name)| {
-        let window = |open| Command::Window {
+        let opened = Opened {
             insert: id.clone(),
             plugin,
-            open,
+            name: short(name),
         };
-        let (open, close) = (window(true), window(false));
-        let name = short(name);
-        let said = name.clone();
+        let name = opened.name.clone();
         view! {
             <li>
-                <strong>{name}</strong>
+                <strong>{name.clone()}</strong>
                 <button
-                    class="key"
+                    class="key go"
                     disabled=move || !usable()
-                    aria-label=format!("Open the window of {said}")
-                    on:click=move |_| link.ask(open.clone())
+                    aria-label=format!("Open the window of {name}")
+                    on:click=move |_| place.window.set(Some(opened.clone()))
                 >
-                    "OPEN AT THE MIXER"
-                </button>
-                <button
-                    class="key"
-                    disabled=move || !usable()
-                    aria-label=format!("Close the window of {said}")
-                    on:click=move |_| link.ask(close.clone())
-                >
-                    "CLOSE"
+                    "OPEN ITS WINDOW"
                 </button>
             </li>
         }

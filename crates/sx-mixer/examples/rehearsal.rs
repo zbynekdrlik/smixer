@@ -164,9 +164,7 @@ const TRACKS: [(&str, &str, &str, &str); 7] = [
 /// The part of the site file for a hub that comes to `port` and takes loudness
 /// on `loudness`. The faders go with those of the Live at `follow`.
 fn fohmixer(port: u16, loudness: u16, follow: Option<u16>) -> Result<String, std::fmt::Error> {
-    let mut text = format!(
-        "[fohmixer]\nport = {port}\nloudness = \"127.0.0.1:{loudness}\"\nsend_loudness = true\n"
-    );
+    let mut text = format!("[fohmixer]\nport = {port}\nloudness = \"127.0.0.1:{loudness}\"\n");
     if let Some(follow) = follow {
         writeln!(text, "follow = {follow}")?;
     }

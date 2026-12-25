@@ -169,16 +169,18 @@ impl Chain {
         Self::spawn(application, plugins, sound, &options)
     }
 
-    /// [`open`](Self::open), with the times the plug-ins have for an answer, and
-    /// where their process runs.
+    /// [`open_with`](Self::open_with), with the times the plug-ins have for an
+    /// answer, and where their process runs.
     pub(crate) fn start(
         application: &Path,
         plugins: &[Plugin],
         sound: Sound,
         timeouts: &Timeouts,
         room: &Room,
+        variables: &[(OsString, OsString)],
     ) -> Result<Self, HostError> {
         let mut options = SpawnOptions::new(HostIdentity::default(), *timeouts);
+        options.environment = variables.to_vec();
         if !room.is_open() {
             let told = (room::VARIABLE.into(), room.to_variable().into());
             options.environment.push(told);
@@ -328,11 +330,14 @@ impl Chain {
     /// Fails when the plug-in has no window, and when its process is gone.
     pub fn open_window(&mut self, slot: usize) -> Result<u64, HostError> {
         self.inner.open_editor_without_focus(slot)?;
-        self.inner
-            .editor_window(slot)?
-            .ok_or_else(|| HostError::NoWindow {
-                name: self.names.get(slot).cloned().unwrap_or_default(),
-            })
+        if let Some(window) = self.inner.editor_window(slot)? {
+            return Ok(window);
+        }
+        // Nobody could find it, so nobody would close it.
+        self.close_window(slot)?;
+        Err(HostError::NoWindow {
+            name: self.names.get(slot).cloned().unwrap_or_default(),
+        })
     }
 
     /// Closes it.

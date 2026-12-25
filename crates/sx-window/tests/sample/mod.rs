@@ -38,7 +38,7 @@ impl Sample {
         let file = sample_file();
         let mut command = Command::new(&file);
         command.arg("asks");
-        command.env(answers::VARIABLE, answers.variable(&file));
+        command.env(answers::VARIABLE, answers.variable([&*file]));
         Self::start(&mut command)
     }
 

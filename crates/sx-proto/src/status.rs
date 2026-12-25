@@ -121,6 +121,20 @@ pub struct ChainStatus {
     /// Blocks it was late for; the sound without it was heard then.
     #[serde(default)]
     pub missed: u64,
+    /// The one of its plug-ins whose window is open on the computer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window: Option<WindowView>,
+}
+
+/// The window of a plug-in on the mixing computer, for the server, which shows
+/// it in the page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WindowView {
+    /// Which plug-in of the chain.
+    pub plugin: usize,
+    /// Windows' number for it, and for the process it belongs to.
+    pub handle: u64,
+    pub process: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

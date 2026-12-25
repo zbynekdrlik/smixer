@@ -6,9 +6,10 @@
 //! place when a wheel turns, when the pointer left the window (which Windows
 //! says after every posted move, because its pointer never was there), and
 //! twenty times a second while a menu is open. A menu closes when the process is
-//! not the one in front.
+//! not the one in front. And before it gives an input to a knob it asks which
+//! window is on top there: under another program's window it does nothing.
 //!
-//! So five functions of Windows are answered for the plug-in: in its own
+//! So six functions of Windows are answered for the plug-in: in its own
 //! process, in the import table of its own file only, on the thread of its
 //! windows, and only while the hand works. Nothing else is touched. A plug-in
 //! whose table does not name them is left as it is, and the [`Report`] says so.
@@ -24,12 +25,13 @@ use crate::{Spot, WindowError, system};
 pub const VARIABLE: &str = "SMIXER_ANSWERS";
 
 /// The functions, all of them in `user32.dll`.
-pub(crate) const NAMES: [&str; 5] = [
+pub(crate) const NAMES: [&str; 6] = [
     "GetMessagePos",
     "GetCursorPos",
     "SetCursorPos",
     "TrackMouseEvent",
     "GetForegroundWindow",
+    "WindowFromPoint",
 ];
 
 /// How long the plug-in is answered with the place of the hand.
@@ -55,14 +57,18 @@ impl FromStr for Answers {
 }
 
 impl Answers {
-    /// What [`VARIABLE`] says to the process that loads the plug-in `file`.
+    /// What [`VARIABLE`] says to the process that loads the plug-ins `files`.
     #[must_use]
-    pub fn variable(self, file: &Path) -> OsString {
+    pub fn variable<'a>(self, files: impl IntoIterator<Item = &'a Path>) -> OsString {
         let mut value = OsString::from(match self {
-            Self::Input => "input|",
-            Self::Hand => "hand|",
+            Self::Input => "input",
+            Self::Hand => "hand",
         });
-        value.push(file);
+        for file in files {
+            // No name of a file has it on Windows.
+            value.push("|");
+            value.push(file);
+        }
         value
     }
 }
@@ -77,14 +83,15 @@ pub fn serve() -> Result<(), WindowError> {
     let Some(value) = std::env::var_os(VARIABLE) else {
         return Ok(());
     };
-    let (answers, file) = wish(&value.to_string_lossy())
+    let (answers, files) = wish(&value.to_string_lossy())
         .ok_or_else(|| WindowError::Refused(format!("{VARIABLE} makes no sense")))?;
-    system::answer(answers, &file)
+    system::answer(answers, files)
 }
 
-fn wish(value: &str) -> Option<(Answers, PathBuf)> {
-    let (answers, file) = value.split_once('|')?;
-    Some((answers.parse().ok()?, file.into()))
+fn wish(value: &str) -> Option<(Answers, Vec<PathBuf>)> {
+    let (answers, files) = value.split_once('|')?;
+    let files = files.split('|').map(PathBuf::from).collect();
+    Some((answers.parse().ok()?, files))
 }
 
 /// What the plug-in asked for since its process began.
@@ -334,9 +341,9 @@ mod tests {
     fn the_variable_says_how_long_and_for_which_plug_in() {
         for (text, answers) in [("input", Answers::Input), ("hand", Answers::Hand)] {
             assert_eq!(text.parse(), Ok(answers));
-            let file = Path::new("/plug-ins/one|two.vst3");
-            let value = answers.variable(file).into_string().unwrap();
-            assert_eq!(wish(&value), Some((answers, file.into())));
+            let files = ["/plug-ins/one.vst3", "/plug-ins/two.vst3"].map(Path::new);
+            let value = answers.variable(files).into_string().unwrap();
+            assert_eq!(wish(&value), Some((answers, files.map(Into::into).into())));
         }
         assert!("both".parse::<Answers>().is_err());
         assert_eq!(wish("both|/a.vst3"), None);
@@ -354,7 +361,7 @@ mod tests {
         let counts = std::array::from_fn(|index| u32::try_from(index).unwrap());
         let report = Report::new(&counts);
         assert_eq!(report.files, 0);
-        assert_eq!(report.functions.len(), 5);
+        assert_eq!(report.functions.len(), 6);
         assert_eq!(
             report.functions[0],
             Function {
@@ -365,12 +372,12 @@ mod tests {
             }
         );
         assert_eq!(
-            report.functions[4],
+            report.functions[5],
             Function {
-                name: "GetForegroundWindow",
-                answered_in: 13,
-                asked: 14,
-                answered: 15,
+                name: "WindowFromPoint",
+                answered_in: 16,
+                asked: 17,
+                answered: 18,
             }
         );
     }

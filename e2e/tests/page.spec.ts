@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { expect, test as base, type Page } from '@playwright/test';
+import { expect, test as base, type Page, type WebSocketRoute } from '@playwright/test';
 
 const PIN = '2468';
 
@@ -76,6 +76,11 @@ test('only the PIN opens the page, and it stays open @phone', async ({ page, all
   await expect(page.getByRole('heading', { name: 'HAND 1' })).toBeInViewport();
   await expect(page.getByTestId('strength')).toBeInViewport();
   expect(await wide()).toBeLessThanOrEqual(0);
+  // Nor on a small tablet held upright, whose bar has the least room.
+  const { width, height } = page.viewportSize() ?? { width: 0, height: 0 };
+  await page.setViewportSize({ width: 744, height: 1133 });
+  expect(await wide()).toBeLessThanOrEqual(0);
+  await page.setViewportSize({ width, height });
   await toMap(page);
   await page.getByRole('button', { name: 'ENGINE' }).click();
   await page.getByRole('button', { name: 'LOG OUT' }).click();
@@ -272,12 +277,94 @@ test('plug-ins are taken out and put back, and their time stays', async ({ page 
   await chain.click();
   await on.click();
   await expect(chain).toContainText('143 ms');
-  // The test plug-in has no window. That is said, and can be put away.
+});
+
+test('a plug-in without a window says so in the page', async ({ page }) => {
+  await enter(page);
+  await open(page, 'HAND 1');
+  await step(page, /^HAND MICS:/).click();
+  const opens = page.getByRole('button', { name: /^Open the window/ }).first();
+  await opens.click();
+  const window = page.getByRole('dialog', { name: /^The window of/ });
+  // The test plug-in has one on Windows only.
+  await expect(window.getByRole('status')).toContainText('nepodarilo otvoriť');
+  await window.getByRole('button', { name: 'CLOSE' }).click();
+  await expect(window).toBeHidden();
+  await opens.click();
+  await page.keyboard.press('Escape');
+  await expect(window).toBeHidden();
+  // It was the window's key, not the map's.
+  await expect(opens).toBeVisible();
+});
+
+// On a computer with Windows, where the test plug-in's window is a slider for
+// its gain, 200 x 40.
+test("a plug-in's own window is worked in the page @windows", async ({ page }) => {
+  await enter(page);
+  await open(page, 'HAND 1');
+  await step(page, /^HAND MICS:/).click();
   await page.getByRole('button', { name: /^Open the window/ }).first().click();
-  const why = page.getByRole('alert');
-  await expect(why).toBeVisible();
-  await why.click();
-  await expect(why).toBeHidden();
+  const window = page.getByRole('dialog', { name: /^The window of/ });
+  const picture = window.getByRole('img');
+  await expect(picture).toBeVisible();
+  // How far the slider is filled, from 0 to 1.
+  const filled = () =>
+    picture.evaluate((image: HTMLImageElement) => {
+      const canvas = document.createElement('canvas');
+      [canvas.width, canvas.height] = [image.naturalWidth, image.naturalHeight];
+      const pen = canvas.getContext('2d')!;
+      pen.drawImage(image, 0, 0);
+      const row = pen.getImageData(0, canvas.height / 2, canvas.width, 1).data;
+      const first = row.slice(0, 3).join();
+      let wide = 0;
+      const near = (at: number) =>
+        [0, 1, 2].every((part) => Math.abs(row[at * 4 + part] - Number(first.split(',')[part])) < 60);
+      while (wide < canvas.width && near(wide)) wide += 1;
+      return wide / canvas.width;
+    });
+  // As the rehearsal sets it.
+  await expect.poll(filled).toBeCloseTo(0.9, 1);
+  const box = (await picture.boundingBox())!;
+  const at = (part: number) => [box.x + part * box.width, box.y + box.height / 2] as const;
+  await page.mouse.move(...at(0.5));
+  await page.mouse.down();
+  await page.mouse.move(...at(0.7), { steps: 5 });
+  await page.mouse.move(...at(0.8), { steps: 5 });
+  await page.mouse.up();
+  await expect.poll(filled).toBeCloseTo(0.8, 1);
+
+  // Two look at one window: while one holds something, the other only watches,
+  // and what is held is let go when that one is gone.
+  const other = await page.context().newPage();
+  await other.goto('/');
+  await open(other, 'HAND 1');
+  await step(other, /^HAND MICS:/).click();
+  await other.getByRole('button', { name: /^Open the window/ }).first().click();
+  const theirs = other.getByRole('dialog', { name: /^The window of/ });
+  await expect(theirs.getByRole('img')).toBeVisible();
+  const place = (await theirs.getByRole('img').boundingBox())!;
+  const beside = (part: number) => [place.x + part * place.width, place.y + place.height / 2] as const;
+  await other.mouse.move(...beside(0.8));
+  await other.mouse.down();
+  await other.mouse.move(...beside(0.6), { steps: 5 });
+  await expect.poll(filled).toBeCloseTo(0.6, 1);
+  await page.mouse.move(...at(0.3), { steps: 5 });
+  // As long as a finger rests on it, and it can still be read after that.
+  await page.mouse.click(...at(0.3), { delay: 500 });
+  await expect(window.getByRole('status')).toContainText('drží niekto iný');
+  expect(await filled()).toBeCloseTo(0.6, 1);
+  await other.close();
+  await page.mouse.move(...at(0.6));
+  await page.mouse.down();
+  await page.mouse.move(...at(0.8), { steps: 5 });
+  await page.mouse.up();
+  await expect.poll(filled).toBeCloseTo(0.8, 1);
+
+  // It is the plug-in that changed, not the picture: a new look shows the same.
+  await window.getByRole('button', { name: 'CLOSE' }).click();
+  await page.getByRole('button', { name: /^Open the window/ }).first().click();
+  await expect(picture).toBeVisible();
+  await expect.poll(filled).toBeCloseTo(0.8, 1);
 });
 
 test('switching off wants a second press, and on again is on', async ({ page }) => {
@@ -330,4 +417,58 @@ test('a server that says nothing any more is missed, and found again', async ({ 
   frozen = false;
   await expect(gone).toBeHidden();
   await expect(page.getByTestId('state')).toHaveText(/ALL IS WELL|LOOK HERE|SOMETHING IS WRONG/);
+});
+
+test('what the headphones get is heard in the browser too @phone', async ({ page }) => {
+  const connections: WebSocketRoute[] = [];
+  let deaf = false;
+  await page.routeWebSocket('**/ws/listen', (socket) => {
+    connections.push(socket);
+    const server = socket.connectToServer();
+    server.onMessage((message) => {
+      if (!deaf) socket.send(message);
+    });
+  });
+  await enter(page);
+  const key = page.getByRole('button', { name: 'Listen in this browser' });
+  const line = page.getByTestId('hearing');
+  await expect(line).toBeHidden();
+  // What the player says of itself (crates/web-listen/player.js).
+  type Player = { running: boolean; limited: boolean; played: number; level: number; error: string | null };
+  const player = () =>
+    page.evaluate(() => (window as unknown as { __listen: () => Player | null }).__listen());
+  const played = async () => (await player())?.played ?? 0;
+  await key.click();
+  await expect(key).toHaveAttribute('aria-pressed', 'true');
+  await expect(line).toContainText('Počuješ to isté, čo hrá v slúchadlách');
+  await expect.poll(played).toBeGreaterThan(100);
+  expect(await player()).toMatchObject({ running: true, limited: true, error: null });
+  await expect.poll(async () => (await player())?.level).toBeGreaterThan(-50);
+  await page.getByLabel('VOLUME').fill('0.2');
+
+  // It goes on by itself when the connection was gone.
+  expect(connections).toHaveLength(1);
+  await connections[0].close();
+  await expect(line).toContainText('Spojenie vypadlo');
+  await expect(line).toContainText('Počuješ to');
+  expect(connections).toHaveLength(2);
+  const before = await played();
+  await expect.poll(played).toBeGreaterThan(before + 50);
+  // The same when nothing comes any more though nobody said goodbye.
+  deaf = true;
+  await expect(line).toContainText('Spojenie vypadlo');
+  deaf = false;
+  await expect(line).toContainText('Počuješ to');
+
+  await page.getByRole('button', { name: 'ENGINE', exact: true }).click();
+  await page.getByRole('button', { name: 'SWITCH OFF' }).click();
+  await page.getByRole('button', { name: /SURE\?/ }).click();
+  await expect(line).toContainText('mixér je vypnutý');
+  await page.getByRole('button', { name: 'SWITCH ON' }).click();
+  await expect(line).toContainText('Počuješ to', { timeout: 30_000 });
+
+  await key.click();
+  await expect(key).toHaveAttribute('aria-pressed', 'false');
+  await expect(line).toBeHidden();
+  expect(await player()).toBeNull();
 });

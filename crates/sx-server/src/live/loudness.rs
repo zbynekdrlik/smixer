@@ -43,7 +43,8 @@ fn own_address(hub: IpAddr) -> IpAddr {
     }
 }
 
-/// Sends the loudness to `hub` as long as the mixer plays.
+/// Sends the loudness to `hub` as long as the mixer plays and a hub is connected
+/// to it: one that talks to Live gets it from there.
 ///
 /// # Errors
 ///
@@ -56,7 +57,8 @@ pub(super) async fn send(live: &Live, hub: SocketAddr) -> std::io::Result<()> {
     loop {
         round.tick().await;
         // An old reading is worse than none: the hub shows that it is missing.
-        let Some((set, moment)) = live.now_for_sure() else {
+        let now = live.is_asked().then(|| live.now_for_sure());
+        let Some((set, moment)) = now.flatten() else {
             continue;
         };
         let mut failed = None;

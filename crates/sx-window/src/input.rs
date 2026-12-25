@@ -87,6 +87,15 @@ impl Hand {
     pub fn act(&mut self, input: &Input) -> Result<(), WindowError> {
         self.0.act(input)
     }
+
+    /// Lets go where it is, when it holds something.
+    ///
+    /// # Errors
+    ///
+    /// As [`act`](Self::act).
+    pub fn let_go(&mut self) -> Result<(), WindowError> {
+        self.0.let_go()
+    }
 }
 
 /// A message for one of the plug-in's windows.

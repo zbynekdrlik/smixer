@@ -67,7 +67,7 @@ pub fn run(args: &WindowArgs) -> Outcome<()> {
 
     let variables = args
         .answers
-        .map(|answers| (answers::VARIABLE.into(), answers.variable(&plugin.file)));
+        .map(|answers| (answers::VARIABLE.into(), answers.variable([&*plugin.file])));
     let sound = Sound {
         rate: 96_000,
         block: 1024,

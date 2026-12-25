@@ -5,9 +5,9 @@ use std::collections::HashMap;
 
 use futures_channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use futures_util::future::Either;
-use futures_util::{SinkExt, StreamExt, future, pin_mut};
+use futures_util::{SinkExt, Stream, StreamExt, future, pin_mut};
 use gloo_net::http::Request;
-use gloo_net::websocket::{Message, futures::WebSocket};
+use gloo_net::websocket::{Message, WebSocketError, futures::WebSocket};
 use gloo_timers::future::TimeoutFuture;
 use leptos::prelude::*;
 use sx_proto::{Ask, Command, Desk, History, ServerView, State, Status, ToPage, Values};
@@ -111,7 +111,9 @@ impl Link {
 
     /// Hands messages on in both directions until the server is gone.
     async fn talk(self) {
-        let Some(address) = address() else { return };
+        let Some(address) = address("/ws") else {
+            return;
+        };
         let Ok(socket) = WebSocket::open(&address) else {
             return;
         };
@@ -129,10 +131,7 @@ impl Link {
         };
         let hear = async {
             loop {
-                let silent = TimeoutFuture::new(SILENT_MS);
-                let Either::Left((Some(Ok(message)), _)) =
-                    future::select(read.next(), silent).await
-                else {
+                let Some(message) = next(&mut read).await else {
                     break;
                 };
                 let Message::Text(text) = message else {
@@ -300,13 +299,24 @@ async fn enter(pin: &str) -> Option<Tried> {
     })
 }
 
-/// Where the server's socket is.
-fn address() -> Option<String> {
+/// The next message of the server; nothing when it is gone. A connection that
+/// broke off is not always told to the browser.
+pub async fn next(
+    from: &mut (impl Stream<Item = Result<Message, WebSocketError>> + Unpin),
+) -> Option<Message> {
+    match future::select(from.next(), TimeoutFuture::new(SILENT_MS)).await {
+        Either::Left((message, _)) => message?.ok(),
+        Either::Right(_) => None,
+    }
+}
+
+/// Where a socket of the server is.
+pub fn address(path: &str) -> Option<String> {
     let location = window().location();
     let secure = location.protocol().ok()? == "https:";
     let host = location.host().ok()?;
     let scheme = if secure { "wss" } else { "ws" };
-    Some(format!("{scheme}://{host}/ws"))
+    Some(format!("{scheme}://{host}{path}"))
 }
 
 impl Link {

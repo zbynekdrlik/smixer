@@ -4,6 +4,8 @@ use std::net::{Ipv4Addr, TcpStream};
 use std::path::Path;
 use std::process::{Child, Command, Output, Stdio};
 
+#[cfg(windows)]
+use sx_proto::{ChainState, InsertId, Place};
 use sx_proto::{Command as Ask, Fader};
 
 use crate::client::Client;
@@ -17,6 +19,7 @@ fn start(site: &Path, data: &Path, port: u16) -> Child {
         .arg("--data")
         .arg(data)
         .args(["--port", &port.to_string()])
+        .env(sx_testplug::WINDOW, "1")
         .stdin(Stdio::null())
         .stderr(Stdio::piped())
         .spawn()
@@ -39,6 +42,13 @@ fn a_site_that_cannot_be_ends_the_program_with_the_reason() {
     assert!(log.contains("there is no [mixer] section"), "{log}");
 }
 
+/// Somebody who listens to the program as soon as it can be heard.
+fn listening(port: u16) -> Client {
+    let address = (Ipv4Addr::LOCALHOST, port).into();
+    until("it listens", || TcpStream::connect(address).is_ok());
+    Client::listening(address)
+}
+
 /// Sets a fader and ends the program at once by `end`; everything else is kept.
 fn kept_when_it_ends_by(end: impl FnOnce(&Child, &mut Client)) {
     let _one = hold();
@@ -47,9 +57,7 @@ fn kept_when_it_ends_by(end: impl FnOnce(&Child, &mut Client)) {
     let data = folder.path().join("data");
     let port = free_port();
     let engine = start(&site, &data, port);
-    let address = (Ipv4Addr::LOCALHOST, port).into();
-    until("it listens", || TcpStream::connect(address).is_ok());
-    let mut client = Client::listening(address);
+    let mut client = listening(port);
     client.status(|status| status.dante.is_some());
     client
         .ask(Ask::Fader {
@@ -76,4 +84,36 @@ fn what_was_set_a_moment_before_a_signal_is_kept() {
         let killed = Command::new("kill").arg(engine.id().to_string()).status();
         assert!(killed.unwrap().success());
     });
+}
+
+#[cfg(windows)]
+#[test]
+fn a_plug_ins_window_is_open_as_long_as_who_asked_for_it_is_there() {
+    let _one = hold();
+    let folder = tempfile::tempdir().unwrap();
+    sx_testplug::install(folder.path()).unwrap();
+    let insert = "[[mixer.strip.insert]]\nkind = \"plugins\"\n\
+                  [[mixer.strip.insert.plugin]]\nfile = \"sx-testplug.vst3\"";
+    let site = write_site(folder.path(), &unique("window"), "nobody", insert);
+    let port = free_port();
+    let engine = start(&site, &folder.path().join("data"), port);
+    let mut stays = listening(port);
+    let runs = |c: &sx_proto::ChainStatus| (c.state, &c.window) == (ChainState::Running, &None);
+    stays.status(|status| status.chains.first().is_some_and(runs));
+    let mut goes = listening(port);
+    let insert = InsertId {
+        at: Place::Strip("voice".into()),
+        nth: 0,
+    };
+    goes.ask(Ask::Window {
+        insert,
+        plugin: 0,
+        open: true,
+    })
+    .unwrap();
+    stays.status(|status| status.chains[0].window.is_some());
+    drop(goes);
+    stays.status(|status| status.chains[0].window.is_none());
+    stays.ask(Ask::End).unwrap();
+    assert!(engine.wait_with_output().unwrap().status.success());
 }

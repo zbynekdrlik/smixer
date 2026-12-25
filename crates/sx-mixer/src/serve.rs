@@ -9,12 +9,14 @@ use std::io::{self, BufReader, ErrorKind, Read, Write};
 use std::net::{Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::mpsc::{Receiver, Sender, SyncSender, TrySendError, sync_channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, SyncSender, TrySendError, sync_channel};
 use std::time::Duration;
 
 use iem_engine_proto::{FrameError, negotiate, read_frame, write_frame};
 use serde::Deserialize;
 use sx_proto::{Command, FromEngine, PROTO, ToEngine};
+
+use crate::phones::Phones;
 
 /// How long a new connection may take to say hello.
 const HELLO: Duration = Duration::from_secs(5);
@@ -107,9 +109,7 @@ impl Read for Incoming {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
         loop {
             let read = self.stream.read(buffer);
-            let limit = read.as_ref().is_err_and(|error| {
-                matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut)
-            });
+            let limit = read.as_ref().is_err_and(is_limit);
             let waits = self.greeted && !self.cut.load(Ordering::Relaxed);
             if !(limit && waits) {
                 return read;
@@ -119,10 +119,13 @@ impl Read for Incoming {
 }
 
 /// Listens on `port` of the computer itself (0: any free one) and gives the
-/// address. `event` makes the listener's events into the receiver's own.
+/// address. `event` makes the listener's events into the receiver's own. Who
+/// asks for the sound of the headphones gets that of `phones`, and no event says
+/// that they came.
 pub fn listen<E: Send + 'static>(
     port: u16,
     run: &str,
+    phones: &Phones,
     events: &Sender<E>,
     event: fn(Event) -> E,
 ) -> io::Result<SocketAddr> {
@@ -130,6 +133,7 @@ pub fn listen<E: Send + 'static>(
     let address = listener.local_addr()?;
     let hello = Arc::new(Hello {
         run: run.to_owned(),
+        phones: phones.clone(),
         next: AtomicU64::new(1),
         peers: AtomicUsize::new(0),
     });
@@ -160,6 +164,7 @@ pub fn listen<E: Send + 'static>(
 
 struct Hello {
     run: String,
+    phones: Phones,
     next: AtomicU64,
     peers: AtomicUsize,
 }
@@ -208,8 +213,9 @@ impl Hello {
         let mut body = Vec::new();
         read_frame(&mut reader, &mut body)?;
         let refused = |why: String| FrameError::Io(io::Error::other(why));
-        let (theirs, who) = match serde_json::from_slice(&body) {
-            Ok(ToEngine::Hello { proto, who }) => (proto, who),
+        let (theirs, who, hears) = match serde_json::from_slice(&body) {
+            Ok(ToEngine::Hello { proto, who }) => (proto, who, false),
+            Ok(ToEngine::Hear { proto, who }) => (proto, who, true),
             _ => return Err(refused("no hello".into())),
         };
         let spoken = negotiate(PROTO, theirs);
@@ -224,6 +230,10 @@ impl Hello {
             return Err(refused(format!(
                 "{who} speaks version {theirs}, not {PROTO}"
             )));
+        }
+        if hears {
+            tracing::info!(peer = id, who, "listens to the headphones");
+            return Ok(give(&stream, &self.phones.listen())?);
         }
         reader.get_ref().stream.set_read_timeout(Some(LOOK))?;
         reader.get_mut().greeted = true;
@@ -262,7 +272,7 @@ impl Hello {
                     by,
                     command,
                 },
-                Ok(ToEngine::Hello { .. }) => continue,
+                Ok(ToEngine::Hello { .. } | ToEngine::Hear { .. }) => continue,
                 Err(error) => match serde_json::from_slice(&body) {
                     Ok(Asked { id: ask }) => Event::Unknown {
                         peer: id,
@@ -274,6 +284,34 @@ impl Hello {
             })?;
         }
     }
+}
+
+/// Sends the frames of the headphones until the one who listens is gone.
+fn give(mut stream: &TcpStream, frames: &Receiver<Arc<[u8]>>) -> io::Result<()> {
+    loop {
+        match frames.recv_timeout(LOOK) {
+            Ok(frame) => stream.write_all(&frame)?,
+            // It did not take them in time.
+            Err(RecvTimeoutError::Disconnected) => return Err(ErrorKind::TimedOut.into()),
+            // The mixer is off. It says nothing any more: what is read is its
+            // end. Windows stretches the shortest wait to half a second, in
+            // which the frames of a mixer switched on again would be too many.
+            Err(RecvTimeoutError::Timeout) => {
+                stream.set_nonblocking(true)?;
+                let read = stream.read(&mut [0; 16]);
+                stream.set_nonblocking(false)?;
+                match read {
+                    Err(error) if is_limit(&error) => {}
+                    ended => return ended.map(|_| ()),
+                }
+            }
+        }
+    }
+}
+
+/// Whether nothing came for as long as a read may wait.
+fn is_limit(error: &io::Error) -> bool {
+    matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut)
 }
 
 struct Writer {
@@ -342,6 +380,61 @@ mod tests {
         drop(theirs);
         let error = broken.read(&mut [0; 8]).unwrap_err();
         assert_eq!(error.kind(), ErrorKind::ConnectionReset);
+    }
+
+    fn ended(given: std::thread::JoinHandle<io::Result<()>>) -> io::Result<()> {
+        let begun = std::time::Instant::now();
+        while !given.is_finished() {
+            assert!(begun.elapsed() < Duration::from_secs(10), "it goes on");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        given.join().unwrap()
+    }
+
+    #[test]
+    fn who_listens_gets_the_frames_as_they_are_until_too_many_wait() {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let connect = || {
+            let theirs = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+            let limit = Some(Duration::from_secs(10));
+            theirs.set_read_timeout(limit).unwrap();
+            (listener.accept().unwrap().0, theirs)
+        };
+        let phones = Phones::default();
+        let (stream, mut theirs) = connect();
+        let frames = phones.listen();
+        let given = std::thread::spawn(move || give(&stream, &frames));
+        for frame in [[1, 2, 3], [4, 5, 6]] {
+            phones.give(&Arc::from(frame));
+            let mut heard = [0; 3];
+            theirs.read_exact(&mut heard).unwrap();
+            assert_eq!(heard, frame);
+        }
+        // Nothing sounds for a while, and it stays.
+        std::thread::sleep(LOOK + LOOK / 2);
+        assert!(!given.is_finished());
+        drop(theirs);
+        ended(given).unwrap();
+
+        // Gone with a frame not taken, it broke off; that is an end too.
+        let (stream, theirs) = connect();
+        let frames = phones.listen();
+        let given = std::thread::spawn(move || give(&stream, &frames));
+        phones.give(&Arc::from([8]));
+        theirs.peek(&mut [0]).unwrap();
+        drop(theirs);
+        ended(given).unwrap_err();
+
+        // Whoever did not take them in time is let go once they have the rest.
+        let (stream, mut theirs) = connect();
+        let (to, frames) = sync_channel(1);
+        to.send(Arc::from([7])).unwrap();
+        drop(to);
+        let ended = give(&stream, &frames).unwrap_err();
+        assert_eq!(ended.kind(), ErrorKind::TimedOut);
+        let mut heard = [0; 1];
+        theirs.read_exact(&mut heard).unwrap();
+        assert_eq!(heard, [7]);
     }
 
     #[test]

@@ -2,13 +2,16 @@ use std::net::SocketAddr;
 use std::path::Path;
 use std::thread::JoinHandle;
 
+use iem_engine_proto::write_frame;
 use sx_mixer::SiteFile;
 use sx_mixer::desk::{End, Mixer, Options};
-use sx_proto::{ChainState, Command, DeviceState, Fader, FromEngine, Health, InsertId, Place};
+use sx_proto::{
+    ChainState, Command, DeviceState, Fader, FromEngine, Health, InsertId, PROTO, Place, ToEngine,
+};
 
 use crate::client::Client;
 use crate::stage::{PLAYED, RATE, Stage};
-use crate::{hold, unique, write_site};
+use crate::{hold, unique, until, write_site};
 
 /// The engine in a thread of the test.
 struct Engine {
@@ -122,6 +125,32 @@ fn a_voice_is_heard_in_the_stream_when_and_as_loud_as_it_was_set() {
         }
         _ => None,
     });
+
+    // Whoever listens to the headphones over the port hears it too: an impulse
+    // every now and then, and nothing in between.
+    let mut ear = Client::connect(engine.address);
+    let hear = ToEngine::Hear {
+        proto: PROTO,
+        who: "ear".into(),
+    };
+    write_frame(&mut ear.stream, &hear).unwrap();
+    assert!(matches!(ear.read().unwrap(), FromEngine::Hello { .. }));
+    let mut next = 0;
+    let mut loud = || {
+        let (header, sound) = ear.hear();
+        assert_eq!((header.channels, header.frames), (2, 960));
+        // None is left out.
+        assert!(
+            next == 0 || header.seq == next,
+            "{} after {next}",
+            header.seq
+        );
+        next = header.seq + 1;
+        sound.iter().any(|x| x.abs() > 1e-3)
+    };
+    until("an impulse", &mut loud);
+    until("silence", || !loud());
+    until("another impulse", &mut loud);
 
     // Switched off, and on again: as it was.
     client.ask(Command::Power { on: false }).unwrap();

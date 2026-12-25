@@ -6,11 +6,13 @@ use sx_proto::{Command, InsertId, Listen};
 
 use crate::engine::Engine;
 use crate::link::{Entry, Link};
+use crate::listen::{Hearing, ListenKey, ListenLine};
 use crate::logic::input::told;
 use crate::logic::{headline, heard};
 use crate::login::Login;
 use crate::map::Map;
 use crate::source::Source;
+use crate::window::{Opened, PluginWindow};
 
 /// What is shown.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -38,6 +40,8 @@ pub enum Step {
 pub struct Place {
     pub view: RwSignal<View>,
     pub step: RwSignal<Step>,
+    /// The window of a plug-in that is open over it.
+    pub window: RwSignal<Option<Opened>>,
 }
 
 impl Place {
@@ -55,6 +59,7 @@ pub fn App() -> impl IntoView {
     provide_context(Place {
         view: RwSignal::default(),
         step: RwSignal::default(),
+        window: RwSignal::default(),
     });
     move || match link.entry.get() {
         Entry::Unknown => ().into_any(),
@@ -67,6 +72,7 @@ pub fn App() -> impl IntoView {
 fn Desk() -> impl IntoView {
     let link = expect_context::<Link>();
     let place = expect_context::<Place>();
+    provide_context(Hearing::new());
     let refused = move || {
         let why = link.refused.get()?;
         let close = move |_| link.refused.set(None);
@@ -74,13 +80,22 @@ fn Desk() -> impl IntoView {
     };
     let escape = window_event_listener(leptos::ev::keydown, move |event| {
         if event.key() == "Escape" {
-            place.view.set(View::Map);
+            if place.window.with_untracked(Option::is_some) {
+                place.window.set(None);
+            } else {
+                place.view.set(View::Map);
+            }
         }
     });
     on_cleanup(move || escape.remove());
+    let window = move || {
+        let opened = place.window.get()?;
+        Some(view! { <PluginWindow opened=opened close=move || place.window.set(None) /> })
+    };
     view! {
         <main class="app">
             <Top />
+            <ListenLine />
             <Show when=move || !link.there.get()>
                 <div class="gone" role="alert">"The server does not answer. Looking for it."</div>
             </Show>
@@ -89,6 +104,7 @@ fn Desk() -> impl IntoView {
                 View::Source(id) => view! { <Source id=id /> }.into_any(),
                 View::Engine => view! { <Engine /> }.into_any(),
             }}
+            {window}
             {refused}
         </main>
     }
@@ -170,6 +186,7 @@ fn Top() -> impl IntoView {
             >
                 "Headphones: "<b>{ears}</b>
             </button>
+            <ListenKey />
             <button
                 class=move || format!("well {}", said.get().0)
                 data-testid="state"

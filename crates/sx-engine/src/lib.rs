@@ -15,6 +15,7 @@
 
 mod control;
 mod device;
+mod ears;
 mod engine;
 mod loudness;
 mod shared;
@@ -26,6 +27,7 @@ use std::sync::Arc;
 use sx_dsp::{Delay, DeviceSettings, Insert, Limiter};
 
 pub use control::{ChangeError, Control, Health, InsertPeaks, Peaks};
+pub use ears::Ears;
 pub use engine::Engine;
 pub use loudness::{Loud, Loudness, Loudnesses, StreamLoud};
 pub use site::{
@@ -270,6 +272,8 @@ pub fn build(
         Arc::clone(&shared),
     )?;
     let (input, output) = triple_buffer::triple_buffer(&settings);
+    let (ears, sound) = ears::ring(rate);
+    let listener = Ears::new(rate, sound, Arc::clone(&shared));
     let engine = Engine {
         block,
         plan: settings.plan,
@@ -286,11 +290,20 @@ pub fn build(
         phones: phones_ramp(rate),
         settings: output,
         meters,
+        ears,
         shared: Arc::clone(&shared),
     };
     Ok((
         engine,
-        Control::new(site.clone(), state, network, input, devices, shared),
+        Control::new(
+            site.clone(),
+            state,
+            network,
+            input,
+            devices,
+            listener,
+            shared,
+        ),
         loudness,
     ))
 }

@@ -2,7 +2,7 @@
 //! waits for anybody.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicI64, AtomicU32, AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering::Relaxed};
 
 /// The highest level since it was last read, for both sides.
 #[derive(Debug, Default)]
@@ -94,6 +94,10 @@ pub(crate) struct Shared {
     pub restarts: AtomicU64,
     pub broken: AtomicU64,
     pub unmeasured: AtomicU64,
+    /// Whether somebody takes the headphones' sound on another thread.
+    pub heard: AtomicBool,
+    /// Frames that whoever takes it was too slow for.
+    pub unheard: AtomicU64,
 }
 
 impl Shared {
