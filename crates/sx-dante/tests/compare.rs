@@ -6,7 +6,7 @@
 use std::path::Path;
 use std::process::{Command, Output};
 
-use sx_dante::record::{Channel, End, Recording};
+use sx_dante::record::{Channel, End, Hole, Recording, Why};
 
 const RATE: u32 = 48_000;
 
@@ -24,32 +24,45 @@ fn record(what: &str, words: &[&str]) -> Output {
 
 /// Ten seconds of noise that began `later` frames ago, or of silence.
 fn write(path: &Path, later: Option<usize>) {
+    let silence = later.unwrap_or(usize::MAX).min(10 * RATE as usize);
+    let samples: Vec<_> = (std::iter::repeat_n(0, silence).chain(noise()))
+        .take(10 * RATE as usize)
+        .collect();
+    write_samples(path, &samples);
+}
+
+/// White, its highest samples at a quarter of full scale.
+fn noise() -> impl Iterator<Item = i32> {
+    let mut state = 1u32;
+    std::iter::repeat_with(move || {
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        state.cast_signed() >> 10
+    })
+}
+
+fn write_samples(path: &Path, samples: &[i32]) {
     let spec = hound::WavSpec {
         channels: 1,
         sample_rate: RATE,
         bits_per_sample: 24,
         sample_format: hound::SampleFormat::Int,
     };
-    let mut state = 1u32;
-    let noise = std::iter::repeat_with(|| {
-        state ^= state << 13;
-        state ^= state >> 17;
-        state ^= state << 5;
-        state.cast_signed() >> 10
-    });
     let mut wav = hound::WavWriter::create(path, spec).unwrap();
-    let silence = later.unwrap_or(usize::MAX).min(10 * RATE as usize);
-    for sample in std::iter::repeat_n(0, silence)
-        .chain(noise)
-        .take(10 * RATE as usize)
-    {
-        wav.write_sample(sample).unwrap();
+    for sample in samples {
+        wav.write_sample(*sample).unwrap();
     }
     wav.finalize().unwrap();
 }
 
 /// A recording of a source, the stream that carries it, and a silent channel.
 fn recording(folder: &Path) {
+    recording_with(folder, vec![], 0);
+}
+
+/// The same, whose recorder lists these `holes` and has `more`.
+fn recording_with(folder: &Path, holes: Vec<Hole>, more: u64) {
     let channel = |label: &str, file: &str| Channel {
         label: label.to_string(),
         source: None,
@@ -68,8 +81,8 @@ fn recording(folder: &Path) {
             channel("Stream L", "02 Stream L.wav"),
             channel("Speech 2", "03 Speech 2.wav"),
         ],
-        holes: vec![],
-        holes_left_out: 0,
+        holes,
+        holes_left_out: more,
         ended: Some(End::Stopped),
     };
     let text = serde_json::to_vec(&list).unwrap();
@@ -122,7 +135,7 @@ fn the_difference_is_told_with_the_offset_that_is_found_or_given() {
     recording(folder.path());
     let all = folder.path().to_str().unwrap();
     let (one, two) = ("Speech 1", "Stream L");
-    let same = "They are never more than 6 dB apart.";
+    let same = "No faults: nowhere do they differ by half or more.";
     for (words, begins) in [
         (["--in", all, one, two].as_slice(), "  "),
         (&["--in", all, one, two, "--later", "4800"], "      octave"),
@@ -138,10 +151,104 @@ fn the_difference_is_told_with_the_offset_that_is_found_or_given() {
     // The stream begins with a tenth of a second of silence.
     let beside = record("difference", &["--in", all, one, two, "--later", "0"]);
     let text = String::from_utf8(beside.stdout).unwrap();
-    assert!(text.contains("  at 0:00:00.0 for 0."), "{text}");
+    assert!(
+        text.contains("  at 0:00:00.000 of the first, for "),
+        "{text}"
+    );
 
     let silent = record("difference", &["--in", all, one, "Speech 2"]);
     assert!(!silent.status.success());
     let text = String::from_utf8(silent.stdout).unwrap();
     assert!(text.trim_end().ends_with("have sound in both."), "{text}");
+}
+
+/// What `sx-record difference` tells of two files with these samples.
+fn difference(one: &[i32], two: &[i32], later: &str) -> String {
+    let folder = tempfile::tempdir().unwrap();
+    let path = |name: &str| folder.path().join(name).to_str().unwrap().to_string();
+    let (first, second) = (path("a.wav"), path("b.wav"));
+    write_samples(Path::new(&first), one);
+    write_samples(Path::new(&second), two);
+    let told = record("difference", &[&first, &second, "--later", later]);
+    let text = String::from_utf8(told.stdout).unwrap();
+    assert!(told.status.success(), "{text}");
+    println!("{text}");
+    text
+}
+
+/// The frame after so many milliseconds.
+fn ms(ms: usize) -> usize {
+    ms * RATE as usize / 1000
+}
+
+#[test]
+fn a_short_dropout_and_a_click_are_faults_and_the_heaviest_is_told_first() {
+    let one: Vec<i32> = noise().take(ms(10_000)).collect();
+    let mut two = one.clone();
+    two[ms(1013)..ms(1033)].fill(0);
+    two[ms(3000)..ms(3000) + 3].fill(7_000_000);
+    two[ms(7000)..ms(8000)].fill(0);
+    let text = difference(&one, &two, "0");
+    assert!(text.contains("3 faults"), "{text}");
+    let at = |what: &str| text.find(what).unwrap_or_else(|| panic!("{what}: {text}"));
+    let first = at("at 0:00:06.99");
+    assert!(first < at("at 0:00:01.0") && first < at("at 0:00:02.99"));
+}
+
+#[test]
+fn the_time_of_a_fault_is_that_in_the_first_recording() {
+    let mut one: Vec<i32> = noise().take(ms(10_000)).collect();
+    let two = one[ms(1000)..].to_vec();
+    one[ms(5120)..ms(5170)].fill(0);
+    let text = difference(&one, &two, "-48000");
+    assert!(text.contains("at 0:00:05.1"), "{text}");
+}
+
+#[test]
+fn from_moment_to_moment_the_far_ones_count_too() {
+    let one: Vec<i32> = noise().take(ms(10_000)).collect();
+    let mut two = one.clone();
+    // By 10 dB, for more than a third of the time.
+    two[ms(6000)..].iter_mut().for_each(|x| *x = *x * 316 / 100);
+    let text = difference(&one, &two, "0");
+    assert!(text.contains(" and +9.99 dB"), "{text}");
+}
+
+#[test]
+fn what_the_recorder_lost_is_no_fault() {
+    let folder = tempfile::tempdir().unwrap();
+    let (frame, frames) = (ms(5000) as u64, ms(200) as u64);
+    let hole = Hole {
+        frame,
+        frames,
+        lost: frames,
+        why: Why::Network,
+        channels: vec![2],
+    };
+    recording_with(folder.path(), vec![hole], 0);
+    let samples: Vec<i32> = noise().take(ms(10_000)).collect();
+    write_samples(&folder.path().join("01 Speech 1.wav"), &samples);
+    let mut lost = samples.clone();
+    lost[ms(5000)..ms(5200)].fill(0);
+    write_samples(&folder.path().join("02 Stream L.wav"), &lost);
+    let all = folder.path().to_str().unwrap();
+    let told = record("difference", &["--in", all, "1", "2", "--later", "0"]);
+    let text = String::from_utf8(told.stdout).unwrap();
+    assert!(text.contains("No faults"), "{text}");
+    assert!(text.contains("are not compared"), "{text}");
+    // Of two files nobody says what was lost.
+    let text = difference(&samples, &lost, "0");
+    assert!(text.contains("1 fault,"), "{text}");
+}
+
+#[test]
+fn holes_that_are_not_listed_are_told() {
+    let folder = tempfile::tempdir().unwrap();
+    let all = folder.path().to_str().unwrap();
+    for (more, last) in [(0, "or more."), (3, "a fault may be one of them.")] {
+        recording_with(folder.path(), vec![], more);
+        let told = record("difference", &["--in", all, "1", "1", "--later", "0"]);
+        let text = String::from_utf8(told.stdout).unwrap();
+        assert!(text.trim_end().ends_with(last), "{text}");
+    }
 }

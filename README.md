@@ -49,7 +49,10 @@ be told it says so and ends with an error.
 
 `difference` is for two recordings of the same mix, such as the streams of two
 mixers. It lays them on each other and tells how their levels differ, in all, in
-every octave and from moment to moment, and when only one of them had sound.
+every octave and from moment to moment. What is left when one is taken from the
+other shows the faults, the heaviest first: dropouts from about 5 ms on, clicks,
+turned polarity, a jump in time. With `--in`, the moments in which the recorder
+itself lost frames are left out.
 
 ## The mixer
 

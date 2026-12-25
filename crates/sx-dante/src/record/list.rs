@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::io;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -123,6 +124,16 @@ impl Recording {
             })
     }
 
+    /// The stretches of frames in which some are missing in this `channel`, as
+    /// far as they are listed.
+    pub fn holes_of(&self, channel: &Channel) -> Vec<Range<u64>> {
+        let at = self.channels.iter().position(|is| is.file == channel.file);
+        (self.holes.iter())
+            .filter(|hole| at.is_some_and(|at| hole.channels.contains(&(at + 1))))
+            .map(|hole| hole.frame..hole.frame + hole.frames)
+            .collect()
+    }
+
     /// Takes over what the tracks have so far.
     pub(super) fn update(&mut self, tracks: &[Track], stretches: &[Stretch]) {
         self.frames = tracks.iter().map(Track::written).min().unwrap_or(0);
@@ -232,6 +243,9 @@ mod tests {
                 },
             ]
         );
+        let of = |channel: usize| list.holes_of(&list.channels[channel]);
+        assert_eq!(of(1), [0..4, 4..6]);
+        assert_eq!(of(2), of(1)[1..]);
         let lost: Vec<u64> = list.channels.iter().map(|channel| channel.lost).collect();
         assert_eq!(lost, [2, 4, 2]);
         list.write(folder.path()).unwrap();
