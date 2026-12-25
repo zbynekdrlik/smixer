@@ -43,7 +43,11 @@ pub fn strength(input: &Input) -> String {
             format!("LUFS, na vyladenom bode {point}. Efekty dostávajú, čo majú.")
         }
         Some(off) => {
-            let how = if off < 0.0 { "slabšie" } else { "silnejšie" };
+            let how = if off.is_sign_negative() {
+                "slabšie"
+            } else {
+                "silnejšie"
+            };
             let by = number(off.abs());
             format!("LUFS, vyladené na {point}. Do efektov ide o {by} dB {how}, než majú dostať.")
         }
@@ -56,7 +60,11 @@ pub fn sync(way: &Way) -> String {
     let comes = if way.late.abs() < 0.05 {
         "Tento zdroj prichádza načas".to_owned()
     } else {
-        let how = if way.late < 0.0 { "skôr" } else { "neskôr" };
+        let how = if way.late.is_sign_negative() {
+            "skôr"
+        } else {
+            "neskôr"
+        };
         let by = number(way.late.abs());
         format!("Tento zdroj prichádza o {by} ms {how}, než je bežné")
     };
@@ -218,6 +226,8 @@ mod tests {
         );
         assert!(sync(&way(600.0, -12.0)).contains("o 12.0 ms priveľa"));
         assert!(sync(&way(-5.0, 1.0)).contains("o 5.0 ms skôr, než"));
+        assert!(sync(&way(0.04, 1.0)).contains("načas"));
+        assert!(sync(&way(0.05, 1.0)).contains("o 0.1 ms neskôr"));
     }
 
     #[test]
@@ -256,7 +266,8 @@ mod tests {
         let strip = Place::Strip("voice".into());
         assert_eq!(whose(&strip, "VOICE"), "Má ho VOICE len pre seba.");
         assert!(takes(142.7).contains("142.7 ms"));
-        assert!(takes(0.0).contains("žiadny"));
+        assert!(takes(0.06).contains("0.1 ms"));
+        assert!(takes(0.05).contains("žiadny"));
     }
 
     #[test]
