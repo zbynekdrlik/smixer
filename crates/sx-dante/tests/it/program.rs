@@ -3,10 +3,10 @@
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus};
 
-use sx_dante::record::{End, Recording};
+use sx_dante::record::{Channel, End, Recording};
 
-use crate::recorder::{check, sound};
-use crate::{RATE, hold, sender, site, unique, until};
+use crate::recorder::{check, recorder, sound};
+use crate::{RATE, code, decode, hold, sender, site, unique, until};
 
 /// The running program. A test that fails does not leave it behind.
 struct Program(Child);
@@ -87,6 +87,113 @@ fn the_program_ends_by_itself_after_its_length() {
     assert_eq!((list.frames, list.ended), (5 * RATE, Some(End::Length)));
     // How much of the five seconds came in is up to the network's name service.
     check(&one, &list);
+}
+
+/// Played by the program and recorded again, every sample is there, and both
+/// channels are in step.
+#[test]
+fn what_the_program_plays_arrives_as_it_was_recorded() {
+    let _one = hold();
+    let folder = tempfile::tempdir().unwrap();
+    let from = folder.path().join("from");
+    std::fs::create_dir(&from).unwrap();
+    let spec = hound::WavSpec {
+        channels: 1,
+        sample_rate: RATE as u32,
+        bits_per_sample: 24,
+        sample_format: hound::SampleFormat::Int,
+    };
+    let frames = 8 * RATE;
+    // B is a second ahead of A.
+    for (file, ahead) in [("a.wav", 0), ("b.wav", RATE)] {
+        let mut wav = hound::WavWriter::create(from.join(file), spec).unwrap();
+        for n in 0..frames {
+            wav.write_sample(code(n + ahead)).unwrap();
+        }
+        wav.finalize().unwrap();
+    }
+    let channel = |label, file| Channel {
+        label: String::from(label),
+        source: None,
+        file: String::from(file),
+        lost: 0,
+    };
+    let list = Recording {
+        program: String::new(),
+        device: String::new(),
+        begun: String::new(),
+        rate: RATE as u32,
+        frames,
+        stretches: vec![],
+        channels: vec![channel("A", "a.wav"), channel("B", "b.wav")],
+        holes: vec![],
+        holes_left_out: 0,
+        ended: Some(End::Stopped),
+    };
+    let text = serde_json::to_string(&list).unwrap();
+    std::fs::write(from.join("recording.json"), text).unwrap();
+    let name = unique("player");
+    let file = folder.path().join("player.toml");
+    std::fs::write(&file, site(&name, "", &[], &["B", "A"])).unwrap();
+    let sources = ["A", "B"].map(|label| format!("{label}@{name}"));
+    let recorder = recorder(folder.path(), &sources, "");
+    let child = Command::new(env!("CARGO_BIN_EXE_sx-record"))
+        .env("RUST_LOG", "error")
+        .args(["play", "--again", "--site"])
+        .arg(&file)
+        .arg("--from")
+        .arg(&from)
+        .spawn();
+    let player = Program(child.unwrap());
+    let one = folder.path().join("one");
+    until("three seconds of both came in", || {
+        sound(&one).1.iter().all(|sound| *sound > 3 * RATE)
+    });
+    drop(player);
+    let list = recorder.stop().unwrap();
+    let [a, b] = [0, 1].map(|nth: usize| {
+        let wav = hound::WavReader::open(one.join(&list.channels[nth].file)).unwrap();
+        wav.into_samples::<i32>()
+            .map(Result::unwrap)
+            .collect::<Vec<_>>()
+    });
+    // Where both have sound they are in step, and one frame follows the other but
+    // where the player lost a block or began again.
+    let both = a.iter().zip(&b).map(|(a, b)| decode(*a).zip(decode(*b)));
+    let both: Vec<_> = both.collect();
+    let heard = both.iter().flatten().count() as u64;
+    assert!(heard > 2 * RATE, "{heard}");
+    assert!(both.iter().flatten().all(|(a, b)| *b == a + RATE));
+    let breaks = both.windows(2).filter(|two| match two {
+        [Some((one, _)), Some((next, _))] => *next != one + 1 && *next != 0,
+        _ => false,
+    });
+    assert_eq!(breaks.count(), 0);
+    let twice = both.iter().flatten().filter(|(a, _)| *a == 0).count();
+    println!("{heard} frames, {twice} beginnings");
+}
+
+/// Played once, the program ends by itself.
+#[test]
+fn a_recording_is_played_once_and_the_program_ends() {
+    let _one = hold();
+    let folder = tempfile::tempdir().unwrap();
+    let source = unique("source");
+    let device = sender(folder.path(), &source, "");
+    let mut child = program(folder.path(), &format!("A@{source}"), &["--for", "2s"]);
+    assert!(child.ended().success());
+    device.stop().unwrap();
+    let (one, _) = recording(folder.path()).unwrap();
+    let file = folder.path().join("player.toml");
+    std::fs::write(&file, site(&unique("player"), "", &[], &["In 1"])).unwrap();
+    let child = Command::new(env!("CARGO_BIN_EXE_sx-record"))
+        .env("RUST_LOG", "error")
+        .args(["play", "--site"])
+        .arg(&file)
+        .arg("--from")
+        .arg(&one)
+        .spawn();
+    assert!(Program(child.unwrap()).ended().success());
 }
 
 /// Ctrl-C, and what a service manager sends.
