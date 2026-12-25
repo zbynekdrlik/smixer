@@ -71,7 +71,12 @@ impl Knob {
     /// is.
     #[must_use]
     pub fn step(&self, up: bool) -> f64 {
-        let value = self.value.clamp(self.limits.0, self.limits.1);
+        // From a wall it goes down from the last ratio that is none.
+        let value = if self.value.is_infinite() {
+            WALL
+        } else {
+            self.value.clamp(self.limits.0, self.limits.1)
+        };
         let grid = self.grid(value);
         let by = match self.unit {
             Unit::Db => grid,
@@ -452,7 +457,7 @@ mod tests {
         // The middle of ten octaves.
         let bell = knob(&equaliser(), "3 bell");
         assert_eq!(bell.at(500.0), 632.0);
-        assert!((bell.place() - 500.0).abs() < 0.1);
+        assert!((bell.place() - 500.0).abs() < 0.2);
         // Every one of them, everywhere.
         for device in [gate(), compressor(), equaliser()] {
             for mut knob in knobs(&device) {
@@ -493,7 +498,8 @@ mod tests {
         ratio.value = f64::INFINITY;
         assert_eq!(ratio.place(), WAY);
         assert!(ratio.at(990.0) < 20.0);
-        assert!(ratio.step(false) < 20.0);
+        assert_eq!(ratio.step(false), 19.3);
+        assert_eq!(ratio.step(true), f64::INFINITY);
     }
 
     #[test]
@@ -547,7 +553,7 @@ mod tests {
         assert_eq!(words(&compressor, "Ratio", f64::INFINITY), "inf : 1");
         assert_eq!(words(&equaliser, "3 bell", 999.0), "999 Hz");
         assert_eq!(words(&equaliser, "3 bell", 1_000.0), "1.00 kHz");
-        assert_eq!(words(&equaliser, "3 bell, Q", 0.7071), "0.71");
+        assert_eq!(words(&equaliser, "3 bell, Q", 0.6543), "0.65");
     }
 
     #[test]

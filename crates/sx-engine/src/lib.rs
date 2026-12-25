@@ -33,8 +33,8 @@ pub use site::{
 };
 pub use state::{fader, state_for};
 pub use sx_proto::{
-    DeviceSet, FADER_MAX_DB, FADER_MIN_DB, InsertId, LISTEN_OUTPUTS, Listen, Place, STREAM_OUTPUTS,
-    SourceState, State, StripState, SubmasterState,
+    DeviceSet, FADER_MAX_DB, FADER_MIN_DB, Fader, InsertId, LISTEN_OUTPUTS, Listen, Place,
+    STREAM_OUTPUTS, SourceState, State, StripState, SubmasterState,
 };
 
 use control::Network;
@@ -202,6 +202,7 @@ pub fn build(
             line: Delay::new(rate, longest, block),
             inserts,
             gain: gain_ramp(rate, *gain),
+            input: Stereo::new(block),
             sound: Stereo::new(block),
         });
     }
@@ -248,6 +249,7 @@ pub fn build(
             inserts,
             sides: set.sides.map(|side| gain_ramp(rate, side)),
             submaster,
+            input: Stereo::new(block),
             sound: Stereo::new(block),
         });
     }

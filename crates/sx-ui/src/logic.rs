@@ -481,6 +481,7 @@ mod tests {
             muted: false,
             source: "radio".into(),
             sources: [("radio".to_owned(), changed)].into(),
+            point_lufs: None,
         };
         state.strips.insert("voice".into(), voice);
         state
@@ -710,7 +711,10 @@ mod tests {
     #[test]
     fn inserts_have_short_names() {
         let speech = &desk().submasters[0].inserts[0];
-        assert_eq!(inside(&[speech.clone()], 1), "behind comp 2 and limit");
+        assert_eq!(
+            inside(std::slice::from_ref(speech), 1),
+            "behind comp 2 and limit"
+        );
         assert_eq!(short("Plain"), "Plain");
         let found = chain(
             &status(),

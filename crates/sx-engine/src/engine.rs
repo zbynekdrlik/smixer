@@ -155,6 +155,8 @@ pub(crate) struct Strip {
     pub inserts: Vec<Box<dyn Insert>>,
     pub sides: [Ramp; 2],
     pub submaster: usize,
+    /// The chosen source as it comes to the inserts.
+    pub input: Stereo,
     /// The sound before the fader.
     pub sound: Stereo,
 }
@@ -165,6 +167,8 @@ pub(crate) struct Submaster {
     pub line: Delay,
     pub inserts: Vec<Box<dyn Insert>>,
     pub gain: Ramp,
+    /// The sound as it comes to the inserts.
+    pub input: Stereo,
     /// The sound before the fader.
     pub sound: Stereo,
 }
@@ -216,9 +220,10 @@ pub(crate) fn latency(inserts: &[Box<dyn Insert>]) -> i64 {
     inserts.iter().map(|insert| insert.latency() as i64).sum()
 }
 
-/// How many sounds are measured: every strip and submaster, and the stream.
+/// How many sounds are measured: every strip and submaster before its fader and
+/// as it comes to its inserts, and the stream.
 pub(crate) fn measured(strips: usize, submasters: usize) -> usize {
-    strips + submasters + 1
+    2 * (strips + submasters) + 1
 }
 
 fn amplify([left, right]: [&mut [f64]; 2], gain: &mut Ramp) {
@@ -251,11 +256,15 @@ fn highest([left, right]: [&[f64]; 2]) -> [f64; 2] {
 }
 
 impl Source {
-    fn process(&mut self, start: u64, wait: i64, around: Around<'_>) {
+    /// `input` gets the sound as it comes to the inserts.
+    fn process(&mut self, start: u64, wait: i64, input: Option<&mut Stereo>, around: Around<'_>) {
         let frames = around.frames;
         self.line.set_wait(usize::try_from(wait).unwrap_or(0));
         self.line.process(start, self.sound.first_mut(frames));
         amplify(self.sound.first_mut(frames), &mut self.trim);
+        if let Some(input) = input {
+            input.take(&self.sound, frames);
+        }
         around.run(&mut self.inserts, &mut self.sound, None);
     }
 }
@@ -442,7 +451,8 @@ impl Engine {
                     broken: &shared.broken,
                     tap: behind.map(|behind| (behind, &mut *headphones)),
                 };
-                source.process(start, room - source.late, around);
+                let input = (nth == strip.chosen).then_some(&mut strip.input);
+                source.process(start, room - source.late, input, around);
                 said.peak.add(highest(source.sound.first(frames)));
             }
             strip.choose(frames);
@@ -481,6 +491,7 @@ impl Engine {
             let line = &mut submaster.line;
             line.set_wait(usize::try_from(self.plan.held(own)).unwrap_or(0));
             line.process(start, submaster.sound.first_mut(frames));
+            submaster.input.take(&submaster.sound, frames);
             let Some(said) = shared.submasters.get(place) else {
                 continue;
             };
@@ -536,7 +547,8 @@ impl Engine {
     }
 
     /// Hands the sound that is measured to the thread that measures it, frame
-    /// by frame: left and right of every strip, every submaster, the stream.
+    /// by frame: left and right of every strip and every submaster, the same as
+    /// they come to their inserts, and the stream.
     fn measure(&mut self, frames: usize) {
         let sounds = measured(self.strips.len(), self.submasters.len());
         let Ok(mut room) = self.meters.write_chunk(frames * sounds * 2) else {
@@ -546,12 +558,20 @@ impl Engine {
         };
         let strips = self.strips.iter().map(|s| &s.sound);
         let submasters = self.submasters.iter().map(|s| &s.sound);
-        let all = strips.chain(submasters).chain([&self.stream]);
+        let strip_inputs = self.strips.iter().map(|s| &s.input);
+        let submaster_inputs = self.submasters.iter().map(|s| &s.input);
+        let inputs = strip_inputs.chain(submaster_inputs);
+        let all = strips.chain(submasters).chain(inputs).chain([&self.stream]);
         let (first, second) = room.as_mut_slices();
+        // The ring holds whole frames, so none is cut in two.
+        let cut = first.len() / (sounds * 2);
         for (place, side) in all.flat_map(|sound| sound.first(frames)).enumerate() {
-            let slots = first.iter_mut().chain(second.iter_mut());
-            for (slot, sample) in slots.skip(place).step_by(sounds * 2).zip(side) {
-                *slot = *sample as f32;
+            let (early, late) = side.split_at(cut.min(side.len()));
+            for (slots, samples) in [(&mut *first, early), (&mut *second, late)] {
+                let slots = slots.iter_mut().skip(place).step_by(sounds * 2);
+                for (slot, sample) in slots.zip(samples) {
+                    *slot = *sample as f32;
+                }
             }
         }
         room.commit_all();

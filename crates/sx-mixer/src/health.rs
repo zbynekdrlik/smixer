@@ -225,10 +225,12 @@ mod tests {
             muted: false,
             source: "cable".into(),
             sources: Default::default(),
+            point_lufs: None,
         };
         let submaster = SubmasterState {
             fader_db: 0.0,
             muted: false,
+            point_lufs: None,
         };
         state.strips.insert("voice".into(), strip);
         state.submasters.insert("speech".into(), submaster);

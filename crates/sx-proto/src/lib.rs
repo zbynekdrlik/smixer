@@ -23,8 +23,8 @@ pub use desk::{Desk, Fader, InsertId, InsertView, Place, SourceView, StripView, 
 pub use message::{FromEngine, PROTO, ToEngine};
 pub use page::{Ask, EngineView, ServerView, ToPage};
 pub use state::{
-    DeviceSet, FADER_MAX_DB, FADER_MIN_DB, LATE_MS, Listen, SourceState, State, StripState,
-    SubmasterState, TRIM_DB,
+    DeviceSet, FADER_MAX_DB, FADER_MIN_DB, LATE_MS, Listen, POINT_LUFS, SourceState, State,
+    StripState, SubmasterState, TRIM_DB,
 };
 pub use status::{
     ChainState, ChainStatus, DanteStatus, DeviceState, Health, LISTEN_OUTPUTS, Receiving,

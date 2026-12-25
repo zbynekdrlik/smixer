@@ -3,8 +3,8 @@
 use std::collections::BTreeMap;
 
 use sx_proto::{
-    DeviceSet, FADER_MAX_DB, FADER_MIN_DB, LATE_MS, Listen, SourceState, State, StripState,
-    SubmasterState, TRIM_DB,
+    DeviceSet, FADER_MAX_DB, FADER_MIN_DB, LATE_MS, Listen, POINT_LUFS, SourceState, State,
+    StripState, SubmasterState, TRIM_DB,
 };
 
 use crate::site::{Site, SiteError, SourceSite, StripSite, within};
@@ -34,6 +34,11 @@ pub(crate) fn as_set(source: &SourceSite, strip: Option<&StripState>) -> (f64, f
         set.trim_db.unwrap_or(source.trim_db),
         set.late_ms.unwrap_or(source.late_ms),
     )
+}
+
+/// A point that was saved, when it is a possible one.
+fn point(saved: Option<f64>) -> Option<f64> {
+    saved.filter(|lufs| within(String::new, "", *lufs, POINT_LUFS).is_ok())
 }
 
 /// What was saved for the sources `strip` has, as far as it is a possible
@@ -82,6 +87,7 @@ pub fn state_for(site: &Site, saved: &State) -> State {
             muted: true,
             source: first.unwrap_or_default(),
             sources: BTreeMap::new(),
+            point_lufs: None,
         };
         if let Some(saved) = saved.strips.get(&strip.id) {
             if let Ok(db) = fader_db(String::new, saved.fader_db) {
@@ -95,6 +101,7 @@ pub fn state_for(site: &Site, saved: &State) -> State {
                 state.source.clone_from(&saved.source);
             }
             state.sources = sources(strip, saved);
+            state.point_lufs = point(saved.point_lufs);
         }
         (strip.id.clone(), state)
     });
@@ -105,11 +112,13 @@ pub fn state_for(site: &Site, saved: &State) -> State {
                 Some(SubmasterState {
                     fader_db: fader_db(String::new, saved.fader_db).ok()?,
                     muted: saved.muted,
+                    point_lufs: point(saved.point_lufs),
                 })
             })
             .unwrap_or(SubmasterState {
                 fader_db: 0.0,
                 muted: true,
+                point_lufs: None,
             });
         (submaster.id.clone(), state)
     });
@@ -187,13 +196,15 @@ mod tests {
                 muted: true,
                 source: "cable".into(),
                 sources: BTreeMap::new(),
+                point_lufs: None,
             }
         );
         assert_eq!(
             state.submasters["speech"],
             SubmasterState {
                 fader_db: 0.0,
-                muted: true
+                muted: true,
+                point_lufs: None,
             }
         );
         assert_eq!(state.listen, Listen::Stream);
@@ -216,6 +227,7 @@ mod tests {
                         late_ms: Some(-3.0),
                     },
                 )]),
+                point_lufs: Some(-23.0),
             },
         );
         saved
@@ -226,6 +238,7 @@ mod tests {
             SubmasterState {
                 fader_db: 1.0,
                 muted: false,
+                point_lufs: Some(-60.0),
             },
         );
         saved.listen = Listen::Strip("voice".into());
@@ -368,11 +381,13 @@ mod tests {
                     },
                 ),
             ]),
+            point_lufs: Some(0.1),
         };
         let speech = saved.submasters.get_mut("speech").unwrap();
         *speech = SubmasterState {
             fader_db: f64::NAN,
             muted: false,
+            point_lufs: Some(-20.0),
         };
         assert_eq!(
             state_for(&site(), &saved),

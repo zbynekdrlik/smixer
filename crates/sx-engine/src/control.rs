@@ -14,8 +14,8 @@ use crate::state::{as_set, fader, fader_db};
 use crate::{Surroundings, frames, look_ahead};
 use sx_dsp::DeviceSettings;
 use sx_proto::{
-    DeviceSet, InsertId, LATE_MS, Listen, Place, SourceState, State, StripState, SubmasterState,
-    TRIM_DB,
+    DeviceSet, Fader, InsertId, LATE_MS, Listen, POINT_LUFS, Place, SourceState, State, StripState,
+    SubmasterState, TRIM_DB,
 };
 
 /// Why something was not changed.
@@ -402,6 +402,28 @@ impl Control {
         self.set_source(strip, source, |set, site| {
             set.trim_db = Some(db).filter(|db| *db != site.trim_db);
         })
+    }
+
+    /// Keeps `lufs` as what the inserts of a strip or a submaster are tuned for,
+    /// or forgets it. It changes nothing of the sound.
+    ///
+    /// # Errors
+    ///
+    /// Fails when there is no such strip or submaster or the value is out of
+    /// range.
+    pub fn set_point(&mut self, of: &Fader, lufs: Option<f64>) -> Result<(), ChangeError> {
+        let who = || match of {
+            Fader::Strip(id) => format!("the strip {id:?}"),
+            Fader::Submaster(id) => format!("the submaster {id:?}"),
+        };
+        let lufs = lufs
+            .map(|lufs| within(who, "a loudness (LUFS) at the inserts of", lufs, POINT_LUFS))
+            .transpose()?;
+        match of {
+            Fader::Strip(id) => self.strip(id)?.point_lufs = lufs,
+            Fader::Submaster(id) => self.submaster(id)?.point_lufs = lufs,
+        }
+        Ok(())
     }
 
     /// Says how much later than the others a source arrives.

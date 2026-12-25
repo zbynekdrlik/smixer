@@ -11,7 +11,7 @@ use common::{
     rig, site, try_rig,
 };
 use sx_dsp::{CompressorSettings, DeviceSettings};
-use sx_engine::{ChangeError, DeviceSet, InsertId, Listen, Place, State, StripState};
+use sx_engine::{ChangeError, DeviceSet, Fader, InsertId, Listen, Place, State, StripState};
 
 /// The media time at which a moment is heard: the block it leaves in carries
 /// the time of its inputs.
@@ -383,6 +383,7 @@ fn faders_pans_and_trims_do_what_they_say() {
             muted: false,
             source: "cable".into(),
             sources: Default::default(),
+            point_lufs: None,
         },
     );
     state.submasters.get_mut("speech").unwrap().fader_db = -20.0;
@@ -1082,6 +1083,84 @@ fn levels_and_loudness_are_told() {
     same(peaks.stream[0], level / 10.0);
     same(peaks.limiter, 1.0);
     assert_eq!(rig.control.take_peaks().stream, [0.0; 2]);
+}
+
+#[test]
+fn how_loud_a_sound_comes_to_its_inserts_is_told_too() {
+    let mut site = site();
+    let double = || insert("double");
+    site.strips[0].sources[0].inserts = vec![double()];
+    site.strips[0].sources[0].trim_db = 2.0;
+    site.strips[0].inserts = vec![double()];
+    site.submasters[1].inserts = vec![double()];
+    let mut rig = rig(&site, &[]);
+    rig.control.set_strip_fader("voice", -20.0).unwrap();
+    let sine = |db: f64, at: u64| {
+        10_f64.powf(db / 20.0) * (std::f64::consts::TAU * at as f64 / 96.0).sin()
+    };
+    let sound = |input: &str, at: u64| match input {
+        "Voice" => sine(-22.0, at),
+        "Radio" => sine(-31.0, at),
+        _ => 0.0,
+    };
+    let told = |rig: &mut common::Rig| {
+        let mut loud = rig.loudness.update().unwrap();
+        for _ in 0..40 {
+            let end = rig.at + 9_600;
+            rig.run(end, &sound);
+            loud = rig.loudness.update().unwrap();
+        }
+        let loud = [
+            loud.strip_inputs[0],
+            loud.strips[0],
+            loud.submaster_inputs[1],
+            loud.submasters[1],
+        ];
+        loud.map(|loud| loud.short_term.map(f64::round))
+    };
+    // Behind the trim and before the first of the inserts, of the strip and of
+    // the submaster; behind the last of them.
+    assert_eq!(told(&mut rig), [-20.0, -8.0, -28.0, -22.0].map(Some));
+    // A muted strip tells it too, and always of the source that is heard.
+    rig.control.mute_strip("voice", true).unwrap();
+    rig.control.choose("voice", "radio").unwrap();
+    assert_eq!(told(&mut rig), [Some(-31.0), Some(-25.0), None, None]);
+}
+
+#[test]
+fn what_the_inserts_are_tuned_for_is_kept_and_moves_nothing() {
+    let mut rig = rig(&site(), &[]);
+    rig.run(200_000, &|_, _| 0.125);
+    let before = rig.stream(199_000);
+    assert!(before[0] > 0.1, "{before:?}");
+    let (voice, room) = (
+        Fader::Strip("voice".into()),
+        Fader::Submaster("room".into()),
+    );
+    rig.control.set_point(&voice, Some(-23.5)).unwrap();
+    rig.control.set_point(&room, Some(-60.0)).unwrap();
+    for (of, lufs, said) in [
+        (&voice, Some(0.1), "at the inserts of 0.1"),
+        (&room, Some(-60.1), "the submaster \"room\""),
+        (&voice, Some(f64::NAN), "the strip \"voice\""),
+        (&Fader::Strip("room".into()), None, "there is no strip"),
+        (
+            &Fader::Submaster("voice".into()),
+            Some(-20.0),
+            "there is no submaster",
+        ),
+    ] {
+        let error = rig.control.set_point(of, lufs).unwrap_err().to_string();
+        assert!(error.contains(said), "{error:?} does not say {said:?}");
+    }
+    let state = rig.control.state();
+    assert_eq!(state.strips["voice"].point_lufs, Some(-23.5));
+    assert_eq!(state.submasters["room"].point_lufs, Some(-60.0));
+    assert_eq!(state.strips["band"].point_lufs, None);
+    rig.run(210_000, &|_, _| 0.125);
+    assert_eq!(rig.stream(209_000), before);
+    rig.control.set_point(&voice, None).unwrap();
+    assert_eq!(rig.control.state().strips["voice"].point_lufs, None);
 }
 
 #[test]

@@ -44,7 +44,12 @@ pub struct SoundValues {
     /// The same before the fader, pan and mute; nothing from an engine that
     /// does not tell it yet, and for the stream, which has no fader.
     pub before: Option<[f32; 2]>,
+    /// Before the fader, behind the inserts.
     pub loud: Loud,
+    /// As it comes to the inserts: of a strip the chosen source behind its
+    /// trim, of a submaster the sum of its strips. Nothing for the stream, and
+    /// from an engine older than 0.9.
+    pub input: Loud,
 }
 
 /// Loudness in LUFS; nothing for silence and before enough was heard.

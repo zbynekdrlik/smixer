@@ -14,6 +14,8 @@ pub const FADER_MAX_DB: f64 = 6.0;
 pub const FADER_MIN_DB: f64 = -90.0;
 /// What a source's level may be corrected by.
 pub const TRIM_DB: (f64, f64) = (-60.0, 40.0);
+/// What a strip's or a submaster's plug-ins may be tuned for, in LUFS.
+pub const POINT_LUFS: (f64, f64) = (-60.0, 0.0);
 /// How much later or earlier than the others a source may arrive.
 pub const LATE_MS: (f64, f64) = (-1000.0, 5000.0);
 
@@ -54,6 +56,10 @@ pub struct StripState {
     /// file says.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub sources: BTreeMap<String, SourceState>,
+    /// How loud the sound shall come to its inserts, in LUFS: what they were
+    /// tuned for. Nothing: nobody said it yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub point_lufs: Option<f64>,
 }
 
 /// What was set on a source; the site file says the rest.
@@ -73,6 +79,9 @@ pub struct SubmasterState {
     /// In dB, [`FADER_MIN_DB`] being closed.
     pub fader_db: f64,
     pub muted: bool,
+    /// As [`StripState::point_lufs`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub point_lufs: Option<f64>,
 }
 
 /// What the operator's headphones get.

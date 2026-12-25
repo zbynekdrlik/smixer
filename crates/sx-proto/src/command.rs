@@ -36,6 +36,12 @@ pub enum Command {
         source: String,
         db: f64,
     },
+    /// Keeps how loud the sound comes to a strip's or a submaster's inserts when
+    /// they do what they were tuned for, in LUFS; nothing forgets it.
+    Point {
+        of: Fader,
+        lufs: Option<f64>,
+    },
     /// Says how much later than the others a source arrives.
     Late {
         strip: String,
