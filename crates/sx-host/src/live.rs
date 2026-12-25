@@ -14,6 +14,7 @@ use crate::chain::{Chain, HostError, Plugin, Sound};
 use crate::cover::Cover;
 use crate::gather::{Gather, Quantum, Single, is_sound, to_single};
 use crate::keeper::{self, Keeper};
+use crate::room::Room;
 
 /// Frames handed to the plug-ins at once, unless there is a reason for another
 /// number.
@@ -64,7 +65,8 @@ impl LiveChain {
     /// blocks given to [`process`](Insert::process) should not be longer than
     /// that: the plug-ins would get several quanta at once and have less time
     /// for each. `application` is the executable that calls
-    /// [`run_if_helper`](crate::run_if_helper).
+    /// [`run_if_helper`](crate::run_if_helper), and `room` is where the process
+    /// runs, also after a new start.
     ///
     /// # Errors
     ///
@@ -75,13 +77,14 @@ impl LiveChain {
         plugins: &[Plugin],
         rate: u32,
         quantum: usize,
+        room: &Room,
     ) -> Result<(Self, Keeper), HostError> {
         let sound = Sound {
             rate,
             block: quantum,
             live: true,
         };
-        let mut chain = Chain::start(application, plugins, sound, &keeper::timeouts())?;
+        let mut chain = Chain::start(application, plugins, sound, &keeper::timeouts(), room)?;
         let snapshot = chain.inner.snapshot()?.slots;
         // The dry sound is ours, not plughost's `Fallback::Dry`: plughost plays
         // the plug-ins as soon as they run again, when their own delays are

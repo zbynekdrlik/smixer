@@ -135,10 +135,7 @@ mod tests {
             });
             assert_eq!(
                 quanta,
-                [
-                    vec![0.0, 0.0, sent[0], sent[1]],
-                    sent[2..6].to_vec(),
-                ]
+                [vec![0.0, 0.0, sent[0], sent[1]], sent[2..6].to_vec(),]
             );
             assert_eq!(left[..4], [0.0; 4]);
             assert_eq!(left[4..], sent[..5]);

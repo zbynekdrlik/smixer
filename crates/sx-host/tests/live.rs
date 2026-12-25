@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use assert_no_alloc::{AllocDisabler, violation_count};
 use sx_dsp::Insert;
 use sx_host::{
-    Event, Failure, HostError, Keeper, LiveChain, Plugin, SavedState, Status, SteadyChain,
+    Event, Failure, HostError, Keeper, LiveChain, Plugin, Room, SavedState, Status, SteadyChain,
 };
 use sx_testplug::{CRASH, HANG, LONGER, RESTLESS, SPOIL, Settings, stall};
 
@@ -135,11 +135,15 @@ struct Run {
 
 impl Run {
     fn open(settings: &[Settings]) -> Self {
+        Self::open_in(&Room::default(), settings)
+    }
+
+    fn open_in(room: &Room, settings: &[Settings]) -> Self {
         let alone = ALONE.lock().unwrap_or_else(PoisonError::into_inner);
         let folder = tempfile::tempdir().expect("a folder");
         let plugins = plugins(folder.path(), settings);
         let (chain, keeper) =
-            LiveChain::open(helper(), &plugins, RATE, QUANTUM).expect("the chain starts");
+            LiveChain::open(helper(), &plugins, RATE, QUANTUM, room).expect("the chain starts");
         Self {
             plugins,
             chain,
@@ -553,6 +557,36 @@ fn a_crash_leaves_the_dry_sound_until_the_plug_in_is_back() {
     failure(CRASH, Failure::Crashed, 4);
 }
 
+/// Where a process runs, as Windows itself says it: its processors, one bit
+/// each, and its priority.
+#[cfg(windows)]
+fn runs_where(process: u32) -> String {
+    let ask =
+        format!("$p = Get-Process -Id {process}; \"$($p.ProcessorAffinity) $($p.PriorityClass)\"");
+    let told = std::process::Command::new("powershell.exe")
+        .args(["-NoProfile", "-Command", &ask])
+        .output()
+        .expect("PowerShell runs");
+    String::from_utf8_lossy(&told.stdout).trim().to_string()
+}
+
+#[cfg(windows)]
+#[test]
+fn the_process_runs_where_it_is_told_after_a_crash_too() {
+    use sx_host::Priority;
+
+    let room = Room::new(Some(&[0]), Some(Priority::BelowNormal)).expect("it can be");
+    let mut run = Run::open_in(&room, &[QUARTER]);
+    let first = run.keeper().status().process.expect("it runs");
+    assert_eq!(runs_where(first), "1 BelowNormal");
+    run.until_plugins();
+    run.fail(CRASH, 1);
+    run.until_back(1);
+    let second = run.keeper().status().process.expect("it runs again");
+    assert_ne!(first, second);
+    assert_eq!(runs_where(second), "1 BelowNormal");
+}
+
 #[test]
 fn a_hang_leaves_the_dry_sound_until_the_plug_in_is_back() {
     failure(HANG, Failure::Hung, 4);
@@ -730,7 +764,7 @@ fn a_delay_too_long_to_make_up_for_is_refused() {
         ..QUARTER
     };
     let plugins = plugins(folder.path(), &[settings]);
-    let opened = LiveChain::open(helper(), &plugins, RATE, QUANTUM);
+    let opened = LiveChain::open(helper(), &plugins, RATE, QUANTUM, &Room::default());
     let frames = ADDED + settings.delay as usize;
     assert!(matches!(opened, Err(HostError::TooLong { frames: told }) if told == frames));
 }
