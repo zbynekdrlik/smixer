@@ -34,6 +34,9 @@ pub(crate) fn change(control: &mut Control, command: &Command) -> Option<Result<
         } => control.set_device(insert, settings.clone(), *on),
         Command::MeasureAgain
         | Command::Plugins { .. }
+        | Command::SaveTuning
+        | Command::Compare { .. }
+        | Command::UseSaved
         | Command::Window { .. }
         | Command::Power { .. }
         | Command::End => return None,

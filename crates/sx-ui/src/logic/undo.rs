@@ -75,6 +75,9 @@ pub fn back(
         | Command::Pan { .. }
         | Command::Listen { .. }
         | Command::MeasureAgain
+        | Command::SaveTuning
+        | Command::Compare { .. }
+        | Command::UseSaved
         | Command::Window { .. }
         | Command::Power { .. }
         | Command::End => return None,

@@ -41,6 +41,23 @@ pub struct Status {
     pub waits_ms: Vec<Vec<f64>>,
     /// What the sound of every strip waits behind its fader, in milliseconds.
     pub held_ms: Vec<f64>,
+    /// Nothing from an engine that cannot save a tuning.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tuning: Option<TuningStatus>,
+}
+
+/// The saved [`crate::Tuning`] and the one of now.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TuningStatus {
+    /// When it was saved, in seconds since 1970; nothing: never.
+    pub saved_at: Option<u64>,
+    /// The one of now is another one.
+    pub differs: bool,
+    /// The saved one is heard.
+    pub is_saved: bool,
+    /// It was asked for, and its plug-ins are loaded.
+    pub is_coming: bool,
 }
 
 /// The channels of [`DanteStatus::send`] with the stream, left and right.

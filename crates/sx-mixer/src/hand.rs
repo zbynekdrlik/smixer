@@ -8,20 +8,22 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use rtrb::Producer;
 use sx_engine::PluginsSite;
 use sx_host::{Event, Failure, HostError, Keeper, LiveChain, Plugin, SavedState, Setting};
 use sx_proto::{ChainState, ChainStatus, InsertId, WindowView};
 use sx_window::answers::{self, Answers};
 
 use crate::keep::replace;
-use crate::running::Places;
-use crate::seat::Seat;
+use crate::running::{BLOCK, Places};
+use crate::seat::{Heard, Seat, Way};
 
 /// How often the chain is looked at.
 const LOOK: Duration = Duration::from_millis(100);
 /// How often the settings are saved while a window is open.
 const SAVE: Duration = Duration::from_secs(30);
+/// So long the plug-ins with the saved settings get the sound before they may be
+/// heard, besides their own delay: a compressor has to find its place.
+const WARM: Duration = Duration::from_secs(1);
 /// Plug-ins that did not start are tried again after this long, and then twice
 /// as long after every further failure, up to [`LONGEST`].
 const AGAIN: Duration = Duration::from_secs(2);
@@ -39,16 +41,32 @@ enum Ask {
         open: bool,
         answer: Answer,
     },
+    /// Keep the settings of now to compare with.
+    Save(Answer),
+    /// Have the plug-ins with the saved settings ready to be heard.
+    Prepare(Answer),
+    /// They are not needed any more.
+    Release,
+    /// They, and their settings, take the place of those of now.
+    Adopt,
 }
 
 /// What is known of a chain.
 #[derive(Default)]
 struct Known {
-    /// `None` until the plug-ins have started for the first time.
-    keeper: Option<Arc<Keeper>>,
+    /// In the places they have in the sound. Nobody is there until the plug-ins
+    /// have started for the first time.
+    keepers: [Option<Arc<Keeper>>; 2],
+    /// The place of those with the settings of now.
+    now: usize,
     /// They are wanted.
     on: bool,
+    /// Of those that are heard.
     status: sx_host::Status,
+    /// Quanta that were missed, by whomever.
+    missed: u64,
+    /// The saved settings are other ones than those of now.
+    differs: bool,
     /// The one that is open.
     window: Option<WindowView>,
     /// They cannot be started; it is tried again.
@@ -66,6 +84,7 @@ pub struct Hand {
     rate: u32,
     known: Arc<Mutex<Known>>,
     asks: Option<Sender<Ask>>,
+    heard: Heard,
     /// Ends when the plug-ins were tried for the first time.
     tried: Receiver<()>,
     thread: Option<JoinHandle<()>>,
@@ -122,7 +141,8 @@ pub fn open(
     places: &Places,
 ) -> io::Result<(Seat<LiveChain>, Hand)> {
     let rate = setting.rate;
-    let (way, seat) = Seat::new(rate);
+    let (way, seat) = Seat::new(rate, BLOCK);
+    let heard = way.heard();
     let known = Arc::new(Mutex::new(Known {
         on,
         ..Known::default()
@@ -135,9 +155,12 @@ pub fn open(
         setting,
         places: places.clone(),
         way,
-        keeper: None,
         files: Vec::new(),
-        saved: Vec::new(),
+        compared: Vec::new(),
+        now: None,
+        saved: None,
+        coming: None,
+        missed: 0,
         touched: None,
         known: Arc::clone(&known),
     };
@@ -149,6 +172,7 @@ pub fn open(
         rate,
         known,
         asks: Some(asks),
+        heard,
         tried,
         thread: Some(thread),
     };
@@ -166,7 +190,7 @@ impl Hand {
     pub fn set_on(&self, on: bool) {
         let mut known = lock(&self.known);
         known.on = on;
-        if let Some(keeper) = &known.keeper {
+        for keeper in known.keepers.iter().flatten() {
             keeper.set_on(on);
         }
     }
@@ -174,11 +198,50 @@ impl Hand {
     /// Opens or closes a plug-in's window. The answer comes from another
     /// thread.
     pub fn window(&self, plugin: usize, open: bool, answer: Answer) {
-        let ask = Ask::Window {
+        self.ask(Ask::Window {
             plugin,
             open,
             answer,
-        };
+        });
+    }
+
+    /// Keeps the settings of now to compare with. The answer comes from another
+    /// thread, as the next one.
+    pub fn save(&self, answer: Answer) {
+        self.ask(Ask::Save(answer));
+    }
+
+    /// Has the saved settings ready to be heard, if they are other ones: in
+    /// plug-ins beside those of now.
+    pub fn prepare(&self, answer: Answer) {
+        self.ask(Ask::Prepare(answer));
+    }
+
+    /// Lets the plug-ins with the saved settings be heard, if there are such, or
+    /// those of now.
+    pub fn hear(&self, saved: bool) {
+        let known = lock(&self.known);
+        let other = 1 - known.now;
+        let there = saved && known.keepers[other].is_some();
+        self.heard.set(if there { other } else { known.now });
+    }
+
+    /// The saved settings are not needed soon. Only while they are not heard.
+    pub fn release(&self) {
+        self.ask(Ask::Release);
+    }
+
+    /// The saved settings, which are heard, become those of now.
+    pub fn adopt(&self) {
+        self.ask(Ask::Adopt);
+    }
+
+    /// Whether the saved settings are other ones than those of now.
+    pub fn differs(&self) -> bool {
+        lock(&self.known).differs
+    }
+
+    fn ask(&self, ask: Ask) {
         // The thread ends only after this sender.
         if let Some(asks) = &self.asks {
             let _ = asks.send(ask);
@@ -202,7 +265,7 @@ impl Hand {
             latency_ms: known.status.latency as f64 * 1000.0 / f64::from(self.rate),
             problem: known.problem.clone(),
             restarts: known.restarts,
-            missed: known.status.missed,
+            missed: known.missed,
             window: known.window,
         }
     }
@@ -213,7 +276,7 @@ impl Drop for Hand {
         self.asks = None;
         // Plug-ins that are just being tried have nothing to save, and may take
         // a minute: that thread ends by itself.
-        let runs = lock(&self.known).keeper.is_some();
+        let runs = lock(&self.known).keepers.iter().any(Option::is_some);
         if let Some(thread) = self.thread.take().filter(|_| runs)
             && thread.join().is_err()
         {
@@ -222,21 +285,43 @@ impl Drop for Hand {
     }
 }
 
+/// The plug-ins in a process of their own.
+struct Side {
+    /// Where they are in the sound.
+    place: usize,
+    /// It starts them again by itself.
+    keeper: Arc<Keeper>,
+    settings: Vec<Option<SavedState>>,
+}
+
 struct Watch {
     id: InsertId,
     site: PluginsSite,
     setting: Setting,
     places: Places,
     /// To the chain's place in the sound.
-    way: Producer<LiveChain>,
-    /// `None` until the plug-ins have started for the first time. After that it
-    /// starts them again by itself.
-    keeper: Option<Arc<Keeper>>,
+    way: Way<LiveChain>,
+    /// Where the settings of now are kept.
     files: Vec<PathBuf>,
-    saved: Vec<Option<SavedState>>,
+    /// The settings to compare with, of the plug-ins that have such.
+    compared: Vec<Option<SavedState>>,
+    /// With the settings of now. `None` until the plug-ins have started for the
+    /// first time.
+    now: Option<Side>,
+    /// With the saved ones, while somebody compares.
+    saved: Option<Side>,
+    /// When the saved ones may be heard, and who waits for it.
+    coming: Option<(Instant, Answer)>,
+    /// What those missed that are gone.
+    missed: u64,
     /// Since when a window may have changed something that is not saved.
     touched: Option<Instant>,
     known: Arc<Mutex<Known>>,
+}
+
+/// Where the settings to compare with are kept, beside those of now.
+fn to_compare(file: &Path) -> PathBuf {
+    file.with_extension("saved")
 }
 
 impl Watch {
@@ -244,7 +329,7 @@ impl Watch {
         let mut trying = Some(trying);
         let (mut next, mut again) = (Instant::now(), AGAIN);
         loop {
-            if self.keeper.is_none() && Instant::now() >= next {
+            if self.now.is_none() && Instant::now() >= next {
                 if let Err(problem) = self.start() {
                     self.failed(problem);
                     next = Instant::now() + again;
@@ -253,15 +338,15 @@ impl Watch {
                 trying = None;
             }
             match asked.recv_timeout(LOOK) {
-                Ok(Ask::Window {
-                    plugin,
-                    open,
-                    answer,
-                }) => answer(self.window(plugin, open)),
+                Ok(ask) => self.obey(ask),
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => break,
             }
             self.look();
+            self.way.clear();
+            if let Some((_, answer)) = self.coming.take_if(|(at, _)| Instant::now() >= *at) {
+                answer(Ok(()));
+            }
             if self.touched.is_some_and(|since| since.elapsed() >= SAVE) {
                 self.keep();
             }
@@ -272,27 +357,76 @@ impl Watch {
         }
     }
 
+    fn obey(&mut self, ask: Ask) {
+        match ask {
+            Ask::Window {
+                plugin,
+                open,
+                answer,
+            } => answer(self.window(plugin, open)),
+            Ask::Save(answer) => answer(self.save_to_compare()),
+            Ask::Prepare(answer) => match self.prepare() {
+                Ok(Some(at)) => self.coming = Some((at, answer)),
+                Ok(None) => answer(Ok(())),
+                Err(problem) => answer(Err(problem)),
+            },
+            Ask::Release => {
+                if let Some(saved) = self.saved.take() {
+                    self.retire(saved);
+                }
+            }
+            Ask::Adopt => self.adopt(),
+        }
+    }
+
     fn start(&mut self) -> Result<(), String> {
         let plugins = plugins(&self.id, &self.site, &self.places.plugins)?;
         let (files, plugins): (Vec<_>, Vec<_>) = plugins.into_iter().unzip();
+        let read = |file: &PathBuf| {
+            let file = to_compare(file);
+            let read = file.exists().then(|| std::fs::read(&file)).transpose();
+            let state = read.map_err(|error| format!("{}: {error}", file.display()))?;
+            Ok::<_, String>(state.map(SavedState::raw))
+        };
+        self.compared = files.iter().map(read).collect::<Result<_, _>>()?;
+        self.files = files;
+        let settings = plugins.into_iter().map(|plugin| plugin.state).collect();
+        // Nobody else is there.
+        let place = lock(&self.known).now;
+        self.now = Some(self.load(place, settings)?);
+        self.tell_difference();
+        Ok(())
+    }
+
+    /// Starts the plug-ins with `settings` and gives them their place in the
+    /// sound.
+    fn load(&mut self, place: usize, settings: Vec<Option<SavedState>>) -> Result<Side, String> {
+        let files = self.site.plugins.iter().map(|plugin| plugin.file.clone());
+        let plugins: Vec<_> = (files.zip(settings.iter().cloned()))
+            .map(|(file, state)| Plugin { file, state })
+            .collect();
         let answers = ANSWERS.variable(plugins.iter().map(|plugin| &*plugin.file));
         let mut setting = self.setting.clone();
         setting.variables = vec![(answers::VARIABLE.into(), answers)];
         let (sound, keeper) = LiveChain::open(&self.places.application, &plugins, &setting)
             .map_err(|error| error.to_string())?;
         let keeper = Arc::new(keeper);
-        self.files = files;
-        self.saved = plugins.into_iter().map(|plugin| plugin.state).collect();
-        self.keeper = Some(Arc::clone(&keeper));
+        if !self.way.put(place, sound) {
+            return Err("there is no sound that they could be put into".into());
+        }
         let mut known = lock(&self.known);
         keeper.set_on(known.on);
-        known.status = keeper.status();
-        known.failed = false;
-        known.keeper = Some(keeper);
+        if place == known.now {
+            known.status = keeper.status();
+            known.failed = false;
+        }
+        known.keepers[place] = Some(Arc::clone(&keeper));
         drop(known);
-        // Nothing came before it, so there is room.
-        let _ = self.way.push(sound);
-        Ok(())
+        Ok(Side {
+            place,
+            keeper,
+            settings,
+        })
     }
 
     fn failed(&self, problem: String) {
@@ -308,11 +442,17 @@ impl Watch {
     }
 
     fn window(&mut self, plugin: usize, open: bool) -> Result<(), String> {
-        let keeper = self.keeper.as_ref().ok_or(HostError::Down);
-        let done = keeper.and_then(|keeper| match open {
-            true => keeper.open_window(plugin).map(Some),
-            false => keeper.close_window(plugin).map(|()| None),
-        });
+        let now = self
+            .now
+            .as_ref()
+            .ok_or_else(|| HostError::Down.to_string())?;
+        if open && self.way.heard().get() != now.place {
+            return Err("the saved tuning is heard: what is changed now would not be".into());
+        }
+        let done = match open {
+            true => now.keeper.open_window(plugin).map(Some),
+            false => now.keeper.close_window(plugin).map(|()| None),
+        };
         match done.map_err(|error| error.to_string())? {
             Some(window) => {
                 // Whoever sits at the computer is not disturbed.
@@ -337,8 +477,8 @@ impl Watch {
         // Asked first: what is changed after the save is changed in a window
         // that was open then. One that is gone was closed by its own cross, or
         // went with its process.
-        let keeper = self.keeper.as_ref();
-        let open = keeper.is_some_and(|keeper| keeper.has_window().unwrap_or(false));
+        let now = self.now.as_ref();
+        let open = now.is_some_and(|now| now.keeper.has_window().unwrap_or(false));
         if !open {
             lock(&self.known).window = None;
         }
@@ -347,27 +487,41 @@ impl Watch {
     }
 
     fn look(&self) {
-        let Some(keeper) = &self.keeper else {
-            return;
-        };
+        let heard = self.way.heard().get();
         let mut known = lock(&self.known);
-        known.status = keeper.status();
-        for event in keeper.events() {
-            match &event {
-                Event::Started { .. } | Event::LatencyChanged { .. } => {
-                    tracing::info!(chain = ?self.id, "{event}");
-                }
-                Event::Missed { .. } => tracing::warn!(chain = ?self.id, "{event}"),
-                Event::Failed { how, .. } => {
-                    tracing::error!(chain = ?self.id, "{event}");
-                    known.failed = *how == Failure::NotStarted;
-                    known.window = None;
-                    known.problem = Some(event.to_string());
-                }
-                Event::Back { .. } => {
-                    tracing::info!(chain = ?self.id, "{event}");
-                    known.failed = false;
-                    known.restarts += 1;
+        known.missed = self.missed;
+        for side in [&self.now, &self.saved].into_iter().flatten() {
+            let status = side.keeper.status();
+            known.missed += status.missed;
+            let is_heard = side.place == heard;
+            if is_heard {
+                known.status = status;
+            }
+            for event in side.keeper.events() {
+                match &event {
+                    Event::Started { .. } | Event::LatencyChanged { .. } => {
+                        tracing::info!(chain = ?self.id, place = side.place, "{event}");
+                    }
+                    Event::Missed { .. } => {
+                        tracing::warn!(chain = ?self.id, place = side.place, "{event}");
+                    }
+                    Event::Failed { how, .. } => {
+                        tracing::error!(chain = ?self.id, place = side.place, "{event}");
+                        if is_heard {
+                            known.failed = *how == Failure::NotStarted;
+                        }
+                        if side.place == known.now {
+                            known.window = None;
+                        }
+                        known.problem = Some(event.to_string());
+                    }
+                    Event::Back { .. } => {
+                        tracing::info!(chain = ?self.id, place = side.place, "{event}");
+                        if is_heard {
+                            known.failed = false;
+                        }
+                        known.restarts += 1;
+                    }
                 }
             }
         }
@@ -376,10 +530,10 @@ impl Watch {
     /// Writes the settings that are other ones than before. False: something is
     /// not saved.
     fn save(&mut self) -> bool {
-        let Some(keeper) = &self.keeper else {
+        let Some(side) = &mut self.now else {
             return true;
         };
-        let now = match keeper.save() {
+        let now = match side.keeper.save() {
             Ok(now) => now,
             Err(error) => {
                 tracing::warn!(chain = ?self.id, %error, "the settings were not saved");
@@ -387,7 +541,7 @@ impl Watch {
             }
         };
         let mut all = true;
-        for ((now, saved), file) in now.into_iter().zip(&mut self.saved).zip(&self.files) {
+        for ((now, saved), file) in now.into_iter().zip(&mut side.settings).zip(&self.files) {
             let Some(state) = now.as_ref().filter(|_| now != *saved) else {
                 continue;
             };
@@ -402,7 +556,99 @@ impl Watch {
                 }
             }
         }
+        self.tell_difference();
         all
+    }
+
+    fn tell_difference(&self) {
+        lock(&self.known).differs = self.now.as_ref().is_some_and(|now| {
+            let both = self.compared.iter().zip(&now.settings);
+            both.into_iter()
+                .any(|(saved, now)| saved.is_some() && saved != now)
+        });
+    }
+
+    /// Keeps the settings of now to compare with. Plug-ins that do not run just
+    /// now have those they had last.
+    fn save_to_compare(&mut self) -> Result<(), String> {
+        self.keep();
+        let settings = match &self.now {
+            Some(now) => now.settings.clone(),
+            None => {
+                let plugins = plugins(&self.id, &self.site, &self.places.plugins)?;
+                let (files, plugins): (Vec<_>, Vec<_>) = plugins.into_iter().unzip();
+                self.files = files;
+                plugins.into_iter().map(|plugin| plugin.state).collect()
+            }
+        };
+        for (state, file) in settings.iter().zip(&self.files) {
+            let Some(state) = state else { continue };
+            let file = to_compare(file);
+            replace(&file, state.as_bytes())
+                .map_err(|error| format!("{}: {error}", file.display()))?;
+        }
+        self.compared = settings;
+        self.tell_difference();
+        // They have the settings that were saved before.
+        if let Some(saved) = self.saved.take() {
+            self.retire(saved);
+        }
+        Ok(())
+    }
+
+    /// Has plug-ins with the saved settings beside those of now, if these are
+    /// other ones, and says from when on they can be heard.
+    fn prepare(&mut self) -> Result<Option<Instant>, String> {
+        self.keep();
+        let Some(now) = &self.now else {
+            // The sound goes through as it is, with whatever settings.
+            return Ok(None);
+        };
+        if self.saved.is_some() || !lock(&self.known).differs {
+            return Ok(None);
+        }
+        let both = self.compared.iter().zip(&now.settings);
+        let settings = both.map(|(saved, now)| saved.clone().or_else(|| now.clone()));
+        let settings = settings.collect();
+        let saved = self.load(1 - now.place, settings)?;
+        let delay = saved.keeper.status().latency as f64 / f64::from(self.setting.rate);
+        self.saved = Some(saved);
+        Ok(Some(Instant::now() + Duration::from_secs_f64(delay) + WARM))
+    }
+
+    /// Ends plug-ins that are not heard any more, or will not be in a moment.
+    fn retire(&mut self, side: Side) {
+        self.missed += side.keeper.status().missed;
+        self.way.take(side.place);
+        lock(&self.known).keepers[side.place] = None;
+    }
+
+    /// The plug-ins that are heard, with the saved settings, become those of
+    /// now.
+    fn adopt(&mut self) {
+        let Some(mut saved) = self.saved.take() else {
+            return;
+        };
+        for (settings, file) in saved.settings.iter_mut().zip(&self.files) {
+            if let Some(state) = settings
+                && let Err(error) = replace(file, state.as_bytes())
+            {
+                tracing::error!(chain = ?self.id, %error, "the settings were not saved");
+                // Unknown, so that the next save writes them.
+                *settings = None;
+                self.touched = Some(Instant::now());
+            }
+        }
+        {
+            let mut known = lock(&self.known);
+            known.now = saved.place;
+            // It goes with its process.
+            known.window = None;
+        }
+        if let Some(old) = self.now.replace(saved) {
+            self.retire(old);
+        }
+        self.tell_difference();
     }
 }
 

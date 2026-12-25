@@ -67,6 +67,16 @@ pub enum Command {
         settings: DeviceSettings,
         on: bool,
     },
+    /// Keeps the tuning as it is now, to compare with. The one saved before is
+    /// forgotten.
+    SaveTuning,
+    /// Lets the saved tuning be heard, or again the one of now. Until then
+    /// nothing of the tuning can be changed.
+    Compare {
+        saved: bool,
+    },
+    /// The saved tuning, which is heard, becomes the one of now.
+    UseSaved,
     /// Opens a plug-in's window on the computer's screen, or closes it.
     Window {
         insert: InsertId,
@@ -81,4 +91,30 @@ pub enum Command {
     /// Ends the engine's program once everything that was set is saved: how a
     /// new version takes its place.
     End,
+}
+
+impl Command {
+    /// Whether it changes what is saved and compared ([`crate::Tuning`]).
+    #[must_use]
+    pub fn tunes(&self) -> bool {
+        match self {
+            Self::Trim { .. }
+            | Self::Point { .. }
+            | Self::Late { .. }
+            | Self::Plugins { .. }
+            | Self::Device { .. } => true,
+            Self::Fader { .. }
+            | Self::Mute { .. }
+            | Self::Pan { .. }
+            | Self::Choose { .. }
+            | Self::Listen { .. }
+            | Self::MeasureAgain
+            | Self::SaveTuning
+            | Self::Compare { .. }
+            | Self::UseSaved
+            | Self::Window { .. }
+            | Self::Power { .. }
+            | Self::End => false,
+        }
+    }
 }

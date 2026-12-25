@@ -152,7 +152,7 @@ type Samples = hound::WavIntoSamples<BufReader<File>, i32>;
 
 /// A place for plug-ins that none ever come to.
 fn nothing(rate: u32) -> Box<dyn Insert> {
-    Box::new(Seat::<Watched>::new(rate).1)
+    Box::new(Seat::<Watched>::new(rate, BLOCK).1)
 }
 
 /// The files of the recording in the order of the site's input channels;

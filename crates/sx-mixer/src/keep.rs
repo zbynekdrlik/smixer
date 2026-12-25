@@ -1,5 +1,6 @@
 //! What outlives a restart, in a file of its own.
 
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::fs::File;
 use std::io::{self, Write};
@@ -7,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
-use sx_proto::{InsertId, Listen, State};
+use sx_proto::{InsertId, Listen, State, Tuning};
 
 /// A change is written this long after it was made, together with those that
 /// followed it: a fader on its way makes hundreds.
@@ -22,6 +23,18 @@ pub struct Saved {
     pub state: State,
     /// The chains of plug-ins that were taken out of the sound.
     pub off: BTreeSet<InsertId>,
+    /// What the tuning of now is compared with.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub compared: Option<Compared>,
+}
+
+/// A tuning that was saved to compare with. The settings of the plug-ins are in
+/// files of their own.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Compared {
+    /// When it was saved, in seconds since 1970.
+    pub at: u64,
+    pub tuning: Tuning,
 }
 
 impl Default for Saved {
@@ -30,6 +43,7 @@ impl Default for Saved {
             power: true,
             state: State::default(),
             off: BTreeSet::new(),
+            compared: None,
         }
     }
 }
@@ -38,6 +52,10 @@ impl Default for Saved {
 pub struct Keep {
     file: PathBuf,
     pub saved: Saved,
+    /// The tuning of now, while the saved one is heard and stands in
+    /// [`saved`](Self::saved). The file always has this one: whoever starts
+    /// from it plays what is set now.
+    pub now: Option<Tuning>,
     written: Saved,
     since: Option<Instant>,
 }
@@ -81,14 +99,25 @@ impl Keep {
             file,
             written: saved.clone(),
             saved,
+            now: None,
             since: None,
         };
         Ok((keep, problem))
     }
 
+    /// What the file shall have.
+    fn content(&self) -> Cow<'_, Saved> {
+        let Some(now) = &self.now else {
+            return Cow::Borrowed(&self.saved);
+        };
+        let mut saved = self.saved.clone();
+        now.put(&mut saved.state, &mut saved.off);
+        Cow::Owned(saved)
+    }
+
     /// Writes what changed once it has settled.
     pub fn tick(&mut self, now: Instant) -> io::Result<()> {
-        if self.saved == self.written {
+        if *self.content() == self.written {
             self.since = None;
             return Ok(());
         }
@@ -103,8 +132,10 @@ impl Keep {
 
     /// Writes what changed at once.
     pub fn write(&mut self) -> io::Result<()> {
-        if self.saved != self.written {
-            let mut saved = self.saved.clone();
+        let content = self.content();
+        if *content != self.written {
+            let content = content.into_owned();
+            let mut saved = content.clone();
             // An engine before 0.9 does not know the places inside a path, and
             // would put the whole file aside.
             if let Listen::Inside { .. } = saved.state.listen {
@@ -112,7 +143,7 @@ impl Keep {
             }
             let text = serde_json::to_vec_pretty(&saved).map_err(io::Error::other)?;
             replace(&self.file, &text)?;
-            self.written = self.saved.clone();
+            self.written = content;
         }
         Ok(())
     }
@@ -134,6 +165,10 @@ mod tests {
                 at: Place::Strip("voice".into()),
                 nth: 2,
             }]),
+            compared: Some(Compared {
+                at: 1_800_000_000,
+                tuning: Tuning::default(),
+            }),
         }
     }
 
@@ -175,6 +210,23 @@ mod tests {
         let written = Keep::open(file).unwrap().0.saved;
         assert_eq!(written.state.listen, Listen::Stream);
         assert_eq!(written.off, changed().off);
+    }
+
+    #[test]
+    fn while_the_saved_tuning_is_heard_the_file_has_the_one_of_now() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("state.json");
+        let (mut keep, _) = Keep::open(file.clone()).unwrap();
+        let mut saved = changed();
+        let now = Tuning::of(&saved.state, &saved.off);
+        saved.off.clear();
+        (keep.saved, keep.now) = (saved, Some(now));
+        keep.write().unwrap();
+        assert_eq!(Keep::open(file.clone()).unwrap().0.saved, changed());
+        // It becomes the one of now, and nothing else changes.
+        keep.now = None;
+        keep.write().unwrap();
+        assert!(Keep::open(file).unwrap().0.saved.off.is_empty());
     }
 
     #[test]

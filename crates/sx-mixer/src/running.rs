@@ -17,7 +17,7 @@ use crate::phones::{Hearing, Phones};
 use crate::site::SiteFile;
 
 /// The longest block the mixer computes at once.
-const BLOCK: usize = 1_024;
+pub(crate) const BLOCK: usize = 1_024;
 
 /// Where the program finds things.
 #[derive(Clone, Debug)]

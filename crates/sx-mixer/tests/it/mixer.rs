@@ -317,6 +317,123 @@ fn the_plug_ins_run_where_the_site_says() {
     engine.stop();
 }
 
+/// Waits until the stream has the impulse at this level, always in its place in
+/// time. On a busy computer the plug-ins may be late, and the dry sound is heard
+/// instead for a moment.
+fn hears(stage: &Stage, level: f64) {
+    until("the level is heard", || {
+        let [left, right] = stage.next();
+        assert_eq!((left.1, right.1), (RATE / 2, RATE / 2));
+        (left.2 / level - 1.0).abs() < 0.001
+    });
+}
+
+#[test]
+fn a_saved_tuning_is_heard_beside_the_one_of_now_and_can_take_its_place() {
+    let _one = hold();
+    let folder = tempfile::tempdir().unwrap();
+    let data = folder.path().join("data");
+    let (mixer, stage) = (unique("both-mixer"), unique("both-stage"));
+    sx_testplug::install(folder.path()).unwrap();
+    let settings = |gain| sx_testplug::Settings { gain, delay: 6_144 }.to_state();
+    std::fs::write(folder.path().join("half"), settings(0.5)).unwrap();
+    let insert = "[[mixer.strip.insert]]\nkind = \"plugins\"\n\
+                  [[mixer.strip.insert.plugin]]\nfile = \"sx-testplug.vst3\"\nsettings = \"half\"";
+    let site = write_site(folder.path(), &mixer, &stage, insert);
+    let stage = Stage::start(folder.path(), &stage, &mixer);
+    let engine = Engine::start(&site, &data);
+    let mut client = Client::listening(engine.address);
+    client.status(|status| !status.waits_ms.is_empty());
+    client.ask(open(voice())).unwrap();
+    client.ask(open(Fader::Submaster("speech".into()))).unwrap();
+    let trim = |db| Command::Trim {
+        strip: "voice".into(),
+        source: "cable".into(),
+        db,
+    };
+    let compare = |saved| Command::Compare { saved };
+    let tuning = |client: &mut Client, saved: bool, differs: bool| {
+        client.status(|status| {
+            let tuning = status.tuning.clone().unwrap();
+            assert!(!tuning.is_coming || !tuning.is_saved);
+            (tuning.saved_at.is_some(), tuning.is_saved, tuning.differs) == (true, saved, differs)
+        });
+    };
+    client.ask(compare(true)).unwrap_err();
+    client.ask(Command::UseSaved).unwrap_err();
+    client.ask(trim(-6.0)).unwrap();
+    client.ask(Command::SaveTuning).unwrap();
+    tuning(&mut client, false, false);
+    client.ask(trim(0.0)).unwrap();
+    tuning(&mut client, false, true);
+    client.ask(trim(-6.0)).unwrap();
+    tuning(&mut client, false, false);
+    client.ask(trim(-1.0)).unwrap();
+    engine.stop();
+
+    // As if the plug-in had been changed in its window too.
+    let kept: Vec<_> = std::fs::read_dir(data.join("plugins")).unwrap().collect();
+    let [kept] = &kept[..] else {
+        panic!("only the saved settings: {kept:?}");
+    };
+    let kept = kept.as_ref().unwrap().path();
+    assert_eq!(std::fs::read(&kept).unwrap(), settings(0.5));
+    let of_now = kept.with_extension("state");
+    std::fs::write(&of_now, settings(0.8)).unwrap();
+    let engine = Engine::start(&site, &data);
+    let mut client = Client::listening(engine.address);
+    client.status(|status| !status.waits_ms.is_empty());
+    tuning(&mut client, false, true);
+    let db = |db: f64| 10_f64.powf(db / 20.0);
+    let (now, saved) = (PLAYED * 0.8 * db(-1.0), PLAYED * 0.5 * db(-6.0));
+    hears(&stage, now);
+    client.ask(compare(true)).unwrap();
+    tuning(&mut client, true, true);
+    hears(&stage, saved);
+    // Faders are moved while somebody compares, the tuning is not.
+    let fader = Command::Fader {
+        of: voice(),
+        db: -2.0,
+    };
+    client.ask(fader).unwrap();
+    hears(&stage, saved * db(-2.0));
+    client.ask(trim(3.0)).unwrap_err();
+    client.ask(Command::SaveTuning).unwrap_err();
+    for _ in 0..2 {
+        client.ask(compare(false)).unwrap();
+        tuning(&mut client, false, true);
+        hears(&stage, now * db(-2.0));
+        client.ask(compare(true)).unwrap();
+        hears(&stage, saved * db(-2.0));
+    }
+    // Whoever starts now would start with what is set now.
+    until("it is written", || {
+        let written = std::fs::read_to_string(data.join("state.json")).unwrap();
+        written.contains("\"fader_db\": -2.0") && written.contains("\"trim_db\": -1.0")
+    });
+    client.ask(Command::UseSaved).unwrap();
+    tuning(&mut client, false, false);
+    hears(&stage, saved * db(-2.0));
+    engine.stop();
+    assert_eq!(std::fs::read(&of_now).unwrap(), settings(0.5));
+
+    let engine = Engine::start(&site, &data);
+    let mut client = Client::listening(engine.address);
+    tuning(&mut client, false, false);
+    hears(&stage, saved * db(-2.0));
+    // The end of the sound is the end of the comparison.
+    client.ask(trim(0.0)).unwrap();
+    client.ask(compare(true)).unwrap();
+    hears(&stage, saved * db(-2.0));
+    for on in [false, true] {
+        client.ask(Command::Power { on }).unwrap();
+        tuning(&mut client, false, true);
+    }
+    hears(&stage, PLAYED * 0.5 * db(-2.0));
+    engine.stop();
+    stage.stop();
+}
+
 #[test]
 fn plug_ins_are_heard_at_the_same_moment_and_can_be_taken_out() {
     let _one = hold();
@@ -348,15 +465,7 @@ fn plug_ins_are_heard_at_the_same_moment_and_can_be_taken_out() {
 
     client.ask(open(voice())).unwrap();
     client.ask(open(Fader::Submaster("speech".into()))).unwrap();
-    // On a busy computer the plug-ins may be late, and the dry sound is heard
-    // instead for a moment.
-    let heard = |level: f64| {
-        crate::until("the level is heard", || {
-            let [left, right] = stage.next();
-            assert_eq!((left.1, right.1), (RATE / 2, RATE / 2));
-            (left.2 / level - 1.0).abs() < 0.001
-        });
-    };
+    let heard = |level| hears(&stage, level);
     heard(PLAYED * 0.5);
     let switch = |on| Command::Plugins {
         insert: InsertId {

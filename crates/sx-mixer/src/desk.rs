@@ -12,12 +12,13 @@ use sx_dante::device;
 use sx_engine::{Loud, state_for};
 use sx_proto::{
     Command, DanteStatus, Desk, DeviceState, FromEngine, InsertId, InsertValues, Receiving,
-    Sending, SoundValues, State, Status, StreamValues, StripValues, Values, level,
+    Sending, SoundValues, State, Status, StreamValues, StripValues, Tuning, TuningStatus, Values,
+    level,
 };
 
 use crate::hand::Hand;
 use crate::health::Judge;
-use crate::keep::Keep;
+use crate::keep::{Compared, Keep};
 use crate::moves;
 use crate::phones::Phones;
 use crate::running::{Places, Running, StartError};
@@ -34,6 +35,10 @@ pub(crate) const PLUGINS: &str = "plugins";
 const VALUES: Duration = Duration::from_millis(66);
 /// How often the status is told, in rounds of values.
 const STATUS: u32 = 8;
+
+/// So long after somebody compared the plug-ins with the saved settings stay
+/// ready: they take as much of the computer as those that are heard.
+const READY: Duration = Duration::from_secs(300);
 
 /// What the program is started with.
 #[derive(Clone, Debug)]
@@ -53,6 +58,11 @@ enum Event {
     Done {
         peer: u64,
         id: u64,
+        result: Result<(), String>,
+    },
+    /// A chain has done its part of what was begun in this round.
+    Part {
+        round: u64,
         result: Result<(), String>,
     },
     Started(Box<Result<Running, StartError>>),
@@ -83,6 +93,23 @@ enum Phase {
     Failed(String),
 }
 
+/// Something that all chains of plug-ins have to do their part of.
+struct Together {
+    /// Who asked, and the number of the question.
+    peer: u64,
+    id: u64,
+    what: What,
+    /// So many chains are not done.
+    left: usize,
+    problem: Option<String>,
+}
+
+enum What {
+    Save(Compared),
+    /// The saved tuning shall be heard.
+    Hear,
+}
+
 /// The mixer's program without its command line.
 pub struct Mixer {
     site: SiteFile,
@@ -96,6 +123,12 @@ pub struct Mixer {
     /// The windows that were asked for, and by whom.
     windows: Vec<(u64, InsertId, usize)>,
     phones: Phones,
+    together: Option<Together>,
+    /// Counts what was done together, so that a late answer is known.
+    rounds: u64,
+    /// Since when nobody compares any more, while the plug-ins with the saved
+    /// settings are still ready.
+    ready: Option<Instant>,
     judge: Judge,
     ending: bool,
     begun: Instant,
@@ -138,6 +171,9 @@ impl Mixer {
             peers: Vec::new(),
             windows: Vec::new(),
             phones,
+            together: None,
+            rounds: 0,
+            ready: None,
             judge: Judge::default(),
             ending: false,
             begun: Instant::now(),
@@ -218,6 +254,7 @@ impl Mixer {
                 if let Some(why) = broken {
                     tracing::error!(why, "the sound broke off, everything starts anew");
                 }
+                self.end_comparison();
                 if let Phase::On(running) = std::mem::replace(&mut self.phase, Phase::Stopping) {
                     self.aside("sx-stop", move || {
                         running.stop();
@@ -295,6 +332,17 @@ impl Mixer {
                 self.tell_status(Instant::now());
                 self.done(peer, id, result);
             }
+            Event::Part { round, result } => {
+                if round == self.rounds
+                    && let Some(together) = &mut self.together
+                {
+                    together.left -= 1;
+                    if let Err(problem) = result {
+                        together.problem.get_or_insert(problem);
+                    }
+                    self.finish();
+                }
+            }
             Event::Started(running) => {
                 self.phase = match *running {
                     Ok(running) => {
@@ -338,12 +386,43 @@ impl Mixer {
             self.ending = true;
             return Ok(true);
         }
+        if self.keep.now.is_some() && (command.tunes() || command == Command::SaveTuning) {
+            return Err("the saved tuning is heard: go back to the one of now first".into());
+        }
         let running = match &mut self.phase {
             Phase::On(running) => running,
             Phase::Starting => return Err("it starts just now; try again in a moment".into()),
             _ => return Err("it is switched off".into()),
         };
         let command = match command {
+            Command::SaveTuning => {
+                let saved = &self.keep.saved;
+                let at = SystemTime::now().duration_since(UNIX_EPOCH);
+                let compared = Compared {
+                    at: at.unwrap_or_default().as_secs(),
+                    tuning: Tuning::of(&saved.state, &saved.off),
+                };
+                return self.together(peer, id, What::Save(compared), Hand::save);
+            }
+            Command::Compare { saved: true } => {
+                if self.keep.now.is_some() {
+                    return Ok(true);
+                }
+                if self.keep.saved.compared.is_none() {
+                    return Err("no tuning was saved yet".into());
+                }
+                return self.together(peer, id, What::Hear, Hand::prepare);
+            }
+            Command::Compare { saved: false } => {
+                return self.hear_now().map(|()| true);
+            }
+            Command::UseSaved => {
+                if self.keep.now.take().is_none() {
+                    return Err("the saved tuning is not heard".into());
+                }
+                running.chains.iter().for_each(Hand::adopt);
+                return Ok(true);
+            }
             Command::MeasureAgain => {
                 running.loudness.begin_again();
                 return Ok(true);
@@ -389,6 +468,157 @@ impl Mixer {
         Ok(true)
     }
 
+    /// Has all chains do their part of `what`; the answer comes when the last
+    /// one has.
+    fn together(
+        &mut self,
+        peer: u64,
+        id: u64,
+        what: What,
+        part: impl Fn(&Hand, crate::hand::Answer),
+    ) -> Result<bool, String> {
+        if self.together.is_some() {
+            return Err("the plug-ins are not done yet; try again in a moment".into());
+        }
+        let Phase::On(running) = &self.phase else {
+            return Err("it is switched off".into());
+        };
+        self.rounds += 1;
+        self.ready = None;
+        let round = self.rounds;
+        for hand in &running.chains {
+            let tell = self.tell.clone();
+            let answer = move |result| {
+                let _ = tell.send(Event::Part { round, result });
+            };
+            part(hand, Box::new(answer));
+        }
+        self.together = Some(Together {
+            peer,
+            id,
+            what,
+            left: running.chains.len(),
+            problem: None,
+        });
+        self.finish();
+        Ok(false)
+    }
+
+    /// Ends what was done together, once every chain has done its part.
+    fn finish(&mut self) {
+        let Some(together) = self.together.take_if(|together| together.left == 0) else {
+            return;
+        };
+        let result = match (together.problem, together.what) {
+            (None, What::Save(compared)) => {
+                self.keep.saved.compared = Some(compared);
+                Ok(())
+            }
+            (None, What::Hear) => self.hear_saved(),
+            (Some(problem), what) => {
+                if let What::Hear = what {
+                    self.ready = Some(Instant::now());
+                }
+                Err(problem)
+            }
+        };
+        if let Err(why) = &result {
+            tracing::warn!(why, "saving or comparing did not work");
+        }
+        self.tell_state();
+        self.tell_status(Instant::now());
+        self.done(together.peer, together.id, result);
+    }
+
+    fn hear_saved(&mut self) -> Result<(), String> {
+        let Some(compared) = self.keep.saved.compared.clone() else {
+            return Ok(());
+        };
+        let now = Tuning::of(&self.keep.saved.state, &self.keep.saved.off);
+        self.change_to(&compared.tuning, true)?;
+        self.keep.now = Some(now);
+        tracing::info!("the saved tuning is heard");
+        Ok(())
+    }
+
+    fn hear_now(&mut self) -> Result<(), String> {
+        let Some(now) = self.keep.now.take() else {
+            return Ok(());
+        };
+        self.ready = Some(Instant::now());
+        self.change_to(&now, false)?;
+        // Word for word, with what is as the site file says.
+        now.put(&mut self.keep.saved.state, &mut self.keep.saved.off);
+        tracing::info!("the tuning of now is heard");
+        Ok(())
+    }
+
+    /// Lets `tuning` be heard, with the plug-ins that have it.
+    fn change_to(&mut self, tuning: &Tuning, saved: bool) -> Result<(), String> {
+        let sounds = Tuning::of(&self.keep.saved.state, &self.keep.saved.off);
+        let Phase::On(running) = &mut self.phase else {
+            return Err("it is switched off".into());
+        };
+        for hand in &running.chains {
+            hand.hear(saved);
+        }
+        for step in sounds.steps_to(tuning, &self.desk) {
+            let done = match &step {
+                Command::Plugins { insert, on } => running.hand(insert).map(|hand| {
+                    hand.set_on(*on);
+                }),
+                step => moves::change(&mut running.control, step)
+                    .unwrap_or(Ok(()))
+                    .map_err(|error| error.to_string()),
+            };
+            if let Err(why) = done {
+                // The rest is heard all the same.
+                tracing::error!(why, ?step, "a part of a tuning cannot be set");
+            }
+        }
+        self.keep.saved.off.clone_from(&tuning.off);
+        self.keep.saved.state = running.control.state().clone();
+        Ok(())
+    }
+
+    /// The mixer stops: it starts again with the tuning of now.
+    fn end_comparison(&mut self) {
+        self.ready = None;
+        if let Some(now) = self.keep.now.take() {
+            now.put(&mut self.keep.saved.state, &mut self.keep.saved.off);
+            self.tell_state();
+        }
+        if let Some(together) = self.together.take() {
+            let why = "the mixer was switched off meanwhile".to_owned();
+            self.done(together.peer, together.id, Err(why));
+        }
+    }
+
+    fn tuning(&self) -> TuningStatus {
+        let saved = &self.keep.saved;
+        let hear = |together: &Together| matches!(together.what, What::Hear);
+        TuningStatus {
+            saved_at: saved.compared.as_ref().map(|compared| compared.at),
+            differs: saved.compared.as_ref().is_some_and(|compared| {
+                let sounds;
+                let now = match &self.keep.now {
+                    Some(now) => now,
+                    None => {
+                        sounds = Tuning::of(&saved.state, &saved.off);
+                        &sounds
+                    }
+                };
+                let plugins = match &self.phase {
+                    Phase::On(running) => running.chains.iter().any(Hand::differs),
+                    _ => false,
+                };
+                plugins || !now.steps_to(&compared.tuning, &self.desk).is_empty()
+            }),
+            is_saved: self.keep.now.is_some(),
+            is_coming: self.together.as_ref().is_some_and(hear),
+        }
+    }
+
     /// Nobody sees the windows any more that `peer` had opened.
     fn close_windows_of(&mut self, peer: u64) {
         let theirs: Vec<_> = self
@@ -408,6 +638,10 @@ impl Mixer {
     fn round(&mut self, now: Instant, status: bool) {
         if let Phase::On(running) = &mut self.phase {
             running.follow_network();
+            if self.ready.is_some_and(|since| now >= since + READY) {
+                self.ready = None;
+                running.chains.iter().for_each(Hand::release);
+            }
             let values = values(running);
             self.send(&FromEngine::Values(values));
         }
@@ -423,6 +657,7 @@ impl Mixer {
         let mut status = Status {
             power: self.keep.saved.power,
             uptime_s: self.begun.elapsed().as_secs(),
+            tuning: Some(self.tuning()),
             ..Status::default()
         };
         if let Phase::On(running) = &self.phase {
