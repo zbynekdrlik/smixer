@@ -14,6 +14,7 @@ use crate::chain::{Chain, HostError, Plugin, Sound};
 use crate::cover::Cover;
 use crate::gather::{Gather, Quantum, Single, is_sound, to_single};
 use crate::keeper::{self, Keeper};
+use crate::room::Room;
 
 /// Frames handed to the plug-ins at once, unless there is a reason for another
 /// number.
@@ -64,7 +65,8 @@ impl LiveChain {
     /// blocks given to [`process`](Insert::process) should not be longer than
     /// that: the plug-ins would get several quanta at once and have less time
     /// for each. `application` is the executable that calls
-    /// [`run_if_helper`](crate::run_if_helper).
+    /// [`run_if_helper`](crate::run_if_helper), and `room` is where the process
+    /// runs, also after a new start.
     ///
     /// # Errors
     ///
@@ -75,13 +77,14 @@ impl LiveChain {
         plugins: &[Plugin],
         rate: u32,
         quantum: usize,
+        room: &Room,
     ) -> Result<(Self, Keeper), HostError> {
         let sound = Sound {
             rate,
             block: quantum,
             live: true,
         };
-        let mut chain = Chain::start(application, plugins, sound, &keeper::timeouts())?;
+        let mut chain = Chain::start(application, plugins, sound, &keeper::timeouts(), room)?;
         let snapshot = chain.inner.snapshot()?.slots;
         // The dry sound is ours, not plughost's `Fallback::Dry`: plughost plays
         // the plug-ins as soon as they run again, when their own delays are
@@ -118,6 +121,18 @@ impl LiveChain {
         };
         Ok((sound, keeper))
     }
+
+    /// Has the chain take the turn `place`, from 0, of `of` chains, before its
+    /// first sound: the processes of chains that begin with the same block then
+    /// do not all begin to compute at once. One that begins later has its turn
+    /// at some other moment. The delay stays the same.
+    ///
+    /// # Panics
+    ///
+    /// Without such a turn.
+    pub fn take_turn(&mut self, place: usize, of: usize) {
+        self.gather.take_turn(place, of);
+    }
 }
 
 impl Insert for LiveChain {
@@ -134,8 +149,8 @@ impl Insert for LiveChain {
     /// The plug-ins are not started again, which would take them out for
     /// longer: what they still have from before is not heard.
     fn restart(&mut self) {
-        self.gather.restart();
-        self.player.cover.restart();
+        let empty = self.gather.restart();
+        self.player.cover.restart(empty);
     }
 }
 

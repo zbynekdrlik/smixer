@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use clap::Args;
 use hound::{SampleFormat, WavReader};
 use sx_dsp::Insert;
-use sx_host::{Keeper, LiveChain, Plugin, QUANTUM};
+use sx_host::{Keeper, LiveChain, Plugin, QUANTUM, Room};
 
 /// The mixer's block, in frames.
 const BLOCK: usize = 128;
@@ -65,9 +65,12 @@ pub fn run(args: &LiveArgs) -> Result<(), Box<dyn Error>> {
     let application = std::env::current_exe()?;
     let mut chains = Vec::new();
     let mut keepers = Vec::new();
-    for (number, plugins) in (1..).zip(&given) {
-        let (chain, keeper) = LiveChain::open(&application, plugins, args.rate, args.quantum)?;
-        println!("chain {number}: {}", keeper.names().join(", "));
+    for (place, plugins) in given.iter().enumerate() {
+        let room = Room::default();
+        let (mut chain, keeper) =
+            LiveChain::open(&application, plugins, args.rate, args.quantum, &room)?;
+        chain.take_turn(place, given.len());
+        println!("chain {}: {}", place + 1, keeper.names().join(", "));
         chains.push(chain);
         keepers.push(keeper);
     }

@@ -18,6 +18,7 @@ mod gather;
 mod keeper;
 mod live;
 mod retries;
+mod room;
 mod state;
 mod steady;
 
@@ -25,6 +26,7 @@ pub use chain::{Chain, HostError, Parameter, Plugin, Rendered, Sound};
 pub use events::{Event, Failure, Status};
 pub use keeper::Keeper;
 pub use live::{LiveChain, QUANTUM};
+pub use room::{Priority, Room, RoomError};
 pub use state::{SavedState, StateError};
 pub use steady::SteadyChain;
 
@@ -32,5 +34,13 @@ pub use steady::SteadyChain;
 /// `None` means that it is the application itself, which then goes on.
 #[must_use]
 pub fn run_if_helper() -> Option<std::process::ExitCode> {
-    plughost_helper::started_as_helper().then(plughost_helper::run)
+    plughost_helper::started_as_helper().then(|| {
+        // Before a plug-in is loaded. One in the wrong place is better than none.
+        if let Ok(room) = std::env::var(room::VARIABLE)
+            && let Err(problem) = Room::from_variable(&room).and_then(|room| room.enter())
+        {
+            eprintln!("the plug-ins run where they were started: {problem}");
+        }
+        plughost_helper::run()
+    })
 }

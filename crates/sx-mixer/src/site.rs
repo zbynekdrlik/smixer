@@ -1,11 +1,13 @@
-//! The site file: `[mixer]` is the engine's, `[dante]` the device's. Other
-//! sections belong to other programs.
+//! The site file: `[mixer]` is the engine's, `[dante]` the device's, and
+//! `[computer]` says where the programs run. Other sections belong to other
+//! programs.
 
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 use sx_dante::{Section, SectionError};
 use sx_engine::{Site, SiteError};
+use sx_host::{Room, RoomError};
 
 /// How many channels the device may send: the stream, or the headphones too.
 const OUTPUTS: [usize; 2] = [2, 4];
@@ -15,6 +17,21 @@ const OUTPUTS: [usize; 2] = [2, 4];
 pub struct SiteFile {
     pub mixer: Site,
     pub dante: Section,
+    pub computer: Computer,
+}
+
+/// What the programs may take of a computer that others use too: the mixer
+/// itself, and the processes with its plug-ins.
+///
+/// ```toml
+/// [computer]
+/// mixer = { processors = [0, 1], priority = "high" }
+/// plugins = { processors = [0, 1, 4, 5], priority = "below normal" }
+/// ```
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Computer {
+    pub mixer: Room,
+    pub plugins: Room,
 }
 
 /// Why there is no site.
@@ -33,6 +50,13 @@ pub enum SiteFileError {
     Dante(#[from] SectionError),
     #[error("[mixer]: {0}")]
     Mixer(#[from] SiteError),
+    #[error("[computer], {who}: {source}")]
+    Computer {
+        who: &'static str,
+        source: RoomError,
+    },
+    #[error("[computer]: the plug-ins need processors too, or they run on the mixer's")]
+    NoRoom,
     #[error("[mixer] has {mixer} frames a second and [dante] {dante}")]
     Rates { mixer: u32, dante: u32 },
     #[error("[dante] sends {0} channels; the stream needs two, and two more are the headphones")]
@@ -42,6 +66,32 @@ pub enum SiteFileError {
 #[derive(Deserialize)]
 struct File {
     mixer: Option<Site>,
+    #[serde(default)]
+    computer: Rooms,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct Rooms {
+    mixer: Written,
+    plugins: Written,
+}
+
+/// A [`Room`] as it is written.
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct Written {
+    processors: Option<Vec<u32>>,
+    priority: Option<String>,
+}
+
+impl Written {
+    fn room(&self, who: &'static str) -> Result<Room, SiteFileError> {
+        let priority = self.priority.as_deref().map(str::parse).transpose();
+        priority
+            .and_then(|priority| Room::new(self.processors.as_deref(), priority))
+            .map_err(|source| SiteFileError::Computer { who, source })
+    }
 }
 
 impl SiteFile {
@@ -60,9 +110,20 @@ impl SiteFile {
     }
 
     fn parse(text: &str, folder: &Path) -> Result<Self, SiteFileError> {
-        let mut mixer = toml::from_str::<File>(text)?
-            .mixer
-            .ok_or(SiteFileError::NoMixer)?;
+        let file = toml::from_str::<File>(text)?;
+        let mut mixer = file.mixer.ok_or(SiteFileError::NoMixer)?;
+        let Rooms {
+            mixer: own,
+            plugins,
+        } = file.computer;
+        let computer = Computer {
+            mixer: own.room("mixer")?,
+            plugins: plugins.room("plugins")?,
+        };
+        // Windows gives a new process the processors of the one that starts it.
+        if own.processors.is_some() && plugins.processors.is_none() {
+            return Err(SiteFileError::NoRoom);
+        }
         let dante = Section::parse(text, folder)?;
         if mixer.rate != dante.rate {
             return Err(SiteFileError::Rates {
@@ -82,7 +143,11 @@ impl SiteFile {
                 *settings = folder.join(&settings);
             }
         }
-        Ok(Self { mixer, dante })
+        Ok(Self {
+            mixer,
+            dante,
+            computer,
+        })
     }
 
     /// The labels of the device's input channels.
@@ -94,47 +159,100 @@ impl SiteFile {
 
 #[cfg(test)]
 mod tests {
+    use sx_host::Priority;
+
     use super::*;
+
+    const SITE: &str = r#"
+        [mixer]
+        rate = 96000
+        total_ms = 500.0
+        [[mixer.submaster]]
+        id = "speech"
+        name = "Speech"
+        [[mixer.strip]]
+        id = "voice"
+        name = "Voice"
+        submaster = "speech"
+        [[mixer.strip.source]]
+        id = "cable"
+        name = "Cable"
+        channels = ["Voice"]
+        [dante]
+        name = "mixer"
+        state = "mixer.toml"
+        address = "127.0.0.1"
+        [[dante.receive]]
+        label = "Voice"
+        source = "Voice@stage"
+    "#;
+
+    fn read(outputs: usize, more: &str) -> Result<SiteFile, SiteFileError> {
+        let output = |nth| format!("[[dante.transmit]]\nlabel = \"{nth}\"\n");
+        let outputs: String = (0..outputs).map(output).collect();
+        SiteFile::parse(&format!("{SITE}\n{outputs}\n{more}"), Path::new(""))
+    }
 
     #[test]
     fn it_sends_the_stream_and_perhaps_the_headphones() {
-        let read = |outputs: usize| {
-            let site = r#"
-                [mixer]
-                rate = 96000
-                total_ms = 500.0
-                [[mixer.submaster]]
-                id = "speech"
-                name = "Speech"
-                [[mixer.strip]]
-                id = "voice"
-                name = "Voice"
-                submaster = "speech"
-                [[mixer.strip.source]]
-                id = "cable"
-                name = "Cable"
-                channels = ["Voice"]
-                [dante]
-                name = "mixer"
-                state = "mixer.toml"
-                address = "127.0.0.1"
-                [[dante.receive]]
-                label = "Voice"
-                source = "Voice@stage"
-            "#;
-            let output = |nth| format!("[[dante.transmit]]\nlabel = \"{nth}\"\n");
-            let outputs: String = (0..outputs).map(output).collect();
-            SiteFile::parse(&format!("{site}\n{outputs}"), Path::new(""))
-        };
         for good in [2, 4] {
-            assert_eq!(read(good).unwrap().dante.transmit.len(), good);
+            assert_eq!(read(good, "").unwrap().dante.transmit.len(), good);
         }
         for bad in [1, 3, 5] {
-            let error = read(bad).unwrap_err();
+            let error = read(bad, "").unwrap_err();
             assert!(
                 matches!(error, SiteFileError::Outputs(n) if n == bad),
                 "{error}"
             );
+        }
+    }
+
+    #[test]
+    fn it_says_where_the_programs_run() {
+        assert_eq!(read(2, "").unwrap().computer, Computer::default());
+        let told = read(
+            2,
+            "[computer]\n\
+             mixer = { processors = [0, 1], priority = \"high\" }\n\
+             plugins = { processors = [0, 5], priority = \"below normal\" }\n",
+        );
+        let expected = Computer {
+            mixer: Room::new(Some(&[0, 1]), Some(Priority::High)).unwrap(),
+            plugins: Room::new(Some(&[0, 5]), Some(Priority::BelowNormal)).unwrap(),
+        };
+        assert_eq!(told.unwrap().computer, expected);
+        let told = read(2, "[computer]\nplugins = { priority = \"normal\" }\n");
+        let expected = Computer {
+            plugins: Room::new(None, Some(Priority::Normal)).unwrap(),
+            ..Computer::default()
+        };
+        assert_eq!(told.unwrap().computer, expected);
+    }
+
+    #[test]
+    fn what_cannot_be_said_of_a_program_is_refused() {
+        for (wrong, why) in [
+            (
+                "mixer = { processors = [64] }",
+                "[computer], mixer: there is no processor 64",
+            ),
+            (
+                "plugins = { processors = [] }",
+                "[computer], plugins: processors are given",
+            ),
+            (
+                "plugins = { priority = \"realtime\" }",
+                "[computer], plugins: \"realtime\" is no",
+            ),
+            ("plugins = { processor = [1] }", "unknown field `processor`"),
+            ("server = {}", "unknown field `server`"),
+            (
+                "mixer = { processors = [1] }\nplugins = { priority = \"normal\" }",
+                "the plug-ins need processors too",
+            ),
+        ] {
+            let error = read(2, &format!("[computer]\n{wrong}\n")).unwrap_err();
+            assert!(error.to_string().contains(why), "{wrong}: {error}");
         }
     }
 }

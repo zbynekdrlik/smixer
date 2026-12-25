@@ -8,7 +8,7 @@ use plughost::{
     SpawnOptions, StatePurpose, Timeouts,
 };
 
-use crate::SavedState;
+use crate::{Room, SavedState, room};
 
 /// A plug-in to load: the file it is installed in, and its settings. Without
 /// settings it starts as the maker delivers it.
@@ -137,15 +137,18 @@ impl Chain {
     /// plug-in's, and when a plug-in does not load, refuses its settings or
     /// does not run in stereo at that rate.
     pub fn open(application: &Path, plugins: &[Plugin], sound: Sound) -> Result<Self, HostError> {
-        Self::start(application, plugins, sound, &Timeouts::default())
+        let times = Timeouts::default();
+        Self::start(application, plugins, sound, &times, &Room::default())
     }
 
-    /// [`open`](Self::open), with the times the plug-ins have for an answer.
+    /// [`open`](Self::open), with the times the plug-ins have for an answer, and
+    /// where their process runs.
     pub(crate) fn start(
         application: &Path,
         plugins: &[Plugin],
         sound: Sound,
         timeouts: &Timeouts,
+        room: &Room,
     ) -> Result<Self, HostError> {
         let scanner = Scanner::without_cache(application);
         let mut slots = Vec::with_capacity(plugins.len());
@@ -171,7 +174,11 @@ impl Chain {
             });
             names.push(format!("{} {}", info.name, info.version));
         }
-        let options = SpawnOptions::new(HostIdentity::default(), *timeouts);
+        let mut options = SpawnOptions::new(HostIdentity::default(), *timeouts);
+        if !room.is_open() {
+            let told = (room::VARIABLE.into(), room.to_variable().into());
+            options.environment.push(told);
+        }
         let mut inner = plughost::Chain::spawn(application, &slots, &options)?;
         let outputs = vec![Layout::Stereo; slots.len()];
         let mut config =

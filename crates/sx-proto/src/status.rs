@@ -64,6 +64,10 @@ pub struct DanteStatus {
     /// Blocks that took longer than they last, and the longest one.
     pub overruns: u64,
     pub longest_us: u64,
+    /// How far the sound thread was behind at the most lately, and from where on
+    /// sound is lost by it; 0 when that is not known.
+    pub behind_us: u64,
+    pub in_hand_us: u64,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

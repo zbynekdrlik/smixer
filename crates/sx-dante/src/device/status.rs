@@ -171,13 +171,18 @@ pub struct Transmitting {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct Blocks {
     pub run: u64,
-    /// Skipped, because the sound thread came too late.
+    /// Skipped, or done only after they should have been sent, because the
+    /// sound thread came too late.
     pub lost: u64,
     /// How often the schedule started again.
     pub restarts: u64,
     /// Blocks that took longer than they last.
     pub overruns: u64,
     pub longest_us: u64,
+    /// How far the sound thread was behind at the most, in the last whole
+    /// minute, or since the start until there is one. Sound is lost from
+    /// [`NetworkTime::send`] on.
+    pub behind_us: u64,
     /// The processor panicked and is not called any more; everything after is
     /// silence.
     pub failed: Option<String>,
@@ -269,10 +274,11 @@ impl Live {
                 .collect(),
             blocks: Blocks {
                 run: pump.blocks,
-                lost: pump.missed,
+                lost: pump.missed + pump.writes_after_send,
                 restarts: pump.rebootstraps,
                 overruns: pump.overruns,
                 longest_us: pump.max_process_us,
+                behind_us: (pump.wake_behind_minute_max_us).unwrap_or(pump.wake_behind_max_us),
                 failed: media
                     .engine_stats()
                     .and_then(|pump| pump.stream_stats().fault),
