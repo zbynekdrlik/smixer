@@ -230,7 +230,8 @@ fn stage_section(stage: &str) -> Result<String, std::fmt::Error> {
     Ok(text)
 }
 
-/// A tone on every channel, each another one, that comes and goes.
+/// A tone on every channel, each another one, that comes and goes about once a
+/// second: over three seconds each is as strong as ever.
 struct Tones {
     frame: u64,
 }
@@ -245,7 +246,7 @@ impl Process for Tones {
             for (i, y) in (0..).zip(output) {
                 let seconds = (self.frame + i) as f64 / 96_000.0;
                 let turn = std::f64::consts::TAU * seconds;
-                let loud = 0.55 + 0.45 * (turn * (0.2 + 0.07 * nth)).sin();
+                let loud = 0.55 + 0.45 * (turn * (0.9 + 0.07 * nth)).sin();
                 *y = 0.12 * loud * (turn * 180.0 * (nth + 1.0)).sin();
             }
         }
