@@ -6,6 +6,7 @@ use sx_proto::{Command, InsertId, Listen};
 
 use crate::engine::Engine;
 use crate::link::{Entry, Link};
+use crate::listen::{Hearing, ListenKey, ListenLine};
 use crate::logic::input::told;
 use crate::logic::{headline, heard};
 use crate::login::Login;
@@ -71,6 +72,7 @@ pub fn App() -> impl IntoView {
 fn Desk() -> impl IntoView {
     let link = expect_context::<Link>();
     let place = expect_context::<Place>();
+    provide_context(Hearing::new());
     let refused = move || {
         let why = link.refused.get()?;
         let close = move |_| link.refused.set(None);
@@ -93,6 +95,7 @@ fn Desk() -> impl IntoView {
     view! {
         <main class="app">
             <Top />
+            <ListenLine />
             <Show when=move || !link.there.get()>
                 <div class="gone" role="alert">"The server does not answer. Looking for it."</div>
             </Show>
@@ -183,6 +186,7 @@ fn Top() -> impl IntoView {
             >
                 "Headphones: "<b>{ears}</b>
             </button>
+            <ListenKey />
             <button
                 class=move || format!("well {}", said.get().0)
                 data-testid="state"

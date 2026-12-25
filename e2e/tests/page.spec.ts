@@ -384,3 +384,33 @@ test('a server that says nothing any more is missed, and found again', async ({ 
   await expect(gone).toBeHidden();
   await expect(page.getByTestId('state')).toHaveText(/ALL IS WELL|LOOK HERE|SOMETHING IS WRONG/);
 });
+
+test('what the headphones get is heard in the browser too @phone', async ({ page }) => {
+  await enter(page);
+  const key = page.getByRole('button', { name: 'Listen in this browser' });
+  const line = page.getByTestId('hearing');
+  await expect(line).toBeHidden();
+  // What the player says of itself (crates/web-listen/player.js).
+  type Player = { running: boolean; limited: boolean; played: number; level: number; error: string | null };
+  const player = () =>
+    page.evaluate(() => (window as unknown as { __listen: () => Player | null }).__listen());
+  const played = async () => (await player())?.played ?? 0;
+  await key.click();
+  await expect(key).toHaveAttribute('aria-pressed', 'true');
+  await expect(line).toContainText('Počuješ to, čo majú slúchadlá');
+  await expect.poll(played).toBeGreaterThan(100);
+  expect(await player()).toMatchObject({ running: true, limited: true, error: null });
+  await expect.poll(async () => (await player())?.level).toBeGreaterThan(-50);
+  await page.getByLabel('VOLUME').fill('0.2');
+
+  // It goes on by itself when the connection was gone.
+  await page.context().setOffline(true);
+  await page.context().setOffline(false);
+  const before = await played();
+  await expect.poll(played).toBeGreaterThan(before + 50);
+
+  await key.click();
+  await expect(key).toHaveAttribute('aria-pressed', 'false');
+  await expect(line).toBeHidden();
+  expect(await player()).toBeNull();
+});

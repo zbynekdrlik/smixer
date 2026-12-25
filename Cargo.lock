@@ -3952,6 +3952,7 @@ dependencies = [
  "serde_json",
  "sx-proto",
  "wasm-bindgen-futures",
+ "web-listen",
  "web-sys",
 ]
 

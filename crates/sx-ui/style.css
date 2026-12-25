@@ -47,6 +47,10 @@ p { color: var(--soft); }
 .well { margin-left: auto; min-height: 38px; border: 0; background: none; color: var(--muted); font: 700 15px/1 var(--display); letter-spacing: .4px; white-space: nowrap; }
 .well::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 7px; border-radius: 50%; background: currentColor; }
 .well.ok { color: var(--green); } .well.warn { color: var(--yellow); } .well.bad { color: var(--red); }
+.key.browser { display: flex; align-items: center; gap: 7px; }
+.hearing { display: flex; align-items: center; gap: 14px; min-height: 44px; padding: 4px 14px; border-radius: 10px; background: var(--bar); font-size: 14.5px; color: var(--soft); }
+.hearing p { flex: 1; } .hearing p.bad { color: var(--yellow); }
+.hearing label { display: flex; align-items: center; gap: 10px; font: 700 15px/1 var(--display); letter-spacing: .4px; } .hearing input { width: 180px; height: 38px; }
 .gone { background: rgba(255, 107, 120, .18); color: var(--red); border-radius: 10px; padding: 10px 14px; }
 
 /* The map */

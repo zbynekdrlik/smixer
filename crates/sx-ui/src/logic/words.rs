@@ -3,6 +3,7 @@
 //! fohmixer.
 
 use sx_proto::{ChainState, ChainStatus, InsertView, POINT_LUFS, Place};
+use web_listen::rules::Phase;
 
 use super::input::{Input, number};
 use super::{Way, short};
@@ -24,8 +25,33 @@ pub const WINDOW: &str =
     "Toto je okno pluginu na mixážnom počítači. Čo v ňom zmeníš, počuť hneď a smixer si to uloží.";
 pub const WINDOW_COMES: &str = "Okno sa otvára…";
 
+/// What the key does that has the browser sound.
+pub const LISTEN: &str = "V tomto prehliadači počuješ to isté, čo slúchadlá pri mixéri, \
+    len o niekoľko desatín sekundy neskôr.";
+/// What is heard while it plays.
+const LISTENS: &str = "Počuješ to, čo majú slúchadlá pri mixéri, o niekoľko desatín sekundy \
+    neskôr. Iné miesto vyberieš slúchadlami medzi krokmi; zmení sa všetkým, ktorí počúvajú.";
+
 /// What the safety limiter is for.
 pub const LIMITER: &str = "Zachytí to, čo by bolo priveľmi hlasné. V bežnej prevádzke nerobí nič.";
+
+/// How it stands with the sound in the browser, and whether that is well;
+/// nothing when it is not wanted.
+#[must_use]
+pub fn listening(phase: &Phase) -> Option<(bool, String)> {
+    let said = match phase {
+        Phase::Off => return None,
+        Phase::Playing => return Some((true, LISTENS.into())),
+        Phase::Opening => return Some((true, "Pripája sa…".into())),
+        Phase::Silent(why) => format!("Zvuk teraz neprichádza: {why}."),
+        Phase::Lost => "Spojenie vypadlo, skúša sa znova.".into(),
+        Phase::CannotPlay => {
+            "Tento prehliadač zvuk neprehrá. Skús novší, a stránku otvor cez https.".into()
+        }
+        Phase::NoServer => "Server zvuk nedáva. Skús to znova o chvíľu.".into(),
+    };
+    Some((false, said))
+}
 
 /// How far the sound at the input is from its point, in a sentence.
 #[must_use]
@@ -182,6 +208,21 @@ pub fn health(chain: &ChainStatus) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn how_it_stands_with_the_sound_in_the_browser_is_said() {
+        assert_eq!(listening(&Phase::Off), None);
+        let well = |phase| listening(&phase).unwrap().0;
+        assert!(well(Phase::Opening) && well(Phase::Playing));
+        for phase in [Phase::Lost, Phase::CannotPlay, Phase::NoServer] {
+            assert!(!well(phase));
+        }
+        let (well, said) = listening(&Phase::Silent("the mixer is switched off".into())).unwrap();
+        assert!(
+            !well && said.contains("the mixer is switched off"),
+            "{said}"
+        );
+    }
     use sx_proto::InsertId;
 
     fn input(lately: Option<f64>, point: Option<f64>) -> String {
