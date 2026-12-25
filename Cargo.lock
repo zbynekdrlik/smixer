@@ -3753,7 +3753,7 @@ checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 
 [[package]]
 name = "sx-conformance"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "fohmixer-proto",
  "serde_json",
@@ -3765,7 +3765,7 @@ dependencies = [
 
 [[package]]
 name = "sx-dante"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "assert_no_alloc",
  "chrono",
@@ -3791,7 +3791,7 @@ dependencies = [
 
 [[package]]
 name = "sx-dsp"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "assert_no_alloc",
  "ebur128",
@@ -3803,7 +3803,7 @@ dependencies = [
 
 [[package]]
 name = "sx-engine"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "assert_no_alloc",
  "dstack-audio-io",
@@ -3820,7 +3820,7 @@ dependencies = [
 
 [[package]]
 name = "sx-host"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "assert_no_alloc",
  "clap",
@@ -3837,7 +3837,7 @@ dependencies = [
 
 [[package]]
 name = "sx-log"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "tempfile",
  "tracing",
@@ -3847,11 +3847,12 @@ dependencies = [
 
 [[package]]
 name = "sx-mixer"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "clap",
  "ctrlc",
  "dstack-audio-io",
+ "dstack-resample",
  "ebur128",
  "fohmixer-proto",
  "hound",
@@ -3873,12 +3874,12 @@ dependencies = [
  "toml 1.2.3+spec-1.1.0",
  "tracing",
  "tracing-subscriber",
- "web-listen",
+ "wstack-listen",
 ]
 
 [[package]]
 name = "sx-proto"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -3887,7 +3888,7 @@ dependencies = [
 
 [[package]]
 name = "sx-server"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "argon2",
  "axum",
@@ -3913,12 +3914,12 @@ dependencies = [
  "toml 1.2.3+spec-1.1.0",
  "tower",
  "tracing",
- "web-listen",
+ "wstack-listen",
 ]
 
 [[package]]
 name = "sx-testplug"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "vst3",
  "windows 0.62.2",
@@ -3926,7 +3927,7 @@ dependencies = [
 
 [[package]]
 name = "sx-tray"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "arboard",
  "clap",
@@ -3943,7 +3944,7 @@ dependencies = [
 
 [[package]]
 name = "sx-ui"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "console_error_panic_hook",
  "futures-channel",
@@ -3954,13 +3955,13 @@ dependencies = [
  "serde_json",
  "sx-proto",
  "wasm-bindgen-futures",
- "web-listen",
  "web-sys",
+ "wstack-listen",
 ]
 
 [[package]]
 name = "sx-window"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "jpeg-decoder",
  "jpeg-encoder",
@@ -4726,16 +4727,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "web-listen"
-version = "0.11.0"
-dependencies = [
- "dstack-resample",
- "js-sys",
- "opus",
- "wasm-bindgen",
-]
-
-[[package]]
 name = "web-sys"
 version = "0.3.107"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5048,6 +5039,16 @@ name = "writeable"
 version = "0.6.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
+
+[[package]]
+name = "wstack-listen"
+version = "0.1.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.1.0#c40b777ab5345e24a6e9e9b1b119c72703cdfd63"
+dependencies = [
+ "js-sys",
+ "opus",
+ "wasm-bindgen",
+]
 
 [[package]]
 name = "x11rb"

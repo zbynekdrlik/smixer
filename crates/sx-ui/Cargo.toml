@@ -21,5 +21,5 @@ leptos = { version = "0.8.23", features = ["csr"] }
 serde_json = "1"
 sx-proto = { path = "../sx-proto" }
 wasm-bindgen-futures = "0.4"
-web-listen = { path = "../web-listen", default-features = false, features = ["play"] }
+wstack-listen = { workspace = true, features = ["play"] }
 web-sys = { version = "0.3", features = ["Blob", "BlobPropertyBag", "HtmlImageElement", "KeyboardEvent", "Location", "Performance", "PointerEvent", "Storage", "Url", "WheelEvent", "Window"] }

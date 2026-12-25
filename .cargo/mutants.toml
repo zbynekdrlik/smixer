@@ -11,8 +11,6 @@ exclude_globs = [
   # What only a browser shows; e2e/ looks at it there. What the page works out
   # is in logic.rs and logic/.
   "crates/sx-ui/src/{app,card,compare,control,engine,gauge,link,listen,login,main,map,source,window}.rs",
-  # The browser's player; what is to be done is in rules.rs.
-  "crates/web-listen/src/play.rs",
   # What only the taskbar of Windows shows; no other system builds it. What the
   # icon says is in view.rs.
   "crates/sx-tray/src/{main,windows_tray}.rs",

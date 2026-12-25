@@ -12,8 +12,9 @@ use std::time::Duration;
 use iem_engine_proto::media::stream::ENGINEER_LISTEN;
 use iem_engine_proto::{MediaHeader, write_media};
 use sx_engine::Ears;
-use web_listen::frames::Framer;
-use web_listen::{FRAME, SIDES};
+use wstack_listen::{FRAME, SIDES};
+
+use crate::frames::Framer;
 
 /// Between two looks at the sound; it comes in frames of 20 ms.
 const LOOK: Duration = Duration::from_millis(10);

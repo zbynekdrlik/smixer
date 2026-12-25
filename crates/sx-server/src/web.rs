@@ -779,8 +779,8 @@ mod tests {
         for asked_for_each_time in [
             "index.html",
             "site.webmanifest",
-            "limiter.js",
-            "snippets/web-listen-0123456789abcdef/player.js",
+            "snippets/wstack-listen-0123456789abcdef/player.js",
+            "snippets/wstack-listen-0123456789abcdef/limiter.js",
             "some-thing.js",
         ] {
             assert_eq!(keep(asked_for_each_time), "no-cache");
