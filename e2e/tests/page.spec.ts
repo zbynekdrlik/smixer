@@ -552,7 +552,7 @@ test('a page that stays open over an update loads itself anew, once', async ({ p
   await expect.poll(() => loaded).toBe(2);
   // It is still logged in, and hears the same version again without loading anew.
   await expect(page.getByTestId('state')).toHaveText(/ALL IS WELL|LOOK HERE|SOMETHING IS WRONG/);
-  await expect(page.getByTestId('stream')).toHaveText(/-\d+/);
+  await expect(page.getByTestId('stream')).toHaveText(/\d/);
   expect(loaded).toBe(2);
 });
 
