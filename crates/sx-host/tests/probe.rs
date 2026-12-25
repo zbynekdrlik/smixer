@@ -68,12 +68,15 @@ fn the_settings_are_told_in_the_plug_ins_own_words() {
 }
 
 #[test]
-fn settings_that_nobody_touched_are_the_same_again() {
+fn a_plug_in_that_saves_other_bytes_each_time_is_told() {
     let folder = tempfile::tempdir().expect("a folder");
     let plugin = sx_testplug::install(folder.path()).expect("the test plug-in was built");
     let said = success(&["same", text(&plugin)]);
-    assert!(said.contains("saved again the same"), "{said}");
-    assert!(said.contains("from a new one the same"), "{said}");
+    assert!(
+        said.contains("saved again OTHERS: 32 bytes and 32"),
+        "{said}"
+    );
+    assert!(said.contains("from a new one OTHERS: 32 bytes"), "{said}");
 }
 
 /// Checks the level of chain `number` in the last report of `sx-probe live`: as

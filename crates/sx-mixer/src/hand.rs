@@ -465,6 +465,7 @@ impl Watch {
                     process: window.process,
                 });
                 self.touched = Some(Instant::now());
+                self.tell_difference();
             }
             None => self.keep(),
         }
@@ -484,6 +485,7 @@ impl Watch {
         }
         let saved = self.save();
         self.touched = (open || !saved).then(Instant::now);
+        self.tell_difference();
     }
 
     fn look(&self) {
@@ -556,22 +558,29 @@ impl Watch {
                 }
             }
         }
-        self.tell_difference();
         all
     }
 
+    /// The settings do not tell whether something was changed: real plug-ins
+    /// save other bytes each time, also when nobody touched them. So they are
+    /// read only when a window was open, and one that is open may change them at
+    /// any moment.
     fn tell_difference(&self) {
-        lock(&self.known).differs = self.now.as_ref().is_some_and(|now| {
-            let both = self.compared.iter().zip(&now.settings);
-            both.into_iter()
-                .any(|(saved, now)| saved.is_some() && saved != now)
-        });
+        let open = self.touched.is_some() && self.compared.iter().any(Option::is_some);
+        lock(&self.known).differs = open
+            || self.now.as_ref().is_some_and(|now| {
+                let both = self.compared.iter().zip(&now.settings);
+                both.into_iter()
+                    .any(|(saved, now)| saved.is_some() && saved != now)
+            });
     }
 
     /// Keeps the settings of now to compare with. Plug-ins that do not run just
     /// now have those they had last.
     fn save_to_compare(&mut self) -> Result<(), String> {
-        self.keep();
+        if self.touched.is_some() {
+            self.keep();
+        }
         let settings = match &self.now {
             Some(now) => now.settings.clone(),
             None => {
@@ -599,7 +608,9 @@ impl Watch {
     /// Has plug-ins with the saved settings beside those of now, if these are
     /// other ones, and says from when on they can be heard.
     fn prepare(&mut self) -> Result<Option<Instant>, String> {
-        self.keep();
+        if self.touched.is_some() {
+            self.keep();
+        }
         let Some(now) = &self.now else {
             // The sound goes through as it is, with whatever settings.
             return Ok(None);
@@ -629,6 +640,8 @@ impl Watch {
         let Some(mut saved) = self.saved.take() else {
             return;
         };
+        // What was done in the window of the others goes with them.
+        self.touched = None;
         for (settings, file) in saved.settings.iter_mut().zip(&self.files) {
             if let Some(state) = settings
                 && let Err(error) = replace(file, state.as_bytes())

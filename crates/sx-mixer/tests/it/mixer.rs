@@ -369,6 +369,11 @@ fn a_saved_tuning_is_heard_beside_the_one_of_now_and_can_take_its_place() {
     client.ask(trim(-6.0)).unwrap();
     tuning(&mut client, false, false);
     client.ask(trim(-1.0)).unwrap();
+    // The plug-in, which nobody touched, does not run twice for that.
+    for saved in [true, false] {
+        client.ask(compare(saved)).unwrap();
+        tuning(&mut client, saved, true);
+    }
     engine.stop();
 
     // As if the plug-in had been changed in its window too.
