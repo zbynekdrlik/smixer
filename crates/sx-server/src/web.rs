@@ -725,6 +725,35 @@ mod tests {
     }
 
     #[test]
+    fn a_picture_goes_with_what_is_known_of_it() {
+        let picture = Picture {
+            number: 7,
+            width: 640,
+            height: 480,
+            corner: sx_window::Spot { x: 3, y: 4 },
+            jpeg: b"jpeg".to_vec(),
+            took: Duration::ZERO,
+        };
+        let sent = bytes(&picture);
+        let (head, jpeg) = PictureHead::read(&sent).unwrap();
+        assert_eq!((head.number, head.width, head.height), (7, 640, 480));
+        assert_eq!((head.left, head.top, jpeg), (3, 4, &b"jpeg"[..]));
+    }
+
+    #[tokio::test]
+    async fn a_page_is_gone_when_it_says_nothing_and_there_when_it_does() {
+        let mut pulse = Pulse {
+            beat: tokio::time::interval(Duration::from_millis(1)),
+            ..Pulse::new()
+        };
+        assert!(pulse.beat().await);
+        pulse.heard -= GONE;
+        assert!(!pulse.beat().await);
+        pulse.heard();
+        assert!(pulse.beat().await);
+    }
+
+    #[test]
     fn our_cookie_is_found_among_others() {
         let of = |text| headers(&[(header::COOKIE, text)]);
         assert_eq!(cookie(&of("a=b; smixer=12; c=d")), Some("12"));

@@ -83,6 +83,8 @@ pub struct Now {
     /// 0: it is too old to let anybody hear. Else one more than did so far.
     pub hears: usize,
     heard_out: usize,
+    /// How often somebody wanted to hear it who could not.
+    pub refused: usize,
     asked: Vec<(String, Command)>,
     stream: Option<TcpStream>,
 }
@@ -187,6 +189,7 @@ impl Engine {
                 power: true,
                 hears: 1,
                 heard_out: 0,
+                refused: 0,
                 asked: Vec::new(),
                 stream: None,
             })),
@@ -251,6 +254,7 @@ impl Engine {
         };
         if self.lock().hears == 0 {
             // An older one does not know what is asked.
+            self.lock().refused += 1;
             return;
         }
         write_frame(&mut stream, &hello).unwrap();
