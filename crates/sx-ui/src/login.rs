@@ -4,7 +4,9 @@ use leptos::ev::SubmitEvent;
 use leptos::prelude::*;
 use wasm_bindgen_futures::spawn_local;
 
-use crate::link::{Link, Tried};
+use wstack_login::Tried;
+
+use crate::link::Link;
 
 #[component]
 pub fn Login() -> impl IntoView {
@@ -24,8 +26,8 @@ pub fn Login() -> impl IntoView {
             trying.try_set(false);
             pin.try_set(String::new());
             said.try_set(match tried {
-                Tried::In => String::new(),
-                Tried::Wrong => "That is not the PIN.".into(),
+                Tried::In(_) => String::new(),
+                Tried::Wrong | Tried::Nobody => "That is not the PIN.".into(),
                 Tried::NoPin => "No PIN was set on the computer yet.".into(),
                 Tried::Wait(seconds) => format!("Too many tries. Wait {seconds} s."),
                 Tried::NoServer => "The server does not answer.".into(),

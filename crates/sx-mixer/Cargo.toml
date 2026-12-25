@@ -22,6 +22,7 @@ workspace = true
 [dependencies]
 clap = { version = "4.5", features = ["derive"] }
 ctrlc = { version = "3.5", features = ["termination"] }
+dstack-resample.workspace = true
 ebur128 = "0.1.11"
 hound = "3.5"
 iem-engine-proto.workspace = true
@@ -38,7 +39,7 @@ sx-window = { path = "../sx-window" }
 thiserror = "2"
 toml = "1"
 tracing = "0.1"
-web-listen = { path = "../web-listen", default-features = false, features = ["frames"] }
+wstack-listen.workspace = true
 
 [dev-dependencies]
 dstack-audio-io.workspace = true

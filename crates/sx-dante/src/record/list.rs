@@ -106,14 +106,19 @@ impl Recording {
 
     /// The channel of this label or, failing that, of this number from 1.
     pub fn channel(&self, asked: &str) -> Result<&Channel, ListError> {
-        let by_number = || {
-            let number: usize = asked.parse().ok()?;
-            self.channels.get(number.checked_sub(1)?)
-        };
-        self.channels
-            .iter()
-            .find(|channel| channel.label == asked)
-            .or_else(by_number)
+        self.labelled(asked).or_else(|error| {
+            let number = asked.parse::<usize>().ok();
+            let index = number.and_then(|number| number.checked_sub(1));
+            index
+                .and_then(|index| self.channels.get(index))
+                .ok_or(error)
+        })
+    }
+
+    /// The channel of this label.
+    pub fn labelled(&self, asked: &str) -> Result<&Channel, ListError> {
+        let mut all = self.channels.iter();
+        all.find(|channel| channel.label == asked)
             .ok_or_else(|| ListError::NoChannel {
                 asked: asked.to_string(),
                 there: (self.channels.iter())

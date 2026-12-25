@@ -538,6 +538,24 @@ test('a server that says nothing any more is missed, and found again', async ({ 
   await expect(page.getByTestId('state')).toHaveText(/ALL IS WELL|LOOK HERE|SOMETHING IS WRONG/);
 });
 
+test('a page that stays open over an update loads itself anew, once', async ({ page }) => {
+  await page.routeWebSocket('**/ws', (socket) => {
+    const server = socket.connectToServer();
+    server.onMessage((message) => {
+      // As a server of the next version says it.
+      socket.send(String(message).replace(/"version":"[^"]*"/, '"version":"99.0.0"'));
+    });
+  });
+  let loaded = 0;
+  page.on('load', () => loaded++);
+  await enter(page);
+  await expect.poll(() => loaded).toBe(2);
+  // It is still logged in, and hears the same version again without loading anew.
+  await expect(page.getByTestId('state')).toHaveText(/ALL IS WELL|LOOK HERE|SOMETHING IS WRONG/);
+  await expect(page.getByTestId('stream')).toHaveText(/\d/);
+  expect(loaded).toBe(2);
+});
+
 test('what the headphones get is heard in the browser too @phone', async ({ page }) => {
   const connections: WebSocketRoute[] = [];
   let deaf = false;
@@ -552,7 +570,7 @@ test('what the headphones get is heard in the browser too @phone', async ({ page
   const key = page.getByRole('button', { name: 'Listen in this browser' });
   const line = page.getByTestId('hearing');
   await expect(line).toBeHidden();
-  // What the player says of itself (crates/web-listen/player.js).
+  // What the player says of itself (player.js of wstack-listen).
   type Player = { running: boolean; limited: boolean; played: number; level: number; error: string | null };
   const player = () =>
     page.evaluate(() => (window as unknown as { __listen: () => Player | null }).__listen());

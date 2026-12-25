@@ -243,17 +243,17 @@ fn answer(windows: &[Window], close: u64) -> Answer {
 }
 
 /// A mono file, read in pieces: a service has gigabytes.
-struct Channel {
+pub(crate) struct Channel {
     path: PathBuf,
     wav: WavReader<BufReader<File>>,
     rate: u32,
-    frames: u64,
+    pub(crate) frames: u64,
     format: SampleFormat,
     full: f64,
 }
 
 impl Channel {
-    fn open(path: &Path) -> Result<Channel, CompareError> {
+    pub(crate) fn open(path: &Path) -> Result<Channel, CompareError> {
         let wav = WavReader::open(path).map_err(|source| CompareError::Wav {
             path: path.to_path_buf(),
             source,
@@ -275,7 +275,7 @@ impl Channel {
         })
     }
 
-    fn read(&mut self, at: u64, frames: usize) -> Result<Vec<f64>, CompareError> {
+    pub(crate) fn read(&mut self, at: u64, frames: usize) -> Result<Vec<f64>, CompareError> {
         let read = || -> Result<Vec<f64>, hound::Error> {
             // A file holds at most 2^32 frames.
             self.wav.seek(at as u32)?;

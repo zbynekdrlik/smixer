@@ -2,22 +2,21 @@
 
 use std::net::SocketAddr;
 use std::path::Path;
-use std::pin::pin;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use axum::Router;
 use axum::body::Bytes;
 use axum::extract::ws::{Message, Utf8Bytes, WebSocket, WebSocketUpgrade};
 use axum::extract::{ConnectInfo, DefaultBodyLimit, Request, State};
-use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::get;
 use axum::serve::ListenerExt as _;
-use axum::{Json, Router};
 use dstack_endpoint::contract::{self, Info, machine};
 use futures_util::{SinkExt, StreamExt};
 use rust_embed::RustEmbed;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use sx_proto::{Ask, Ended, FromWindow, PictureHead, ToPage, ToWindow};
 use sx_window::{Picture, Reader};
 use tokio::net::TcpListener;
@@ -26,11 +25,12 @@ use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 use tokio::time::Interval;
 use tower::ServiceExt as _;
+use wstack_login::{Door, Login};
 
 use crate::engine::Engine;
 use crate::live::Service;
-use crate::login::{Login, Refusal};
 use crate::phones::{Heard, Phones};
+use crate::pin::{self, WHOSE};
 use crate::rig::Rig;
 use crate::window::{self, Look, Of, View, Windows};
 use crate::{Section, Site};
@@ -50,9 +50,7 @@ const RIG: [&str; 5] = [
     "/api/state",
 ];
 
-const COOKIE: &str = "smixer";
-/// How often an open page is told that the server is there, and its login is
-/// looked at.
+/// How often an open page is told that the server is there.
 const THERE: Duration = Duration::from_secs(1);
 /// A page that says nothing for so long, not even that it is there, is gone.
 const GONE: Duration = Duration::from_secs(10);
@@ -80,7 +78,7 @@ struct Shared {
     engine: Arc<Engine>,
     windows: Arc<Windows>,
     phones: Arc<Phones>,
-    login: Arc<Login>,
+    door: Door,
     rig: Router,
 }
 
@@ -102,8 +100,9 @@ impl Server {
     /// Fails when a port is taken and when a file cannot be read.
     pub async fn open(site: Site, data: &Path) -> Result<Self, StartError> {
         let section = site.server;
-        let login = Arc::new(Login::open(data).map_err(StartError::Logins)?);
-        if !login.has_pin() {
+        let login = pin::take_over(data).and_then(|()| Login::open(data, None));
+        let login = login.map_err(StartError::Logins)?;
+        if login.pins().names().map_err(StartError::Logins)?.is_empty() {
             tracing::warn!("there is no PIN: nobody can log in until `smixer-server pin` sets one");
         }
         let engine = Engine::new();
@@ -124,11 +123,12 @@ impl Server {
             engine: Arc::clone(&engine),
             runtime: tokio::runtime::Handle::current(),
         };
+        let door = Door::new(Arc::new(login), "smixer", |_| vec![WHOSE.into()]);
         let shared = Shared {
             engine: Arc::clone(&engine),
             windows: Arc::new(Windows::new(Arc::clone(&engine))),
             phones: Phones::new(Arc::clone(&engine), section.engine_port),
-            login,
+            door: door.clone(),
             rig: contract::router(info, token, Arc::new(service)),
         };
         let port = section.port;
@@ -148,12 +148,10 @@ impl Server {
             .route("/ws", get(socket))
             .route("/ws/window", get(window_socket))
             .route("/ws/listen", get(listen_socket))
-            .route("/api/login", post(enter))
-            .route("/api/logout", post(leave))
-            .route("/api/session", get(session))
             .fallback(other)
-            .layer(DefaultBodyLimit::max(LONGEST))
-            .with_state(shared);
+            .with_state(shared)
+            .merge(door.routes())
+            .layer(DefaultBodyLimit::max(LONGEST));
         tracing::info!(%address, "listening");
         Ok(Self {
             listener,
@@ -220,98 +218,12 @@ async fn until_it_fails(it: Option<&mut JoinHandle<std::io::Result<()>>>) -> std
     }
 }
 
-/// The value of our cookie.
-fn cookie(headers: &HeaderMap) -> Option<&str> {
-    let cookies = headers.get_all(header::COOKIE).into_iter();
-    let mut pairs = cookies
-        .filter_map(|cookies| cookies.to_str().ok())
-        .flat_map(|cookies| cookies.split(';'))
-        .filter_map(|cookie| cookie.trim().split_once('='));
-    pairs.find(|(name, _)| *name == COOKIE).map(|(_, v)| v)
-}
-
-fn set_cookie(value: &str, seconds: u64) -> [(HeaderName, String); 1] {
-    let cookie = format!("{COOKIE}={value}; Path=/; HttpOnly; SameSite=Strict; Max-Age={seconds}");
-    [(header::SET_COOKIE, cookie)]
-}
-
 impl Shared {
-    fn is_in(&self, headers: &HeaderMap) -> bool {
-        cookie(headers).is_some_and(|value| self.login.is_in(value))
-    }
-
-    /// Waits until the login in `headers` is over.
-    async fn logged_out(&self, headers: &HeaderMap) {
-        let mut look = tokio::time::interval(THERE);
-        while self.is_in(headers) {
-            look.tick().await;
-        }
-    }
-
     /// Why whoever sent `headers` gets no WebSocket.
     fn refuses(&self, headers: &HeaderMap) -> Option<Response> {
-        let refused = if !from_our_page(headers) {
-            StatusCode::FORBIDDEN
-        } else if !self.is_in(headers) {
-            StatusCode::UNAUTHORIZED
-        } else {
-            return None;
-        };
+        let refused = self.door.who(headers).err()?;
         Some(refused.into_response())
     }
-}
-
-#[derive(Deserialize)]
-struct Pin {
-    pin: String,
-}
-
-async fn enter(
-    State(shared): State<Shared>,
-    ConnectInfo(from): ConnectInfo<SocketAddr>,
-    Json(Pin { pin }): Json<Pin>,
-) -> Response {
-    let login = Arc::clone(&shared.login);
-    let entered = tokio::task::spawn_blocking(move || login.enter(from.ip(), &pin)).await;
-    match entered {
-        // A year; the server ends it earlier when nobody uses it.
-        Ok(Ok(value)) => (StatusCode::NO_CONTENT, set_cookie(&value, 365 * 86_400)).into_response(),
-        Ok(Err(Refusal::Wrong)) => StatusCode::UNAUTHORIZED.into_response(),
-        Ok(Err(Refusal::NoPin)) => StatusCode::CONFLICT.into_response(),
-        Ok(Err(Refusal::Wait(rest))) => {
-            let seconds = rest.as_secs() + 1;
-            let after = [(header::RETRY_AFTER, seconds.to_string())];
-            (StatusCode::TOO_MANY_REQUESTS, after).into_response()
-        }
-        Err(error) => {
-            tracing::error!(%error, "a login failed");
-            StatusCode::INTERNAL_SERVER_ERROR.into_response()
-        }
-    }
-}
-
-async fn leave(State(shared): State<Shared>, headers: HeaderMap) -> Response {
-    if let Some(value) = cookie(&headers) {
-        shared.login.leave(value);
-    }
-    (StatusCode::NO_CONTENT, set_cookie("", 0)).into_response()
-}
-
-/// Whether the browser is logged in. Not being so is no fault, which a browser
-/// would make of a refusal.
-async fn session(State(shared): State<Shared>, headers: HeaderMap) -> Json<bool> {
-    Json(shared.is_in(&headers))
-}
-
-/// Whether a WebSocket is asked for by a page of ours: a browser says which
-/// page it is, and sends our cookie for others too.
-fn from_our_page(headers: &HeaderMap) -> bool {
-    let text = |name| headers.get(name).and_then(|value| value.to_str().ok());
-    let Some(origin) = text(header::ORIGIN) else {
-        return true;
-    };
-    let host = origin.split_once("://").map(|(_, host)| host);
-    host.is_some() && host == text(header::HOST)
 }
 
 async fn socket(
@@ -357,7 +269,7 @@ async fn listen_socket(
             // It ends with the page, which is no fault.
             let _ = tokio::select! {
                 ended = let_hear(&mut socket, &shared) => ended,
-                () = shared.logged_out(&headers) => Ok(()),
+                () = shared.door.over(&headers) => Ok(()),
             };
         })
 }
@@ -453,7 +365,7 @@ async fn show_window(mut socket: WebSocket, shared: Shared, headers: HeaderMap, 
     tracing::info!(who, ?of, "a plug-in's window is shown");
     let ended = tokio::select! {
         ended = work_window(&mut socket, &view) => ended,
-        () = shared.logged_out(&headers) => Ok(Some(Ended::LoggedOut)),
+        () = shared.door.over(&headers) => Ok(Some(Ended::LoggedOut)),
     };
     match ended {
         Ok(Some(why)) => {
@@ -477,7 +389,7 @@ async fn open_window(
     of: &Of,
 ) -> Result<View, Ended> {
     // To its end, also when the page is gone: else nobody would close it.
-    let mut opening = pin!(shared.windows.show(who, of));
+    let mut opening = std::pin::pin!(shared.windows.show(who, of));
     let mut there = tokio::time::interval(THERE);
     loop {
         tokio::select! {
@@ -576,7 +488,7 @@ async fn talk(socket: WebSocket, shared: Shared, headers: HeaderMap, who: String
     let (answers, mut answered) = mpsc::unbounded_channel::<Utf8Bytes>();
     // Apart from what is told: a page may be slow to take it.
     let logged_in = async {
-        shared.logged_out(&headers).await;
+        shared.door.over(&headers).await;
         Ok(())
     };
     let mut there = tokio::time::interval(THERE);
@@ -717,13 +629,6 @@ fn file(path: &str) -> Response {
 mod tests {
     use super::*;
 
-    fn headers(pairs: &[(HeaderName, &'static str)]) -> HeaderMap {
-        let pairs = pairs.iter().cloned();
-        pairs
-            .map(|(name, value)| (name, HeaderValue::from_static(value)))
-            .collect()
-    }
-
     #[test]
     fn a_picture_goes_with_what_is_known_of_it() {
         let picture = Picture {
@@ -754,33 +659,12 @@ mod tests {
     }
 
     #[test]
-    fn our_cookie_is_found_among_others() {
-        let of = |text| headers(&[(header::COOKIE, text)]);
-        assert_eq!(cookie(&of("a=b; smixer=12; c=d")), Some("12"));
-        assert_eq!(cookie(&of("xsmixer=12")), None);
-        assert_eq!(cookie(&HeaderMap::new()), None);
-    }
-
-    #[test]
-    fn a_page_of_somebody_else_gets_no_socket() {
-        let from = |origin| {
-            from_our_page(&headers(&[
-                (header::HOST, "mixer:8490"),
-                (header::ORIGIN, origin),
-            ]))
-        };
-        assert!(from("http://mixer:8490") && from("https://mixer:8490"));
-        assert!(!from("http://mixer") && !from("http://evil") && !from("null"));
-        assert!(from_our_page(&HeaderMap::new()), "no browser");
-    }
-
-    #[test]
     fn a_new_version_of_the_page_is_seen_at_once() {
         for asked_for_each_time in [
             "index.html",
             "site.webmanifest",
-            "limiter.js",
-            "snippets/web-listen-0123456789abcdef/player.js",
+            "snippets/wstack-listen-0123456789abcdef/player.js",
+            "snippets/wstack-listen-0123456789abcdef/limiter.js",
             "some-thing.js",
         ] {
             assert_eq!(keep(asked_for_each_time), "no-cache");

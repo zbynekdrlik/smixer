@@ -84,13 +84,13 @@ fn only_who_knows_the_pin_gets_in_and_stays_in_over_a_restart() {
     let to = server.address;
     let session = |cookie: &str| {
         let cookie = format!("Cookie: {cookie}");
-        ask(to, "GET /api/session", &[&cookie], "").json() == true
+        ask(to, "GET /api/session", &[&cookie], "").json() == "everybody"
     };
-    assert_eq!(get(to, "/api/session").json(), false);
+    assert!(get(to, "/api/session").json().is_null());
     assert_eq!(log_in(to, "000000").code, 401);
     assert_eq!(Page::open(to, &[]).err(), Some(401));
     let entered = log_in(to, PIN);
-    assert_eq!(entered.code, 204);
+    assert_eq!(entered.code, 200);
     let set = entered.header("set-cookie").unwrap();
     assert!(
         set.contains("HttpOnly") && set.contains("SameSite=Strict"),
@@ -122,7 +122,7 @@ fn only_who_knows_the_pin_gets_in_and_stays_in_over_a_restart() {
     assert!(set_pin(&server.data(), "1357"));
     assert!(!session(&old));
     other.is_left();
-    assert_eq!(log_in(to, "1357").code, 204);
+    assert_eq!(log_in(to, "1357").code, 200);
 }
 
 #[test]

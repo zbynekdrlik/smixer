@@ -1,5 +1,5 @@
-//! Records channels of a Dante network, each into a file of its own, and
-//! tells how much later one of them is in another (#6).
+//! Records channels of a Dante network, each into a file of its own, tells how
+//! much later one of them is in another (#6), and sends a recording again (#9).
 
 use std::error::Error;
 use std::io::Write;
@@ -13,7 +13,8 @@ use chrono::{DateTime, Days, Local, NaiveTime, TimeZone};
 use clap::{Args, Parser, Subcommand};
 use sx_dante::compare::difference::difference;
 use sx_dante::compare::{Answer, FARTHEST, compare};
-use sx_dante::device::State;
+use sx_dante::device::{State, Transmitting};
+use sx_dante::play::{Played, Player};
 use sx_dante::record::{
     Channel, End, Hole, Plan, Progress, Recorder, Recording, clock_moment, clock_time,
 };
@@ -26,7 +27,7 @@ const TELL: u32 = 10;
 #[derive(Parser)]
 #[command(
     version,
-    about = "Records channels of a Dante network and compares recorded channels"
+    about = "Records channels of a Dante network, compares recorded channels and plays them"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -41,6 +42,8 @@ enum Command {
     Compare(CompareArgs),
     /// Tells how the second recording of a mix differs from the first: in level, in every octave, and where one is silent or not the same sound
     Difference(DifferenceArgs),
+    /// Sends a recording once, all channels in step: each transmit channel of the site file takes the recorded one with its label
+    Play(PlayArgs),
 }
 
 #[derive(Args)]
@@ -60,6 +63,19 @@ struct RecordArgs {
     /// The gigabytes that stay free on the disk: the recording ends before
     #[arg(long, value_name = "GB", default_value_t = 2)]
     keep_free: u64,
+}
+
+#[derive(Args)]
+struct PlayArgs {
+    /// The site file; its [dante] section says what is sent
+    #[arg(long)]
+    site: PathBuf,
+    /// The recording's folder
+    #[arg(long, value_name = "FOLDER")]
+    from: PathBuf,
+    /// From the beginning again, until Ctrl-C
+    #[arg(long)]
+    again: bool,
 }
 
 #[derive(Args)]
@@ -102,6 +118,7 @@ fn main() -> ExitCode {
             None => ExitCode::FAILURE,
         }),
         Command::Difference(args) => differ(&args),
+        Command::Play(args) => play(&args),
     };
     done.unwrap_or_else(|error| {
         eprintln!("{error}");
@@ -152,6 +169,59 @@ fn record(args: &RecordArgs) -> Result<ExitCode, Box<dyn Error>> {
     })
 }
 
+fn play(args: &PlayArgs) -> Result<ExitCode, Box<dyn Error>> {
+    let section = Section::read(&args.site)?;
+    let (stop, stopped) = channel();
+    ctrlc::set_handler(move || {
+        let _ = stop.send(());
+    })?;
+    let player = Player::start(&section, &args.from, args.again)?;
+    let mut last = None;
+    for second in (0..TELL).cycle() {
+        // The last of the sound is still on its way when all of it is played.
+        let ended = player.ended();
+        match stopped.recv_timeout(Duration::from_secs(1)) {
+            Err(RecvTimeoutError::Timeout) => {}
+            Ok(()) | Err(RecvTimeoutError::Disconnected) => break,
+        }
+        let (status, played) = player.status();
+        let state = Some((state(&status), unheard(&status)));
+        if ended || second == TELL - 1 || state != last {
+            say(&played_line(&status, played));
+            last = state;
+        }
+        if ended {
+            break;
+        }
+    }
+    player.stop()?;
+    Ok(ExitCode::SUCCESS)
+}
+
+fn played_line(status: &Status, played: Played) -> String {
+    let time = |frames| clock_time(Duration::from_secs(frames / u64::from(status.rate)));
+    let unheard = match &unheard(status)[..] {
+        [] => String::new(),
+        labels => format!("; nobody receives `{}`", labels.join("`, `")),
+    };
+    format!(
+        "{} of {}{}, {} blocks missed, {} frames read too late{unheard}{}",
+        time(played.frames),
+        time(played.of),
+        hindrance(status),
+        status.blocks.lost,
+        played.late,
+        trouble(status),
+    )
+}
+
+/// The channels that nobody receives.
+fn unheard(status: &Status) -> Vec<String> {
+    let nobody = |channel: &&Transmitting| channel.receivers == 0;
+    let labels = status.transmit.iter().filter(nobody);
+    labels.map(|channel| channel.label.clone()).collect()
+}
+
 /// The next `time` of day after `now`.
 fn next<Z: TimeZone>(now: &DateTime<Z>, time: NaiveTime) -> Result<DateTime<Z>, String> {
     (0..=2)
@@ -196,13 +266,23 @@ fn state(status: &Status) -> (State, bool, Vec<bool>) {
     )
 }
 
+/// Why nothing goes over the network yet.
+fn hindrance(status: &Status) -> &'static str {
+    match (&status.state, &status.clock) {
+        (State::Running, Some(clock)) if clock.ready => "",
+        (State::Running, _) => ", no clock on the network yet",
+        (State::Waiting, _) => ", waiting for the network interface",
+        (State::Retrying, _) => ", the device did not start and is tried again",
+    }
+}
+
+fn trouble(status: &Status) -> String {
+    let error = status.error.as_ref().or(status.blocks.failed.as_ref());
+    error.map_or(String::new(), |error| format!("; last error: {error}"))
+}
+
 fn line(status: &Status, progress: &Progress) -> String {
-    let clock = match (&status.state, &status.clock) {
-        (State::Running, Some(clock)) if clock.ready => String::new(),
-        (State::Running, _) => ", no clock on the network yet".to_string(),
-        (State::Waiting, _) => ", waiting for the network interface".to_string(),
-        (State::Retrying, _) => ", the device did not start and is tried again".to_string(),
-    };
+    let clock = hindrance(status);
     let silent: Vec<String> = (status.receive.iter())
         .filter(|channel| !channel.receiving)
         .map(|channel| {
@@ -215,8 +295,7 @@ fn line(status: &Status, progress: &Progress) -> String {
     } else {
         format!("; nothing from {}", silent.join(", "))
     };
-    let error = status.error.as_ref().or(status.blocks.failed.as_ref());
-    let error = error.map_or(String::new(), |error| format!("; last error: {error}"));
+    let error = trouble(status);
     let seconds = progress.frames / u64::from(status.rate);
     format!(
         "{}{clock}: {} of {} channels come in, most lost by one {} frames{}{silent}{error}",
@@ -415,6 +494,38 @@ mod tests {
         without.error = None;
         without.blocks.failed = Some("broken".to_string());
         assert!(told(&without).ends_with("; last error: broken"));
+    }
+
+    #[test]
+    fn a_line_of_the_player_tells_how_far_it_is_and_who_hears_nothing() {
+        let mut status = status([true, true]);
+        let rate = u64::from(status.rate);
+        let played = Played {
+            frames: 65 * rate,
+            of: 186 * rate,
+            late: 7,
+        };
+        let told = |status: &Status| played_line(status, played);
+        let far = "0:01:05 of 0:03:06";
+        let end = "0 blocks missed, 7 frames read too late";
+        assert_eq!(told(&status), format!("{far}, {end}"));
+        status.transmit = [("A", 0), ("B", 2), ("C", 0)]
+            .map(|(label, receivers)| Transmitting {
+                label: label.to_string(),
+                receivers,
+            })
+            .to_vec();
+        status.blocks.lost = 3;
+        status.clock = None;
+        assert_eq!(
+            told(&status),
+            format!(
+                "{far}, no clock on the network yet, 3 blocks missed, 7 frames read too late; \
+                 nobody receives `A`, `C`"
+            )
+        );
+        status.error = Some("no port".to_string());
+        assert!(told(&status).ends_with("`C`; last error: no port"));
     }
 
     #[test]

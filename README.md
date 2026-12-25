@@ -57,6 +57,30 @@ difference usually is where it is loud is named and taken off before. With
 `--in`, what the recorder itself lost is left out, and what did not come over
 the network is told: there it may be the mixer that was away.
 
+### Playing a recording again
+
+```toml
+# player.toml: a device that only sends
+[dante]
+name = "player-a"
+interface = "eth1"
+state = "player-a.toml"
+
+[[dante.transmit]]
+label = "Speech 1"             # the recorded channel with this label
+```
+
+```
+sx-record play --site player.toml --from recordings/2026-01-31_19-45-00
+```
+
+It sends the channels in step and to the sample, once, or with `--again` until
+Ctrl-C. It begins as soon as it has the network's clock, whoever receives it
+then: with `--again` nobody misses anything. Two mixers that receive it get the
+same sound at the same moment: record what both make of it and compare the two
+with `difference`. It says which channels nobody receives, and what it could not
+send in time, which should be nothing.
+
 ## The mixer
 
 Two programs and an icon run on the mixing computer, in the session of the user
