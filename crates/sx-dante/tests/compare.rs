@@ -135,7 +135,7 @@ fn the_difference_is_told_with_the_offset_that_is_found_or_given() {
     recording(folder.path());
     let all = folder.path().to_str().unwrap();
     let (one, two) = ("Speech 1", "Stream L");
-    let same = "No faults: nowhere do they differ by half or more.";
+    let same = ALL_ALIKE;
     for (words, begins) in [
         (["--in", all, one, two].as_slice(), "  "),
         (&["--in", all, one, two, "--later", "4800"], "      octave"),
@@ -176,23 +176,36 @@ fn difference(one: &[i32], two: &[i32], later: &str) -> String {
     text
 }
 
+/// What is told when there is nothing to tell.
+const NONE_ABSENT: &str = "Nowhere is the sound of one missing.";
+const ALL_ALIKE: &str = "Everywhere else it is the same sound.";
+
 /// The frame after so many milliseconds.
 fn ms(ms: usize) -> usize {
     ms * RATE as usize / 1000
 }
 
 #[test]
-fn a_short_dropout_and_a_click_are_faults_and_the_heaviest_is_told_first() {
+fn dropouts_and_clicks_are_told_and_the_longest_first() {
     let one: Vec<i32> = noise().take(ms(10_000)).collect();
     let mut two = one.clone();
     two[ms(1013)..ms(1033)].fill(0);
+    // Too short to leave a moment without sound, but not to be heard.
+    two[ms(2000)..ms(2003)].fill(0);
     two[ms(3000)..ms(3000) + 3].fill(7_000_000);
     two[ms(7000)..ms(8000)].fill(0);
     let text = difference(&one, &two, "0");
-    assert!(text.contains("3 faults"), "{text}");
     let at = |what: &str| text.find(what).unwrap_or_else(|| panic!("{what}: {text}"));
-    let first = at("at 0:00:06.99");
-    assert!(first < at("at 0:00:01.0") && first < at("at 0:00:02.99"));
+    let places = [
+        "2 times the sound of one is missing",
+        "at 0:00:06.99",
+        "at 0:00:01.01",
+        "2 times it is not the same sound",
+    ]
+    .map(at);
+    assert!(places.is_sorted(), "{text}");
+    let other = places[3];
+    assert!(other < at("at 0:00:01.99") && other < at("at 0:00:02.99"));
 }
 
 #[test]
@@ -214,38 +227,99 @@ fn from_moment_to_moment_the_far_ones_count_too() {
     assert!(text.contains(" and +9.99 dB"), "{text}");
 }
 
-#[test]
-fn what_the_recorder_lost_is_no_fault() {
+/// What is told of a recording whose second channel is silent from 5 to 5.2
+/// seconds, for the reason the recorder notes.
+fn with_a_hole(why: Why) -> String {
     let folder = tempfile::tempdir().unwrap();
-    let (frame, frames) = (ms(5000) as u64, ms(200) as u64);
     let hole = Hole {
-        frame,
-        frames,
-        lost: frames,
-        why: Why::Network,
+        frame: ms(5000) as u64,
+        frames: ms(200) as u64,
+        lost: ms(200) as u64,
+        why,
         channels: vec![2],
     };
     recording_with(folder.path(), vec![hole], 0);
     let samples: Vec<i32> = noise().take(ms(10_000)).collect();
     write_samples(&folder.path().join("01 Speech 1.wav"), &samples);
-    let mut lost = samples.clone();
+    let mut lost = samples;
     lost[ms(5000)..ms(5200)].fill(0);
     write_samples(&folder.path().join("02 Stream L.wav"), &lost);
     let all = folder.path().to_str().unwrap();
     let told = record("difference", &["--in", all, "1", "2", "--later", "0"]);
-    let text = String::from_utf8(told.stdout).unwrap();
-    assert!(text.contains("No faults"), "{text}");
-    assert!(text.contains("are not compared"), "{text}");
-    // Of two files nobody says what was lost.
-    let text = difference(&samples, &lost, "0");
-    assert!(text.contains("1 fault,"), "{text}");
+    String::from_utf8(told.stdout).unwrap()
+}
+
+#[test]
+fn what_the_recorder_lost_is_no_fault() {
+    for why in [Why::Skipped, Why::Ring, Why::Clock, Why::End] {
+        let text = with_a_hole(why);
+        assert!(text.contains(NONE_ABSENT), "{text}");
+        assert!(text.contains(ALL_ALIKE), "{text}");
+        assert!(text.contains("are not compared"), "{text}");
+        assert!(!text.contains("over the network"), "{text}");
+    }
+}
+
+/// It may be the mixer that went away.
+#[test]
+fn what_did_not_come_over_the_network_is_a_fault() {
+    let text = with_a_hole(Why::Network);
+    assert!(!text.contains("are not compared"), "{text}");
+    assert!(
+        text.contains("Once the sound of one is missing, 0.2"),
+        "{text}"
+    );
+    assert!(text.contains("at 0:00:05.0"), "{text}");
+    let told =
+        "`Stream L` did not come over the network once, 0.200 s in all, at first at 0:00:05.000";
+    assert!(text.contains(told), "{text}");
+}
+
+/// A level that differs all the time does not hide it.
+#[test]
+fn a_second_without_sound_is_told_in_a_softer_mix() {
+    let one: Vec<i32> = noise().take(ms(10_000)).collect();
+    let mut two: Vec<i32> = one.iter().map(|x| x * 10 / 22).collect();
+    two[ms(5000)..ms(6000)].fill(0);
+    let text = difference(&one, &two, "0");
+    assert!(
+        text.contains("Once the sound of one is missing, 1.0"),
+        "{text}"
+    );
+    assert!(text.contains("at 0:00:04.99"), "{text}");
+    assert!(text.contains(ALL_ALIKE), "{text}");
+}
+
+/// Nor does an all-pass filter, which turns the sound and leaves its level.
+#[test]
+fn a_second_without_sound_is_told_when_the_phase_differs() {
+    let one: Vec<i32> = noise().take(ms(10_000)).collect();
+    let mut before = [0.0; 2];
+    let mut two: Vec<i32> = (one.iter())
+        .map(|x| {
+            let x = f64::from(*x);
+            let y = -0.5 * x + before[0] + 0.5 * before[1];
+            before = [x, y];
+            y as i32
+        })
+        .collect();
+    two[ms(5000)..ms(6000)].fill(0);
+    let text = difference(&one, &two, "0");
+    assert!(
+        text.contains("Once the sound of one is missing, 1.0"),
+        "{text}"
+    );
+    assert!(
+        text.contains("Clicks and gaps under a hundredth of a second cannot be told"),
+        "{text}"
+    );
 }
 
 #[test]
 fn holes_that_are_not_listed_are_told() {
     let folder = tempfile::tempdir().unwrap();
     let all = folder.path().to_str().unwrap();
-    for (more, last) in [(0, "or more."), (3, "a fault may be one of them.")] {
+    for (more, last) in [(0, ALL_ALIKE), (3, "a fault may be one of them.")] {
         recording_with(folder.path(), vec![], more);
         let told = record("difference", &["--in", all, "1", "1", "--later", "0"]);
         let text = String::from_utf8(told.stdout).unwrap();
