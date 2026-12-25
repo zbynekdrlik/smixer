@@ -3,7 +3,7 @@
 //! sound, and here is the hand that works it. A window is open as long as
 //! somebody looks at it.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use sx_proto::{Command, Ended, InsertId, Missed, ToWindow, WindowKey};
@@ -39,7 +39,15 @@ pub enum Look {
     Coming,
     Now(Arc<Picture>),
     /// There are no more pictures.
-    Ended,
+    Ended(Ended),
+}
+
+/// What a page is told when a window cannot be shown or worked any more.
+fn ended(error: &WindowError) -> Ended {
+    match error {
+        WindowError::NoPicture(_) | WindowError::Minimised => Ended::NoPicture,
+        _ => Ended::Gone,
+    }
 }
 
 /// Who holds something in a window. It has one hand for all who look at it:
@@ -48,17 +56,18 @@ pub enum Look {
 struct Holder(Option<u64>);
 
 impl Holder {
-    /// Whether `who` may do this now.
-    fn lets(&mut self, who: u64, input: &Input) -> bool {
-        if self.0.is_some_and(|holder| holder != who) {
-            return false;
-        }
+    /// Whether `who` may do something now.
+    fn lets(&self, who: u64) -> bool {
+        self.0.is_none_or(|holder| holder == who)
+    }
+
+    /// `who` did it.
+    fn did(&mut self, who: u64, input: &Input) {
         match input {
             Input::Press(_) => self.0 = Some(who),
             Input::Release(_) => self.0 = None,
             _ => {}
         }
-        true
     }
 
     /// `who` goes. Whether they held something.
@@ -71,6 +80,8 @@ impl Holder {
 struct Shown {
     look: watch::Receiver<Look>,
     hand: Mutex<(Hand, Holder)>,
+    /// The window of another plug-in of its chain takes its place.
+    is_replaced: AtomicBool,
     _pictures: Pictures,
 }
 
@@ -83,35 +94,40 @@ impl Shown {
                 Ok(picture) => Look::Now(Arc::new(picture)),
                 Err(error) => {
                     tracing::warn!(%error, "no more pictures of a plug-in's window");
-                    Look::Ended
+                    Look::Ended(ended(&error))
                 }
             });
         })?;
         Ok(Self {
             look,
             hand: Mutex::new((hand, Holder::default())),
+            is_replaced: AtomicBool::new(false),
             _pictures: pictures,
         })
     }
 
-    fn has_ended(&self) -> bool {
-        matches!(*self.look.borrow(), Look::Ended)
+    fn is_good(&self) -> bool {
+        let has_ended = matches!(*self.look.borrow(), Look::Ended(_));
+        !has_ended && !self.is_replaced.load(Ordering::Relaxed)
     }
 
     fn act(&self, who: u64, input: &Input) -> Result<Option<Missed>, Ended> {
         let (hand, holder) = &mut *lock(&self.hand);
-        if !holder.lets(who, input) {
+        if !holder.lets(who) {
             // A pointer that only passes wanted nothing.
             let passes = matches!(input, Input::Move(_) | Input::Release(_));
             return Ok((!passes).then_some(Missed::Held));
         }
         match hand.act(input) {
-            Ok(()) => Ok(None),
+            Ok(()) => {
+                holder.did(who, input);
+                Ok(None)
+            }
             Err(WindowError::Nothing(_)) => Ok(Some(Missed::Nothing)),
             Err(WindowError::NoField) => Ok(Some(Missed::NoField)),
             Err(error) => {
                 tracing::warn!(%error, "a plug-in's window cannot be worked any more");
-                Err(Ended::Gone)
+                Err(ended(&error))
             }
         }
     }
@@ -148,6 +164,15 @@ impl View {
     pub fn act(&self, input: &Input) -> Result<Option<Missed>, Ended> {
         self.shown.act(self.who, input)
     }
+
+    /// Why it ended, when nothing more is known of it than `why`.
+    pub fn why(&self, why: Ended) -> Ended {
+        if self.shown.is_replaced.load(Ordering::Relaxed) {
+            Ended::Other
+        } else {
+            why
+        }
+    }
 }
 
 struct Open<S> {
@@ -167,6 +192,12 @@ impl<S> Table<S> {
         let there = all.find(|it| it.of == *of && is_good(&it.shown))?;
         there.by += 1;
         Some(Arc::clone(&there.shown))
+    }
+
+    /// The windows of the other plug-ins of its chain.
+    fn beside(&self, of: &Of) -> impl Iterator<Item = &S> {
+        let is_beside = |it: &&Open<S>| it.of.insert == of.insert && it.of.plugin != of.plugin;
+        self.0.iter().filter(is_beside).map(|it| &*it.shown)
     }
 
     /// The first one looks at it.
@@ -222,8 +253,12 @@ impl Windows {
             shown,
             who: self.views.fetch_add(1, Ordering::Relaxed),
         };
-        if let Some(shown) = open.join(of, |shown| !shown.has_ended()) {
+        if let Some(shown) = open.join(of, Shown::is_good) {
             return Ok(view(shown));
+        }
+        // The engine closes them.
+        for shown in open.beside(of) {
+            shown.is_replaced.store(true, Ordering::Relaxed);
         }
         let shown = match self.begin(who, of).await {
             Ok(shown) => Arc::new(shown),
@@ -245,13 +280,13 @@ impl Windows {
         // An older engine opened it, as it always did, and says nothing of it.
         let window = self.window(of).ok_or(Ended::Older)?;
         let shown = spawn_blocking(move || Shown::start(window)).await;
-        let why = match shown {
+        let (error, why) = match shown {
             Ok(Ok(shown)) => return Ok(shown),
-            Ok(Err(error)) => error.to_string(),
-            Err(error) => error.to_string(),
+            Ok(Err(error)) => (error.to_string(), ended(&error)),
+            Err(error) => (error.to_string(), Ended::NotOpened),
         };
-        tracing::warn!(who, ?of, why, "a plug-in's window cannot be shown");
-        Err(Ended::NotOpened)
+        tracing::warn!(who, ?of, error, "a plug-in's window cannot be shown");
+        Err(why)
     }
 
     /// Where the engine says the window is.
@@ -325,24 +360,20 @@ mod tests {
     #[test]
     fn whoever_holds_something_has_the_hand_alone() {
         let mut holder = Holder::default();
-        assert!(holder.lets(1, &Input::Move(HERE)) && holder.lets(2, &Input::Move(HERE)));
-        assert!(holder.lets(1, &Input::Press(HERE)));
-        for input in [
-            Input::Move(HERE),
-            Input::Press(HERE),
-            Input::Release(HERE),
-            Input::Text("1".into()),
-        ] {
-            assert!(!holder.lets(2, &input), "{input:?}");
-        }
+        holder.did(1, &Input::Move(HERE));
+        assert!(holder.lets(1) && holder.lets(2));
+        holder.did(1, &Input::Press(HERE));
+        holder.did(1, &Input::Move(HERE));
+        assert!(holder.lets(1) && !holder.lets(2));
         assert!(!holder.leaves(2), "it held nothing");
-        assert!(holder.lets(1, &Input::Move(HERE)));
-        assert!(holder.lets(1, &Input::Release(HERE)));
-        assert!(holder.lets(2, &Input::Press(HERE)));
+        assert!(!holder.lets(2));
+        holder.did(1, &Input::Release(HERE));
+        assert!(holder.lets(2));
         // Gone with the finger still on it.
+        holder.did(2, &Input::Press(HERE));
         assert!(holder.leaves(2));
         assert!(!holder.leaves(2));
-        assert!(holder.lets(1, &Input::Press(HERE)));
+        assert!(holder.lets(1));
     }
 
     #[test]
@@ -360,6 +391,16 @@ mod tests {
         let first = Arc::new(AtomicU64::new(0));
         table.begin(&of(0), &first);
         assert!(table.join(&of(1), good).is_none(), "another plug-in");
+        assert_eq!(table.beside(&of(1)).count(), 1);
+        assert_eq!(table.beside(&of(0)).count(), 0);
+        let elsewhere = Of {
+            insert: InsertId {
+                nth: 1,
+                ..of(1).insert
+            },
+            plugin: 1,
+        };
+        assert_eq!(table.beside(&elsewhere).count(), 0, "another chain");
         assert!(Arc::ptr_eq(&table.join(&of(0), good).unwrap(), &first));
         assert_eq!(table.leave(&first), None, "one still looks");
 
@@ -371,6 +412,17 @@ mod tests {
         assert_eq!(table.leave(&first), None, "it is open again");
         assert_eq!(table.leave(&second), Some(of(0)));
         assert_eq!(table.leave(&second), None);
+    }
+
+    #[test]
+    fn a_window_without_a_picture_is_not_said_to_be_gone() {
+        for (error, why) in [
+            (WindowError::NoPicture("none".into()), Ended::NoPicture),
+            (WindowError::Minimised, Ended::NoPicture),
+            (WindowError::Gone, Ended::Gone),
+        ] {
+            assert_eq!(ended(&error), why, "{error}");
+        }
     }
 
     #[test]

@@ -348,7 +348,8 @@ test("a plug-in's own window is worked in the page @windows", async ({ page }) =
   await other.mouse.move(...beside(0.6), { steps: 5 });
   await expect.poll(filled).toBeCloseTo(0.6, 1);
   await page.mouse.move(...at(0.3), { steps: 5 });
-  await page.mouse.click(...at(0.3));
+  // As long as a finger rests on it, and it can still be read after that.
+  await page.mouse.click(...at(0.3), { delay: 500 });
   await expect(window.getByRole('status')).toContainText('drží niekto iný');
   expect(await filled()).toBeCloseTo(0.6, 1);
   await other.close();

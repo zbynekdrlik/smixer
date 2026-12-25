@@ -41,12 +41,20 @@ pub fn missed(why: Missed) -> &'static str {
 pub fn over(why: Over) -> &'static str {
     match why {
         Over::Ended(Ended::NotOpened) => {
-            "Okno sa nepodarilo otvoriť. Skús RELOAD. Príčinu má mixér v zázname."
+            "Okno sa nepodarilo otvoriť. Skús RELOAD. Keď to nepomôže, plugin vlastné okno nemá \
+             alebo práve nebeží."
         }
         Over::Ended(Ended::Older) => {
             "Engine, ktorý beží, je starší než stránka a okno neukáže. Vymeníš ho v ENGINE."
         }
         Over::Ended(Ended::Gone) => "Okno sa na mixážnom počítači zavrelo. RELOAD ho otvorí znova.",
+        Over::Ended(Ended::Other) => {
+            "Niekto otvoril iný plugin z tohto miesta a naraz môže byť otvorený len jeden. \
+             RELOAD otvorí znova tento a zavrie ten druhý."
+        }
+        Over::Ended(Ended::NoPicture) => {
+            "Plugin hrá ďalej, len obraz jeho okna neprichádza. Skús RELOAD."
+        }
         Over::Ended(Ended::LoggedOut) => "Prihlásenie sa skončilo. Prihlás sa znova.",
         Over::Lost => "Spojenie so serverom vypadlo. RELOAD to skúsi znova.",
     }
@@ -287,6 +295,8 @@ mod tests {
             Ended::NotOpened,
             Ended::Older,
             Ended::Gone,
+            Ended::Other,
+            Ended::NoPicture,
             Ended::LoggedOut,
         ];
         let ends = ends.map(Over::Ended).into_iter().chain([Over::Lost]);

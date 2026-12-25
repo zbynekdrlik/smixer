@@ -2,6 +2,7 @@
 
 use std::net::SocketAddr;
 use std::path::Path;
+use std::pin::pin;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -442,26 +443,49 @@ async fn show_window(mut socket: WebSocket, shared: Shared, headers: HeaderMap, 
         return;
     };
     let of = Of { insert, plugin };
-    let ended = match shared.windows.show(&who, &of).await {
-        Ok(view) => {
-            tracing::info!(who, ?of, "a plug-in's window is shown");
-            let ended = tokio::select! {
-                ended = work_window(&mut socket, &view) => ended,
-                () = shared.logged_out(&headers) => Ok(Some(Ended::LoggedOut)),
-            };
-            shared.windows.leave(&who, view).await;
-            ended
+    let view = match open_window(&mut socket, &shared, &who, &of).await {
+        Ok(view) => view,
+        Err(why) => {
+            let _ = send(&mut socket, text(&FromWindow::Ended { why })).await;
+            return;
         }
-        Err(why) => Ok(Some(why)),
+    };
+    tracing::info!(who, ?of, "a plug-in's window is shown");
+    let ended = tokio::select! {
+        ended = work_window(&mut socket, &view) => ended,
+        () = shared.logged_out(&headers) => Ok(Some(Ended::LoggedOut)),
     };
     match ended {
         Ok(Some(why)) => {
+            let why = view.why(why);
             tracing::info!(who, ?of, ?why, "a plug-in's window is not shown any more");
-            // The page may be gone.
+            // Before it is closed, which may take a while. The page may be gone.
             let _ = send(&mut socket, text(&FromWindow::Ended { why })).await;
         }
         Ok(None) => tracing::info!(who, ?of, "a plug-in's window is left"),
         Err(error) => tracing::info!(who, ?of, %error, "a plug-in's window is left"),
+    }
+    shared.windows.leave(&who, view).await;
+}
+
+/// Opens it, however long that takes: the page hears meanwhile that somebody is
+/// there.
+async fn open_window(
+    socket: &mut WebSocket,
+    shared: &Shared,
+    who: &str,
+    of: &Of,
+) -> Result<View, Ended> {
+    // To its end, also when the page is gone: else nobody would close it.
+    let mut opening = pin!(shared.windows.show(who, of));
+    let mut there = tokio::time::interval(THERE);
+    loop {
+        tokio::select! {
+            opened = &mut opening => return opened,
+            _ = there.tick() => {
+                let _ = send(socket, text(&FromWindow::There)).await;
+            }
+        }
     }
 }
 
@@ -489,7 +513,7 @@ async fn work_window(socket: &mut WebSocket, view: &View) -> Result<Option<Ended
                 reader.sent(picture.number);
                 send(socket, Message::Binary(bytes(&picture))).await?;
             }
-            Look::Ended => return Ok(Some(Ended::Gone)),
+            Look::Ended(why) => return Ok(Some(why)),
             Look::Now(_) | Look::Coming => {}
         }
         let said = tokio::select! {

@@ -92,8 +92,13 @@ pub enum Ended {
     NotOpened,
     /// The engine that runs is older than the page.
     Older,
-    /// It is not there any more, or Windows gives no pictures of it.
+    /// It is not there any more.
     Gone,
+    /// Somebody opened the window of another plug-in of the same chain. Only one
+    /// of a chain can be open.
+    Other,
+    /// It is there, but Windows gives no pictures of it.
+    NoPicture,
     /// Nobody is logged in any more.
     LoggedOut,
 }

@@ -369,6 +369,40 @@ fn an_engine_too_old_to_be_heard_is_told() {
 }
 
 #[test]
+fn while_a_window_takes_long_to_open_the_page_hears_that_somebody_is_there() {
+    let engine = Engine::start(0);
+    let server = Server::start(engine.port, "");
+    let cookie = log_in(server.address, PIN).cookie();
+    until("the engine is there", || {
+        let status = get(server.address, "/api/status").json();
+        (status["health"] == "ok").then_some(())
+    });
+    engine.change(|now| now.deaf = true);
+    let mut page = Page::open_at(server.address, "/ws/window", &[("cookie", &cookie)]).unwrap();
+    let show = ToWindow::Show {
+        insert: chain(),
+        plugin: 1,
+    };
+    let show = serde_json::to_string(&show).unwrap();
+    page.socket.send(Message::text(show)).unwrap();
+    let mut said = || {
+        until("something said", || match page.socket.read().unwrap() {
+            Message::Text(text) => Some(serde_json::from_str::<FromWindow>(&text).unwrap()),
+            _ => None,
+        })
+    };
+    for _ in 0..3 {
+        assert_eq!(said(), FromWindow::There);
+    }
+    engine.cut();
+    let why = until("its end", || match said() {
+        FromWindow::Ended { why } => Some(why),
+        _ => None,
+    });
+    assert_eq!(why, Ended::NotOpened);
+}
+
+#[test]
 fn a_plug_ins_window_is_opened_for_who_looks_and_closed_after_them() {
     let engine = Engine::start(0);
     let server = Server::start(engine.port, "");
@@ -418,7 +452,7 @@ fn a_plug_ins_window_is_opened_for_who_looks_and_closed_after_them() {
         process: 1,
     };
     engine.change(|now| now.chains = vec![running(Some(nowhere))]);
-    assert_eq!(window(&server, &cookie, 1), Ended::NotOpened);
+    assert_eq!(window(&server, &cookie, 1), Ended::Gone);
     assert_eq!(engine.asked()[4..], [asked(true), asked(false)]);
 
     // Whoever does not say what they want is left.
