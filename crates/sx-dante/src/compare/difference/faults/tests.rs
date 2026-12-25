@@ -180,6 +180,23 @@ fn one_high_sample_is_a_fault_though_it_has_little_power() {
 }
 
 #[test]
+fn when_much_is_usually_left_more_of_it_tells_nothing() {
+    // The second one lower by so much: a quarter leaves -12 dB.
+    let usually = |less: f64| {
+        let mut search = Search::new(PART, RATE, 0.0);
+        search.piece(0, &[0.5; PART], &[0.5 * (1.0 - less); PART]);
+        search.found().unlike
+    };
+    assert_eq!(usually(0.24), Unlike::At(vec![]));
+    for less in [0.25, 0.3] {
+        let Unlike::Unknown(left) = usually(less) else {
+            panic!("{less}");
+        };
+        assert!((left - 20.0 * less.log10()).abs() < 0.01, "{left}");
+    }
+}
+
+#[test]
 fn the_higher_and_the_longer_is_the_heavier() {
     let mut given = several(30, 2, 0.5, 0.0);
     given.extend(several(100, 40, 0.05, 0.0));
