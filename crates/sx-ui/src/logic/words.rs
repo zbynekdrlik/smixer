@@ -37,8 +37,7 @@ pub const SAVE: &str = "Zapamätá si, ako je zvuk vyladený teraz: silu vstupov
      S týmto stavom potom COMPARE porovnáva.";
 /// What comparing is.
 pub const COMPARE: &str = "Prepína stream medzi terajším a uloženým vyladením. Dá sa použiť, keď sa od SAVE niečo zmenilo alebo sa otvorilo okno pluginu.";
-pub const COMPARE_COMES: &str =
-    "Uložený zvuk sa pripravuje, pluginy sa načítavajú. Zatiaľ hrá terajší.";
+pub const COMPARE_COMES: &str = "Uložený zvuk sa pripravuje, pluginy sa načítavajú. Zatiaľ hrá terajší. Ďalšie stlačenie COMPARE to zruší.";
 
 /// A day and a time, as they are written in Slovak.
 #[must_use]

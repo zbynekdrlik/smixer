@@ -36,7 +36,7 @@ pub fn CompareKeys() -> impl IntoView {
     let link = expect_context::<Link>();
     let now = tuning(link);
     let can = can_tune(link);
-    let busy = move |now: &TuningStatus| now.is_saved || now.is_coming;
+    let busy = |now: &TuningStatus| now.is_saved || now.is_coming;
     let was_saved = Memo::new(move |_| now.with(|now| now.saved_at.is_some()));
     // What is saved already is not saved again.
     let no_save = Signal::derive(move || {
@@ -44,14 +44,13 @@ pub fn CompareKeys() -> impl IntoView {
     });
     let save = move || link.ask(Command::SaveTuning);
     let saved = move || now.with(|now| now.is_saved);
+    // While it is loaded, the key calls it off.
     let compare = move |_| {
         link.ask(Command::Compare {
-            saved: !now.with_untracked(|now| now.is_saved),
+            saved: !now.with_untracked(busy),
         });
     };
-    let no_compare = move || {
-        now.with(|now| now.is_coming || !now.is_saved && (now.saved_at.is_none() || !now.differs))
-    };
+    let no_compare = move || now.with(|now| !busy(now) && (now.saved_at.is_none() || !now.differs));
     view! {
         <Show when=move || can.get()>
             {move || match was_saved.get() {

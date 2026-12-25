@@ -278,15 +278,14 @@ fn plug_ins_that_did_not_start_are_tried_again_until_they_do() {
     stage.stop();
 }
 
-/// The processors, one bit each, and the priority of the processes this one has
-/// started from the engine's program, as Windows itself says it.
+/// The processors, one bit each, and the priority of the processes that `parent`
+/// has started from the engine's program, as Windows itself says it.
 #[cfg(windows)]
-pub fn processes_with_plug_ins() -> Vec<String> {
+pub fn processes_with_plug_ins(parent: u32) -> Vec<String> {
     let ask = format!(
-        "Get-CimInstance Win32_Process -Filter \"ParentProcessId={} AND Name='smixer-engine.exe'\" | \
+        "Get-CimInstance Win32_Process -Filter \"ParentProcessId={parent} AND Name='smixer-engine.exe'\" | \
          ForEach-Object {{ $p = Get-Process -Id $_.ProcessId; \
-         \"$($p.ProcessorAffinity) $($p.PriorityClass)\" }}",
-        std::process::id()
+         \"$($p.ProcessorAffinity) $($p.PriorityClass)\" }}"
     );
     let told = std::process::Command::new("powershell.exe")
         .args(["-NoProfile", "-Command", &ask])
@@ -313,7 +312,10 @@ fn the_plug_ins_run_where_the_site_says() {
     let engine = Engine::start(&site, &folder.path().join("data"));
     let mut client = Client::listening(engine.address);
     client.status(|status| (status.chains.iter()).any(|c| c.state == ChainState::Running));
-    assert_eq!(processes_with_plug_ins(), ["1 BelowNormal"]);
+    assert_eq!(
+        processes_with_plug_ins(std::process::id()),
+        ["1 BelowNormal"]
+    );
     engine.stop();
 }
 

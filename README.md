@@ -82,8 +82,10 @@ it added becomes part of that gain.
 SAVE remembers how the sound is tuned: the gains and points at the inputs, how
 late the sources are, our own devices and what is set in the plug-ins. COMPARE
 lets the stream sound as it was saved, and back, without a gap: plug-ins whose
-settings differ run a second time beside the first, and the sound goes over
-within 10 ms. Meanwhile the faders and mutes go on working and the tuning cannot
+settings differ run a second time beside the first. They are loaded first, and a
+second press calls it off. Then everything changes at one moment of the stream,
+which is as long after the press as the sound takes through the mixer, up to a
+second. Meanwhile the faders and mutes go on working and the tuning cannot
 be changed. The second ones stay ready for five minutes after the last
 comparison. Whatever is heard, a mixer that is started again begins with the
 tuning of now.

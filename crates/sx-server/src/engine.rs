@@ -30,6 +30,9 @@ const SILENT: Duration = Duration::from_secs(5);
 const STARTING: Duration = Duration::from_secs(20);
 /// How long an answer may take: a plug-in's window takes seconds to open.
 const ANSWER: Duration = Duration::from_secs(20);
+/// The same for what all plug-ins have to do their part of: they are loaded
+/// anew, and are given a minute for it.
+const ALL_ANSWER: Duration = Duration::from_secs(90);
 /// News that wait for a page that is slow.
 const WAITING: usize = 64;
 
@@ -148,13 +151,14 @@ impl Engine {
         let gone = || "the engine does not run".to_owned();
         let asks = lock(&self.asks).clone().ok_or_else(gone)?;
         let (answer, answered) = oneshot::channel();
+        let patience = patience(&command);
         let asked = Asked {
             by: by.to_owned(),
             command,
             answer,
         };
         asks.send(asked).await.map_err(|_| gone())?;
-        Ok(Pending(answered))
+        Ok(Pending { answered, patience })
     }
 
     fn tell(&self, message: ToPage) {
@@ -340,11 +344,22 @@ impl Engine {
 }
 
 /// A change that was handed to the engine.
-pub struct Pending(oneshot::Receiver<Result<(), String>>);
+pub struct Pending {
+    answered: oneshot::Receiver<Result<(), String>>,
+    patience: Duration,
+}
+
+/// How long the answer may take.
+fn patience(command: &Command) -> Duration {
+    match command {
+        Command::SaveTuning | Command::Compare { .. } | Command::UseSaved => ALL_ANSWER,
+        _ => ANSWER,
+    }
+}
 
 impl Pending {
     pub async fn wait(self) -> Result<(), String> {
-        match timeout(ANSWER, self.0).await {
+        match timeout(self.patience, self.answered).await {
             Ok(Ok(result)) => result,
             Ok(Err(_)) => Err("the engine ended before it answered".into()),
             Err(_) => Err("the engine did not answer".into()),
@@ -399,6 +414,14 @@ async fn run(command: Vec<String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn whoever_loads_plug_ins_is_waited_for_longer() {
+        // As long as the engine's own bound for a start, and what follows it.
+        let long = [Command::SaveTuning, Command::Compare { saved: true }];
+        assert!(long.iter().all(|it| patience(it) > Duration::from_secs(60)));
+        assert_eq!(patience(&Command::MeasureAgain), ANSWER);
+    }
 
     #[tokio::test]
     async fn a_message_has_its_bound() {

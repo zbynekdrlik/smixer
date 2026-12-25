@@ -10,9 +10,7 @@ use gloo_net::http::Request;
 use gloo_net::websocket::{Message, WebSocketError, futures::WebSocket};
 use gloo_timers::future::TimeoutFuture;
 use leptos::prelude::*;
-use sx_proto::{
-    Ask, Command, Desk, History, ServerView, State, Status, ToPage, TuningStatus, Values,
-};
+use sx_proto::{Ask, Command, Desk, History, ServerView, State, Status, ToPage, Values};
 use wasm_bindgen_futures::spawn_local;
 
 use crate::logic::undo::{Undo, back};
@@ -173,12 +171,9 @@ impl Link {
                 }
                 // The saved tuning has become the one of now: what was changed
                 // before that cannot be taken back any more.
-                let used = |now: &TuningStatus| !now.is_saved && !now.differs;
-                let was = self.status.with_untracked(|status| {
-                    let tuning = status.as_ref()?.tuning.as_ref()?;
-                    Some(tuning.is_saved)
-                });
-                if was == Some(true) && status.tuning.as_ref().is_some_and(used) {
+                let used = |status: &Status| status.tuning.as_ref().map(|now| now.used);
+                let was = self.status.with_untracked(|it| it.as_ref().and_then(used));
+                if was.is_some_and(|was| Some(was) != used(&status)) {
                     self.undo.set(Undo::default());
                 }
                 self.status.set(Some(status));
