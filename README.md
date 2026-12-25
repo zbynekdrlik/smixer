@@ -158,4 +158,5 @@ begins with how the faders were:
 ```
 
 A list that does not fit the site or the recording is refused before anything is
-computed; only a source later than its plug-ins leave room for is found on the way.
+computed; only a source later than its plug-ins and the place of the faders
+(`faders_ahead_ms` in the site) leave room for is found on the way.

@@ -35,9 +35,12 @@ pub struct Status {
     pub restarts: u64,
     /// Blocks an insert returned broken and that were silenced.
     pub broken: u64,
-    /// What every source of every strip waits, in milliseconds. Less than
-    /// nothing: its path needs that much more time than there is.
+    /// What every source of every strip waits before the strip's fader, in
+    /// milliseconds. Less than nothing: its way there needs that much more time
+    /// than there is, and it is heard late.
     pub waits_ms: Vec<Vec<f64>>,
+    /// What the sound of every strip waits behind its fader, in milliseconds.
+    pub held_ms: Vec<f64>,
 }
 
 /// The channels of [`DanteStatus::send`] with the stream, left and right.

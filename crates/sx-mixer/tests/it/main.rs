@@ -6,6 +6,8 @@
 #![allow(clippy::unwrap_used, clippy::panic)]
 
 mod client;
+#[path = "../../../../tests-common/free_port.rs"]
+mod free_port;
 mod mixer;
 mod port;
 mod program;
@@ -49,6 +51,7 @@ fn write_site(folder: &Path, name: &str, stage: &str, insert: &str) -> std::path
         [mixer]
         rate = 96000
         total_ms = 500.0
+        faders_ahead_ms = 250.0
         [[mixer.submaster]]
         id = "speech"
         name = "Speech"

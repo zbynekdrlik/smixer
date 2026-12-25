@@ -125,8 +125,7 @@ impl Running {
             return;
         };
         if self.network.as_ref() != Some(&now) {
-            let receive = now.later.iter().map(|later| (later + now.receive) as usize);
-            let receive: Vec<_> = receive.collect();
+            let receive: Vec<_> = now.received().map(|frames| frames as usize).collect();
             tracing::info!(?now, "the network takes");
             self.control.set_network(&receive, now.send as usize);
             self.network = Some(now);

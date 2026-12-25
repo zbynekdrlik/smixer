@@ -1,12 +1,13 @@
 //! `smixer-engine` as it is started on the computer.
 
-use std::net::{Ipv4Addr, TcpListener, TcpStream};
+use std::net::{Ipv4Addr, TcpStream};
 use std::path::Path;
 use std::process::{Child, Command, Output, Stdio};
 
 use sx_proto::{Command as Ask, Fader};
 
 use crate::client::Client;
+use crate::free_port::free_port;
 use crate::{hold, unique, until, write_site};
 
 fn start(site: &Path, data: &Path, port: u16) -> Child {
@@ -20,11 +21,6 @@ fn start(site: &Path, data: &Path, port: u16) -> Child {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap()
-}
-
-fn free_port() -> u16 {
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-    listener.local_addr().unwrap().port()
 }
 
 fn log(output: &Output) -> String {

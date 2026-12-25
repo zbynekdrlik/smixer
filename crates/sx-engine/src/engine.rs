@@ -16,7 +16,9 @@ use crate::shared::Shared;
 const PHONES_MS: f64 = 10.0;
 /// Frames that never came and are computed all the same, as silence, so that
 /// everything on the way counts on and stays in its place. After a longer loss
-/// that would take the sound thread too long; the inserts start again then.
+/// that would take the sound thread too long: the inserts start again then, and
+/// what would have passed the faders meanwhile is missing too, as long as the
+/// loss was and as much later as the submasters hold it.
 const CATCH_UP: u64 = 2_048;
 /// How long a change of a strip's source takes.
 const CHANGE_MS: f64 = 20.0;
@@ -37,15 +39,33 @@ pub(crate) struct Settings {
     pub strips: Vec<StripSettings>,
     pub submasters: Vec<f64>,
     pub listen: Tap,
-    /// Frames from the strips' faders to the end of the mixer. Not above 0
-    /// when the network needs all of them.
+    pub plan: Plan,
+}
+
+/// How the total delay is shared out, in frames.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Plan {
+    /// From a sample's stamp to the limiter.
+    pub total: i64,
+    /// The part of it behind the strips' faders, unless the inserts of a
+    /// submaster need longer.
     pub faders_ahead: i64,
 }
 
-impl Settings {
-    /// Frames from the strips' faders to the limiter.
-    pub fn faders_ahead(&self, limiter: &Limiter) -> i64 {
-        (self.faders_ahead - limiter.latency() as i64).max(0)
+impl Plan {
+    /// What a submaster whose inserts add `submaster` holds in front of them.
+    /// Should inserts that needed longer than the part need less one day, what
+    /// passed the faders before that is heard too early, by what they needed
+    /// more.
+    pub fn held(self, submaster: i64) -> i64 {
+        (self.faders_ahead - submaster).max(0)
+    }
+
+    /// What is left before a strip's fader for the way of a source to the mixer
+    /// and its wait, when the inserts there add `before` and those of the
+    /// submaster `submaster`.
+    pub fn room(self, before: i64, submaster: i64) -> i64 {
+        self.total - before - submaster - self.held(submaster)
     }
 }
 
@@ -61,7 +81,8 @@ pub(crate) struct StripSettings {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct SourceSettings {
     pub trim: f64,
-    /// Frames it arrives later than the others.
+    /// Frames from a sample's stamp to the mixer: the network's part, and what
+    /// it arrives later than the others.
     pub late: i64,
 }
 
@@ -127,12 +148,7 @@ pub(crate) struct Submaster {
 /// it nothing new.
 pub struct Engine {
     pub(crate) block: usize,
-    /// Frames between a sample's stamp and the stream that are left for the
-    /// sources' lateness, the inserts and the waiting.
-    pub(crate) budget: i64,
-    /// Frames from the strips' faders to the limiter, unless the inserts of
-    /// the submaster need more.
-    pub(crate) faders_ahead: i64,
+    pub(crate) plan: Plan,
     /// The time of the next block, if nothing is lost, and whether the last
     /// one brought a time of its own.
     pub(crate) next: Option<u64>,
@@ -171,12 +187,6 @@ pub(crate) fn phones_ramp(rate: u32) -> Ramp {
 /// Frames all of `inserts` add.
 pub(crate) fn latency(inserts: &[Box<dyn Insert>]) -> i64 {
     inserts.iter().map(|insert| insert.latency() as i64).sum()
-}
-
-/// Frames a submaster holds the sum of its strips, so that it passed their
-/// faders `faders_ahead` frames before it leaves `inserts`.
-pub(crate) fn held(inserts: &[Box<dyn Insert>], faders_ahead: i64) -> i64 {
-    (faders_ahead - latency(inserts)).max(0)
 }
 
 /// How many sounds are measured: every strip and submaster, and the stream.
@@ -296,7 +306,7 @@ impl Engine {
             submaster.gain.set(*gain);
         }
         self.listen_next = new.listen;
-        self.faders_ahead = new.faders_ahead(&self.limiter);
+        self.plan = new.plan;
     }
 
     /// Everything that holds sound forgets it, except the lines of the sources
@@ -354,9 +364,9 @@ impl Engine {
             let Some(submaster) = self.submasters.get_mut(strip.submaster) else {
                 continue;
             };
-            let held = held(&submaster.inserts, self.faders_ahead);
-            said.held.store(held, Relaxed);
-            let after = latency(&strip.inserts) + held + latency(&submaster.inserts);
+            let own = latency(&strip.inserts);
+            said.latency.store(own, Relaxed);
+            let after = latency(&submaster.inserts);
             for (source, said) in strip.sources.iter_mut().zip(&said.sources) {
                 for (side, channel) in source
                     .sound
@@ -372,8 +382,9 @@ impl Engine {
                         *to = *x;
                     }
                 }
-                let room = self.budget - latency(&source.inserts) - after;
-                said.room.store(room, Relaxed);
+                let before = latency(&source.inserts);
+                said.latency.store(before, Relaxed);
+                let room = self.plan.room(before + own, after);
                 source.process(start, room - source.late, frames, &shared);
                 said.peak.add(highest(source.sound.first(frames)));
             }
@@ -402,9 +413,9 @@ impl Engine {
                     None => continue,
                 },
             };
-            let held = held(&submaster.inserts, self.faders_ahead);
+            let own = latency(&submaster.inserts);
             let line = &mut submaster.line;
-            line.set_wait(usize::try_from(held).unwrap_or(0));
+            line.set_wait(usize::try_from(self.plan.held(own)).unwrap_or(0));
             line.process(start, submaster.sound.first_mut(frames));
             run(
                 &mut submaster.inserts,
@@ -421,9 +432,11 @@ impl Engine {
             );
             let [gain, _] = gains;
             submaster.gain = gain;
-            if let Some(levels) = shared.submasters.get(place) {
-                levels.before.add(highest(submaster.sound.first(frames)));
-                levels.after.add(peaks);
+            if let Some(said) = shared.submasters.get(place) {
+                said.latency.store(own, Relaxed);
+                let before = highest(submaster.sound.first(frames));
+                said.levels.before.add(before);
+                said.levels.after.add(peaks);
             }
         }
         shared

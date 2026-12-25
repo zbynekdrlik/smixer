@@ -1,9 +1,11 @@
 //! The mixer: sources, strips, submasters and the stream.
 //!
 //! Every path from a source to the stream takes the same time, whatever its
-//! plug-ins add and however late the source arrives: a source waits as long as
-//! nothing else on its path needs. That time is counted from the media time of
-//! a sample, so a lost block leaves a hole and moves nothing.
+//! plug-ins add and however late the source arrives: what nothing on its path
+//! needs, it waits, a part behind the strip's fader
+//! ([`Site::faders_ahead_ms`]) and the rest before it. That time is counted
+//! from the media time of a sample, so a lost block leaves a hole and moves
+//! nothing.
 //!
 //! [`build`] gives three parts for three threads: the [`Engine`] for the sound
 //! thread, the [`Control`] for whoever changes and shows the mixer, and the
@@ -19,7 +21,6 @@ mod site;
 mod state;
 
 use std::sync::Arc;
-use std::sync::atomic::AtomicI64;
 
 use sx_dsp::{Compressor, Delay, Equaliser, Gate, Insert, Limiter};
 
@@ -37,7 +38,7 @@ pub use sx_proto::{
 
 use control::Network;
 use engine::{Source, Stereo, Strip, Submaster, change_ramp, gain_ramp, latency, phones_ramp};
-use shared::{Shared, SourceShared, StripShared};
+use shared::{Shared, SourceShared, StripShared, SubmasterShared};
 
 /// What the stream never gets over, in dB of full scale.
 const CEILING_DB: f64 = -0.1;
@@ -76,6 +77,11 @@ pub enum BuildError {
 /// `ms` in frames, to the nearest one.
 pub(crate) fn frames(ms: f64, rate: u32) -> i64 {
     (ms * f64::from(rate) / 1000.0).round() as i64
+}
+
+/// Frames the safety limiter looks ahead, and adds.
+pub(crate) fn look_ahead(rate: u32) -> i64 {
+    frames(LOOK_AHEAD_MS, rate)
 }
 
 /// Makes plug-ins into an insert.
@@ -128,8 +134,8 @@ fn boxed(
 ///
 /// Fails when the site does not fit together and when an insert cannot be
 /// made. A path that needs more time than the total delay gives is no reason:
-/// a stream with one sound too late is better than none. It is heard as early
-/// as it can be, and [`Health::waits`] says what is missing.
+/// a stream with one sound too late is better than none. It does not wait
+/// before the strip's fader then, and [`Health::waits`] says what is missing.
 pub fn build(
     site: &Site,
     saved: &State,
@@ -142,12 +148,13 @@ pub fn build(
     let state = state_for(site, saved);
     let network = Network::new(site, on);
     let settings = control::settings(site, &state, &network);
-    let ahead = usize::try_from(frames(LOOK_AHEAD_MS, rate)).unwrap_or(0);
+    let ahead = usize::try_from(look_ahead(rate)).unwrap_or(0);
     let limiter = Limiter::new(rate, 10_f64.powf(CEILING_DB / 20.0), ahead);
-    let total = frames(site.total_ms, rate);
-    let budget = total - (on.receive + on.send) as i64 - limiter.latency() as i64;
-    let faders_ahead = settings.faders_ahead(&limiter);
-    let longest = usize::try_from(frames(site.faders_ahead_ms, rate)).unwrap_or(0);
+    // A source may turn out to be early by as much as it may be set. The lines
+    // of the submasters are as long, so that as much sound outlives a step back
+    // of the media time in them.
+    let longest = frames(site.total_ms - sx_proto::LATE_MS.0, rate);
+    let longest = usize::try_from(longest).unwrap_or(0);
 
     let mut submasters = Vec::with_capacity(site.submasters.len());
     for (submaster, gain) in site.submasters.iter().zip(&settings.submasters) {
@@ -174,38 +181,29 @@ pub fn build(
     for (strip, set) in site.strips.iter().zip(&settings.strips) {
         let submaster = site.submaster(&strip.submaster, String::new)?;
         let inserts = make(maker, rate, Place::Strip(strip.id.clone()), &strip.inserts)?;
-        let held = submasters.get(submaster).map_or(0, |submaster| {
-            engine::held(&submaster.inserts, faders_ahead)
-        });
-        let after = latency(&inserts)
-            + held
-            + submasters
-                .get(submaster)
-                .map_or(0, |submaster| latency(&submaster.inserts));
         let mut sources = Vec::with_capacity(strip.sources.len());
-        let mut rooms = Vec::with_capacity(strip.sources.len());
         for (source, set) in strip.sources.iter().zip(&set.sources) {
             let place = Place::Source {
                 strip: strip.id.clone(),
                 source: source.id.clone(),
             };
             let inserts = make(maker, rate, place, &source.inserts)?;
-            let room = budget - after - latency(&inserts);
-            rooms.push(room);
-            // A source may turn out to be early by as much as it may be set.
-            let longest = budget + frames(-sx_proto::LATE_MS.0, rate);
             sources.push(Source {
                 channels: source.inputs(on.inputs),
                 trim: gain_ramp(rate, set.trim),
                 late: set.late,
-                line: Delay::new(rate, usize::try_from(longest).unwrap_or(0), block),
+                line: Delay::new(rate, longest, block),
                 inserts,
                 sound: Stereo::new(block),
             });
         }
+        let own = |source: &Source| SourceShared {
+            latency: latency(&source.inserts).into(),
+            ..SourceShared::default()
+        };
         said.push(StripShared {
-            held: AtomicI64::new(held),
-            sources: rooms.into_iter().map(SourceShared::new).collect(),
+            latency: latency(&inserts).into(),
+            sources: sources.iter().map(own).collect(),
             ..StripShared::default()
         });
         strips.push(Strip {
@@ -221,9 +219,13 @@ pub fn build(
         });
     }
 
+    let own = |submaster: &Submaster| SubmasterShared {
+        latency: latency(&submaster.inserts).into(),
+        ..SubmasterShared::default()
+    };
     let shared = Arc::new(Shared {
         strips: said,
-        submasters: site.submasters.iter().map(|_| Default::default()).collect(),
+        submasters: submasters.iter().map(own).collect(),
         ..Shared::default()
     });
     let sounds = engine::measured(strips.len(), submasters.len());
@@ -238,8 +240,7 @@ pub fn build(
     let (input, output) = triple_buffer::triple_buffer(&settings);
     let engine = Engine {
         block,
-        budget,
-        faders_ahead,
+        plan: settings.plan,
         next: None,
         timed: false,
         strips,
