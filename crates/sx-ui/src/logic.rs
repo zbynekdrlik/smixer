@@ -1,9 +1,11 @@
 //! What the page says, worked out from what the engine tells. Nothing here
 //! needs a browser.
 
+pub mod knobs;
+
 use sx_proto::{
-    ChainState, ChainStatus, Desk, FADER_MAX_DB, FADER_MIN_DB, Health, InsertId, InsertView, Place,
-    SILENCE_DB, ServerView, SourceView, State, Status, StripView,
+    ChainState, ChainStatus, Desk, DeviceSettings, FADER_MAX_DB, FADER_MIN_DB, Health, InsertId,
+    InsertView, Listen, Place, SILENCE_DB, ServerView, SourceView, State, Status, StripView, Values,
 };
 
 /// The lowest place of a fader on the page; there it is closed.
@@ -105,16 +107,155 @@ pub fn short(name: &str) -> &str {
     name.split_once(':').map_or(name, |(_, short)| short).trim()
 }
 
-/// How an insert is called in a list.
+/// How a device of ours is called.
 #[must_use]
-pub fn named(insert: &InsertView) -> Vec<String> {
+pub fn named(insert: &InsertView) -> &'static str {
     match insert {
-        InsertView::Plugins { names } => names.iter().map(|n| short(n).to_owned()).collect(),
-        InsertView::Gate { keyed: false } => vec!["gate".into()],
-        InsertView::Gate { keyed: true } => vec!["duck".into()],
-        InsertView::Compressor => vec!["compressor".into()],
-        InsertView::BrickWall => vec!["brick wall".into()],
-        InsertView::Equaliser => vec!["equaliser".into()],
+        InsertView::Plugins { .. } => "Plug-ins",
+        InsertView::Gate { keyed: false, .. } => "Gate",
+        InsertView::Gate { keyed: true, .. } => "Ducking",
+        InsertView::Compressor { .. } => "Compressor",
+        InsertView::BrickWall { .. } => "Brick wall",
+        InsertView::Equaliser { .. } => "Equaliser",
+    }
+}
+
+/// How a device is doing, for its mark on a track.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Doing {
+    Works,
+    /// Taken out of the sound.
+    Out,
+    /// A plug-in that does not run, or not yet.
+    Fails,
+}
+
+/// Every device at `place`, plug-ins one by one: its name, and how it is doing.
+#[must_use]
+pub fn devices(
+    desk: &Desk,
+    state: &State,
+    status: Option<&Status>,
+    place: &Place,
+) -> Vec<(String, Doing)> {
+    let inserts = desk.inserts(place).iter().enumerate();
+    let of = inserts.map(|(nth, insert)| {
+        let id = InsertId {
+            at: place.clone(),
+            nth,
+        };
+        let InsertView::Plugins { names } = insert else {
+            let on = device(state, &id, insert).is_none_or(|(_, on)| on);
+            let doing = if on { Doing::Works } else { Doing::Out };
+            return vec![(named(insert).to_owned(), doing)];
+        };
+        let doing = match status.and_then(|status| chain(status, &id)) {
+            Some(chain) if chain.state == ChainState::Running => Doing::Works,
+            Some(chain) if chain.state == ChainState::Off => Doing::Out,
+            _ => Doing::Fails,
+        };
+        let names = names.iter();
+        names.map(|name| (short(name).to_owned(), doing)).collect()
+    });
+    of.flatten().collect()
+}
+
+/// What a device of ours is set to, and whether it is in the sound; `None` for
+/// plug-ins, and from an engine that does not tell it.
+#[must_use]
+pub fn device(state: &State, id: &InsertId, insert: &InsertView) -> Option<(DeviceSettings, bool)> {
+    let set = state.devices.iter().find(|set| set.insert == *id);
+    set.map(|set| (set.settings.clone(), set.on))
+        .or_else(|| Some((insert.site()?, true)))
+}
+
+/// Where the level inside a path is told.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Told {
+    /// Before and behind the insert of this number.
+    Before(usize),
+    Behind(usize),
+    Source(usize, usize),
+    Strip(usize),
+    Submaster(usize),
+}
+
+/// Where the level at `at` behind the first `behind` of its inserts is told.
+#[must_use]
+pub fn told(desk: &Desk, at: &Place, behind: usize) -> Option<Told> {
+    if let Some(first) = desk.all_inserts().position(|(id, _)| id.at == *at) {
+        return Some(match behind.checked_sub(1) {
+            None => Told::Before(first),
+            Some(nth) => Told::Behind(first + nth),
+        });
+    }
+    let strip = |id: &String| desk.strips.iter().position(|strip| strip.id == *id);
+    match at {
+        Place::Source { strip: id, source } => {
+            let place = strip(id)?;
+            let mut sources = desk.strips[place].sources.iter();
+            Some(Told::Source(place, sources.position(|s| s.id == *source)?))
+        }
+        Place::Strip(id) => strip(id).map(Told::Strip),
+        Place::Submaster(id) => {
+            let mut submasters = desk.submasters.iter();
+            submasters.position(|s| s.id == *id).map(Told::Submaster)
+        }
+    }
+}
+
+impl Told {
+    /// The level there; nothing while it is not told.
+    #[must_use]
+    pub fn level(self, values: &Values) -> [f32; 2] {
+        let level = match self {
+            Self::Before(nth) => values.inserts.get(nth).map(|insert| insert.before),
+            Self::Behind(nth) => values.inserts.get(nth).map(|insert| insert.behind),
+            Self::Source(place, nth) => (values.strips.get(place))
+                .and_then(|strip| strip.sources.get(nth))
+                .copied(),
+            Self::Strip(place) => values.strips.get(place).and_then(|s| s.sound.before),
+            Self::Submaster(nth) => values.submasters.get(nth).and_then(|s| s.before),
+        };
+        level.unwrap_or([SILENCE_DB; 2])
+    }
+}
+
+/// What the headphones get, in words.
+#[must_use]
+pub fn heard(desk: &Desk, listen: &Listen) -> String {
+    let strip = |id: &String| {
+        let found = desk.strips.iter().find(|strip| strip.id == *id);
+        found.map_or(id, |strip| &strip.name).clone()
+    };
+    let submaster = |id: &String| {
+        let found = desk.submasters.iter().find(|group| group.id == *id);
+        found.map_or(id, |group| &group.name).clone()
+    };
+    match listen {
+        Listen::Stream => "the stream".into(),
+        Listen::Strip(id) => strip(id),
+        Listen::Submaster(id) => submaster(id),
+        Listen::Inside { at, behind } => {
+            let name = match at {
+                Place::Source { strip: id, .. } | Place::Strip(id) => strip(id),
+                Place::Submaster(id) => submaster(id),
+            };
+            format!("{name}, {}", inside(desk.inserts(at), *behind))
+        }
+    }
+}
+
+/// A place between the devices, in words.
+#[must_use]
+pub fn inside(inserts: &[InsertView], behind: usize) -> String {
+    match behind.checked_sub(1).and_then(|nth| inserts.get(nth)) {
+        None => "before the devices".into(),
+        Some(InsertView::Plugins { names }) => {
+            let names: Vec<_> = names.iter().map(|name| short(name)).collect();
+            format!("behind {}", names.join(" and "))
+        }
+        Some(insert) => format!("behind the {}", named(insert).to_lowercase()),
     }
 }
 
@@ -568,8 +709,7 @@ mod tests {
     #[test]
     fn inserts_have_short_names() {
         let speech = &desk().submasters[0].inserts[0];
-        assert_eq!(named(speech), ["comp 2", "limit"]);
-        assert_eq!(named(&InsertView::Gate { keyed: true }), ["duck"]);
+        assert_eq!(inside(&[speech.clone()], 1), "behind comp 2 and limit");
         assert_eq!(short("Plain"), "Plain");
         let found = chain(
             &status(),
