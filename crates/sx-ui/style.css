@@ -148,7 +148,7 @@ p { color: var(--soft); }
 .mute:hover { background: var(--hi); } .mute.on { background: var(--mute); border-color: var(--mute); }
 .gain .db { font: 600 20px/1 var(--mono); color: #b8f0cf; }
 .fader { position: relative; flex: 1; min-height: 190px; display: flex; justify-content: center; gap: 6px; padding: 14px 0; }
-.fader input { writing-mode: vertical-lr; direction: rtl; width: 56px; height: calc(100% + 28px); margin: -14px 0; }
+.fader input[type=range] { writing-mode: vertical-lr; direction: rtl; width: 56px; height: calc(100% + 28px); margin: -14px 0; }
 .fader .upright { width: 12px; }
 .marks { position: relative; width: 30px; font: 600 13px/1 var(--mono); color: var(--muted); }
 .marks i { position: absolute; font-style: normal; transform: translateY(50%); }
@@ -224,7 +224,7 @@ input[type=range]::-moz-range-thumb { pointer-events: auto; width: 18px; height:
 /* A phone: who comes too weak or too strong, and the key that mends it. */
 @media (max-width: 700px) {
   .app { height: auto; min-height: 100dvh; }
-  .top { flex-wrap: wrap; padding: 6px 8px; } .top .ears { order: 9; flex: 1 1 100%; text-align: left; }
+  .top { flex-wrap: wrap; padding: 6px 8px; } .top .ears { order: 9; flex: 1; text-align: left; } .top .well { margin-left: 0; }
   .map { --who: 104px; --strong: minmax(0, 1fr); display: flex; flex-direction: column; }
   .hd, .axis, .ways, .tall, .stream .key { display: none; }
   .stream { order: -1; flex-direction: row; flex-wrap: wrap; justify-content: space-between; border-left: 0; border-bottom: 2px solid var(--green); }

@@ -333,7 +333,7 @@ fn Stream() -> impl IntoView {
             <span class="lufs" data-testid="stream">
                 {move || stream_loud(link).map_or("\u{2212}\u{221e}".into(), number)}
             </span>
-            <small>"LUFS, posledné 3\u{a0}s"</small>
+            <small>"LUFS za 3 s"</small>
             <span class="tall">
                 <Upright peak=side(0) />
                 <Upright peak=side(1) />

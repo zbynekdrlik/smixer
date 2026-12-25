@@ -660,7 +660,7 @@ fn view_chain(id: InsertId, names: &[String]) -> impl IntoView + use<> {
             open,
         };
         let (open, close) = (window(true), window(false));
-        let name = short(name).to_owned();
+        let name = short(name);
         let said = name.clone();
         view! {
             <li>

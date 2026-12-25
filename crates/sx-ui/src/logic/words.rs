@@ -70,7 +70,7 @@ pub fn sync(way: &Way) -> String {
 pub fn purpose(insert: &InsertView, key: Option<&str>) -> Vec<String> {
     match insert {
         InsertView::Plugins { names } => {
-            let mut said: Vec<_> = names.iter().map(|name| plugin(short(name)).into()).collect();
+            let mut said: Vec<_> = names.iter().map(|name| plugin(&short(name)).into()).collect();
             // Two of the same kind are explained once.
             said.dedup();
             said

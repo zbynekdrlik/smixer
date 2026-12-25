@@ -88,10 +88,22 @@ pub fn way(desk: &Desk, state: &State, status: &Status, place: usize, nth: usize
     })
 }
 
-/// A plug-in's name without its maker's prefix.
+/// The name of a plug-in without its maker's word: `smart:comp 2` is `comp 2`,
+/// and so is its file, `smartcomp2`.
 #[must_use]
-pub fn short(name: &str) -> &str {
-    name.split_once(':').map_or(name, |(_, short)| short).trim()
+pub fn short(name: &str) -> String {
+    let name = name.split_once(':').map_or(name, |(_, short)| short).trim();
+    let rest = match name.split_at_checked(5) {
+        Some((maker, rest)) if maker.eq_ignore_ascii_case("smart") && !rest.is_empty() => rest,
+        _ => name,
+    };
+    let number = rest.trim_start_matches(char::is_alphabetic);
+    let word = &rest[..rest.len() - number.len()];
+    if !word.is_empty() && number.starts_with(|first: char| first.is_ascii_digit()) {
+        format!("{word} {number}")
+    } else {
+        rest.to_owned()
+    }
 }
 
 /// How a device of ours is called.
@@ -649,7 +661,18 @@ pub(crate) mod tests {
             inside(std::slice::from_ref(speech), 1),
             "behind comp 2 and limit"
         );
-        assert_eq!(short("Plain"), "Plain");
+        for (name, brief) in [
+            ("Plain", "Plain"),
+            ("smart:comp 2", "comp 2"),
+            ("smartcomp2", "comp 2"),
+            ("smartEQ4", "EQ 4"),
+            ("smartdeess", "deess"),
+            ("smart", "smart"),
+            ("sx-testplug", "sx-testplug"),
+            ("1176", "1176"),
+        ] {
+            assert_eq!(short(name), brief);
+        }
         assert_eq!(brief(speech), "COMP 2 + LIMIT");
         let gate = |keyed| InsertView::Gate { keyed, site: None };
         let ours = [
