@@ -72,6 +72,15 @@ opens and goes at once behind everything else, without taking the keyboard; its
 pictures go to the page. Several pages may look at one window, and while one of
 them holds something in it the others only watch.
 
+SAVE remembers how the sound is tuned: the gains and points at the inputs, how
+late the sources are, our own devices and what is set in the plug-ins. COMPARE
+lets the stream sound as it was saved, and back, without a gap: plug-ins whose
+settings differ run a second time beside the first, and the sound goes over
+within 10 ms. Meanwhile the faders and mutes go on working and the tuning cannot
+be changed. The second ones stay ready for five minutes after the last
+comparison. Whatever is heard, a mixer that is started again begins with the
+tuning of now.
+
 The key IN BROWSER plays in the page what the operator's headphones get, a few
 tenths of a second later; whoever chooses another place to listen to chooses it
 for all. A browser lets only a page sound that was opened with `https://` (or on
