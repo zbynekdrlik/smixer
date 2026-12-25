@@ -41,6 +41,7 @@ tracing = "0.1"
 web-listen = { path = "../web-listen", default-features = false, features = ["frames"] }
 
 [dev-dependencies]
+dstack-audio-io.workspace = true
 fohmixer-proto.workspace = true
 socket2 = "0.6"
 sx-testplug = { path = "../sx-testplug" }

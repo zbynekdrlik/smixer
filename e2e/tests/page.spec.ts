@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { expect, test as base, type Page } from '@playwright/test';
+import { expect, test as base, type Page, type WebSocketRoute } from '@playwright/test';
 
 const PIN = '2468';
 
@@ -386,6 +386,11 @@ test('a server that says nothing any more is missed, and found again', async ({ 
 });
 
 test('what the headphones get is heard in the browser too @phone', async ({ page }) => {
+  const connections: WebSocketRoute[] = [];
+  await page.routeWebSocket('**/ws/listen', (socket) => {
+    connections.push(socket);
+    socket.connectToServer();
+  });
   await enter(page);
   const key = page.getByRole('button', { name: 'Listen in this browser' });
   const line = page.getByTestId('hearing');
@@ -404,8 +409,11 @@ test('what the headphones get is heard in the browser too @phone', async ({ page
   await page.getByLabel('VOLUME').fill('0.2');
 
   // It goes on by itself when the connection was gone.
-  await page.context().setOffline(true);
-  await page.context().setOffline(false);
+  expect(connections).toHaveLength(1);
+  await connections[0].close();
+  await expect(line).toContainText('Spojenie vypadlo');
+  await expect(line).toContainText('Počuješ to');
+  expect(connections).toHaveLength(2);
   const before = await played();
   await expect.poll(played).toBeGreaterThan(before + 50);
 

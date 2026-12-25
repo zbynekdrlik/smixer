@@ -379,6 +379,43 @@ mod tests {
     }
 
     #[test]
+    fn who_listens_gets_the_frames_as_they_are_until_too_many_wait() {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let connect = || {
+            let theirs = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+            let limit = Some(Duration::from_secs(10));
+            theirs.set_read_timeout(limit).unwrap();
+            (listener.accept().unwrap().0, theirs)
+        };
+        let phones = Phones::default();
+        let (stream, mut theirs) = connect();
+        let frames = phones.listen();
+        let given = std::thread::spawn(move || give(&stream, &frames));
+        for frame in [[1, 2, 3], [4, 5, 6]] {
+            phones.give(&Arc::from(frame));
+            let mut heard = [0; 3];
+            theirs.read_exact(&mut heard).unwrap();
+            assert_eq!(heard, frame);
+        }
+        // Nothing sounds for a while, and it stays.
+        std::thread::sleep(LOOK + LOOK / 2);
+        assert!(!given.is_finished());
+        drop(theirs);
+        given.join().unwrap().unwrap();
+
+        // Whoever did not take them in time is let go once they have the rest.
+        let (stream, mut theirs) = connect();
+        let (to, frames) = sync_channel(1);
+        to.send(Arc::from([7])).unwrap();
+        drop(to);
+        let ended = give(&stream, &frames).unwrap_err();
+        assert_eq!(ended.kind(), ErrorKind::TimedOut);
+        let mut heard = [0; 1];
+        theirs.read_exact(&mut heard).unwrap();
+        assert_eq!(heard, [7]);
+    }
+
+    #[test]
     fn it_is_behind_when_more_than_a_few_messages_wait_and_ends_with_its_connection() {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let mut theirs = TcpStream::connect(listener.local_addr().unwrap()).unwrap();

@@ -47,7 +47,7 @@ impl Phones {
         !self.all().is_empty()
     }
 
-    fn give(&self, frame: &Frame) {
+    pub(crate) fn give(&self, frame: &Frame) {
         // Without room it is too slow, or gone.
         self.all()
             .retain(|to| to.try_send(Arc::clone(frame)).is_ok());
@@ -156,9 +156,107 @@ impl Drop for Hearing {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Instant;
+
+    use dstack_audio_io::{Block, Process};
     use iem_engine_proto::read_media;
+    use sx_engine::{Control, Engine, Listen, Site, State, Surroundings, build};
 
     use super::*;
+
+    const SITE: &str = r#"
+        rate = 96000
+        total_ms = 100.0
+        [[submaster]]
+        id = "all"
+        name = "All"
+        [[strip]]
+        id = "voice"
+        name = "Voice"
+        submaster = "all"
+        [[strip.source]]
+        id = "cable"
+        name = "Cable"
+        channels = ["Voice"]
+    "#;
+
+    fn mixer() -> (Engine, Control) {
+        let site: Site = toml::from_str(SITE).unwrap();
+        let on = Surroundings {
+            inputs: &["Voice".into()],
+            block: 960,
+            receive: 0,
+            send: 0,
+        };
+        let none = &mut |_: &_, _: &_| Err("there are no plug-ins".into());
+        let state = State::default();
+        let (engine, mut control, _) = build(&site, &state, on, none).unwrap();
+        control.listen(Listen::Strip("voice".into())).unwrap();
+        (engine, control)
+    }
+
+    /// Computes 10 ms of a sound as strong as `level`.
+    fn play(engine: &mut Engine, level: f64) {
+        let mut output = [0.0; 4 * 960];
+        engine.process(&mut Block::new(960, &[level; 960], &mut output));
+    }
+
+    /// Plays until `frames` give one for which `is` holds.
+    fn wait(
+        engine: &mut Engine,
+        frames: &Receiver<Frame>,
+        level: f64,
+        is: impl Fn(f32) -> bool,
+    ) -> MediaHeader {
+        let begun = Instant::now();
+        while begun.elapsed() < Duration::from_secs(30) {
+            play(engine, level);
+            std::thread::sleep(LOOK);
+            while let Ok(frame) = frames.try_recv() {
+                let mut sound = Vec::new();
+                let header = read_media(&mut &frame[..], &mut sound).unwrap();
+                if sound.iter().all(|x| is(*x)) {
+                    return header;
+                }
+            }
+        }
+        panic!("waited in vain");
+    }
+
+    #[test]
+    fn whoever_listens_hears_the_mixer_until_it_is_switched_off() {
+        let phones = Phones::default();
+        let (mut engine, mut control) = mixer();
+        let hearing = phones.start(control.take_ears().unwrap()).unwrap();
+        for _ in 0..20 {
+            play(&mut engine, 0.5);
+        }
+        std::thread::sleep(3 * REST);
+        let near = |level: f32| move |x: f32| (x - level).abs() < 1e-3;
+        let first = phones.listen();
+        // Of what was before nothing is heard.
+        wait(&mut engine, &first, 0.25, near(0.25));
+        // Nobody listens for a while, and then somebody again.
+        drop(first);
+        let begun = Instant::now();
+        while phones.is_wanted() {
+            assert!(begun.elapsed() < Duration::from_secs(30));
+            play(&mut engine, 0.25);
+            std::thread::sleep(LOOK);
+        }
+        std::thread::sleep(3 * REST);
+        let second = phones.listen();
+        wait(&mut engine, &second, 0.125, near(0.125));
+
+        // Switched off and on again, it is heard without another word.
+        drop(hearing);
+        while second.try_recv().is_ok() {}
+        play(&mut engine, 0.125);
+        assert!(second.recv_timeout(10 * LOOK).is_err());
+        let (mut engine, mut control) = mixer();
+        let _hearing = phones.start(control.take_ears().unwrap()).unwrap();
+        wait(&mut engine, &second, 0.375, near(0.375));
+    }
 
     #[test]
     fn a_second_of_sound_is_told_in_frames_that_are_counted() {
