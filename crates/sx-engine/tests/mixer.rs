@@ -1095,6 +1095,43 @@ fn every_place_of_a_path_can_be_heard_and_tells_its_level() {
     let error = rig.control.listen(nowhere).unwrap_err().to_string();
     assert!(error.contains("behind 3 inserts of the strip \"voice\""));
 
+    // Before all of them and behind them, and at the level they are told.
+    let mut hears = |to: Listen, db: Option<f64>, wanted: f64| {
+        rig.control.listen(to.clone()).unwrap();
+        if let Some(db) = db {
+            rig.control.level_ears(db);
+        }
+        let end = rig.at + 2_304;
+        rig.run(end, &sound);
+        let heard = rig.phones();
+        assert!((heard[0] - wanted).abs() < 1e-5, "{to:?}: {heard:?}");
+    };
+    let alike = |behind| Listen::Alike {
+        at: voice(),
+        behind,
+    };
+    let half = 20.0 * 0.5_f64.log10();
+    hears(alike(false), None, 0.0625);
+    hears(alike(true), Some(half), 0.125);
+    // It is held until another level is told, and nothing is made louder.
+    hears(alike(true), None, 0.125);
+    hears(alike(true), Some(half + 0.05), 0.125);
+    hears(alike(true), Some(6.0), 0.25);
+    hears(alike(true), Some(half), 0.125);
+    // Everywhere else it is as loud as it is.
+    let inside = Listen::Inside {
+        at: voice(),
+        behind: 2,
+    };
+    hears(inside, Some(half), 0.25);
+    hears(alike(true), None, 0.25);
+    let alike = Listen::Alike {
+        at: radio(),
+        behind: false,
+    };
+    rig.control.listen(alike).unwrap_err();
+    rig.control.listen(Listen::Stream).unwrap();
+
     let first = rig.control.take_peaks();
     let end = rig.at + 9_600;
     rig.run(end, &sound);

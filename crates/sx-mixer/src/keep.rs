@@ -138,7 +138,7 @@ impl Keep {
             let mut saved = content.clone();
             // An engine before 0.9 does not know the places inside a path, and
             // would put the whole file aside.
-            if let Listen::Inside { .. } = saved.state.listen {
+            if let Listen::Inside { .. } | Listen::Alike { .. } = saved.state.listen {
                 saved.state.listen = Listen::Stream;
             }
             let text = serde_json::to_vec_pretty(&saved).map_err(io::Error::other)?;
@@ -202,13 +202,20 @@ mod tests {
         let file = folder.path().join("state.json");
         let (mut keep, _) = Keep::open(file.clone()).unwrap();
         keep.saved = changed();
-        keep.saved.state.listen = Listen::Inside {
-            at: Place::Strip("voice".into()),
-            behind: 1,
-        };
-        keep.write().unwrap();
+        let at = Place::Strip("voice".into());
+        for listen in [
+            Listen::Alike {
+                at: at.clone(),
+                behind: true,
+            },
+            Listen::Inside { at, behind: 1 },
+        ] {
+            keep.saved.state.listen = listen;
+            keep.write().unwrap();
+            let written = Keep::open(file.clone()).unwrap().0.saved;
+            assert_eq!(written.state.listen, Listen::Stream);
+        }
         let written = Keep::open(file).unwrap().0.saved;
-        assert_eq!(written.state.listen, Listen::Stream);
         assert_eq!(written.off, changed().off);
     }
 

@@ -154,6 +154,10 @@ pub enum Listen {
     /// The sound at `at` behind the first `behind` of its inserts; 0 is before
     /// them all. Of a source: also of one that is not chosen.
     Inside { at: Place, behind: usize },
+    /// The sound at `at` before all of its inserts, or behind them, with the
+    /// louder of the two brought down to the other: to hear what they do besides
+    /// making it louder. Of strips and submasters.
+    Alike { at: Place, behind: bool },
 }
 
 #[cfg(test)]

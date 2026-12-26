@@ -63,6 +63,8 @@ pub(crate) struct Settings {
     pub strips: Vec<StripSettings>,
     pub submasters: Vec<f64>,
     pub listen: Tap,
+    /// For the headphones.
+    pub listen_gain: f64,
     pub plan: Plan,
     /// A whole tuning on its way.
     pub turn: Option<Turn>,
@@ -221,6 +223,9 @@ pub struct Engine {
     /// Where the headphones go next, once they are silent.
     pub(crate) listen_next: Tap,
     pub(crate) phones: Ramp,
+    /// How loud the headphones get what they listen to, and will.
+    pub(crate) level: Ramp,
+    pub(crate) level_next: f64,
     pub(crate) settings: triple_buffer::Output<Settings>,
     pub(crate) meters: Producer<f32>,
     /// The headphones for another thread, while it wants them.
@@ -420,6 +425,7 @@ impl Engine {
             submaster.gain.set(*gain);
         }
         self.listen_next = new.listen;
+        self.level_next = new.listen_gain;
         self.plan = new.plan;
     }
 
@@ -598,14 +604,17 @@ impl Engine {
             self.headphones.take(heard, frames);
         }
         amplify(self.headphones.first_mut(frames), &mut self.phones);
+        amplify(self.headphones.first_mut(frames), &mut self.level);
     }
 
     /// Takes the headphones to where they shall listen: down, over, up.
     fn turn_phones(&mut self) {
         if self.listen == self.listen_next {
             self.phones.set(1.0);
+            self.level.set(self.level_next);
         } else if self.phones.value() == 0.0 {
             self.listen = self.listen_next;
+            self.level.jump(self.level_next);
             self.phones.set(1.0);
         } else {
             self.phones.set(0.0);

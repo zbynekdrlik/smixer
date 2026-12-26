@@ -7,6 +7,7 @@
 //! something connects over TCP on the computer itself and speaks `sx-proto`
 //! ([`serve`]).
 
+mod alike;
 pub mod desk;
 mod frames;
 mod hand;

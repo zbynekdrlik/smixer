@@ -154,7 +154,13 @@ mod tests {
     fn the_same_moment_of_the_sound_is_compared() {
         let mut chain = Chain::new(250);
         // Loud and soft in turn: a third of a second each.
-        let sound = |at: u64| if at / 333 % 2 == 0 { -10.0 } else { -40.0 };
+        let sound = |at: u64| {
+            if (at / 333).is_multiple_of(2) {
+                -10.0
+            } else {
+                -40.0
+            }
+        };
         let told = chain.run(100, sound, |_| 6.0);
         // Between two looks the way is a line, which it is not.
         assert!(told.iter().all(|db| *db > -1.0), "{told:?}");

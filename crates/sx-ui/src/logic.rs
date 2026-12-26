@@ -248,6 +248,15 @@ pub fn heard(desk: &Desk, listen: &Listen) -> String {
             };
             format!("{name}, {}", inside(desk.inserts(at), *behind))
         }
+        Listen::Alike { at, behind } => {
+            let (Place::Source { strip: id, .. } | Place::Strip(id) | Place::Submaster(id)) = at;
+            let name = match at {
+                Place::Submaster(_) => submaster(id),
+                _ => strip(id),
+            };
+            let how = if *behind { "with" } else { "without" };
+            format!("{name}, {how} its devices, as loud")
+        }
     }
 }
 
@@ -718,6 +727,20 @@ pub(crate) mod tests {
             (Listen::Strip("gone".into()), "gone"),
             (Listen::Submaster("speech".into()), "SPEECH"),
             (inside(radio(), 1), "VOICE, behind deess"),
+            (
+                Listen::Alike {
+                    at: Place::Strip("voice".into()),
+                    behind: true,
+                },
+                "VOICE, with its devices, as loud",
+            ),
+            (
+                Listen::Alike {
+                    at: Place::Submaster("speech".into()),
+                    behind: false,
+                },
+                "SPEECH, without its devices, as loud",
+            ),
             (
                 inside(Place::Strip("voice".into()), 1),
                 "VOICE, behind EQ 4",

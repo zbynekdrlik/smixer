@@ -295,6 +295,8 @@ pub fn build(
         listen: settings.listen,
         listen_next: settings.listen,
         phones: phones_ramp(rate),
+        level: gain_ramp(rate, settings.listen_gain),
+        level_next: settings.listen_gain,
         settings: output,
         meters,
         ears,

@@ -12,8 +12,8 @@ use sx_dante::device;
 use sx_engine::{Auto, Loud, state_for};
 use sx_proto::{
     Command, DanteStatus, Desk, DeviceState, Fader, FromEngine, InsertId, InsertValues, Learned,
-    LessonState, Place, PluginId, Receiving, Sending, SoundValues, State, Status, StreamValues,
-    StripValues, Tuning, TuningStatus, Values, level,
+    LessonState, Listen, Place, PluginId, Receiving, Sending, SoundValues, State, Status,
+    StreamValues, StripValues, Tuning, TuningStatus, Values, level,
 };
 
 use crate::hand::{Answer, Hand};
@@ -537,6 +537,7 @@ impl Mixer {
         if self.keep.saved.state != *control.state() {
             self.keep.saved.state = control.state().clone();
         }
+        level_ears(running, &self.desk);
         Ok(true)
     }
 
@@ -1052,6 +1053,7 @@ impl Mixer {
             }
             // AUTO rests while the saved tuning is heard: it is a comparison.
             let values = values(running, self.keep.now.is_none());
+            level_ears(running, &self.desk);
             self.go_on_learning(&values);
             self.send(&FromEngine::Values(values));
         }
@@ -1204,6 +1206,26 @@ fn sound(peak: [f64; 2], before: Option<[f64; 2]>, loud: Loud, input: Loud) -> S
     }
 }
 
+/// Has the headphones hear a sound before its devices and behind them equally
+/// loud, if that is what they listen to.
+fn level_ears(running: &mut Running, desk: &Desk) {
+    let Listen::Alike { at, behind } = &running.control.state().listen else {
+        return;
+    };
+    let nth = match at {
+        Place::Strip(id) => desk.strips.iter().position(|it| it.id == *id),
+        Place::Submaster(id) => {
+            let nth = desk.submasters.iter().position(|it| it.id == *id);
+            nth.map(|nth| desk.strips.len() + nth)
+        }
+        Place::Source { .. } => None,
+    };
+    if let Some(nth) = nth {
+        let db = running.alike.level_db(nth, *behind);
+        running.control.level_ears(db);
+    }
+}
+
 fn values(running: &mut Running, holds: bool) -> Values {
     let peaks = running.control.take_peaks();
     let loud = running.loudness.update().unwrap_or_else(|error| {
@@ -1214,6 +1236,10 @@ fn values(running: &mut Running, holds: bool) -> Values {
         let control = &mut running.control;
         control.hold_inputs(&loud.strip_inputs, VALUES.as_secs_f64());
     }
+    let strips = loud.strip_inputs.iter().zip(&loud.strips);
+    let submasters = loud.submaster_inputs.iter().zip(&loud.submasters);
+    let sounds = strips.chain(submasters);
+    (running.alike).look(sounds.map(|(before, behind)| [*before, *behind]));
     let mut added = running.control.auto_db().into_iter();
     let (rate, chains) = (running.control.site().rate, &running.chains);
     let turns = running.turns.iter_mut().map(|turns| {

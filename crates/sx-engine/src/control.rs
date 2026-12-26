@@ -166,6 +166,8 @@ pub struct Control {
     settings: triple_buffer::Input<Settings>,
     devices: Vec<DeviceHand>,
     ears: Option<Ears>,
+    /// See [`level_ears`](Self::level_ears).
+    ears_db: f64,
     shared: Arc<Shared>,
     /// AUTO for every source of every strip.
     holds: Vec<Vec<Hold>>,
@@ -248,11 +250,16 @@ pub(crate) fn settings(
             place.map(Tap::Submaster)
         }
         Listen::Inside { at, behind } => path(site, at).map(|path| Tap::Inside(path, *behind)),
+        Listen::Alike { at, behind } => {
+            let inserts = site.inserts_at(at).map_or(0, <[_]>::len);
+            path(site, at).map(|path| Tap::Inside(path, if *behind { inserts } else { 0 }))
+        }
     };
     Settings {
         strips: strips.collect(),
         submasters: submasters.collect(),
         listen: listen.unwrap_or_default(),
+        listen_gain: 1.0,
         plan: network.plan(site),
         turn: None,
     }
@@ -279,6 +286,7 @@ impl Control {
             settings,
             devices,
             ears: Some(ears),
+            ears_db: 0.0,
             shared,
             turn: None,
         }
@@ -303,7 +311,10 @@ impl Control {
     }
 
     fn settings(&self) -> Settings {
-        settings(&self.site, &self.state, &self.network, &self.holds)
+        Settings {
+            listen_gain: 10_f64.powf(self.ears_db / 20.0),
+            ..settings(&self.site, &self.state, &self.network, &self.holds)
+        }
     }
 
     fn tell(&mut self) {
@@ -798,11 +809,26 @@ impl Control {
                 Listen::Strip(id) => unknown("strip", &id),
                 Listen::Submaster(id) => unknown("submaster", &id),
                 Listen::Inside { at, behind } => ChangeError::NoSuchPlace { at, behind },
+                Listen::Alike { at, .. } => ChangeError::NoSuchPlace { at, behind: 0 },
             });
+        }
+        if !matches!(to, Listen::Alike { .. }) {
+            self.ears_db = 0.0;
         }
         self.state.listen = to;
         self.tell();
         Ok(())
+    }
+
+    /// Changes the level of the operator's headphones by `db`, 0 or less, while
+    /// they compare ([`Listen::Alike`]).
+    pub fn level_ears(&mut self, db: f64) {
+        let is_other = (db - self.ears_db).abs() >= 0.1;
+        // What nobody hears is not worth a word to the sound thread.
+        if is_other && matches!(self.state.listen, Listen::Alike { .. }) {
+            self.ears_db = db.min(0.0);
+            self.tell();
+        }
     }
 
     /// The highest levels since the last call.

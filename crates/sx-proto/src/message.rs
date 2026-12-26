@@ -113,6 +113,15 @@ mod tests {
             r#"{"type":"do","id":7,"by":"page","command":{"do":"listen","to":{"what":"inside","id":{"at":{"strip":"voice"},"behind":1}}}}"#,
         );
         there_and_back(
+            &ask(Command::Listen {
+                to: Listen::Alike {
+                    at: Place::Submaster("speech".into()),
+                    behind: true,
+                },
+            }),
+            r#"{"type":"do","id":7,"by":"page","command":{"do":"listen","to":{"what":"alike","id":{"at":{"submaster":"speech"},"behind":true}}}}"#,
+        );
+        there_and_back(
             &ask(Command::Device {
                 insert: InsertId {
                     at: Place::Strip("voice".into()),

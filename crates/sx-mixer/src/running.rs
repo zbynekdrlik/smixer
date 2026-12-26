@@ -12,6 +12,7 @@ use sx_engine::{
 use sx_host::{QUANTUM, Setting};
 use sx_proto::InsertId;
 
+use crate::alike::Alike;
 use crate::hand::{self, Hand};
 use crate::phones::{Hearing, Phones};
 use crate::site::SiteFile;
@@ -50,6 +51,7 @@ pub struct Running {
     pub chains: Vec<Hand>,
     /// What each insert of the site turns down, for the chains.
     pub turns: Vec<Option<(usize, Turns)>>,
+    pub alike: Alike,
     /// The headphones for whoever listens away from this computer.
     _hearing: Option<Hearing>,
     network: Option<NetworkTime>,
@@ -126,6 +128,7 @@ impl Running {
         });
         Ok(Self {
             turns: turns.collect(),
+            alike: Alike::default(),
             control,
             loudness,
             device,
