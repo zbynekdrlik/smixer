@@ -4,8 +4,8 @@
 use leptos::prelude::*;
 use sx_proto::{Command, TuningStatus};
 use web_sys::js_sys::Date;
+use wstack_look::page::Careful;
 
-use crate::control::Careful;
 use crate::link::Link;
 use crate::logic::words;
 
@@ -37,11 +37,11 @@ pub fn CompareKeys() -> impl IntoView {
     let now = tuning(link);
     let can = can_tune(link);
     let busy = |now: &TuningStatus| now.is_saved || now.is_coming;
-    let was_saved = Memo::new(move |_| now.with(|now| now.saved_at.is_some()));
     // What is saved already is not saved again.
-    let no_save = Signal::derive(move || {
-        now.with(|now| busy(now) || (now.saved_at.is_some() && !now.differs))
-    });
+    let no_save =
+        Memo::new(move |_| now.with(|now| busy(now) || (now.saved_at.is_some() && !now.differs)));
+    // The first time there is nothing to lose.
+    let over_old = Memo::new(move |_| !no_save.get() && now.with(|now| now.saved_at.is_some()));
     let save = move || link.ask(Command::SaveTuning);
     let saved = move || now.with(|now| now.is_saved);
     // While it is loaded, the key calls it off.
@@ -53,19 +53,23 @@ pub fn CompareKeys() -> impl IntoView {
     let no_compare = move || now.with(|now| !busy(now) && (now.saved_at.is_none() || !now.differs));
     view! {
         <Show when=move || can.get()>
-            {move || match was_saved.get() {
+            {move || match over_old.get() {
                 true => {
-                    view! { <Careful label="SAVE" sure="OVER THE OLD ONE: SURE?" press=save disabled=no_save /> }
+                    view! { <Careful label="SAVE" sure="OVER THE OLD ONE: SURE?" press=save /> }
                         .into_any()
                 }
                 false => {
-                    view! { <button class="key" title=words::SAVE on:click=move |_| save()>"SAVE"</button> }
+                    view! {
+                        <button class="ws-key" title=words::SAVE disabled=no_save on:click=move |_| save()>
+                            "SAVE"
+                        </button>
+                    }
                         .into_any()
                 }
             }}
             <button
-                class="key compare"
-                class:on=saved
+                class="ws-key compare"
+                class:ws-on=saved
                 aria-pressed=move || saved().to_string()
                 disabled=no_compare
                 title=words::COMPARE
@@ -107,7 +111,7 @@ pub fn SavedLine() -> impl IntoView {
         let line = view! {
             <div class="saved" data-testid="saved">
                 <p role="status">{words::hears_saved(&at)}</p>
-                <button class="key go" on:click=back>"BACK TO NOW"</button>
+                <button class="ws-key go" on:click=back>"BACK TO NOW"</button>
                 <Careful
                     label="USE THE SAVED ONE"
                     sure="NOW IS FORGOTTEN: SURE?"

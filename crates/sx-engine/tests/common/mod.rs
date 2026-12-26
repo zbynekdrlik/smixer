@@ -7,8 +7,8 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
+use astack_core::{Choice, Insert};
 use dstack_audio_io::{Block, Planar, Process};
-use sx_dsp::{Choice, Insert};
 use sx_engine::{
     BuildError, Control, Engine, InsertId, InsertSite, Loudness, PluginSite, PluginsSite, Site,
     State, Surroundings, build,

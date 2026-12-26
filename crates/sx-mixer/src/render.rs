@@ -8,10 +8,10 @@ use std::io::{BufReader, BufWriter};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use astack_core::Insert;
 use hound::{SampleFormat, WavReader, WavSpec, WavWriter};
 use sx_dante::record::{ListError, Recording};
 use sx_dante::{Block, Process};
-use sx_dsp::Insert;
 use sx_engine::{
     BuildError, PluginsSite, STREAM_OUTPUTS, Site, State, StreamLoud, Surroundings, build,
 };

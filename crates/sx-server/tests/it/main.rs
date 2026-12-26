@@ -20,8 +20,10 @@ use std::time::{Duration, Instant};
 
 use free_port::free_port;
 
-/// A bound on every wait: a fault fails, it does not hang.
-const BOUND: Duration = Duration::from_secs(30);
+/// A bound on every wait: a fault fails, it does not hang. The longest thing
+/// waited for is a page that says nothing any more, which wstack takes for gone
+/// after 30 seconds.
+const BOUND: Duration = Duration::from_secs(60);
 
 const PIN: &str = "246813";
 

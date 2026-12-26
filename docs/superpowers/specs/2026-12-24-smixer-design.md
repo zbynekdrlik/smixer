@@ -53,7 +53,7 @@ The stream's sound depends on Ableton Live, which none of our projects can test,
 |---|---|---|
 | Dante in the application | dstack `dlink` | git dependency at a tag. The owner's model there: every application carries its own Dante connector and is a device of its own; several on one PC is normal; no real-time setup asked. No ASIO |
 | Real-time patterns: command ring, meters, no allocation, golden sound tests, soak | iemmixer `iem-engine` | the patterns and CI jobs; not the crate, its model has no buses on purpose |
-| EQ kernels, ramps, pan, meters | iemmixer `iem-dsp` | git dependency |
+| Compressor, gate, wall, equaliser, delay, ramps, pan, meters, loudness of a voice | astack (since 0.13.0; before that `sx-dsp` and iemmixer's `iem-dsp`) | git dependency |
 | Strips, protocol types, loudness display | fohmixer `fohmixer-proto` | git dependency; its hub is the test partner |
 | A plug-in's window on a web page | fohmixer `plugwin` | the way it is done there for the equaliser of the FOH |
 | Listening in a browser | fohmixer's player and iemmixer's | `wstack-listen` of zbynekdrlik/wstack, made from both (zbynekdrlik/airuleset#1568) |
@@ -64,7 +64,7 @@ New here: the bus graph, the delay lines, the simple dynamics of 5.4, the page.
 
 ### 5.2 Architektúra
 
-- Crates `sx-engine` (graph, real-time), `sx-dsp`, `sx-host` (plug-ins, behind a trait of our own), `sx-proto`, `sx-server` (axum: page, API, fohmixer's protocol), `sx-ui` (Leptos, WASM). House stack.
+- Crates `sx-engine` (graph, real-time; the processing is astack's), `sx-host` (plug-ins, behind a trait of our own), `sx-proto`, `sx-server` (axum: page, API, fohmixer's protocol), `sx-ui` (Leptos, WASM). House stack.
 - **Separate processes:** the engine, the server with the page, and one process per plug-in chain. The engine plays on when any other of them fails or is updated.
 - **It runs in the signed-in desktop session**, as Live does today, because the plug-ins open windows.
 - **The graph is fixed by a site file:** sources, strips, submasters, outputs. The file with real names stays outside this repository.

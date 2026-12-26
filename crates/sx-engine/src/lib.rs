@@ -19,13 +19,17 @@ mod device;
 mod ears;
 mod engine;
 mod loudness;
+mod played;
 mod shared;
 mod site;
 mod state;
 
 use std::sync::Arc;
 
-use sx_dsp::{Delay, DeviceSettings, Insert, Limiter};
+use astack_core::Insert;
+use astack_delay::Delay;
+use astack_dynamics::Limiter;
+use sx_proto::DeviceSettings;
 
 pub use control::{Auto, ChangeError, Control, Health, InsertPeaks, Peaks};
 pub use ears::Ears;
@@ -41,8 +45,8 @@ pub use sx_proto::{
 };
 
 use control::Network;
-use device::DeviceHand;
 use engine::{Source, Stereo, Strip, Submaster, change_ramp, gain_ramp, latency, phones_ramp};
+use played::DeviceHand;
 use shared::{InsertShared, Shared, SourceShared, StripShared, SubmasterShared};
 
 /// What the stream never gets over, in dB of full scale.
@@ -145,7 +149,7 @@ impl Workshop<'_, '_> {
             |set| (set.settings.clone(), set.on),
         );
         let lowest = Arc::clone(&said.lowest);
-        let (played, hand) = device::played(id.clone(), site, set, self.rate, lowest)?;
+        let (played, hand) = played::played(id.clone(), site, set, self.rate, lowest)?;
         self.devices.push(hand);
         Ok(Box::new(played))
     }

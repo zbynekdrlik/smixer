@@ -1,160 +1,22 @@
-//! What a value is set with.
-
-use std::rc::Rc;
-use std::time::Duration;
+//! What a value is set with, as far as it is not `wstack-look`'s.
 
 use leptos::prelude::*;
 use sx_proto::{Command, Listen};
+use wstack_look::Scale;
+use wstack_look::page::{Asked, Level};
 
 use crate::link::Link;
-use crate::logic::knobs::{Knob, WAY};
-use crate::logic::{read, step as step_from};
 
-/// How long a careful button waits for the second press.
-const SURE: Duration = Duration::from_secs(5);
-
-/// A value that is being set. While the engine has not answered, what was asked
-/// for is shown, and only the newest of what was asked meanwhile is sent next:
-/// a slider moves faster than the network.
-pub struct Held<T: Send + Sync + 'static> {
+/// A value that the engine keeps, while it is being set. `told` is the value as
+/// the engine tells it, `command` asks for another.
+pub fn asked<T: Clone + PartialEq + Send + Sync>(
     link: Link,
-    told: Signal<T>,
-    held: RwSignal<Option<T>>,
-    command: StoredValue<Rc<dyn Fn(T) -> Command>, LocalStorage>,
-}
-
-impl<T: Send + Sync> Clone for Held<T> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-
-impl<T: Send + Sync> Copy for Held<T> {}
-
-impl<T: Clone + PartialEq + Send + Sync> Held<T> {
-    /// `told` is the value as the engine tells it, `command` asks for another.
-    pub fn new(link: Link, told: Signal<T>, command: impl Fn(T) -> Command + 'static) -> Self {
-        Self {
-            link,
-            told,
-            held: RwSignal::new(None),
-            command: StoredValue::new_local(Rc::new(command)),
-        }
-    }
-
-    pub fn shown(self) -> T {
-        self.held.get().unwrap_or_else(|| self.told.get())
-    }
-
-    pub fn now(self) -> T {
-        untrack(|| self.shown())
-    }
-
-    pub fn set(self, value: T) {
-        let on_the_way = self.held.get_untracked().is_some();
-        self.held.set(Some(value.clone()));
-        if !on_the_way {
-            self.send(value);
-        }
-    }
-
-    fn send(self, value: T) {
-        let Some(command) = self.command.try_get_value() else {
-            return;
-        };
-        self.link.ask_then(command(value.clone()), move |done| {
-            // Something else may be shown by now.
-            let Some(held) = self.held.try_get_untracked() else {
-                return;
-            };
-            match held {
-                Some(newer) if done && newer != value => self.send(newer),
-                _ => self.held.set(None),
-            }
-        });
-    }
-}
-
-/// A setting of a device: a slider, and its value to be typed. The arrow keys
-/// go in small steps.
-#[component]
-pub fn Turn(knob: Signal<Knob>, set: impl Fn(f64) + Copy + 'static) -> impl IntoView {
-    let now = move || knob.get_untracked();
-    let label = now().label;
-    let moved = move |text: String| {
-        if let Ok(place) = text.parse() {
-            set(now().at(place));
-        }
-    };
-    let keys = move |event: leptos::ev::KeyboardEvent| {
-        let up = match event.key().as_str() {
-            "ArrowUp" | "ArrowRight" => true,
-            "ArrowDown" | "ArrowLeft" => false,
-            _ => return,
-        };
-        event.prevent_default();
-        set(now().step(up));
-    };
-    let words = move || knob.with(Knob::words);
-    view! {
-        <div class="turn">
-            <span>{label.clone()}</span>
-            <input
-                type="range"
-                aria-label=label.clone()
-                min=0
-                max=WAY
-                step="any"
-                prop:value=move || knob.with(Knob::place).to_string()
-                aria-valuetext=words
-                on:input:target=move |event| moved(event.target().value())
-                on:keydown=keys
-            />
-            <input
-                type="text"
-                aria-label=format!("{label} in numbers")
-                prop:value=words
-                on:focus:target=|event| event.target().select()
-                on:change:target=move |event| {
-                    if let Some(value) = now().read(&event.target().value()) {
-                        set(value);
-                    }
-                    // It may be the value from before, which changes nothing.
-                    event.target().set_value(&untrack(words));
-                }
-            />
-        </div>
-    }
-}
-
-/// A number with a button on each side; it can be typed too.
-#[component]
-pub fn Stepper(
-    label: &'static str,
-    held: Held<f64>,
-    range: (f64, f64),
-    step: f64,
-) -> impl IntoView {
-    let shown = move || format!("{:.1}", held.shown() + 0.0);
-    let by = move |by: f64| held.set(step_from(held.now(), by, range));
-    view! {
-        <div class="steps2">
-            <button class="key" aria-label=format!("{label}: less") on:click=move |_| by(-step)>"-"</button>
-            <input
-                type="text"
-                inputmode="decimal"
-                aria-label=label
-                prop:value=shown
-                on:change:target=move |event| {
-                    if let Some(value) = read(&event.target().value(), range) {
-                        held.set(value);
-                    }
-                    event.target().set_value(&untrack(shown));
-                }
-            />
-            <button class="key" aria-label=format!("{label}: more") on:click=move |_| by(step)>"+"</button>
-        </div>
-    }
+    told: impl Into<Signal<T>>,
+    command: impl Fn(T) -> Command + 'static,
+) -> Asked<T> {
+    Asked::new(told, move |value, answer| {
+        link.ask_then(command(value), move |_| drop(answer));
+    })
 }
 
 /// Whether the headphones get `to`, and what puts it there; pressed again, the
@@ -185,32 +47,13 @@ pub fn Headphones() -> impl IntoView {
     }
 }
 
-/// A button for what silences the stream: it wants a second press.
+/// The louder side of a level, upright.
 #[component]
-pub fn Careful(
-    label: &'static str,
-    sure: &'static str,
-    press: impl Fn() + 'static,
-    #[prop(optional, into)] disabled: Signal<bool>,
-) -> impl IntoView {
-    let asked = RwSignal::new(false);
-    let pressed = move |_| {
-        if asked.get_untracked() {
-            asked.set(false);
-            press();
-        } else {
-            asked.set(true);
-            set_timeout(
-                move || {
-                    asked.try_set(false);
-                },
-                SURE,
-            );
-        }
-    };
-    view! {
-        <button class="key careful" class:on=asked disabled=disabled on:click=pressed>
-            {move || if asked.get() { sure } else { label }}
-        </button>
-    }
+pub fn Upright(peak: Signal<[f32; 2]>) -> impl IntoView {
+    const SHOWN: Scale = Scale::even(-60.0, 0.0);
+    let louder = Signal::derive(move || {
+        let [left, right] = peak.get();
+        f64::from(left.max(right))
+    });
+    view! { <Level scale=SHOWN value=louder /> }
 }

@@ -6,10 +6,10 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
+use astack_core::{Choice, Insert};
 use plughost::{
     BlockContext, Events, FallbackReason, RealtimeConfig, RealtimeEndpoint, RealtimeOutput,
 };
-use sx_dsp::{Choice, Insert};
 
 use crate::chain::{Chain, HostError, Plugin, Sound};
 use crate::cover::Cover;

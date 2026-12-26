@@ -40,9 +40,6 @@ pub struct View {
     pub line: String,
 }
 
-/// The longest text Windows shows over an icon.
-const LONGEST: usize = 127;
-
 /// What is shown for `status`; `None` when the server does not answer.
 #[must_use]
 pub fn view(status: Option<&Status>) -> View {
@@ -62,36 +59,24 @@ pub fn view(status: Option<&Status>) -> View {
     if let (Some(problem), false) = (status.problems.first(), light == Light::Green) {
         line = format!("smixer {}: {problem}", status.version);
     }
-    if line.chars().count() > LONGEST {
-        line = line
-            .chars()
-            .take(LONGEST - 3)
-            .chain("...".chars())
-            .collect();
-    }
     View { light, line }
 }
 
 /// The icon is as wide and high as this.
 pub const SIZE: u32 = 32;
 
-/// Three faders in the light's colour, as RGBA.
+/// The colour of the pixel at `x` and `y` from the top left: three faders in the
+/// light's colour.
 #[must_use]
-pub fn picture(light: Light) -> Vec<u8> {
+pub fn picture(light: Light, x: u32, y: u32) -> Option<[u8; 3]> {
     // Each fader: where its slot is from the left, and its cap from above.
     const FADERS: [(u32, u32); 3] = [(6, 18), (16, 7), (26, 13)];
-    let [r, g, b] = light.colour();
-    let drawn = |x: u32, y: u32| {
-        FADERS.iter().any(|(slot, cap)| {
-            let on_slot = x.abs_diff(*slot) <= 1 && (3..29).contains(&y);
-            let on_cap = x.abs_diff(*slot) <= 4 && y.abs_diff(*cap) <= 3;
-            on_slot || on_cap
-        })
-    };
-    let pixels = (0..SIZE).flat_map(|y| (0..SIZE).map(move |x| (x, y)));
-    pixels
-        .flat_map(|(x, y)| if drawn(x, y) { [r, g, b, 255] } else { [0; 4] })
-        .collect()
+    let is_drawn = FADERS.iter().any(|(slot, cap)| {
+        let on_slot = x.abs_diff(*slot) <= 1 && (3..29).contains(&y);
+        let on_cap = x.abs_diff(*slot) <= 4 && y.abs_diff(*cap) <= 3;
+        on_slot || on_cap
+    });
+    is_drawn.then(|| light.colour())
 }
 
 #[cfg(test)]
@@ -127,18 +112,6 @@ mod tests {
     }
 
     #[test]
-    fn a_long_line_is_cut_for_windows() {
-        let long = "č".repeat(200);
-        let line = view(Some(&status("on", "bad", &[&long]))).line;
-        assert_eq!(line.chars().count(), LONGEST);
-        assert!(line.ends_with("č..."));
-        // One that just fits stays whole.
-        let fits = "č".repeat(LONGEST - "smixer 1.2.3: ".len());
-        let line = view(Some(&status("on", "bad", &[&fits]))).line;
-        assert!(line.ends_with(&fits), "{line}");
-    }
-
-    #[test]
     fn the_server_s_answer_is_understood() {
         let text = r#"{ "app": "smixer", "version": "0.4.0", "health": "warn", "state": "on",
                         "problems": ["p"], "uptime_s": 3 }"#;
@@ -152,20 +125,11 @@ mod tests {
         let colours = std::collections::BTreeSet::from(lights.map(Light::colour));
         assert_eq!(colours.len(), 4, "each has its own");
         for light in lights {
-            let picture = picture(light);
-            assert_eq!(picture.len(), (SIZE * SIZE * 4) as usize);
-            let (pixels, _) = picture.as_chunks::<4>();
-            let [r, g, b] = light.colour();
-            let drawn = pixels
-                .iter()
-                .filter(|pixel| **pixel == [r, g, b, 255])
-                .count();
+            let all = (0..SIZE).flat_map(|y| (0..SIZE).map(move |x| (x, y)));
+            let drawn: Vec<_> = all.filter_map(|(x, y)| picture(light, x, y)).collect();
             // Three slots of 3 by 26, and what three caps of 9 by 7 add to them.
-            assert_eq!(drawn, 3 * 3 * 26 + 3 * 6 * 7);
-            assert_eq!(
-                pixels.iter().filter(|pixel| **pixel == [0; 4]).count(),
-                1024 - drawn
-            );
+            assert_eq!(drawn, vec![light.colour(); 3 * 3 * 26 + 3 * 6 * 7]);
         }
+        assert_eq!(picture(Light::Green, 0, 0), None);
     }
 }

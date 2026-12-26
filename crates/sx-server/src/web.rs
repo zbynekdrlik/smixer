@@ -9,6 +9,7 @@ use axum::Router;
 use axum::body::Bytes;
 use axum::extract::ws::{Message, Utf8Bytes, WebSocket, WebSocketUpgrade};
 use axum::extract::{ConnectInfo, DefaultBodyLimit, Request, State};
+use axum::handler::Handler as _;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
@@ -25,6 +26,8 @@ use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 use tokio::time::Interval;
 use tower::ServiceExt as _;
+use tower_http::compression::CompressionLayer;
+use wstack_listen::send::{Beat, Line, newest, within};
 use wstack_login::{Door, Login};
 
 use crate::engine::Engine;
@@ -148,7 +151,8 @@ impl Server {
             .route("/ws", get(socket))
             .route("/ws/window", get(window_socket))
             .route("/ws/listen", get(listen_socket))
-            .fallback(other)
+            // Packed, as the network card has nothing to spare beside the sound.
+            .fallback(other.layer(CompressionLayer::new()))
             .with_state(shared)
             .merge(door.routes())
             .layer(DefaultBodyLimit::max(LONGEST));
@@ -274,37 +278,46 @@ async fn listen_socket(
         })
 }
 
-/// Sends a page the headphones until it goes: every packet, and why there is
-/// none.
+/// Sends a page the headphones until it goes: every packet, unless the page is
+/// behind, and why there is none.
 async fn let_hear(socket: &mut WebSocket, shared: &Shared) -> Result<(), axum::Error> {
     let mut heard = shared.phones.listen().map_err(axum::Error::new)?;
-    let mut pulse = Pulse::new();
+    let mut line = Line::new();
     loop {
-        let heard = tokio::select! {
-            heard = heard.recv() => heard,
-            said = socket.recv() => match said.transpose()? {
-                Some(Message::Close(_)) | None => return Ok(()),
-                Some(_) => {
-                    pulse.heard();
-                    continue;
+        let message = tokio::select! {
+            heard = newest(&mut heard) => match heard {
+                Ok(Heard::Packet(packet)) => {
+                    line.silent(None);
+                    if !line.takes() {
+                        continue;
+                    }
+                    Message::Binary(packet)
                 }
+                Ok(Heard::Nothing(why)) => {
+                    let why = json(&why);
+                    line.silent(Some(why.clone()));
+                    Message::Text(why.into())
+                }
+                Err(RecvError::Lagged(_)) => continue,
+                Err(RecvError::Closed) => return Ok(()),
             },
-            there = pulse.beat() => {
-                if !there {
-                    return Ok(());
+            beat = line.beat() => match beat {
+                Beat::Ping(number) => Message::Ping(number.into()),
+                Beat::Say(why) => Message::Text(why.into()),
+                Beat::Gone => return Ok(()),
+            },
+            said = socket.recv() => {
+                match said.transpose()? {
+                    Some(Message::Pong(number)) => line.pong(&number),
+                    Some(Message::Close(_)) | None => return Ok(()),
+                    Some(_) => line.heard(),
                 }
-                send(socket, ping()).await?;
                 continue;
             }
         };
-        let message = match heard {
-            Ok(Heard::Packet(packet)) => Message::Binary(packet),
-            Ok(Heard::Nothing(why)) => text(&why),
-            // The page was too slow for them.
-            Err(RecvError::Lagged(_)) => continue,
-            Err(RecvError::Closed) => return Ok(()),
-        };
-        send(socket, message).await?;
+        if !within(socket.send(message)).await {
+            return Ok(());
+        }
     }
 }
 
@@ -402,8 +415,12 @@ async fn open_window(
 }
 
 fn text(message: &impl Serialize) -> Message {
+    Message::Text(json(message).into())
+}
+
+fn json(message: &impl Serialize) -> String {
     // Simple kinds, which can always be written.
-    Message::Text(serde_json::to_string(message).unwrap_or_default().into())
+    serde_json::to_string(message).unwrap_or_default()
 }
 
 /// A browser answers it by itself.
@@ -584,15 +601,15 @@ async fn other(State(shared): State<Shared>, request: Request) -> Response {
 }
 
 /// How long a browser may keep a file: Trunk names the program and its style by
-/// what is in them, and a font never changes. The others are asked for each
-/// time, or a new page would run with an old part of itself.
+/// what is in them. The others are asked for each time, or a new page would run
+/// with an old part of itself.
 fn keep(path: &str) -> &'static str {
     let name = path.rsplit_once('.').map_or(path, |(name, _)| name);
     let name = name.strip_suffix("_bg").unwrap_or(name);
     let is_named_by_content = name.rsplit_once('-').is_some_and(|(_, hash)| {
         hash.len() >= 12 && hash.bytes().all(|digit| digit.is_ascii_hexdigit())
     });
-    if is_named_by_content || path.starts_with("fonts/") {
+    if is_named_by_content {
         "public, max-age=86400"
     } else {
         "no-cache"
@@ -673,7 +690,6 @@ mod tests {
             "sx-ui-0123456789abcdef.js",
             // Trunk leaves out zeros in front.
             "sx-ui-780ee30855fdb42_bg.wasm",
-            "fonts/barlow-latin-600-normal.woff2",
         ] {
             assert_ne!(keep(kept), "no-cache", "{kept}");
         }

@@ -21,8 +21,8 @@ const AGAIN: Duration = Duration::from_millis(500);
 /// How long the engine may take for an answer, and between two frames: with
 /// nothing for so long there is no sound.
 const SILENT: Duration = Duration::from_secs(1);
-/// Packets that wait for a page that is slow: a second. Then the oldest are
-/// left out.
+/// Packets that are kept for a page that is slow: a second. One that is far
+/// behind goes on with the newest of them (`let_hear` in web.rs).
 const WAITING: usize = 50;
 
 /// What a page that listens is told.

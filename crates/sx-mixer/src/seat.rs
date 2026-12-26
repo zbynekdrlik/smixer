@@ -6,9 +6,9 @@
 
 use std::sync::Arc;
 
+use astack_core::ramp::{GAIN_MS, Ramp, samples};
+use astack_core::{Choice, Insert};
 use rtrb::{Consumer, Producer, RingBuffer};
-use sx_dsp::ramp::{GAIN_MS, Ramp, samples};
-use sx_dsp::{Choice, Insert};
 
 /// So many may be on their way at once. They pile up only while there is no
 /// sound.

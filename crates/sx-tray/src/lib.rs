@@ -1,10 +1,8 @@
-//! What the icon in the taskbar shows, and where the page is. The rest, which
-//! needs Windows, is in the program.
+//! What the icon in the taskbar shows, and where the page is. The icon itself
+//! is `wstack-tray`'s.
 
 mod place;
-mod promote;
 mod view;
 
-pub use place::{Place, own_address};
-pub use promote::{Icon, hidden};
+pub use place::Place;
 pub use view::{Light, SIZE, Status, View, picture, view};

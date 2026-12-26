@@ -2,8 +2,8 @@
 
 use leptos::prelude::*;
 use sx_proto::Command;
+use wstack_look::page::Careful;
 
-use crate::control::Careful;
 use crate::link::Link;
 use crate::logic::{for_time, plugins};
 
@@ -93,12 +93,12 @@ pub fn Engine() -> impl IntoView {
                                     .into_any()
                             } else {
                                 let press = move |_| link.ask(Command::Power { on: true });
-                                view! { <button class="key go" on:click=press>"SWITCH ON"</button> }
+                                view! { <button class="ws-key go" on:click=press>"SWITCH ON"</button> }
                                     .into_any()
                             }
                         })
                 }}
-                <button class="key" on:click=move |_| link.leave()>"LOG OUT"</button>
+                <button class="ws-key" on:click=move |_| link.leave()>"LOG OUT"</button>
             </div>
         </section>
     }

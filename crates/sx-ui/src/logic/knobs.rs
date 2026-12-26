@@ -2,200 +2,61 @@
 //! what they do.
 
 use sx_proto::{DeviceSettings, Shape};
-
-/// How a slider's way is shared out among the values.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Scale {
-    Even,
-    /// The small values get most of the way, as for times and ratios.
-    Fine,
-    /// Every octave gets the same, as for frequencies.
-    Octaves,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Unit {
-    Db,
-    Ms,
-    Hz,
-    /// "4.0 : 1"; the top of its slider is a wall.
-    Ratio,
-    Q,
-}
+use wstack_look::{Scale, Setting, Unit};
 
 /// One setting of a device.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct Knob {
     pub label: String,
     pub value: f64,
-    /// The ends of its slider.
-    slider: (f64, f64),
-    /// What it can be typed to.
-    limits: (f64, f64),
-    scale: Scale,
-    unit: Unit,
-}
-
-/// A slider goes from 0 to this.
-pub const WAY: f64 = 1000.0;
-/// The ratio from which on it is a wall.
-const WALL: f64 = 20.0;
-
-impl Knob {
-    /// Where on the slider the value stands.
-    #[must_use]
-    pub fn place(&self) -> f64 {
-        let (from, to) = self.slider;
-        let value = self.value.clamp(from, to);
-        let part = match self.scale {
-            Scale::Even => (value - from) / (to - from),
-            Scale::Fine => ((value - from) / (to - from)).cbrt(),
-            Scale::Octaves => (value / from).ln() / (to / from).ln(),
-        };
-        part * WAY
-    }
-
-    /// The value at `place` of the slider.
-    #[must_use]
-    pub fn at(&self, place: f64) -> f64 {
-        let (from, to) = self.slider;
-        let part = place / WAY;
-        self.fit(match self.scale {
-            Scale::Even => from + part * (to - from),
-            Scale::Fine => from + part.powi(3) * (to - from),
-            Scale::Octaves => from * (to / from).powf(part),
-        })
-    }
-
-    /// The next value up or down: a tenth of a dB, or a thirtieth of what it
-    /// is.
-    #[must_use]
-    pub fn step(&self, up: bool) -> f64 {
-        // From a wall it goes down from the last ratio that is none.
-        let value = if self.value.is_infinite() {
-            WALL
-        } else {
-            self.value.clamp(self.limits.0, self.limits.1)
-        };
-        let grid = self.grid(value);
-        let by = match self.unit {
-            Unit::Db => grid,
-            _ => (value / 30.0).max(grid),
-        };
-        self.fit(if up { value + by } else { value - by })
-    }
-
-    /// What somebody typed, with or without its unit. "inf" is a wall.
-    #[must_use]
-    pub fn read(&self, text: &str) -> Option<f64> {
-        let text = text.trim().to_lowercase().replace(',', ".");
-        if self.unit == Unit::Ratio && text.starts_with("inf") {
-            return Some(f64::INFINITY);
-        }
-        let of_a_number = |c: char| c.is_ascii_digit() || "+-.".contains(c);
-        let end = text.find(|c| !of_a_number(c)).unwrap_or(text.len());
-        let (number, unit) = text.split_at(end);
-        let value: f64 = number.parse().ok()?;
-        let kilo = self.unit == Unit::Hz && unit.trim_start().starts_with('k');
-        Some(self.fit(if kilo { value * 1_000.0 } else { value }))
-    }
-
-    /// What can be told apart around `value`.
-    fn grid(&self, value: f64) -> f64 {
-        match self.unit {
-            Unit::Db => 0.1,
-            _ if value < 10.0 => 0.01,
-            _ if value < 100.0 => 0.1,
-            _ => 1.0,
-        }
-    }
-
-    /// `value` on the grid and within the limits.
-    fn fit(&self, value: f64) -> f64 {
-        if self.unit == Unit::Ratio && value >= WALL {
-            return f64::INFINITY;
-        }
-        let steps = (1.0 / self.grid(value)).round();
-        let (least, most) = self.limits;
-        ((value * steps).round() / steps).clamp(least, most)
-    }
-
-    /// The value in words.
-    #[must_use]
-    pub fn words(&self) -> String {
-        // No "-0.0".
-        let value = self.value + 0.0;
-        match self.unit {
-            Unit::Db => format!("{value:.1} dB"),
-            // "inf" for a wall.
-            Unit::Ratio => format!("{value:.1} : 1"),
-            Unit::Hz if value >= 1_000.0 => format!("{:.2} kHz", value / 1_000.0),
-            Unit::Hz => format!("{value:.0} Hz"),
-            Unit::Q => format!("{value:.2}"),
-            Unit::Ms if value < 10.0 => format!("{value:.2} ms"),
-            Unit::Ms if value < 100.0 => format!("{value:.1} ms"),
-            Unit::Ms => format!("{value:.0} ms"),
-        }
-    }
+    pub setting: Setting,
 }
 
 /// Every setting of a device that can be turned while it plays, and where it
 /// is kept.
 fn settings(device: &mut DeviceSettings) -> Vec<(Knob, &mut f64)> {
-    use Scale::{Even, Fine, Octaves};
-    use Unit::{Db, Hz, Ms, Q, Ratio};
-    /// The slider, then what can be typed.
-    type Range = ((f64, f64), (f64, f64));
-    const TIME: Range = ((0.01, 500.0), (0.01, 1_000.0));
-    const Q_OF_A_BELL: Range = ((0.4, 20.0), (0.4, 20.0));
-    const Q_OF_A_SHELF: Range = ((0.4, 0.77), (0.4, 0.77));
+    use Unit::{Bare, Db, Hz, Ms, Ratio};
+    const TIME: Setting = Setting::new(Scale::fine(0.01, 500.0), Ms).within(0.01, 1_000.0);
+    const Q_OF_A_BELL: Setting = Setting::new(Scale::fine(0.4, 20.0), Bare);
+    const Q_OF_A_SHELF: Setting = Setting::new(Scale::fine(0.4, 0.77), Bare);
+    let db = |from, to| Setting::new(Scale::even(from, to), Db);
 
-    fn row(
-        label: impl Into<String>,
-        (slider, limits): Range,
-        scale: Scale,
-        unit: Unit,
-        value: &mut f64,
-    ) -> (Knob, &mut f64) {
+    fn row(label: impl Into<String>, setting: Setting, value: &mut f64) -> (Knob, &mut f64) {
         let knob = Knob {
             label: label.into(),
             value: *value,
-            slider,
-            limits,
-            scale,
-            unit,
+            setting,
         };
         (knob, value)
     }
 
     match device {
         DeviceSettings::Gate(gate) => {
-            let threshold = ((-80.0, 0.0), (-100.0, 6.0));
-            let back = ((0.0, 24.0), (0.0, 24.0));
-            let hold = ((0.0, 500.0), (0.0, 1_000.0));
-            let floor = ((-60.0, 0.0), (-120.0, 0.0));
+            let threshold = db(-80.0, 0.0).within(-100.0, 6.0);
+            let hold = Setting::new(Scale::fine(0.0, 500.0), Ms).within(0.0, 1_000.0);
+            let floor = db(-60.0, 0.0).within(-120.0, 0.0);
             vec![
-                row("Threshold", threshold, Even, Db, &mut gate.threshold_db),
-                row("Return", back, Even, Db, &mut gate.return_db),
-                row("Attack", TIME, Fine, Ms, &mut gate.attack_ms),
-                row("Hold", hold, Fine, Ms, &mut gate.hold_ms),
-                row("Release", TIME, Fine, Ms, &mut gate.release_ms),
-                row("Floor", floor, Even, Db, &mut gate.floor_db),
+                row("Threshold", threshold, &mut gate.threshold_db),
+                row("Return", db(0.0, 24.0), &mut gate.return_db),
+                row("Attack", TIME, &mut gate.attack_ms),
+                row("Hold", hold, &mut gate.hold_ms),
+                row("Release", TIME, &mut gate.release_ms),
+                row("Floor", floor, &mut gate.floor_db),
             ]
         }
         DeviceSettings::Compressor(device) => {
-            let threshold = ((-60.0, 0.0), (-100.0, 6.0));
-            let ratio = ((1.0, WALL), (1.0, f64::INFINITY));
-            let release = ((0.01, 1_000.0), (0.01, 3_000.0));
-            let knee = ((0.0, 24.0), (0.0, 24.0));
-            let output = ((-24.0, 24.0), (-36.0, 36.0));
+            let threshold = db(-60.0, 0.0).within(-100.0, 6.0);
+            // The top of its slider is a wall.
+            let ratio = Setting::new(Scale::fine(1.0, 20.0), Ratio).within(1.0, f64::INFINITY);
+            let release = Setting::new(Scale::fine(0.01, 1_000.0), Ms).within(0.01, 3_000.0);
+            let output = db(-24.0, 24.0).within(-36.0, 36.0);
             vec![
-                row("Threshold", threshold, Even, Db, &mut device.threshold_db),
-                row("Ratio", ratio, Fine, Ratio, &mut device.ratio),
-                row("Attack", TIME, Fine, Ms, &mut device.attack_ms),
-                row("Release", release, Fine, Ms, &mut device.release_ms),
-                row("Knee", knee, Even, Db, &mut device.knee_db),
-                row("Output", output, Even, Db, &mut device.gain_db),
+                row("Threshold", threshold, &mut device.threshold_db),
+                row("Ratio", ratio, &mut device.ratio),
+                row("Attack", TIME, &mut device.attack_ms),
+                row("Release", release, &mut device.release_ms),
+                row("Knee", db(0.0, 24.0), &mut device.knee_db),
+                row("Output", output, &mut device.gain_db),
             ]
         }
         DeviceSettings::Equaliser(equaliser) => {
@@ -208,14 +69,13 @@ fn settings(device: &mut DeviceSettings) -> Vec<(Knob, &mut f64)> {
                     Shape::HighShelf => ("high shelf", Q_OF_A_SHELF),
                 };
                 let of = |what: &str| format!("{} {name}{what}", nth + 1);
-                let hz = ((20.0, 20_000.0), (20.0, 24_000.0));
-                rows.push(row(of(""), hz, Octaves, Hz, &mut band.hz));
+                let hz = Setting::new(Scale::octaves(20.0, 20_000.0), Hz).within(20.0, 24_000.0);
+                rows.push(row(of(""), hz, &mut band.hz));
                 // A cut has no gain.
                 if band.shape != Shape::LowCut {
-                    let gain = ((-24.0, 12.0), (-24.0, 12.0));
-                    rows.push(row(of(", gain"), gain, Even, Db, &mut band.gain_db));
+                    rows.push(row(of(", gain"), db(-24.0, 12.0), &mut band.gain_db));
                 }
-                rows.push(row(of(", Q"), q, Fine, Q, &mut band.q));
+                rows.push(row(of(", Q"), q, &mut band.q));
             }
             rows
         }
@@ -370,12 +230,6 @@ mod tests {
         })
     }
 
-    fn knob(of: &DeviceSettings, label: &str) -> Knob {
-        let mut knobs = knobs(of).into_iter();
-        let found = knobs.find(|knob| knob.label == label);
-        found.unwrap_or_else(|| panic!("no {label}"))
-    }
-
     /// The heights of a line at the left, in the middle and at the right.
     fn heights(line: &str) -> [f64; 3] {
         let points: Vec<f64> = line
@@ -451,127 +305,24 @@ mod tests {
     fn whatever_a_knob_can_be_turned_or_typed_to_the_device_takes() {
         for device in [gate(), compressor(), equaliser()] {
             for (nth, knob) in knobs(&device).iter().enumerate() {
-                let ends = [knob.at(0.0), knob.at(WAY)];
-                let typed = ["-9999", "9999999"].map(|text| knob.read(text).unwrap());
+                let ends = [0.0, 1.0].map(|part| knob.setting.at(part));
+                let typed = ["-9999", "9999999"].map(|text| knob.setting.read(text).unwrap());
                 for value in ends.into_iter().chain(typed) {
                     let turned = turned(&device, nth, value);
                     assert_eq!(turned.check(), Ok(()), "{} {value}", knob.label);
                 }
+                assert!(ends[0] < ends[1], "{}: {ends:?}", knob.label);
                 assert!(typed[0] <= ends[0] && ends[1] <= typed[1], "{}", knob.label);
             }
         }
     }
 
     #[test]
-    fn a_slider_stands_where_its_value_is() {
-        let threshold = knob(&gate(), "Threshold");
-        assert_eq!((threshold.place(), threshold.at(550.0)), (550.0, -36.0));
-        // An eighth of the time is in the middle.
-        let mut hold = knob(&gate(), "Hold");
-        assert_eq!(hold.at(500.0), 62.5);
-        hold.value = 62.5;
-        assert!((hold.place() - 500.0).abs() < 1e-9);
-        // The middle of ten octaves.
-        let bell = knob(&equaliser(), "3 bell");
-        assert_eq!(bell.at(500.0), 632.0);
-        assert!((bell.place() - 500.0).abs() < 0.2);
-        // Every one of them, everywhere.
-        for device in [gate(), compressor(), equaliser()] {
-            for mut knob in knobs(&device) {
-                for place in [0.0, 300.0, 600.0, 900.0, 1_000.0] {
-                    knob.value = knob.at(place);
-                    let off = (knob.place() - place).abs();
-                    assert!(off < 12.0, "{} at {place}: {off}", knob.label);
-                }
-            }
-        }
-        // Beyond the end of the slider it stands at its end.
-        let mut release = knob(&gate(), "Release");
-        release.value = 900.0;
-        assert_eq!(release.place(), WAY);
-    }
-
-    #[test]
-    fn a_step_always_moves() {
-        let of = |device: &DeviceSettings, label: &str, value: f64| {
-            let mut knob = knob(device, label);
-            knob.value = value;
-            [knob.step(false), knob.step(true)]
-        };
-        let (gate, compressor, equaliser) = (gate(), compressor(), equaliser());
-        assert_eq!(of(&gate, "Threshold", -36.0), [-36.1, -35.9]);
-        assert_eq!(of(&compressor, "Output", 9.0), [8.9, 9.1]);
-        assert_eq!(of(&gate, "Attack", 0.02), [0.01, 0.03]);
-        assert_eq!(of(&gate, "Attack", 0.01), [0.01, 0.02]);
-        assert_eq!(of(&gate, "Attack", 3.0), [2.9, 3.1]);
-        assert_eq!(of(&gate, "Hold", 1_000.0), [967.0, 1_000.0]);
-        assert_eq!(of(&equaliser, "3 bell", 60.0), [58.0, 62.0]);
-        assert_eq!(of(&compressor, "Ratio", 19.8), [19.1, f64::INFINITY]);
-        assert_eq!(of(&compressor, "Ratio", f64::INFINITY)[1], f64::INFINITY);
-    }
-
-    #[test]
-    fn a_wall_can_be_left_again() {
-        let mut ratio = knob(&compressor(), "Ratio");
-        ratio.value = f64::INFINITY;
-        assert_eq!(ratio.place(), WAY);
-        assert!(ratio.at(990.0) < 20.0);
-        assert_eq!(ratio.step(false), 19.3);
-        assert_eq!(ratio.step(true), f64::INFINITY);
-    }
-
-    #[test]
-    fn typed_values_are_read_with_their_units() {
-        let (gate, compressor, equaliser) = (gate(), compressor(), equaliser());
-        let threshold = knob(&gate, "Threshold");
-        let read = ["-42", " -41,55 dB", "+3", "20", "soon", "", "-"].map(|t| threshold.read(t));
-        let wanted = [
-            Some(-42.0),
-            Some(-41.6),
-            Some(3.0),
-            Some(6.0),
-            None,
-            None,
-            None,
-        ];
-        assert_eq!(read, wanted);
-        assert_eq!(knob(&gate, "Hold").read("1 k"), Some(1.0));
-        let ratio = knob(&compressor, "Ratio");
-        assert_eq!(
-            ["4,5 : 1", "INF : 1", "20", "0"].map(|text| ratio.read(text)),
-            [
-                Some(4.5),
-                Some(f64::INFINITY),
-                Some(f64::INFINITY),
-                Some(1.0)
-            ]
-        );
-        assert_eq!(threshold.read("inf"), None);
-        let bell = knob(&equaliser, "3 bell");
-        assert_eq!(
-            ["2.5 kHz", "3k", "440 Hz", "5"].map(|text| bell.read(text)),
-            [Some(2_500.0), Some(3_000.0), Some(440.0), Some(20.0)]
-        );
-    }
-
-    #[test]
-    fn values_are_written_with_their_units() {
-        let words = |device: &DeviceSettings, label: &str, value: f64| {
-            let mut knob = knob(device, label);
-            knob.value = value;
-            knob.words()
-        };
-        let (gate, compressor, equaliser) = (gate(), compressor(), equaliser());
-        assert_eq!(words(&gate, "Threshold", -41.55), "-41.5 dB");
-        assert_eq!(words(&gate, "Floor", -0.0), "0.0 dB");
-        for (ms, wanted) in [(0.5, "0.50 ms"), (10.0, "10.0 ms"), (100.0, "100 ms")] {
-            assert_eq!(words(&gate, "Hold", ms), wanted);
-        }
-        assert_eq!(words(&compressor, "Ratio", 4.0), "4.0 : 1");
-        assert_eq!(words(&compressor, "Ratio", f64::INFINITY), "inf : 1");
-        assert_eq!(words(&equaliser, "3 bell", 999.0), "999 Hz");
-        assert_eq!(words(&equaliser, "3 bell", 1_000.0), "1.00 kHz");
-        assert_eq!(words(&equaliser, "3 bell, Q", 0.6543), "0.65");
+    fn a_ratio_goes_up_to_a_wall() {
+        let ratio = &knobs(&compressor())[1];
+        assert_eq!(ratio.setting.at(1.0), f64::INFINITY);
+        let turned = turned(&compressor(), 1, f64::INFINITY);
+        assert_eq!(ratio.setting.words(knobs(&turned)[1].value), "inf : 1");
     }
 
     #[test]

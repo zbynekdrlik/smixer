@@ -3,8 +3,8 @@
 
 use std::collections::BTreeMap;
 
+use crate::DeviceSettings;
 use serde::{Deserialize, Serialize};
-use sx_dsp::DeviceSettings;
 
 use crate::desk::{InsertId, Place, SourceView, StripView};
 

@@ -3,8 +3,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::DeviceSettings;
 use serde::{Deserialize, Serialize};
-use sx_dsp::DeviceSettings;
 
 use crate::command::Command;
 use crate::desk::{Desk, Fader, InsertId, InsertView};
@@ -150,7 +150,7 @@ impl Tuning {
 
 #[cfg(test)]
 mod tests {
-    use sx_dsp::CompressorSettings;
+    use crate::CompressorSettings;
 
     use super::*;
     use crate::desk::{Place, SourceView, StripView, SubmasterView};

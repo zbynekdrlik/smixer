@@ -2,9 +2,9 @@
 
 use std::sync::Arc;
 
+use astack_loudness::LoudnessWindow;
 use ebur128::{EbuR128, Mode};
 use rtrb::Consumer;
-use sx_dsp::LoudnessWindow;
 
 use crate::engine::measured;
 use crate::shared::Shared;

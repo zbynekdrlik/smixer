@@ -13,14 +13,12 @@ exclude_globs = [
   "crates/sx-ui/src/{app,card,compare,control,engine,gauge,link,listen,login,main,map,source,window}.rs",
   # What only the taskbar of Windows shows; no other system builds it. What the
   # icon says is in view.rs.
-  "crates/sx-tray/src/{main,windows_tray}.rs",
+  "crates/sx-tray/src/{main,icon}.rs",
   # What only a window of Windows shows; tests/window.rs looks at one there.
   # What the other systems say is no more than that.
   "crates/sx-window/src/{windows/**,elsewhere.rs}",
 ]
 exclude_re = [
-  # Whether a filter's rest of 1e-30 counts as nothing changes the speed only.
-  "replace < with (<=|==) in flush",
   # What only a running Dante device shows. Those tests take seconds each, in
   # real time, and stay in the test job, as does the one filtered out below.
   # A field deleted from a struct with a base (`..Default::default()`) cannot be
@@ -30,8 +28,6 @@ exclude_re = [
   "crates/sx-dante/src/record/mod.rs.* (in|replace) (<impl Drop for Recorder|Recorder::)",
   "crates/sx-dante/src/bin/sx-record.rs.* (in|replace) (main|record|follow|say|play)\\b",
   "crates/sx-dante/src/play.rs.* (in|replace) (<impl Drop for Player|Player::)",
-  # At 10 and at 100 a value is on the finer grid and on the coarser one.
-  "crates/sx-ui/src/logic/knobs.rs.* replace < with <= in Knob::grid",
   # What is written into the log, and whether once or each time.
   "crates/sx-server/src/phones.rs.* replace != with == in Phones::run",
   "crates/sx-server/src/live/loudness.rs.* (with \\|\\||delete !) in send",

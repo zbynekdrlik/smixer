@@ -161,7 +161,7 @@ pub fn Mend(strip: StripView, input: Signal<Input>, #[prop(optional)] long: bool
             };
             view! {
                 <button
-                    class=if long { "key go" } else { "fix" }
+                    class=if long { "ws-key go" } else { "fix" }
                     aria-label=format!("Set the input of {name} by {} dB", signed(by))
                     on:click=press
                 >

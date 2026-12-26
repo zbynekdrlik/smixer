@@ -12,11 +12,16 @@ publish = false
 workspace = true
 
 [dependencies]
+astack-core.workspace = true
+astack-delay.workspace = true
+astack-dynamics.workspace = true
+astack-eq.workspace = true
+astack-loudness.workspace = true
+astack-pan.workspace = true
 dstack-audio-io.workspace = true
 ebur128 = "0.1.11"
 rtrb = "0.4"
 serde = { version = "1", features = ["derive"] }
-sx-dsp = { path = "../sx-dsp" }
 sx-proto = { path = "../sx-proto" }
 thiserror = "2"
 triple_buffer = "9"

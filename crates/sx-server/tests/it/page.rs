@@ -290,7 +290,8 @@ fn chain() -> InsertId {
 fn heard(page: &mut Page) -> Result<usize, String> {
     until("something heard", || match page.socket.read().unwrap() {
         Message::Binary(packet) => Some(Ok(packet.len())),
-        Message::Text(why) => Some(Err(why.to_string())),
+        // An empty one says only that the server is there.
+        Message::Text(why) if !why.is_empty() => Some(Err(why.to_string())),
         _ => None,
     })
 }
@@ -519,6 +520,16 @@ fn a_command_that_hangs_does_not_keep_the_engine_away() {
     until("it is there", || {
         (get(server.address, "/api/status").json()["health"] == "ok").then_some(())
     });
+}
+
+#[test]
+fn what_a_browser_fetches_comes_packed() {
+    let server = Server::start(free_port(), "");
+    let schema = |headers: &[&str]| ask(server.address, "GET /api/schema", headers, "");
+    assert_eq!(schema(&[]).header("content-encoding"), None);
+    let packed = schema(&["Accept-Encoding: gzip, deflate"]);
+    assert_eq!(packed.code, 200);
+    assert_eq!(packed.header("content-encoding"), Some("gzip"));
 }
 
 #[test]

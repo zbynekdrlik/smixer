@@ -6,12 +6,12 @@ use leptos::prelude::*;
 use sx_proto::{Command, Desk, Fader, InsertView, Listen, Place as At, SILENCE_DB};
 
 use crate::app::{Place, Step, stream_loud};
-use crate::control::listening;
+use crate::control::{Upright, listening};
 use crate::gauge::{Mend, Spring, is_fine, strip_input};
 use crate::link::Link;
 use crate::logic::input::{now, number};
 use crate::logic::map::{Block, Group, Row, line, map, times};
-use crate::logic::{Doing, arrives, lit, ms, told, words};
+use crate::logic::{Doing, arrives, ms, told, words};
 
 #[component]
 pub fn Map() -> impl IntoView {
@@ -388,8 +388,8 @@ fn Stream() -> impl IntoView {
                 "Limiter" <b>{move || number(f64::from(link.values.with(|v| v.stream.limiter_db)))}</b>
             </div>
             <button
-                class="key"
-                class:on=on
+                class="ws-key"
+                class:ws-on=on
                 aria-pressed=move || on.get().to_string()
                 aria-label="Listen to the stream"
                 on:click=listen
@@ -397,24 +397,13 @@ fn Stream() -> impl IntoView {
                 "LISTEN"
             </button>
             <button
-                class="key"
+                class="ws-key"
                 title="Začne merať hlasitosť odznova"
                 on:click=move |_| link.ask(Command::MeasureAgain)
             >
                 "MEASURE"
             </button>
         </aside>
-    }
-}
-
-/// A level, upright.
-#[component]
-pub fn Upright(peak: Signal<[f32; 2]>) -> impl IntoView {
-    let dark = move || format!("inset({:.1}% 0 0 0)", 100.0 - 100.0 * lit(peak.get()));
-    view! {
-        <span class="upright">
-            <span style:clip-path=dark></span>
-        </span>
     }
 }
 

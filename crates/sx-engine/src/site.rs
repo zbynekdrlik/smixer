@@ -5,8 +5,9 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
+use astack_core::SettingError;
 use serde::{Deserialize, Serialize};
-use sx_dsp::{CompressorSettings, DeviceSettings, EqualiserSettings, GateSettings, SettingError};
+use sx_proto::{CompressorSettings, DeviceSettings, EqualiserSettings, GateSettings};
 use sx_proto::{InsertId, LATE_MS, Listen, Place, TRIM_DB};
 
 /// The mixer of one site. The order of strips and submasters is the order in
