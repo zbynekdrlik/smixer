@@ -164,7 +164,8 @@ pub fn processes() -> Vec<String> {
 
 #[cfg(windows)]
 pub fn processes() -> Vec<String> {
-    crate::mixer::processes_with_plug_ins(std::process::id())
+    let processes = crate::mixer::processes_with_plug_ins(std::process::id());
+    processes.into_iter().map(|(id, _)| id).collect()
 }
 
 #[test]
