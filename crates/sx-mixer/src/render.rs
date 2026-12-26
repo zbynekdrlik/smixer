@@ -6,17 +6,21 @@
 use std::fs::File;
 use std::io::{BufReader, BufWriter};
 use std::path::{Path, PathBuf};
+use std::str::FromStr;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use astack_core::Insert;
+use astack_core::sanitize::sanitize;
+use astack_dynamics::TruePeakLimiter;
 use hound::{SampleFormat, WavReader, WavSpec, WavWriter};
 use sx_dante::record::{ListError, Recording};
 use sx_dante::{Block, Process};
 use sx_engine::{
-    BuildError, PluginsSite, STREAM_OUTPUTS, Site, State, StreamLoud, Surroundings, build,
+    BuildError, InsertSite, PluginsSite, STREAM_OUTPUTS, Site, State, StreamLoud, Surroundings,
+    build,
 };
 use sx_host::{HostError, QUANTUM, SteadyChain};
-use sx_proto::InsertId;
+use sx_proto::{InsertId, Place};
 
 use crate::hand;
 use crate::keep::Saved;
@@ -42,10 +46,42 @@ pub struct Plan {
     /// submaster (`sx_proto::Command`) a line, with its `second` in the files.
     /// All else stays as `data` has it.
     pub moves: Option<PathBuf>,
+    /// The submasters whose last plug-in, their limiter, gives way to astack's.
+    pub limiters: Vec<OwnLimiter>,
     /// The folder the stream is written into, a file for each side.
     pub out: PathBuf,
     /// The program itself: the plug-ins run in further processes of it.
     pub application: PathBuf,
+}
+
+/// astack's limiter in the place of a submaster's last plug-in, to be heard
+/// beside it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OwnLimiter {
+    /// The submaster's `id` in the site file.
+    pub submaster: String,
+    /// What the sound is raised by in front of it: that decides how much it limits.
+    pub gain_db: f64,
+    pub ceiling_db: f64,
+}
+
+impl FromStr for OwnLimiter {
+    type Err = &'static str;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        let number = |text: &str| text.parse().ok().filter(|number: &f64| number.is_finite());
+        let parts: Vec<_> = text.split(':').collect();
+        if let [submaster, gain, ceiling] = parts[..]
+            && let (Some(gain_db), Some(ceiling_db)) = (number(gain), number(ceiling))
+        {
+            return Ok(Self {
+                submaster: submaster.to_owned(),
+                gain_db,
+                ceiling_db,
+            });
+        }
+        Err("not <submaster>:<gain in dB>:<ceiling in dB>")
+    }
 }
 
 /// Why there is no render.
@@ -79,6 +115,8 @@ pub enum RenderError {
         frame: u64,
         source: HostError,
     },
+    #[error("the submaster \"{0}\" has no plug-ins, so none gives way to a limiter")]
+    NoLimiter(String),
     #[error("loudness: {0}")]
     Loudness(#[from] ebur128::Error),
 }
@@ -115,6 +153,62 @@ impl Insert for Watched {
     fn restart(&mut self) {
         self.with(|chain| chain.restart());
     }
+}
+
+/// What is left of a submaster's plug-ins, and our limiter behind them.
+struct Limited {
+    before: Option<Box<dyn Insert>>,
+    gain: f64,
+    limiter: TruePeakLimiter,
+}
+
+impl Limited {
+    fn new(before: Option<Box<dyn Insert>>, own: &OwnLimiter, rate: u32) -> Self {
+        let [gain, ceiling] = [own.gain_db, own.ceiling_db].map(|db| 10_f64.powf(db / 20.0));
+        Self {
+            before,
+            gain,
+            limiter: TruePeakLimiter::new(rate, ceiling),
+        }
+    }
+}
+
+impl Insert for Limited {
+    fn latency(&self) -> usize {
+        self.before.as_ref().map_or(0, |before| before.latency()) + self.limiter.latency()
+    }
+
+    fn process(&mut self, [left, right]: [&mut [f64]; 2], key: [&[f64]; 2]) {
+        if let Some(before) = &mut self.before {
+            before.process([&mut *left, &mut *right], key);
+        }
+        // It keeps a broken sample for good.
+        sanitize([&mut *left, &mut *right]);
+        for sample in left.iter_mut().chain(right.iter_mut()) {
+            *sample *= self.gain;
+        }
+        self.limiter.process([left, right]);
+    }
+
+    fn restart(&mut self) {
+        if let Some(before) = &mut self.before {
+            before.restart();
+        }
+        self.limiter.restart();
+    }
+}
+
+/// The plug-ins whose last one gives way to each of the limiters.
+fn give_way(site: &Site, limiters: &[OwnLimiter]) -> Result<Vec<InsertId>, RenderError> {
+    let of = |own: &OwnLimiter| {
+        let at = Place::Submaster(own.submaster.clone());
+        (site.inserts())
+            .filter(|(id, insert)| id.at == at && matches!(insert, InsertSite::Plugins(_)))
+            .last()
+            .map(|(id, _)| id)
+            .ok_or_else(|| RenderError::NoLimiter(own.submaster.clone()))
+    };
+    limiters.iter().map(of).collect()
 }
 
 fn saved(data: &Path) -> Result<Saved, RenderError> {
@@ -219,6 +313,7 @@ pub fn render(
     let rate = site.mixer.rate;
     let Saved { state, off, .. } = saved(&plan.data)?;
     let (frames, mut sources) = sources(site, plan)?;
+    let given = give_way(&site.mixer, &plan.limiters)?;
     let inputs = site.inputs();
     let on = Surroundings {
         inputs: &inputs,
@@ -235,10 +330,19 @@ pub fn render(
         if off.contains(id) {
             return Ok(nothing(rate));
         }
-        let chain = open(id, plugins, rate, plan)?;
-        let chain = Arc::new(Mutex::new(chain));
-        chains.push((id.clone(), Arc::clone(&chain)));
-        Ok(Box::new(Watched(chain)) as Box<dyn Insert>)
+        let mut hosted = |plugins: &PluginsSite| {
+            let chain = Arc::new(Mutex::new(open(id, plugins, rate, plan)?));
+            chains.push((id.clone(), Arc::clone(&chain)));
+            Ok(Box::new(Watched(chain)) as Box<dyn Insert>)
+        };
+        let Some((_, own)) = (given.iter().zip(&plan.limiters)).find(|(at, _)| *at == id) else {
+            return hosted(plugins);
+        };
+        let mut left = plugins.clone();
+        left.plugins.pop();
+        let before = (!left.plugins.is_empty()).then(|| hosted(&left));
+        let own = Limited::new(before.transpose()?, own, rate);
+        Ok(Box::new(own) as Box<dyn Insert>)
     };
     let (mut engine, mut control, mut loudness) = build(&site.mixer, &state, on, &mut maker)?;
 
@@ -353,5 +457,36 @@ mod tests {
         let whole = [-2.0, -1.0, -0.5, 0.0, 0.5, 1.0, 2.0].map(whole);
         let (low, high) = (-8_388_608, 8_388_607);
         assert_eq!(whole, [low, low, -4_194_304, 0, 4_194_304, high, high]);
+    }
+
+    #[test]
+    fn a_limiter_behind_another_forgets_what_waits_in_both() {
+        let own = OwnLimiter {
+            submaster: "speech".into(),
+            gain_db: 0.0,
+            ceiling_db: 0.0,
+        };
+        let limited = |before| Limited::new(before, &own, 96_000);
+        let one = limited(None).latency();
+        let mut both = limited(Some(Box::new(limited(None))));
+        assert_eq!(both.latency(), 2 * one);
+        // A click, then silence for `frames`, in which it is in the first of them
+        // or in the second.
+        let click = |both: &mut Limited, frames: usize| {
+            let mut sides = [vec![0.0; frames], vec![0.0; frames]];
+            sides[0][0] = 0.5;
+            let [left, right] = &mut sides;
+            both.process([left, right], [&[], &[]]);
+            sides[0].iter().position(|x| *x != 0.0)
+        };
+        for frames in [one / 2, one + one / 2] {
+            assert_eq!(click(&mut both, frames), None);
+            both.restart();
+            let mut after = [vec![0.0; 3 * one], vec![0.0; 3 * one]];
+            let [left, right] = &mut after;
+            both.process([left, right], [&[], &[]]);
+            assert!(after[0].iter().all(|x| *x == 0.0), "{frames}");
+        }
+        assert_eq!(click(&mut both, 3 * one), Some(2 * one));
     }
 }
