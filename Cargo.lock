@@ -1103,7 +1103,7 @@ dependencies = [
  "libc",
  "option-ext",
  "redox_users",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -1658,7 +1658,7 @@ dependencies = [
  "gobject-sys",
  "libc",
  "system-deps",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2631,7 +2631,7 @@ checksum = "6ad15f50a17d7e86af5786f050dac3c624d55d4a0ce932af5252d5c74fc87248"
 dependencies = [
  "libc",
  "neli",
- "windows-sys 0.52.0",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -4467,6 +4467,7 @@ dependencies = [
  "web-sys",
  "wstack-listen",
  "wstack-login",
+ "wstack-look",
 ]
 
 [[package]]
@@ -5605,6 +5606,17 @@ dependencies = [
  "thiserror 2.0.24",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "wstack-look"
+version = "0.5.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.5.0#89efb4af5784ff6385b1ca0a59fc97656d9c18f6"
+dependencies = [
+ "js-sys",
+ "leptos",
+ "wasm-bindgen",
+ "web-sys",
 ]
 
 [[package]]

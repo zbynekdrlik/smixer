@@ -28,8 +28,6 @@ exclude_re = [
   "crates/sx-dante/src/record/mod.rs.* (in|replace) (<impl Drop for Recorder|Recorder::)",
   "crates/sx-dante/src/bin/sx-record.rs.* (in|replace) (main|record|follow|say|play)\\b",
   "crates/sx-dante/src/play.rs.* (in|replace) (<impl Drop for Player|Player::)",
-  # At 10 and at 100 a value is on the finer grid and on the coarser one.
-  "crates/sx-ui/src/logic/knobs.rs.* replace < with <= in Knob::grid",
   # What is written into the log, and whether once or each time.
   "crates/sx-server/src/phones.rs.* replace != with == in Phones::run",
   "crates/sx-server/src/live/loudness.rs.* (with \\|\\||delete !) in send",

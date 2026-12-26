@@ -289,12 +289,6 @@ pub fn ms(value: f64) -> String {
     format!("{:.1} ms", (value * 10.0).round() / 10.0 + 0.0)
 }
 
-/// How much of a meter is lit, from 0 to 1: 60 dB up to full scale.
-#[must_use]
-pub fn lit(peak: [f32; 2]) -> f32 {
-    ((peak[0].max(peak[1]) + 60.0) / 60.0).clamp(0.0, 1.0)
-}
-
 /// One step further from `value`, on the grid of the steps, within `range`.
 #[must_use]
 pub fn step(value: f64, by: f64, (from, to): (f64, f64)) -> f64 {
@@ -576,14 +570,6 @@ pub(crate) mod tests {
             [ms(12.34), ms(-0.04), ms(500.0)],
             ["12.3 ms", "0.0 ms", "500.0 ms"]
         );
-    }
-
-    #[test]
-    fn a_meter_shows_the_louder_side() {
-        assert_eq!(lit([-120.0, -30.0]), 0.5);
-        assert_eq!(lit([0.0, -30.0]), 1.0);
-        assert_eq!(lit([3.0, 3.0]), 1.0);
-        assert_eq!(lit([-120.0, -120.0]), 0.0);
     }
 
     #[test]

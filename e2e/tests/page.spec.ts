@@ -113,7 +113,7 @@ test('a later source waits less, and that outlives a reload', async ({ page }) =
   const late = page.getByLabel('Arrives late by', { exact: true });
   await expect(late).toHaveValue('235.0');
   const before = await waits(page);
-  await page.getByRole('button', { name: 'Arrives late by: more' }).click();
+  await page.getByRole('button', { name: 'Arrives late by +' }).click();
   await expect(late).toHaveValue('236.0');
   await expect.poll(() => waits(page)).toBeCloseTo(before - 1, 1);
   await late.fill('135,5');
@@ -179,7 +179,7 @@ test('a sound that comes too strong is brought back to its point', async ({ page
   // Six decibels more; the whole curve goes up with them at once.
   await gain.focus();
   for (let nth = 0; nth < 60; nth++) await gain.press('ArrowUp');
-  await expect(gain).toHaveAttribute('aria-valuetext', '+6.0 dB');
+  await expect(gain).toHaveAttribute('aria-valuetext', '6.0 dB');
   await expect(strength).toContainText('silnejšie');
   await expect.poll(() => height(page)).toBeLessThan(before - 15);
   const point = Number.parseFloat(await page.getByLabel('Point', { exact: true }).inputValue());
@@ -197,16 +197,26 @@ test('a sound that comes too strong is brought back to its point', async ({ page
     })
     .toBeLessThan(3);
   await open(page, 'HAND 2');
-  await expect(gain).toHaveAttribute('aria-valuetext', /^(\u2212|\+)?[0-2]\.\d dB$/);
+  await expect(gain).toHaveAttribute('aria-valuetext', /^-?[0-2]\.\d dB$/);
   // It is taken back as one step, and so is each one before it.
   const undo = page.getByRole('button', { name: 'UNDO' });
   await undo.click();
-  await expect(gain).toHaveAttribute('aria-valuetext', '+6.0 dB');
+  await expect(gain).toHaveAttribute('aria-valuetext', '6.0 dB');
   await undo.click();
   await expect(gain).toHaveAttribute('aria-valuetext', '0.0 dB');
   await undo.click();
   await expect(strength).toContainText('Bod ešte nie je určený');
   await expect(undo).toBeDisabled();
+  // The mouse, or a finger, takes the gain along from wherever it is put on it.
+  const at = await gain.boundingBox();
+  if (!at) throw new Error('no fader');
+  await page.mouse.move(at.x + at.width / 2, at.y + at.height * 0.8);
+  await page.mouse.down();
+  await page.mouse.move(at.x + at.width / 2, at.y + at.height * 0.5, { steps: 12 });
+  await expect(gain).toHaveAttribute('aria-valuetext', /^[1-9]\d?\.\d dB$/);
+  await page.mouse.up();
+  await undo.click();
+  await expect(gain).toHaveAttribute('aria-valuetext', '0.0 dB');
 });
 
 /** Remembers the tuning; another test may have done it before. */
@@ -232,14 +242,14 @@ test('auto brings a sound to its point by itself, and is switched off without a 
   await expect(strength).toContainText('na vyladenom bode');
   await gain.focus();
   for (let nth = 0; nth < 40; nth++) await gain.press('ArrowUp');
-  await expect(gain).toHaveAttribute('aria-valuetext', '+4.0 dB');
+  await expect(gain).toHaveAttribute('aria-valuetext', '4.0 dB');
   await expect(strength).toContainText('silnejšie');
   await auto.click();
   await expect(auto).toHaveText('AUTO: HOLDS IT, ±6 dB');
   await expect(strength).toContainText('AUTO ho pomaly vracia na bod');
   await expect(strength).toContainText('AUTO ho tu drží', { timeout: 40_000 });
   // What a person set stays, and beside it is what AUTO does.
-  await expect(gain).toHaveAttribute('aria-valuetext', '+4.0 dB');
+  await expect(gain).toHaveAttribute('aria-valuetext', '4.0 dB');
   const adds = page.getByText(/^AUTO \u2212[2-6]\.\d dB$/);
   await expect(adds).toBeVisible();
   // What was saved has none of it, and afterwards it goes on where it was: from
@@ -254,13 +264,12 @@ test('auto brings a sound to its point by itself, and is switched off without a 
   await open(page, 'HAND 1');
   await auto.click();
   await expect(auto).toHaveText('AUTO: OFF');
-  await expect(gain).toHaveAttribute('aria-valuetext', /^(\u2212|\+)?[0-2]\.\d dB$/);
+  await expect(gain).toHaveAttribute('aria-valuetext', /^-?[0-2]\.\d dB$/);
   await expect(strength).toContainText('na vyladenom bode');
   const undo = page.getByRole('button', { name: 'UNDO' });
   while (await undo.isEnabled()) await undo.click();
   await expect(strength).toContainText('Bod ešte nie je určený');
-  await gain.focus();
-  await gain.fill('0');
+  await expect(gain).toHaveAttribute('aria-valuetext', '0.0 dB');
 });
 
 test('a sound is heard from another source, and muted', async ({ page }) => {

@@ -50,7 +50,7 @@ pub fn Login() -> impl IntoView {
                     prop:value=move || pin.get()
                     on:input:target=move |event| pin.set(event.target().value())
                 />
-                <button class="key go" disabled=move || trying.get() || pin.with(String::is_empty)>
+                <button class="ws-key go" disabled=move || trying.get() || pin.with(String::is_empty)>
                     "ENTER"
                 </button>
                 <p role="status">{move || said.get()}</p>

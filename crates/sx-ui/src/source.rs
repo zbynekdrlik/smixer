@@ -4,25 +4,29 @@
 
 use leptos::prelude::*;
 use sx_proto::{
-    ChainState, Command, Desk, Fader, InsertId, InsertView, LATE_MS, Listen, POINT_LUFS,
+    ChainState, Command, Desk, Fader as Of, InsertId, InsertView, LATE_MS, Listen, POINT_LUFS,
     Place as At, SourceView, StripView, SubmasterView, TRIM_DB,
 };
+use wstack_look::page::{Asked, Fader};
+use wstack_look::{Scale, Setting, Unit};
 
 use crate::app::{Place, Step, View, stream_loud};
 use crate::card::Device;
 use crate::compare::{can_tune, tuning};
-use crate::control::{Headphones, Held, Stepper, listening};
+use crate::control::{Headphones, Stepper, Upright, asked, listening};
 use crate::gauge::{Mend, Spring, auto_of, group_input, is_fine, strip_input, trim_of};
 use crate::link::Link;
 use crate::logic::input::{
     ABOVE, BELOW, FINE, Input, as_point, down, is_silent, lines, now, number, signed,
 };
 use crate::logic::{Way, arrives, brief, chain, device, inside, short, takes_ms, way, words};
-use crate::map::{Upright, level, lowers};
+use crate::map::{level, lowers};
 use crate::window::Opened;
 
-/// The lowest gain there is a mark for: none of a source that is used is lower.
-const LEAST_GAIN: f64 = -20.0;
+/// The gain of a source. No source that is used has less than its fader's
+/// lowest; less than that can be set with the keys.
+const GAIN: Setting =
+    Setting::new(Scale::even(-20.0, TRIM_DB.1), Unit::Db).within(TRIM_DB.0, TRIM_DB.1);
 
 /// The strip that is shown, with its place and its group.
 #[derive(Clone)]
@@ -297,7 +301,7 @@ fn held(
     nth: usize,
     read: fn(&sx_proto::State, &str, &SourceView) -> f64,
     command: fn(String, String, f64) -> Command,
-) -> Option<Held<f64>> {
+) -> Option<Asked<f64>> {
     let link = expect_context::<Link>();
     let source = strip.sources.get(nth)?.clone();
     let (of, id) = (strip.id.clone(), source.id.clone());
@@ -305,7 +309,7 @@ fn held(
         let of = of.clone();
         Signal::derive(move || link.state.with(|state| read(state, &of, &source)))
     };
-    Some(Held::new(link, told, move |value| {
+    Some(asked(link, told, move |value| {
         command(of.clone(), id.clone(), value)
     }))
 }
@@ -326,7 +330,7 @@ fn view_gain(desk: &Desk, one: &One, nth: usize) -> impl IntoView + use<> {
             .with(|state| state.submasters.get(&group).is_some_and(|set| set.muted));
         muted.then(|| view! { <small class="bad">"THE GROUP IS MUTED"</small> })
     };
-    let of = Fader::Strip(one.strip.id.clone());
+    let of = Of::Strip(one.strip.id.clone());
     let mute = move |_| {
         link.ask(Command::Mute {
             of: of.clone(),
@@ -345,34 +349,20 @@ fn view_gain(desk: &Desk, one: &One, nth: usize) -> impl IntoView + use<> {
     };
     let at = places(one, nth)[0].clone();
     let peak = at.map(|at| level(desk, &at, 0));
-    let marks = [40.0, 30.0, 20.0, 10.0, 0.0, -10.0, -20.0].map(|db: f64| {
-        let up = (db - LEAST_GAIN) / (TRIM_DB.1 - LEAST_GAIN) * 100.0;
-        view! { <i style:bottom=format!("{up:.1}%")>{if db == 0.0 { "0".into() } else { format!("{db:+.0}") }}</i> }
-    });
     let gain = trim.map(|trim| {
-        let moved = move |text: String| {
-            if let Ok(db) = text.parse() {
-                trim.set(db);
-            }
-        };
         let words = move || format!("{} dB", signed(trim.shown()));
         view! {
             <strong class="db">{words}</strong>
             {move || adds.get().map(|adds| view! { <small class="auto">{format!("AUTO {} dB", signed(adds))}</small> })}
-            <span class="fader">
+            <Fader
+                label="Input gain"
+                setting=GAIN
+                value=Signal::derive(move || trim.shown())
+                set=move |db| trim.set(db)
+                marks=&[40.0, 30.0, 20.0, 10.0, 0.0, -10.0, -20.0]
+            >
                 {peak.map(|peak| view! { <Upright peak=peak /> })}
-                <input
-                    type="range"
-                    aria-label="Input gain"
-                    min=LEAST_GAIN
-                    max=TRIM_DB.1
-                    step=0.1
-                    prop:value=move || trim.shown().max(LEAST_GAIN).to_string()
-                    aria-valuetext=words
-                    on:input:target=move |event| moved(event.target().value())
-                />
-                <span class="marks" aria-hidden="true">{marks.collect_view()}</span>
-            </span>
+            </Fader>
         }
     });
     // With one source there is nothing to choose.
@@ -417,8 +407,8 @@ fn view_sources(one: &One, chosen: usize) -> impl IntoView + use<> {
         });
         view! {
             <button
-                class="key from"
-                class:on=chosen == nth
+                class="ws-key from"
+                class:ws-on=chosen == nth
                 aria-pressed=(chosen == nth).to_string()
                 on:click=move |_| link.ask(choose.clone())
             >
@@ -460,7 +450,7 @@ fn view_input(one: &One, input: Signal<Input>) -> impl IntoView + use<> {
         link.history
             .with(|history| history.strips.get(nth).is_none_or(is_silent))
     };
-    let of = Fader::Strip(one.strip.id.clone());
+    let of = Of::Strip(one.strip.id.clone());
     let keep = {
         let of = of.clone();
         move |_| {
@@ -474,7 +464,7 @@ fn view_input(one: &One, input: Signal<Input>) -> impl IntoView + use<> {
         }
     };
     let told = Signal::derive(move || judged.get().point.unwrap_or(0.0));
-    let point = Held::new(link, told, move |lufs| Command::Point {
+    let point = asked(link, told, move |lufs| Command::Point {
         of: of.clone(),
         lufs: Some(lufs),
     });
@@ -500,7 +490,7 @@ fn view_input(one: &One, input: Signal<Input>) -> impl IntoView + use<> {
         <Picture path=Signal::derive(move || path().unwrap_or_default()) middle=middle.into() known=known.into() empty=Signal::derive(empty) />
         <div class="line2">
             <button
-                class="key"
+                class="ws-key"
                 title="Zapamätá si silu, ktorá sem teraz prichádza, ako vyladenú"
                 disabled=move || judged.get().lately.is_none()
                 on:click=keep
@@ -509,8 +499,8 @@ fn view_input(one: &One, input: Signal<Input>) -> impl IntoView + use<> {
             </button>
             <Show when=move || can.get()>
                 <button
-                    class="key"
-                    class:on=auto
+                    class="ws-key"
+                    class:ws-on=auto
                     aria-pressed=move || auto.get().to_string()
                     title=words::AUTO
                     disabled=move || !known.get()
@@ -641,7 +631,7 @@ fn view_insert(desk: &Desk, one: &One, id: InsertId) -> impl IntoView + use<> {
             now: None,
             ..input.get()
         });
-        let of = Fader::Submaster(one.group.id.clone());
+        let of = Of::Submaster(one.group.id.clone());
         let keep = move |_| {
             let lufs = judged.get_untracked().lately.map(as_point);
             link.ask(Command::Point {
@@ -653,7 +643,7 @@ fn view_insert(desk: &Desk, one: &One, id: InsertId) -> impl IntoView + use<> {
             <div class="says">
                 <strong class:fine=move || input.with(is_fine)>{move || input.with(now)}</strong>
                 <span>{move || words::strength(&judged.get())}</span>
-                <button class="key" disabled=move || judged.get().lately.is_none() on:click=keep>
+                <button class="ws-key" disabled=move || judged.get().lately.is_none() on:click=keep>
                     "THIS IS THE POINT"
                 </button>
             </div>
@@ -679,8 +669,8 @@ pub fn Power(
 ) -> impl IntoView {
     view! {
         <button
-            class="key power"
-            class:on=on
+            class="ws-key power"
+            class:ws-on=on
             aria-pressed=move || on.get().to_string()
             aria-label=format!("{name} on")
             disabled=dead
@@ -716,7 +706,7 @@ fn view_chain(id: InsertId, names: &[String]) -> impl IntoView + use<> {
             <li>
                 <strong>{name.clone()}</strong>
                 <button
-                    class="key go"
+                    class="ws-key go"
                     disabled=move || !usable() || saved.with(|saved| saved.is_saved)
                     aria-label=format!("Open the window of {name}")
                     on:click=move |_| place.window.set(Some(opened.clone()))

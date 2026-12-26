@@ -122,8 +122,8 @@ pub fn PluginWindow(
             <header>
                 <strong>{title.clone()}</strong>
                 <p>{words::WINDOW}</p>
-                <button class="key" on:click=move |_| again.notify()>"RELOAD"</button>
-                <button class="key go" on:click=move |_| close()>"CLOSE"</button>
+                <button class="ws-key" on:click=move |_| again.notify()>"RELOAD"</button>
+                <button class="ws-key go" on:click=move |_| close()>"CLOSE"</button>
             </header>
             {inside}
         </section>
@@ -299,7 +299,7 @@ fn view_window(opened: &Opened) -> impl IntoView + use<> {
                         on:input=move |event| value.set(event_target_value(&event))
                     />
                 </label>
-                <button class="key">"ENTER"</button>
+                <button class="ws-key">"ENTER"</button>
             </form>
             {said}
         </footer>

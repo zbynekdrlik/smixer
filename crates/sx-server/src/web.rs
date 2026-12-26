@@ -598,15 +598,15 @@ async fn other(State(shared): State<Shared>, request: Request) -> Response {
 }
 
 /// How long a browser may keep a file: Trunk names the program and its style by
-/// what is in them, and a font never changes. The others are asked for each
-/// time, or a new page would run with an old part of itself.
+/// what is in them. The others are asked for each time, or a new page would run
+/// with an old part of itself.
 fn keep(path: &str) -> &'static str {
     let name = path.rsplit_once('.').map_or(path, |(name, _)| name);
     let name = name.strip_suffix("_bg").unwrap_or(name);
     let is_named_by_content = name.rsplit_once('-').is_some_and(|(_, hash)| {
         hash.len() >= 12 && hash.bytes().all(|digit| digit.is_ascii_hexdigit())
     });
-    if is_named_by_content || path.starts_with("fonts/") {
+    if is_named_by_content {
         "public, max-age=86400"
     } else {
         "no-cache"
@@ -687,7 +687,6 @@ mod tests {
             "sx-ui-0123456789abcdef.js",
             // Trunk leaves out zeros in front.
             "sx-ui-780ee30855fdb42_bg.wasm",
-            "fonts/barlow-latin-600-normal.woff2",
         ] {
             assert_ne!(keep(kept), "no-cache", "{kept}");
         }
