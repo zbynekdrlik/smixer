@@ -46,6 +46,12 @@ const step = (page: Page, name: string | RegExp) =>
 
 const toMap = (page: Page) => page.getByRole('button', { name: 'BACK TO MAP' }).click();
 
+/// How far the bar of what comes in is lit, in percent.
+const arrives = async (page: Page, name: string) => {
+  const bar = row(page, name).locator('.ws-level');
+  return Number.parseFloat(await bar.evaluate((one: HTMLElement) => one.style.getPropertyValue('--ws-l')));
+};
+
 /// How long the source waits for the others, in milliseconds.
 async function waits(page: Page) {
   const line = page.getByRole('listitem').filter({ hasText: 'čaká na ostatných' });
@@ -138,6 +144,23 @@ test('a later source waits less, and that outlives a reload', async ({ page }) =
   await late.fill('235');
   await late.press('Enter');
   await expect.poll(() => waits(page)).toBeCloseTo(before, 1);
+});
+
+test('every sound that comes in lights its bar, muted or not @phone', async ({ page }) => {
+  await enter(page);
+  await expect(page.getByTestId('row').first()).toBeVisible();
+  for (const name of ['HAND 1', 'HAND 2', 'BAND', 'AMBIENCE 1']) {
+    // The tones come and go, at 0.12 of full scale at most.
+    await expect.poll(() => arrives(page, name)).toBeGreaterThan(50);
+    expect(await arrives(page, name)).toBeLessThan(80);
+    await expect(row(page, name).locator('.ws-level')).toBeVisible();
+  }
+  const mute = page.getByRole('button', { name: 'Mute AMBIENCE 1', exact: true });
+  await mute.click();
+  await expect(row(page, 'AMBIENCE 1')).toContainText('MUTED');
+  await expect.poll(() => arrives(page, 'AMBIENCE 1')).toBeGreaterThan(50);
+  await mute.click();
+  await expect(row(page, 'AMBIENCE 1')).not.toContainText('MUTED');
 });
 
 test('a muted group is seen and brought back on the map', async ({ page }) => {
@@ -508,7 +531,9 @@ test('switching off wants a second press, and on again is on', async ({ page }) 
       .locator('.ws-level')
       .evaluateAll((all) => all.map((one) => (one as HTMLElement).style.getPropertyValue('--ws-l')));
   const dark = async () => {
-    await expect.poll(levels).toEqual(['0.00%', '0.00%']);
+    // A bar for each row and two for the stream.
+    const rows = await page.getByTestId('row').count();
+    await expect.poll(levels).toEqual(Array(rows + 2).fill('0.00%'));
     await expect(page.getByTestId('integrated')).not.toHaveText(/\d/);
     await expect(page.getByTestId('stream')).toHaveText('\u2212\u221e');
     await expect(row(page, 'BAND').getByTestId('now')).toHaveText('<\u221240.0');

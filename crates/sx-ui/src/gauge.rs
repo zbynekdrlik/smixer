@@ -3,9 +3,11 @@
 
 use leptos::prelude::*;
 use sx_proto::{Command, State, StripView, Values};
+use wstack_look::Scale;
+use wstack_look::page::Level;
 
 use crate::link::Link;
-use crate::logic::input::{FINE, Input, along, lately, signed, spring, told};
+use crate::logic::input::{FINE, Input, along, arriving, lately, signed, spring, told};
 
 /// The trim of the source that a strip is heard from.
 pub fn trim_of(link: Link, strip: &StripView) -> f64 {
@@ -101,14 +103,14 @@ pub fn Spring(input: Signal<Input>) -> impl IntoView {
         view! { <line class=class x1=at.clone() x2=at y1="0" y2="100"></line> }
     };
     view! {
-        <svg
-            class="spring"
-            class:fine=move || input.with(is_fine)
-            viewBox="0 0 100 100"
-            preserveAspectRatio="none"
-            aria-hidden="true"
-        >
-            <Show when=move || known.get()>
+        <Show when=move || known.get()>
+            <svg
+                class="spring"
+                class:fine=move || input.with(is_fine)
+                viewBox="0 0 100 100"
+                preserveAspectRatio="none"
+                aria-hidden="true"
+            >
                 <rect class="zone" x=along(-FINE) width=along(FINE) - along(-FINE) y="0" height="100"></rect>
                 {line(-12.0, "grid")}
                 {line(-6.0, "grid")}
@@ -118,9 +120,20 @@ pub fn Spring(input: Signal<Input>) -> impl IntoView {
                     <polyline class="coil" points=coil></polyline>
                     <line class="mark" x1=mark x2=mark y1="24" y2="76"></line>
                 </Show>
-            </Show>
-        </svg>
+            </svg>
+        </Show>
     }
+}
+
+/// What comes in of the source `source` of the strip `strip` right now, muted
+/// or not: whoever opens a sound sees before that it is there. Its highest value
+/// has no mark, which would look like the point beside it.
+#[component]
+pub fn Arriving(strip: usize, source: usize) -> impl IntoView {
+    const SHOWN: Scale = Scale::even(-60.0, 0.0);
+    let link = expect_context::<Link>();
+    let peak = Memo::new(move |_| link.values.with(|values| arriving(values, strip, source)));
+    view! { <Level scale=SHOWN value=peak lying=true /> }
 }
 
 /// Brings the sound to its point, when it was off it lately and AUTO does not.
