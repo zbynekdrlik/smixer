@@ -1,6 +1,6 @@
 //! Where the page is.
 
-use std::net::{IpAddr, Ipv4Addr, UdpSocket};
+use std::net::IpAddr;
 
 use serde::Deserialize;
 
@@ -61,14 +61,6 @@ impl Place {
     }
 }
 
-/// The address this computer has in the network it reaches others by.
-pub fn own_address() -> Option<IpAddr> {
-    // No packet is sent: the system only chooses the way there.
-    let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
-    socket.connect((Ipv4Addr::new(192, 0, 2, 1), 9)).ok()?;
-    Some(socket.local_addr().ok()?.ip())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -88,12 +80,5 @@ mod tests {
         assert_eq!(named.everywhere(Some(address)), "https://mixer.example/");
         assert_eq!(Place::parse("").unwrap(), Place::default());
         Place::parse("[server]\nport = \"x\"").unwrap_err();
-    }
-
-    #[test]
-    fn the_address_for_others_is_one_of_this_computer() {
-        let address = own_address().unwrap();
-        UdpSocket::bind((address, 0)).unwrap();
-        assert!(!address.is_loopback());
     }
 }

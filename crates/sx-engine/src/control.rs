@@ -5,18 +5,19 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering::Relaxed;
 use std::time::Duration;
 
-use sx_dsp::{is_due, pan};
+use astack_core::is_due;
+use astack_pan::constant_power::gains;
 
 use crate::auto::Hold;
-use crate::device::DeviceHand;
 use crate::ears::Ears;
 use crate::engine::{Path, Plan, Settings, SourceSettings, StripSettings, Tap, Turn};
 use crate::loudness::Loud;
+use crate::played::DeviceHand;
 use crate::shared::{InsertShared, Shared};
 use crate::site::{Site, SiteError, SourceSite, StripSite, within};
 use crate::state::{as_set, fader, fader_db};
 use crate::{Surroundings, frames, look_ahead};
-use sx_dsp::DeviceSettings;
+use sx_proto::DeviceSettings;
 use sx_proto::{
     DeviceSet, Fader, InsertId, LATE_MS, Listen, POINT_LUFS, Place, SourceState, State, StripState,
     SubmasterState, TRIM_DB,
@@ -205,7 +206,7 @@ pub(crate) fn settings(
 ) -> Settings {
     let strips = site.strips.iter().enumerate().map(|(place, strip)| {
         let set = state.strips.get(&strip.id);
-        let (left, right) = pan(set.map_or(0.0, |s| s.pan));
+        let (left, right) = gains(set.map_or(0.0, |s| s.pan));
         let gain = match set {
             Some(set) if !set.muted => fader(set.fader_db),
             _ => 0.0,

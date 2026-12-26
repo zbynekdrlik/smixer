@@ -3,8 +3,9 @@
 
 use leptos::prelude::*;
 use sx_proto::{Command, DeviceSettings, InsertId, InsertView};
+use wstack_look::page::Turn;
 
-use crate::control::{Held, Turn};
+use crate::control::asked;
 use crate::link::Link;
 use crate::logic::knobs::{PICTURE, across, curve, knobs, turned};
 use crate::logic::{device, named};
@@ -31,24 +32,24 @@ pub fn Device(id: InsertId, insert: InsertView, nth: Option<usize>, rate: u32) -
             set.unwrap_or_else(|| (site.clone(), true))
         })
     };
-    let held = Held::new(link, told, move |(settings, on)| Command::Device {
+    let held = asked(link, told, move |(settings, on)| Command::Device {
         insert: id.clone(),
         settings,
         on,
     });
     let on = Memo::new(move |_| held.shown().1);
     let switch = move || {
-        let (settings, on) = held.now();
+        let (settings, on) = untrack(|| held.shown());
         held.set((settings, !on));
     };
 
-    let turns = (0..knobs(&site).len()).map(|nth| {
-        let knob = Memo::new(move |_| knobs(&held.shown().0).swap_remove(nth));
+    let turns = knobs(&site).into_iter().enumerate().map(|(nth, knob)| {
+        let value = Memo::new(move |_| knobs(&held.shown().0)[nth].value);
         let set = move |value| {
-            let (settings, on) = held.now();
+            let (settings, on) = untrack(|| held.shown());
             held.set((turned(&settings, nth, value), on));
         };
-        view! { <Turn knob=knob.into() set=set /> }
+        view! { <Turn label=knob.label setting=knob.setting value=value set=set /> }
     });
     let turns = turns.collect_view();
     let lowers = (!matches!(site, DeviceSettings::Equaliser(_))).then(|| {
@@ -75,14 +76,14 @@ pub fn Device(id: InsertId, insert: InsertView, nth: Option<usize>, rate: u32) -
         move |_| held.shown().0 != site
     });
     let reset = move |_| {
-        let (_, on) = held.now();
+        let (_, on) = untrack(|| held.shown());
         held.set((site.clone(), on));
     };
     view! {
         <h3 data-testid="device">
             {name}
             <Show when=move || changed.get()>
-                <button class="key" title="Back to what the site file says" on:click=reset.clone()>
+                <button class="ws-key" title="Back to what the site file says" on:click=reset.clone()>
                     "RESET"
                 </button>
             </Show>

@@ -246,7 +246,7 @@ jobs:
       - name: Line coverage of the mixer against the floor
         run: |
           set -euo pipefail
-          cargo llvm-cov --locked -p sx-dsp -p sx-engine --json --summary-only --output-path "$RUNNER_TEMP/coverage.json"
+          cargo llvm-cov --locked -p sx-engine --json --summary-only --output-path "$RUNNER_TEMP/coverage.json"
           pct="$(jq -e '.data[0].totals.lines.percent | numbers' "$RUNNER_TEMP/coverage.json")"
           floor="$(jq -e 'numbers' .github/coverage-floor)"
           echo "line coverage: ${pct}% (floor ${floor}%)"

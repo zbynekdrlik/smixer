@@ -122,6 +122,7 @@ pub fn listening(phase: &Phase) -> Option<(bool, String)> {
             "Prehliadač dovolí zvuk len na stránke, ktorej adresa sa začína https://.".into()
         }
         Phase::NoServer => "Server zvuk nedáva. Skús to znova o chvíľu.".into(),
+        Phase::Ended(_) => "Počúvanie sa skončilo. Zapni IN BROWSER znova.".into(),
     };
     Some((false, said))
 }
@@ -310,6 +311,7 @@ mod tests {
             Phase::TooOld,
             Phase::NotSecure,
             Phase::NoServer,
+            Phase::Ended("else".into()),
         ] {
             let (well, this) = listening(&phase).unwrap();
             assert!(!well && !said.contains(&this), "{phase:?}: {this}");

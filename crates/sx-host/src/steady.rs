@@ -3,8 +3,8 @@
 use std::collections::VecDeque;
 use std::path::Path;
 
+use astack_core::Insert;
 use plughost::{BlockContext, Events};
-use sx_dsp::Insert;
 
 use crate::chain::{Chain, HostError, Plugin, Sound, whole};
 use crate::cover::Cover;

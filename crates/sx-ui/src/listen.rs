@@ -122,8 +122,8 @@ pub fn ListenKey() -> impl IntoView {
     let on = Memo::new(move |_| hearing.rules.with(Listen::is_on));
     view! {
         <button
-            class="key browser"
-            class:on=on
+            class="ws-key browser"
+            class:ws-on=on
             aria-pressed=move || on.get().to_string()
             aria-label="Listen in this browser"
             title=words::LISTEN
@@ -156,6 +156,7 @@ pub fn ListenLine() -> impl IntoView {
                     "VOLUME"
                     <input
                         type="range"
+                        class="ws-slider"
                         min="0"
                         max="1"
                         step="0.01"

@@ -4,11 +4,11 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 #[cfg(windows)]
-mod windows_tray;
+mod icon;
 
 #[cfg(windows)]
 fn main() -> std::process::ExitCode {
-    windows_tray::main()
+    icon::main()
 }
 
 #[cfg(not(windows))]

@@ -20,6 +20,7 @@ path = "src/bin/sx-render.rs"
 workspace = true
 
 [dependencies]
+astack-core.workspace = true
 clap = { version = "4.5", features = ["derive"] }
 ctrlc = { version = "3.5", features = ["termination"] }
 dstack-resample.workspace = true
@@ -30,7 +31,6 @@ rtrb = "0.4"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 sx-dante = { path = "../sx-dante" }
-sx-dsp = { path = "../sx-dsp" }
 sx-engine = { path = "../sx-engine" }
 sx-host = { path = "../sx-host" }
 sx-log = { path = "../sx-log" }

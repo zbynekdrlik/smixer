@@ -123,8 +123,8 @@ fn Top() -> impl IntoView {
         let on = Memo::new(move |_| place.view.with(|view| *view == this));
         view! {
             <button
-                class="key"
-                class:on=on
+                class="ws-key"
+                class:ws-on=on
                 aria-pressed=move || on.get().to_string()
                 on:click=move |_| place.view.set(view.clone())
             >
@@ -170,7 +170,7 @@ fn Top() -> impl IntoView {
         <header class="top">
             {left}
             <button
-                class="key"
+                class="ws-key"
                 disabled=move || link.undo.with(crate::logic::undo::Undo::is_empty)
                 on:click=move |_| link.take_back()
             >
@@ -226,11 +226,11 @@ fn Name(id: String) -> impl IntoView {
     let (name, group, about, (before, behind)) = of.unwrap_or_default();
     let go = move |id: String| move |_| place.open(&id, Step::Input);
     view! {
-        <button class="key go" on:click=move |_| place.view.set(View::Map)>"← BACK TO MAP"</button>
+        <button class="ws-key go" on:click=move |_| place.view.set(View::Map)>"← BACK TO MAP"</button>
         <h2 class=format!("pill c{}", group % 6)>{name}</h2>
         <span class="about">{about}</span>
-        <button class="key" on:click=go(before)>"PREVIOUS"</button>
-        <button class="key" on:click=go(behind)>"NEXT"</button>
+        <button class="ws-key" on:click=go(before)>"PREVIOUS"</button>
+        <button class="ws-key" on:click=go(behind)>"NEXT"</button>
     }
 }
 
