@@ -1293,6 +1293,14 @@ fn how_loud_a_sound_comes_to_its_inserts_is_told_too() {
     // Behind the trim and before the first of the inserts, of the strip and of
     // the submaster; behind the last of them.
     assert_eq!(told(&mut rig), [-20.0, -8.0, -28.0, -22.0].map(Some));
+    // By frequency too, of the submaster that has inserts.
+    let spectra: Vec<_> = rig.loudness.spectra().collect();
+    let [(1, [before, behind])] = spectra[..] else {
+        panic!("those of {} submasters", spectra.len());
+    };
+    let kilohertz = sx_proto::BAND_1_KHZ as usize;
+    let added = behind[kilohertz] - before[kilohertz];
+    assert!((added - 6.02).abs() < 0.1, "{added}");
     // A muted strip tells it too, and always of the source that is heard.
     rig.control.mute_strip("voice", true).unwrap();
     rig.control.choose("voice", "radio").unwrap();

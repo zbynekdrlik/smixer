@@ -569,6 +569,31 @@ mod tests {
     }
 
     #[test]
+    fn the_engine_is_asked_for_a_window_to_look_at_or_to_work_in() {
+        let insert = InsertId {
+            at: Place::Strip("one".into()),
+            nth: 2,
+        };
+        let of = Of {
+            insert: insert.clone(),
+            plugin: 1,
+        };
+        for (how, open, looks) in [
+            (How::Looks, true, true),
+            (How::Works, true, false),
+            (How::Closed, false, false),
+        ] {
+            let window = Command::Window {
+                insert: insert.clone(),
+                plugin: 1,
+                open,
+                looks,
+            };
+            assert_eq!(of.ask(how), window);
+        }
+    }
+
+    #[test]
     fn nobody_is_shown_a_window_that_has_ended() {
         assert!(is_good(&Look::Coming, false));
         assert!(!is_good(&Look::Coming, true));

@@ -585,6 +585,8 @@ fn a_window_that_is_only_looked_at_changes_nothing() {
     client.ask(window(true, false)).unwrap();
     tuning(&mut client, false, true);
     client.ask(window(true, true)).unwrap();
+    // What they have changed is known now, and saved it is no difference.
+    client.ask(Command::SaveTuning).unwrap();
     tuning(&mut client, false, false);
     assert_eq!(handle(&mut client), opened, "it stays open");
     client.ask(window(false, false)).unwrap();
