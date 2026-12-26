@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use crate::DeviceSettings;
 use serde::{Deserialize, Serialize};
 
-use crate::desk::{InsertId, Place, SourceView, StripView};
+use crate::desk::{InsertId, Place, PluginId, SourceView, StripView};
 
 /// The highest a fader goes, in dB, as in Ableton Live.
 pub const FADER_MAX_DB: f64 = 6.0;
@@ -36,6 +36,9 @@ pub struct State {
     /// Our own devices that were set to something else than the site file says.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub devices: Vec<DeviceSet>,
+    /// What plug-ins learned here.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub learned: Vec<Learned>,
 }
 
 impl State {
@@ -75,6 +78,21 @@ pub struct DeviceSet {
     pub from: DeviceSettings,
     pub settings: DeviceSettings,
     pub on: bool,
+}
+
+/// A plug-in learned from the sound that came to it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Learned {
+    pub plugin: PluginId,
+    /// A mark of the settings the site file had for it then. Once those are
+    /// replaced, the new ones count, and nothing is known of them.
+    pub from: String,
+    /// When, in seconds since 1970.
+    pub at: u64,
+    /// How loud the sound came to the first insert of its place meanwhile, in
+    /// LUFS.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lufs: Option<f64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -136,6 +154,11 @@ pub enum Listen {
     /// The sound at `at` behind the first `behind` of its inserts; 0 is before
     /// them all. Of a source: also of one that is not chosen.
     Inside { at: Place, behind: usize },
+    /// The sound at `at` before all of its inserts, or behind them, with the
+    /// louder of the two brought down to the other: to hear what they do besides
+    /// making it louder. Of strips and submasters; those of the source that is
+    /// heard are the first ones of its strip.
+    Alike { at: Place, behind: bool },
 }
 
 #[cfg(test)]

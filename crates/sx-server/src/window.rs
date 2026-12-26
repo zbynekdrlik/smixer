@@ -21,15 +21,27 @@ pub struct Of {
     pub plugin: usize,
 }
 
+/// How the engine is asked for a window.
+#[derive(Clone, Copy, Debug)]
+enum How {
+    Looks,
+    Works,
+    Closed,
+}
+
 impl Of {
-    fn ask(&self, open: bool) -> Command {
+    fn ask(&self, how: How) -> Command {
         Command::Window {
             insert: self.insert.clone(),
             plugin: self.plugin,
-            open,
+            open: !matches!(how, How::Closed),
+            looks: matches!(how, How::Looks),
         }
     }
 }
+
+/// So many pictures a second are enough where it is only shown small.
+const SMALL: u32 = 1;
 
 /// How the window looks.
 #[derive(Clone, Default)]
@@ -108,7 +120,7 @@ struct Shown {
     hand: Mutex<(Hand, Holder)>,
     /// The window of another plug-in of its chain takes its place.
     is_replaced: AtomicBool,
-    _pictures: Pictures,
+    pictures: Pictures,
 }
 
 impl Shown {
@@ -128,8 +140,16 @@ impl Shown {
             look,
             hand: Mutex::new((hand, Holder::default())),
             is_replaced: AtomicBool::new(false),
-            _pictures: pictures,
+            pictures,
         })
+    }
+
+    /// Has the pictures come as often as those need who look at it: all of them
+    /// have it small, or not.
+    fn pace(&self, is_small: bool) {
+        let settings = Settings::default();
+        let per_second = if is_small { SMALL } else { settings.per_second };
+        self.pictures.at_most(per_second);
     }
 
     /// `who` goes, and what they held is let go.
@@ -148,6 +168,8 @@ pub struct View {
     shown: Arc<Shown>,
     /// Which page it is, among those that look.
     who: u64,
+    /// The engine knows that this page works in it.
+    works: AtomicBool,
 }
 
 impl View {
@@ -161,7 +183,7 @@ impl View {
     /// # Errors
     ///
     /// Fails when the window cannot be worked any more.
-    pub fn act(&self, input: &Input) -> Result<Option<Missed>, Ended> {
+    fn act(&self, input: &Input) -> Result<Option<Missed>, Ended> {
         let (hand, holder) = &mut *lock(&self.shown.hand);
         holder.act(self.who, input, |input| hand.act(input))
     }
@@ -181,23 +203,51 @@ fn is_good(look: &Look, is_replaced: bool) -> bool {
     !is_replaced && !matches!(look, Look::Ended(_))
 }
 
+/// One who looks at a window.
+#[derive(Clone, Copy)]
+struct Viewer {
+    who: u64,
+    is_small: bool,
+    /// They have done something in it.
+    works: bool,
+}
+
 struct Open<S> {
     of: Of,
     shown: Arc<S>,
-    /// So many look at it.
-    by: usize,
+    by: Vec<Viewer>,
 }
 
-/// Which windows are open, and how many look at each.
+impl<S> Open<S> {
+    fn is_small(&self) -> bool {
+        self.by.iter().all(|viewer| viewer.is_small)
+    }
+
+    fn is_worked(&self) -> bool {
+        self.by.iter().any(|viewer| viewer.works)
+    }
+}
+
+/// What the engine has to know when somebody does not look any more.
+#[derive(Debug, PartialEq)]
+enum Left {
+    /// Nobody looks at this window any more.
+    Closed(Of),
+    /// Somebody looks, but nobody works in it any more.
+    Rests(Of),
+    Nothing,
+}
+
+/// Which windows are open, and who looks at each.
 struct Table<S>(Vec<Open<S>>);
 
 impl<S> Table<S> {
     /// One more looks at the window, if there is one that is good for it.
-    fn join(&mut self, of: &Of, is_good: impl Fn(&S) -> bool) -> Option<Arc<S>> {
+    fn join(&mut self, of: &Of, by: Viewer, is_good: impl Fn(&S) -> bool) -> Option<&Open<S>> {
         let mut all = self.0.iter_mut();
         let there = all.find(|it| it.of == *of && is_good(&it.shown))?;
-        there.by += 1;
-        Some(Arc::clone(&there.shown))
+        there.by.push(by);
+        Some(there)
     }
 
     /// The windows of the other plug-ins of its chain.
@@ -206,25 +256,64 @@ impl<S> Table<S> {
         self.0.iter().filter(is_beside).map(|it| &*it.shown)
     }
 
+    /// Whether somebody who only wants a small picture has to do without: the
+    /// window of another plug-in of the chain would be closed for it.
+    fn is_taken(&self, of: &Of, is_good: impl Fn(&S) -> bool) -> bool {
+        self.beside(of).any(is_good)
+    }
+
     /// The first one looks at it.
-    fn begin(&mut self, of: &Of, shown: &Arc<S>) {
+    fn begin(&mut self, of: &Of, shown: &Arc<S>, by: Viewer) {
         self.0.push(Open {
             of: of.clone(),
             shown: Arc::clone(shown),
-            by: 1,
+            by: vec![by],
         });
     }
 
-    /// One less looks at it. Which window is to be closed now: not while others
-    /// look at it, and not when it was opened again after this one ended.
-    fn leave(&mut self, shown: &Arc<S>) -> Option<Of> {
-        let nth = self.0.iter().position(|it| Arc::ptr_eq(&it.shown, shown))?;
-        self.0[nth].by -= 1;
-        if self.0[nth].by > 0 {
-            return None;
+    fn place(&self, shown: &Arc<S>) -> Option<usize> {
+        self.0.iter().position(|it| Arc::ptr_eq(&it.shown, shown))
+    }
+
+    /// `who` does something in it. Which window it is, if they are the first.
+    fn works(&mut self, shown: &Arc<S>, who: u64) -> Option<Of> {
+        let nth = self.place(shown)?;
+        let it = &mut self.0[nth];
+        let is_first = !it.is_worked();
+        it.by.iter_mut().find(|viewer| viewer.who == who)?.works = true;
+        is_first.then(|| it.of.clone())
+    }
+
+    /// They could not after all.
+    fn rests(&mut self, shown: &Arc<S>, who: u64) {
+        if let Some(nth) = self.place(shown) {
+            let mut by = self.0[nth].by.iter_mut();
+            if let Some(viewer) = by.find(|viewer| viewer.who == who) {
+                viewer.works = false;
+            }
+        }
+    }
+
+    /// `who` looks at it no more. It is not closed while others look at it, and
+    /// not when it was opened again after this one ended.
+    fn leave(&mut self, shown: &Arc<S>, who: u64) -> Left {
+        let Some(nth) = self.place(shown) else {
+            return Left::Nothing;
+        };
+        let it = &mut self.0[nth];
+        let was_worked = it.is_worked();
+        it.by.retain(|viewer| viewer.who != who);
+        if !it.by.is_empty() {
+            return match was_worked && !it.is_worked() {
+                true => Left::Rests(it.of.clone()),
+                false => Left::Nothing,
+            };
         }
         let of = self.0.swap_remove(nth).of;
-        (!self.0.iter().any(|it| it.of == of)).then_some(of)
+        match self.0.iter().any(|it| it.of == of) {
+            true => Left::Nothing,
+            false => Left::Closed(of),
+        }
     }
 }
 
@@ -253,15 +342,25 @@ impl Windows {
     /// # Errors
     ///
     /// Fails when there is no window to see.
-    pub async fn show(&self, who: &str, of: &Of) -> Result<View, Ended> {
+    pub async fn show(&self, who: &str, of: &Of, is_small: bool) -> Result<View, Ended> {
         let mut open = self.open.lock().await;
+        let by = Viewer {
+            who: self.views.fetch_add(1, Ordering::Relaxed),
+            is_small,
+            works: false,
+        };
         let view = |shown| View {
             shown,
-            who: self.views.fetch_add(1, Ordering::Relaxed),
+            who: by.who,
+            works: AtomicBool::new(false),
         };
         let good = |it: &Shown| is_good(&it.look.borrow(), it.is_replaced.load(Ordering::Relaxed));
-        if let Some(shown) = open.join(of, good) {
-            return Ok(view(shown));
+        if let Some(there) = open.join(of, by, good) {
+            there.shown.pace(there.is_small());
+            return Ok(view(Arc::clone(&there.shown)));
+        }
+        if is_small && open.is_taken(of, good) {
+            return Err(Ended::Other);
         }
         // The engine closes them.
         for shown in open.beside(of) {
@@ -275,12 +374,13 @@ impl Windows {
                 return Err(why);
             }
         };
-        open.begin(of, &shown);
+        shown.pace(is_small);
+        open.begin(of, &shown, by);
         Ok(view(shown))
     }
 
     async fn begin(&self, who: &str, of: &Of) -> Result<Shown, Ended> {
-        if let Err(error) = self.engine.ask(who, of.ask(true)).await {
+        if let Err(error) = self.engine.ask(who, of.ask(How::Looks)).await {
             tracing::warn!(who, ?of, error, "a plug-in's window does not open");
             return Err(Ended::NotOpened);
         }
@@ -308,9 +408,38 @@ impl Windows {
     }
 
     async fn close(&self, who: &str, of: &Of) {
-        if let Err(error) = self.engine.ask(who, of.ask(false)).await {
+        if let Err(error) = self.engine.ask(who, of.ask(How::Closed)).await {
             tracing::warn!(who, ?of, error, "a plug-in's window stays open");
         }
+    }
+
+    /// Does what somebody did in the page of `who`, and says why not when it
+    /// cannot be done. Before the first thing that may change something the
+    /// engine hears that somebody works in the window now.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the window cannot be worked any more.
+    pub async fn act(
+        &self,
+        who: &str,
+        view: &View,
+        input: &Input,
+    ) -> Result<Option<Missed>, Ended> {
+        // A pointer that only passes changes nothing.
+        let passes = matches!(input, Input::Move(_) | Input::Release(_));
+        if !passes && !view.works.load(Ordering::Relaxed) {
+            let mut open = self.open.lock().await;
+            if let Some(of) = open.works(&view.shown, view.who)
+                && let Err(error) = self.engine.ask(who, of.ask(How::Works)).await
+            {
+                tracing::warn!(who, ?of, error, "nobody works in a plug-in's window now");
+                open.rests(&view.shown, view.who);
+                return Ok(Some(Missed::NotNow));
+            }
+            view.works.store(true, Ordering::Relaxed);
+        }
+        view.act(input)
     }
 
     /// The page of `who` does not look at it any more.
@@ -318,8 +447,17 @@ impl Windows {
         let shown = view.shown;
         shown.leaves(view.who);
         let mut open = self.open.lock().await;
-        if let Some(of) = open.leave(&shown) {
-            self.close(who, &of).await;
+        match open.leave(&shown, view.who) {
+            Left::Closed(of) => self.close(who, &of).await,
+            Left::Rests(of) => {
+                if let Err(error) = self.engine.ask(who, of.ask(How::Looks)).await {
+                    tracing::warn!(who, ?of, error, "a window is said to be worked in");
+                }
+            }
+            Left::Nothing => {}
+        }
+        if let Some(nth) = open.place(&shown) {
+            shown.pace(open.0[nth].is_small());
         }
         drop(open);
         // The last one waits for the picture that is just being taken.
@@ -423,14 +561,20 @@ mod tests {
             },
             plugin,
         };
+        let by = |who| Viewer {
+            who,
+            is_small: who > 1,
+            works: false,
+        };
         let mut table = Table(Vec::new());
         let good = |ended: &AtomicU64| ended.load(Ordering::Relaxed) == 0;
-        assert!(table.join(&of(0), good).is_none());
+        assert!(table.join(&of(0), by(1), good).is_none());
         let first = Arc::new(AtomicU64::new(0));
-        table.begin(&of(0), &first);
-        assert!(table.join(&of(1), good).is_none(), "another plug-in");
+        table.begin(&of(0), &first, by(1));
+        assert!(table.join(&of(1), by(2), good).is_none(), "another plug-in");
         assert_eq!(table.beside(&of(1)).count(), 1);
         assert_eq!(table.beside(&of(0)).count(), 0);
+        assert!(table.is_taken(&of(1), good) && !table.is_taken(&of(0), good));
         let elsewhere = Of {
             insert: InsertId {
                 nth: 1,
@@ -439,17 +583,53 @@ mod tests {
             plugin: 1,
         };
         assert_eq!(table.beside(&elsewhere).count(), 0, "another chain");
-        assert!(Arc::ptr_eq(&table.join(&of(0), good).unwrap(), &first));
-        assert_eq!(table.leave(&first), None, "one still looks");
+        let joined = table.join(&of(0), by(2), good).unwrap();
+        assert!(Arc::ptr_eq(&joined.shown, &first) && !joined.is_small());
+        assert_eq!(table.leave(&first, 1), Left::Nothing, "one still looks");
+        assert!(table.0[0].is_small());
 
         // Its pictures end, and the next one who looks opens it again.
         first.store(1, Ordering::Relaxed);
-        assert!(table.join(&of(0), good).is_none());
+        assert!(!table.is_taken(&of(1), good));
+        assert!(table.join(&of(0), by(3), good).is_none());
         let second = Arc::new(AtomicU64::new(0));
-        table.begin(&of(0), &second);
-        assert_eq!(table.leave(&first), None, "it is open again");
-        assert_eq!(table.leave(&second), Some(of(0)));
-        assert_eq!(table.leave(&second), None);
+        table.begin(&of(0), &second, by(3));
+        assert_eq!(table.leave(&first, 2), Left::Nothing, "it is open again");
+        assert_eq!(table.leave(&second, 3), Left::Closed(of(0)));
+        assert_eq!(table.leave(&second, 3), Left::Nothing);
+    }
+
+    #[test]
+    fn the_engine_knows_whether_somebody_works_in_a_window() {
+        let of = Of {
+            insert: InsertId {
+                at: Place::Strip("one".into()),
+                nth: 0,
+            },
+            plugin: 0,
+        };
+        let by = |who| Viewer {
+            who,
+            is_small: false,
+            works: false,
+        };
+        let mut table = Table(Vec::new());
+        let shown = Arc::new(());
+        table.begin(&of, &shown, by(1));
+        for who in 2..5 {
+            table.join(&of, by(who), |()| true);
+        }
+        // The first one, and again when that did not work.
+        assert_eq!(table.works(&shown, 2), Some(of.clone()));
+        table.rests(&shown, 2);
+        assert_eq!(table.works(&shown, 2), Some(of.clone()));
+        assert_eq!(table.works(&shown, 3), None);
+        assert_eq!(table.works(&shown, 9), None, "nobody");
+        assert_eq!(table.leave(&shown, 1), Left::Nothing);
+        assert_eq!(table.leave(&shown, 2), Left::Nothing, "one still works");
+        assert_eq!(table.leave(&shown, 3), Left::Rests(of.clone()));
+        assert_eq!(table.works(&shown, 4), Some(of.clone()));
+        assert_eq!(table.leave(&shown, 4), Left::Closed(of));
     }
 
     #[test]

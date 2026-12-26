@@ -264,6 +264,7 @@ fn window(server: &Server, cookie: &str, plugin: usize) -> Ended {
     let show = ToWindow::Show {
         insert: chain(),
         plugin,
+        small: false,
     };
     let show = serde_json::to_string(&show).unwrap();
     // On a slow network it takes a moment.
@@ -402,6 +403,7 @@ fn while_a_window_takes_long_to_open_the_page_hears_that_somebody_is_there() {
     let show = ToWindow::Show {
         insert: chain(),
         plugin: 1,
+        small: true,
     };
     let show = serde_json::to_string(&show).unwrap();
     page.socket.send(Message::text(show)).unwrap();
@@ -446,6 +448,7 @@ fn a_plug_ins_window_is_opened_for_who_looks_and_closed_after_them() {
             insert: chain(),
             plugin: 1,
             open,
+            looks: open,
         };
         ("page 127.0.0.1".to_owned(), command)
     };
@@ -460,6 +463,7 @@ fn a_plug_ins_window_is_opened_for_who_looks_and_closed_after_them() {
         restarts: 0,
         missed: 0,
         window,
+        plugins: Vec::new(),
     };
     engine.change(|now| now.chains = vec![running(None)]);
     assert_eq!(window(&server, &cookie, 1), Ended::Older);

@@ -2,10 +2,14 @@
 //! sound engineer who did not build the mixer. The keys are in English, as in
 //! fohmixer.
 
-use sx_proto::{ChainState, ChainStatus, Ended, InsertView, Missed, POINT_LUFS, Place, Unheard};
+use sx_proto::{
+    ChainState, ChainStatus, Ended, InsertView, LessonState, LessonStatus, Missed, POINT_LUFS,
+    Place, PluginStatus, Unheard,
+};
 use wstack_listen::rules::Phase;
 
 use super::input::{Auto, Input, number};
+use super::master::{Kind, NEAR};
 use super::window::Over;
 use super::{Way, short};
 
@@ -45,11 +49,22 @@ pub fn when(day: u32, month: u32, hour: u32, minute: u32) -> String {
     format!("{day}. {month}. o {hour}:{minute:02}")
 }
 
-/// What it means that the tuning saved `at` some time is heard.
+/// What it means that the tuning saved `at` some time is heard; or what plug-ins
+/// have learned.
 #[must_use]
-pub fn hears_saved(at: &str) -> String {
-    format!("V streame hrá zvuk uložený {at}. Fadre a mute fungujú, vyladenie sa teraz meniť nedá.")
+pub fn hears_saved(at: &str, is_learned: bool) -> String {
+    if is_learned {
+        "V streame hrá to, čo sa pluginy naučili. Fadre a mute fungujú, vyladenie sa teraz meniť nedá."
+            .into()
+    } else {
+        format!(
+            "V streame hrá zvuk uložený {at}. Fadre a mute fungujú, vyladenie sa teraz meniť nedá."
+        )
+    }
 }
+/// What becomes of the two when the saved one is used.
+pub const USE: &str = "Bude platiť to, čo teraz počuješ. Predošlé sa uloží namiesto neho, takže \
+     COMPARE a druhé stlačenie ho vrátia.";
 
 /// Why the last thing done in the window did nothing.
 #[must_use]
@@ -57,6 +72,9 @@ pub fn missed(why: Missed) -> &'static str {
     match why {
         Missed::Nothing => "Na tom mieste plugin nič nemá.",
         Missed::NoField => "Plugin nemá kam písať. Najprv v okne ťukni na políčko s hodnotou.",
+        Missed::NotNow => {
+            "Teraz sa v okne nič nezmení: hrá uložený zvuk, alebo plugin práve nebeží."
+        }
         Missed::Held => "V okne práve niečo drží niekto iný. Skús to, keď to pustí.",
     }
 }
@@ -82,6 +100,19 @@ pub fn over(why: Over) -> &'static str {
         }
         Over::Ended(Ended::LoggedOut) => "Prihlásenie sa skončilo. Prihlás sa znova.",
         Over::Lost => "Spojenie so serverom vypadlo. RELOAD to skúsi znova.",
+    }
+}
+
+/// The same where its picture would be, small: it is tried again by itself.
+#[must_use]
+pub fn over_small(why: Over) -> &'static str {
+    match why {
+        Over::Ended(Ended::Other) => "Z tohto miesta je práve otvorené okno iného pluginu.",
+        Over::Ended(Ended::Older) => "Engine je starší než stránka a okno neukáže.",
+        Over::Ended(Ended::NotOpened) => "Okno sa neotvorilo. Skúša sa znova.",
+        Over::Ended(Ended::Gone | Ended::NoPicture | Ended::LoggedOut) | Over::Lost => {
+            "Obrázok okna neprichádza. Skúša sa znova."
+        }
     }
 }
 
@@ -238,17 +269,150 @@ pub fn purpose(insert: &InsertView, key: &[&str]) -> Vec<String> {
 
 /// What a plug-in does that the stream is known to use.
 fn plugin(name: &str) -> &'static str {
-    let name = name.to_lowercase();
-    if name.contains("deess") {
-        "Uberá ostré sykavky, len keď zaznejú."
-    } else if name.contains("limit") {
-        "Dotiahne hlasitosť a zachytí špičky, aby nič nebolo priveľmi hlasné."
-    } else if name.contains("comp") {
-        "Vyrovnáva hlasitosť: silné miesta pritlačí v tých pásmach, kde vyčnievajú."
-    } else if name.contains("eq") {
-        "Priebežne vyrovnáva farbu zvuku podľa naučeného profilu."
-    } else {
-        "Plugin v ceste zvuku."
+    match Kind::of(name) {
+        Kind::Sibilants => "Uberá ostré sykavky, len keď zaznejú.",
+        Kind::Limiter => "Dotiahne hlasitosť a zachytí špičky, aby nič nebolo priveľmi hlasné.",
+        Kind::Compressor => {
+            "Vyrovnáva hlasitosť: silné miesta pritlačí v tých pásmach, kde vyčnievajú."
+        }
+        Kind::Equaliser => "Priebežne vyrovnáva farbu zvuku podľa naučeného profilu.",
+        Kind::Other => "Plugin v ceste zvuku.",
+    }
+}
+
+/// What a plug-in is, in a word or two.
+#[must_use]
+pub fn kind(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Sibilants => "Sykavky",
+        Kind::Limiter => "Limiter",
+        Kind::Compressor => "Kompresor",
+        Kind::Equaliser => "Ekvalizér",
+        Kind::Other => "Plugin",
+    }
+}
+
+/// What LEARN ALL does.
+pub const LEARN_ALL: &str = "Pluginy tejto skupiny sa naučia zo zvuku, ktorý práve ide. V streame \
+     sa zatiaľ nič nezmení: učia sa vedľa neho a výsledok si najprv vypočuješ.";
+/// What LEARN does.
+pub const LEARN: &str = "Naučí sa zo zvuku, ktorý práve ide. V streame sa zatiaľ nič nezmení: učí \
+     sa vedľa neho a výsledok si najprv vypočuješ.";
+/// Of a plug-in without a switch for it.
+pub const LEARNS_INSIDE: &str = "Učí sa tlačidlom vo svojom okne.";
+/// Of one whose chain has one window at a time.
+pub const NO_PICTURE: &str = "Ťuknutím otvoríš jeho okno";
+/// What stands where the picture of a window will be.
+pub const PICTURE_COMES: &str = "Obrázok okna sa pripravuje…";
+/// Over the picture while the saved tuning, or what was learned, is heard.
+pub const PICTURE_OF_NOW: &str = "Obrázok je z pôvodného vyladenia";
+/// What the headphones compare.
+pub const ALIKE: &str = "Len v slúchadlách a v prehliadači, stream sa nemení. Hlasnejší z oboch sa \
+     stíši, aby rozhodovala kvalita, nie hlasitosť.";
+/// Of what the page shows, in a sentence.
+pub const MASTER: &str = "Zvuk ide kartami zľava doprava. Prúžok ukazuje, o koľko je vstup vedľa \
+     sily, pri ktorej sa plugin učil; vyznačený stred je v poriadku. Koľko plugin stišuje, počíta \
+     mixér zo zvuku pred ním a za ním.";
+/// Of a sound without a point.
+pub const NO_POINT: &str = "bod ešte nemá";
+/// While nothing is on the way of any group.
+pub const NO_PLUGINS: &str = "Tento mixér nemá v ceste zvuku žiadny plugin.";
+
+/// What comes of a sound that is `off` LU from what the plug-in learned from.
+fn aside(kind: Kind, off: f64) -> &'static str {
+    let is_weak = off < 0.0;
+    match kind {
+        Kind::Equaliser => "tvar ostáva, na silu reaguje málo",
+        Kind::Sibilants => "môže zasahovať inak, než má",
+        Kind::Compressor if is_weak => "kompresuje málo",
+        Kind::Compressor => "stišuje priveľa",
+        Kind::Limiter if is_weak => "zvuk bude tichší, než má byť",
+        Kind::Limiter => "limituje priveľa",
+        Kind::Other => "pracuje inak, než sa naučil",
+    }
+}
+
+/// What a plug-in has learned, `at` that time, and whether it fits the sound
+/// that comes, which is `now` so loud. True: all is well with it.
+#[must_use]
+pub fn learned(
+    kind: Kind,
+    known: Option<&PluginStatus>,
+    at: Option<&str>,
+    now: Option<f64>,
+) -> (bool, String) {
+    let Some(known) = known else {
+        return (true, "Či sa učil, sa ukáže, keď beží.".into());
+    };
+    let (Some(learned), Some(at)) = (&known.learned, at) else {
+        return match known.has_learned {
+            Some(false) => (
+                false,
+                "Ešte sa neučil. Zapnutý je, ale zvuk takmer nemení.".into(),
+            ),
+            Some(true) => (
+                true,
+                "Naučený je. Kedy a pri akej sile, sa nevie, nové učenie to doplní.".into(),
+            ),
+            None => (true, "Či sa už učil, sa nevie.".into()),
+        };
+    };
+    let Some(lufs) = learned.lufs else {
+        return (true, format!("Učil sa {at}."));
+    };
+    let from = format!("Učil sa {at} pri {} LUFS.", number(lufs));
+    match now.map(|now| now - lufs) {
+        None => (true, format!("{from} Teraz sem nič nejde.")),
+        Some(off) if off.abs() <= NEAR => (true, format!("{from} Vstup sedí.")),
+        Some(off) => {
+            let how = if off < 0.0 { "slabší" } else { "silnejší" };
+            let (by, aside) = (number(off.abs()), aside(kind, off));
+            (
+                false,
+                format!("{from} Vstup je teraz o {by} dB {how}: {aside}."),
+            )
+        }
+    }
+}
+
+/// How it goes with a plug-in that learns.
+#[must_use]
+pub fn lesson(lesson: &LessonStatus) -> String {
+    match lesson.state {
+        LessonState::Loads => "Pripravuje sa vedľa zvuku…".into(),
+        LessonState::Waits => "Čaká na zvuk a na jeho správnu silu…".into(),
+        LessonState::Learns => "Učí sa, počúva zvuk…".into(),
+        LessonState::Learned => {
+            let from = lesson
+                .lufs
+                .map_or(String::new(), |lufs| format!(" pri {} LUFS", number(lufs)));
+            let more = if lesson.changes.is_empty() {
+                " V nastaveniach, ktoré plugin prezradí, sa nič nezmenilo; tvar ukáže jeho okno."
+            } else {
+                ""
+            };
+            format!("Nanovo naučený{from}.{more}")
+        }
+        LessonState::Failed => format!(
+            "Nenaučil sa: {}",
+            lesson.problem.as_deref().unwrap_or("dôvod nepovedal")
+        ),
+    }
+}
+
+/// How it goes with all of them: while somebody still learns, and after.
+#[must_use]
+pub fn lessons(all: &[LessonStatus]) -> String {
+    let count = |state| all.iter().filter(|it| it.state == state).count();
+    if super::master::learns(all) {
+        return "Pluginy sa učia zo zvuku, ktorý práve ide. V streame sa zatiaľ nič nemení.".into();
+    }
+    match (count(LessonState::Learned), count(LessonState::Failed)) {
+        (0, _) => "Nenaučil sa žiadny plugin. V streame sa nič nezmenilo.".into(),
+        (_, 0) => "Naučené. V streame zatiaľ hrá pôvodné: vypočuj si nové a potom rozhodni.".into(),
+        (learned, failed) => format!(
+            "Naučené: {learned}, nenaučené: {failed}. V streame zatiaľ hrá pôvodné: vypočuj si nové a potom rozhodni."
+        ),
     }
 }
 
@@ -414,7 +578,9 @@ mod tests {
 
     #[test]
     fn a_moment_is_told_as_in_slovak() {
-        let said = hears_saved(&when(25, 12, 9, 5));
+        let at = when(25, 12, 9, 5);
+        assert!(hears_saved(&at, true).contains("naučili"));
+        let said = hears_saved(&at, false);
         assert!(said.contains("uložený 25. 12. o 9:05."), "{said}");
     }
 
@@ -501,6 +667,7 @@ mod tests {
             restarts: 0,
             missed: 0,
             window: None,
+            plugins: Vec::new(),
         };
         assert_eq!(health(&chain), "Beží.");
         (chain.missed, chain.restarts) = (3, 1);
@@ -515,5 +682,116 @@ mod tests {
             chain.state = state;
             assert!(health(&chain).contains(word));
         }
+    }
+
+    #[test]
+    fn why_there_is_no_small_picture_is_said() {
+        let said = [
+            Over::Ended(Ended::Other),
+            Over::Ended(Ended::Older),
+            Over::Ended(Ended::NotOpened),
+            Over::Lost,
+        ]
+        .map(over_small);
+        assert!((1..4).all(|nth| !said[..nth].contains(&said[nth])));
+    }
+
+    #[test]
+    fn whether_a_plug_in_fits_its_sound_is_said() {
+        let of = |has_learned, lufs: Option<Option<f64>>| PluginStatus {
+            can_learn: true,
+            has_learned,
+            learned: lufs.map(|lufs| sx_proto::Learned {
+                plugin: sx_proto::PluginId {
+                    insert: InsertId {
+                        at: Place::Strip("voice".into()),
+                        nth: 0,
+                    },
+                    plugin: 0,
+                },
+                from: "one".into(),
+                at: 5,
+                lufs,
+            }),
+        };
+        let told = |kind, known: &PluginStatus, now| learned(kind, Some(known), Some("dnes"), now);
+        let (well, said) = told(Kind::Compressor, &of(Some(false), None), None);
+        assert!(!well && said.starts_with("Ešte sa neučil"));
+        for has_learned in [Some(true), None] {
+            let (well, said) = told(Kind::Compressor, &of(has_learned, None), None);
+            assert!(well && said.contains("nevie"), "{said}");
+        }
+        assert!(learned(Kind::Other, None, None, None).0);
+        let knows = of(Some(true), Some(Some(-20.0)));
+        let from = "Učil sa dnes pri \u{2212}20.0 LUFS.";
+        for (kind, now, well, rest) in [
+            (Kind::Compressor, None, true, "Teraz sem nič nejde."),
+            (Kind::Compressor, Some(-22.0), true, "Vstup sedí."),
+            (Kind::Compressor, Some(-18.0), true, "Vstup sedí."),
+            (
+                Kind::Compressor,
+                Some(-26.0),
+                false,
+                "Vstup je teraz o 6.0 dB slabší: kompresuje málo.",
+            ),
+            (
+                Kind::Limiter,
+                Some(-17.0),
+                false,
+                "Vstup je teraz o 3.0 dB silnejší: limituje priveľa.",
+            ),
+        ] {
+            assert_eq!(told(kind, &knows, now), (well, format!("{from} {rest}")));
+        }
+        let when_only = told(Kind::Other, &of(None, Some(None)), Some(-9.0));
+        assert_eq!(when_only, (true, "Učil sa dnes.".into()));
+        // Each kind has its own word for a sound that is too weak or too strong.
+        let mut said: Vec<_> = [Kind::Compressor, Kind::Limiter]
+            .into_iter()
+            .flat_map(|kind| [aside(kind, -3.0), aside(kind, 3.0)])
+            .collect();
+        said.extend([Kind::Equaliser, Kind::Sibilants, Kind::Other].map(|it| aside(it, 3.0)));
+        said.sort_unstable();
+        said.dedup();
+        assert_eq!(said.len(), 7);
+    }
+
+    #[test]
+    fn how_it_goes_with_the_lessons_is_said() {
+        let one = |state, lufs, changes: usize| LessonStatus {
+            plugin: sx_proto::PluginId {
+                insert: InsertId {
+                    at: Place::Strip("voice".into()),
+                    nth: 0,
+                },
+                plugin: 0,
+            },
+            state,
+            lufs,
+            problem: (state == LessonState::Failed).then(|| "it is gone".into()),
+            changes: vec![
+                sx_proto::Change {
+                    title: "Ratio".into(),
+                    from: "2".into(),
+                    to: "3".into(),
+                };
+                changes
+            ],
+        };
+        let learned = one(LessonState::Learned, Some(-20.0), 1);
+        assert_eq!(lesson(&learned), "Nanovo naučený pri \u{2212}20.0 LUFS.");
+        let hidden = lesson(&one(LessonState::Learned, None, 0));
+        assert!(hidden.starts_with("Nanovo naučený. ") && hidden.contains("okno"));
+        let failed = one(LessonState::Failed, None, 0);
+        assert_eq!(lesson(&failed), "Nenaučil sa: it is gone");
+        let on_the_way = [LessonState::Loads, LessonState::Waits, LessonState::Learns];
+        let said = on_the_way.map(|state| lesson(&one(state, None, 0)));
+        assert!(said[0] != said[1] && said[1] != said[2]);
+        let waits = one(LessonState::Waits, None, 0);
+        assert!(lessons(&[learned.clone(), waits]).contains("učia"));
+        assert!(lessons(std::slice::from_ref(&learned)).starts_with("Naučené. "));
+        let both = lessons(&[learned, failed.clone()]);
+        assert!(both.starts_with("Naučené: 1, nenaučené: 1."), "{both}");
+        assert!(lessons(&[failed]).starts_with("Nenaučil sa žiadny"));
     }
 }

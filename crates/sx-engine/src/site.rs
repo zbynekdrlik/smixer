@@ -366,6 +366,10 @@ impl Site {
             Listen::Inside { at, behind } => {
                 (self.inserts_at(at)).is_some_and(|inserts| *behind <= inserts.len())
             }
+            // How loud the sources are nobody measures.
+            Listen::Alike { at, .. } => {
+                !matches!(at, Place::Source { .. }) && self.inserts_at(at).is_some()
+            }
         }
     }
 

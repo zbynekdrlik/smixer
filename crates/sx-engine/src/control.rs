@@ -13,14 +13,14 @@ use crate::ears::Ears;
 use crate::engine::{Path, Plan, Settings, SourceSettings, StripSettings, Tap, Turn};
 use crate::loudness::Loud;
 use crate::played::DeviceHand;
-use crate::shared::{InsertShared, Shared};
+use crate::shared::{InsertShared, Shared, Sum};
 use crate::site::{Site, SiteError, SourceSite, StripSite, within};
 use crate::state::{as_set, fader, fader_db};
 use crate::{Surroundings, frames, look_ahead};
 use sx_proto::DeviceSettings;
 use sx_proto::{
-    DeviceSet, Fader, InsertId, LATE_MS, Listen, POINT_LUFS, Place, SourceState, State, StripState,
-    SubmasterState, TRIM_DB,
+    DeviceSet, Fader, InsertId, LATE_MS, Learned, Listen, POINT_LUFS, Place, SourceState, State,
+    StripState, SubmasterState, TRIM_DB,
 };
 
 fn lateness(strip: &str, source: &str, ms: f64) -> Result<f64, SiteError> {
@@ -77,6 +77,11 @@ pub struct Peaks {
     pub stream: [f64; 2],
     /// The lowest gain of the safety limiter; one when it did nothing.
     pub limiter: f64,
+    /// The media time up to which all of this is, in frames.
+    pub time: u64,
+    /// Grows whenever the inserts have not heard all of the sound: frames were
+    /// lost, or the time went back.
+    pub gaps: u64,
 }
 
 /// The highest levels at an insert.
@@ -87,6 +92,9 @@ pub struct InsertPeaks {
     /// The lowest gain of a device of ours, without what it changes the level
     /// by behind that; one for plug-ins.
     pub lowest: f64,
+    /// The squares of all samples of both sides so far, before it and behind
+    /// it.
+    pub energy: [f64; 2],
 }
 
 /// How the mixer runs.
@@ -161,6 +169,8 @@ pub struct Control {
     settings: triple_buffer::Input<Settings>,
     devices: Vec<DeviceHand>,
     ears: Option<Ears>,
+    /// See [`level_ears`](Self::level_ears).
+    ears_db: f64,
     shared: Arc<Shared>,
     /// AUTO for every source of every strip.
     holds: Vec<Vec<Hold>>,
@@ -243,11 +253,22 @@ pub(crate) fn settings(
             place.map(Tap::Submaster)
         }
         Listen::Inside { at, behind } => path(site, at).map(|path| Tap::Inside(path, *behind)),
+        Listen::Alike { at, behind } => path(site, at).map(|path| match path {
+            _ if *behind => Tap::Inside(path, site.inserts_at(at).map_or(0, <[_]>::len)),
+            // The devices of its source are its first ones.
+            Path::Strip(strip) => {
+                let set = site.strips.get(strip);
+                let source = set.map_or(0, |set| chosen(set, state.strips.get(&set.id)));
+                Tap::Inside(Path::Source(strip, source), 0)
+            }
+            _ => Tap::Inside(path, 0),
+        }),
     };
     Settings {
         strips: strips.collect(),
         submasters: submasters.collect(),
         listen: listen.unwrap_or_default(),
+        listen_gain: 1.0,
         plan: network.plan(site),
         turn: None,
     }
@@ -274,6 +295,7 @@ impl Control {
             settings,
             devices,
             ears: Some(ears),
+            ears_db: 0.0,
             shared,
             turn: None,
         }
@@ -298,7 +320,10 @@ impl Control {
     }
 
     fn settings(&self) -> Settings {
-        settings(&self.site, &self.state, &self.network, &self.holds)
+        Settings {
+            listen_gain: 10_f64.powf(self.ears_db / 20.0),
+            ..settings(&self.site, &self.state, &self.network, &self.holds)
+        }
     }
 
     fn tell(&mut self) {
@@ -516,6 +541,27 @@ impl Control {
         self.set_source(strip, source, |set, site| {
             set.trim_db = Some(db).filter(|db| *db != site.trim_db);
         })
+    }
+
+    /// Makes what comes to the first insert of a strip louder by `by_db`, at the
+    /// source that is chosen, as far as a trim goes. AUTO does that itself.
+    ///
+    /// # Errors
+    ///
+    /// Fails when there is no such strip.
+    pub fn trim_by(&mut self, strip: &str, by_db: f64) -> Result<(), ChangeError> {
+        let set = self.strip(strip)?.clone();
+        if set.auto {
+            return Ok(());
+        }
+        let (_, _, source) = self.source(strip, &set.source)?;
+        let trim = ((as_set(source, Some(&set)).0 + by_db) * 10.0).round() / 10.0;
+        self.set_trim(strip, &set.source, trim.clamp(TRIM_DB.0, TRIM_DB.1))
+    }
+
+    /// Keeps what plug-ins learned. It changes nothing of the sound.
+    pub fn know_learned(&mut self, learned: Vec<Learned>) {
+        self.state.learned = learned;
     }
 
     fn hold(&mut self, place: usize, nth: usize, what: fn(&mut Hold)) {
@@ -772,11 +818,26 @@ impl Control {
                 Listen::Strip(id) => unknown("strip", &id),
                 Listen::Submaster(id) => unknown("submaster", &id),
                 Listen::Inside { at, behind } => ChangeError::NoSuchPlace { at, behind },
+                Listen::Alike { at, .. } => ChangeError::NoSuchPlace { at, behind: 0 },
             });
+        }
+        if !matches!(to, Listen::Alike { .. }) {
+            self.ears_db = 0.0;
         }
         self.state.listen = to;
         self.tell();
         Ok(())
+    }
+
+    /// Changes the level of the operator's headphones by `db`, 0 or less, while
+    /// they compare ([`Listen::Alike`]).
+    pub fn level_ears(&mut self, db: f64) {
+        let is_other = (db - self.ears_db).abs() >= 0.1;
+        // What nobody hears is not worth a word to the sound thread.
+        if is_other && matches!(self.state.listen, Listen::Alike { .. }) {
+            self.ears_db = db.min(0.0);
+            self.tell();
+        }
     }
 
     /// The highest levels since the last call.
@@ -801,6 +862,8 @@ impl Control {
             submasters_before: submasters.iter().map(|s| s.levels.before.take()).collect(),
             stream: self.shared.stream.take(),
             limiter: self.shared.limiter.take(),
+            time: self.shared.time.load(Relaxed),
+            gaps: self.shared.lost_frames.load(Relaxed) + self.shared.restarts.load(Relaxed),
         }
     }
 
@@ -836,6 +899,7 @@ fn at(insert: &InsertShared) -> InsertPeaks {
         before: insert.before.take(),
         behind: insert.behind.take(),
         lowest: insert.lowest.take(),
+        energy: insert.energy.each_ref().map(Sum::get),
     }
 }
 

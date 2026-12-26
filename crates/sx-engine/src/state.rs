@@ -3,11 +3,11 @@
 use std::collections::BTreeMap;
 
 use sx_proto::{
-    DeviceSet, FADER_MAX_DB, FADER_MIN_DB, LATE_MS, Listen, POINT_LUFS, SourceState, State,
-    StripState, SubmasterState, TRIM_DB,
+    DeviceSet, FADER_MAX_DB, FADER_MIN_DB, LATE_MS, Learned, Listen, POINT_LUFS, SourceState,
+    State, StripState, SubmasterState, TRIM_DB,
 };
 
-use crate::site::{Site, SiteError, SourceSite, StripSite, within};
+use crate::site::{InsertSite, Site, SiteError, SourceSite, StripSite, within};
 
 /// The gain of a fader at `db`.
 #[must_use]
@@ -73,6 +73,19 @@ fn devices(site: &Site, saved: &State) -> Vec<DeviceSet> {
     devices.collect()
 }
 
+/// What was saved of the plug-ins the site has.
+fn learned(site: &Site, saved: &State) -> Vec<Learned> {
+    let is_there = |learned: &&Learned| {
+        let of = &learned.plugin;
+        let mut inserts = site.inserts();
+        inserts.any(|(id, insert)| match insert {
+            InsertSite::Plugins(chain) => id == of.insert && of.plugin < chain.plugins.len(),
+            _ => false,
+        })
+    };
+    saved.learned.iter().filter(is_there).cloned().collect()
+}
+
 /// The state a mixer of `site` starts with: what `saved` says about the
 /// strips, submasters and sources the site has, and for the rest faders at
 /// 0 dB, everything muted, the first source. Values out of range are taken as
@@ -133,16 +146,17 @@ pub fn state_for(site: &Site, saved: &State) -> State {
             Listen::Stream
         },
         devices: devices(site, saved),
+        learned: learned(site, saved),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use sx_proto::{CompressorSettings, DeviceSettings};
-    use sx_proto::{InsertId, Place};
+    use sx_proto::{InsertId, Place, PluginId};
 
     use super::*;
-    use crate::site::{InsertSite, PluginsSite, SubmasterSite};
+    use crate::site::{PluginSite, PluginsSite, SubmasterSite};
 
     fn site() -> Site {
         let source = |id: &str| SourceSite {
@@ -319,6 +333,46 @@ mod tests {
             saved.devices = vec![wrong];
             assert_eq!(state_for(&site, &saved).devices, []);
         }
+    }
+
+    #[test]
+    fn what_a_plug_in_learned_is_known_while_it_is_there() {
+        let plugin = PluginSite {
+            file: "a.vst3".into(),
+            settings: None,
+        };
+        let mut site = site();
+        site.strips[0].inserts = vec![InsertSite::Plugins(PluginsSite {
+            plugins: vec![plugin.clone(), plugin],
+        })];
+        let learned = |strip: &str, nth, plugin| Learned {
+            plugin: PluginId {
+                insert: InsertId {
+                    at: Place::Strip(strip.into()),
+                    nth,
+                },
+                plugin,
+            },
+            from: "00ff".into(),
+            at: 1_798_000_000,
+            lufs: (plugin == 1).then_some(-23.4),
+        };
+        let there = [learned("voice", 0, 0), learned("voice", 0, 1)];
+        let gone = [
+            learned("voice", 0, 2),
+            learned("voice", 1, 0),
+            learned("gone", 0, 0),
+        ];
+        let saved = State {
+            learned: [&there[..], &gone[..]].concat(),
+            ..State::default()
+        };
+        let text = serde_json::to_string(&saved).unwrap();
+        let read = serde_json::from_str(&text).unwrap();
+        assert_eq!(saved, read);
+        assert_eq!(state_for(&site, &read).learned, there);
+        site.strips[0].inserts = Vec::new();
+        assert_eq!(state_for(&site, &read).learned, []);
     }
 
     #[test]

@@ -363,12 +363,17 @@ async fn show_window(mut socket: WebSocket, shared: Shared, headers: HeaderMap, 
     let Ok(Some(Ok(Message::Text(first)))) = first else {
         return;
     };
-    let Ok(ToWindow::Show { insert, plugin }) = serde_json::from_str(&first) else {
+    let Ok(ToWindow::Show {
+        insert,
+        plugin,
+        small,
+    }) = serde_json::from_str(&first)
+    else {
         tracing::warn!(who, "a page does not say which window it wants");
         return;
     };
     let of = Of { insert, plugin };
-    let view = match open_window(&mut socket, &shared, &who, &of).await {
+    let view = match open_window(&mut socket, &shared, &who, &of, small).await {
         Ok(view) => view,
         Err(why) => {
             let _ = send(&mut socket, text(&FromWindow::Ended { why })).await;
@@ -377,7 +382,7 @@ async fn show_window(mut socket: WebSocket, shared: Shared, headers: HeaderMap, 
     };
     tracing::info!(who, ?of, "a plug-in's window is shown");
     let ended = tokio::select! {
-        ended = work_window(&mut socket, &view) => ended,
+        ended = work_window(&mut socket, &shared, &who, &view) => ended,
         () = shared.door.over(&headers, WHOSE) => Ok(Some(Ended::LoggedOut)),
     };
     match ended {
@@ -400,9 +405,10 @@ async fn open_window(
     shared: &Shared,
     who: &str,
     of: &Of,
+    small: bool,
 ) -> Result<View, Ended> {
     // To its end, also when the page is gone: else nobody would close it.
-    let mut opening = std::pin::pin!(shared.windows.show(who, of));
+    let mut opening = std::pin::pin!(shared.windows.show(who, of, small));
     let mut there = tokio::time::interval(THERE);
     loop {
         tokio::select! {
@@ -430,7 +436,12 @@ fn ping() -> Message {
 
 /// Sends the pictures and does what comes back, until the page goes, which is
 /// nothing, or the pictures end, which is why.
-async fn work_window(socket: &mut WebSocket, view: &View) -> Result<Option<Ended>, axum::Error> {
+async fn work_window(
+    socket: &mut WebSocket,
+    shared: &Shared,
+    who: &str,
+    view: &View,
+) -> Result<Option<Ended>, axum::Error> {
     let mut look = view.look();
     let mut reader = Reader::default();
     let mut pulse = Pulse::new();
@@ -476,7 +487,10 @@ async fn work_window(socket: &mut WebSocket, view: &View) -> Result<Option<Ended
         if let ToWindow::Seen { picture } = said {
             reader.seen(picture);
         }
-        match window::input(&said).map_or(Ok(None), |input| view.act(&input)) {
+        let Some(input) = window::input(&said) else {
+            continue;
+        };
+        match shared.windows.act(who, view, &input).await {
             Ok(None) => {}
             Ok(Some(why)) => send(socket, text(&FromWindow::Missed { why })).await?,
             Err(why) => return Ok(Some(why)),

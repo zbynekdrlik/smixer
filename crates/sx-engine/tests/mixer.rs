@@ -8,11 +8,11 @@ use std::sync::atomic::Ordering::Relaxed;
 use std::time::Duration;
 
 use common::{
-    BELL, DUCKING, Dice, INPUTS, LOUDER, NETWORK, RATE, RECEIVE, SEND, TOTAL, WALL, insert,
+    BELL, DUCKING, Dice, INPUTS, LOUDER, NETWORK, RATE, RECEIVE, Rig, SEND, TOTAL, WALL, insert,
     inserts, open, rig, site, try_rig,
 };
 use sx_engine::{ChangeError, DeviceSet, Fader, InsertId, Listen, Loud, Place, State, StripState};
-use sx_proto::{CompressorSettings, DeviceSettings};
+use sx_proto::{CompressorSettings, DeviceSettings, Learned, PluginId, SourceState};
 
 /// The media time at which a moment is heard: the block it leaves in carries
 /// the time of its inputs.
@@ -278,6 +278,7 @@ fn after_a_long_loss_or_a_step_back_everything_is_in_its_place_again() {
         let lost = u64::try_from(jump).unwrap_or(0);
         let back = u64::from(jump < 0);
         assert_eq!((health.lost_frames, health.restarts), (lost, back));
+        assert_eq!(rig.control.take_peaks().gaps, lost + back);
     }
 }
 
@@ -503,6 +504,44 @@ fn what_is_set_as_in_the_site_file_is_not_kept() {
     assert_eq!(rig.control.state().strips["voice"].sources.len(), 1);
     rig.control.set_trim("voice", "radio", 0.0).unwrap();
     assert!(rig.control.state().strips["voice"].sources.is_empty());
+}
+
+#[test]
+fn a_strip_is_made_louder_at_the_source_that_is_heard() {
+    let mut rig = rig(&site(), &[]);
+    let trims = |rig: &common::Rig| {
+        let set = rig.control.state().strips["voice"].sources.clone();
+        let trim = |source| set.get(source).and_then(|it: &SourceState| it.trim_db);
+        (trim("cable"), trim("radio"))
+    };
+    rig.control.trim_by("voice", 2.04).unwrap();
+    rig.control.trim_by("voice", 1.04).unwrap();
+    assert_eq!(trims(&rig), (Some(3.0), None));
+    rig.control.choose("voice", "radio").unwrap();
+    rig.control.trim_by("voice", 100.0).unwrap();
+    assert_eq!(trims(&rig), (Some(3.0), Some(sx_proto::TRIM_DB.1)));
+    rig.control.trim_by("voice", -100.0).unwrap();
+    assert_eq!(trims(&rig), (Some(3.0), Some(sx_proto::TRIM_DB.0)));
+    // AUTO brings it there, and would do it a second time.
+    rig.control.set_auto("voice", true).unwrap();
+    rig.control.trim_by("voice", 5.0).unwrap();
+    assert_eq!(trims(&rig), (Some(3.0), Some(sx_proto::TRIM_DB.0)));
+    rig.control.trim_by("room", 1.0).unwrap_err();
+    assert_eq!(rig.control.state().learned, []);
+    let learned = Learned {
+        plugin: PluginId {
+            insert: InsertId {
+                at: Place::Strip("voice".into()),
+                nth: 0,
+            },
+            plugin: 0,
+        },
+        from: String::new(),
+        at: 1,
+        lufs: None,
+    };
+    rig.control.know_learned(vec![learned.clone()]);
+    assert_eq!(rig.control.state().learned, [learned]);
 }
 
 #[test]
@@ -1057,10 +1096,55 @@ fn every_place_of_a_path_can_be_heard_and_tells_its_level() {
     let error = rig.control.listen(nowhere).unwrap_err().to_string();
     assert!(error.contains("behind 3 inserts of the strip \"voice\""));
 
-    let _ = rig.control.take_peaks();
+    // Before all of them and behind them, and at the level they are told.
+    let hears = |rig: &mut Rig, to: Listen, db: Option<f64>, wanted: f64| {
+        rig.control.listen(to.clone()).unwrap();
+        if let Some(db) = db {
+            rig.control.level_ears(db);
+        }
+        let end = rig.at + 2_304;
+        rig.run(end, &sound);
+        let heard = rig.phones();
+        assert!((heard[0] - wanted).abs() < 1e-5, "{to:?}: {heard:?}");
+    };
+    let alike = |behind| Listen::Alike {
+        at: voice(),
+        behind,
+    };
+    let half = 20.0 * 0.5_f64.log10();
+    hears(&mut rig, alike(false), None, 0.0625);
+    hears(&mut rig, alike(true), Some(half), 0.125);
+    // It is held until another level is told, and nothing is made louder.
+    hears(&mut rig, alike(true), None, 0.125);
+    hears(&mut rig, alike(true), Some(half + 0.05), 0.125);
+    hears(&mut rig, alike(true), Some(6.0), 0.25);
+    hears(&mut rig, alike(true), Some(half), 0.125);
+    // Everywhere else it is as loud as it is.
+    let inside = Listen::Inside {
+        at: voice(),
+        behind: 2,
+    };
+    hears(&mut rig, inside, Some(half), 0.25);
+    hears(&mut rig, alike(true), None, 0.25);
+    let of_source = Listen::Alike {
+        at: radio(),
+        behind: false,
+    };
+    rig.control.listen(of_source).unwrap_err();
+    // The devices of its source are a strip's first ones, whichever is chosen.
+    rig.control.choose("voice", "radio").unwrap();
+    hears(&mut rig, alike(false), None, 0.25);
+    rig.control.choose("voice", "cable").unwrap();
+    rig.control.listen(Listen::Stream).unwrap();
     let end = rig.at + 9_600;
     rig.run(end, &sound);
-    let told = rig.control.take_peaks().inserts;
+
+    let first = rig.control.take_peaks();
+    let end = rig.at + 9_600;
+    rig.run(end, &sound);
+    let told = rig.control.take_peaks();
+    assert_eq!(told.time - first.time, 9_600);
+    let (first, told) = (first.inserts, told.inserts);
     let order: Vec<_> = site.inserts().map(|(id, _)| (id.at, id.nth)).collect();
     let wanted = [
         (radio(), 0, 0.25, 0.5, 1.0),
@@ -1075,6 +1159,14 @@ fn every_place_of_a_path_can_be_heard_and_tells_its_level() {
         let is = [told.before[0], told.behind[1], told.lowest];
         for (is, wanted) in is.into_iter().zip([before, behind, lowest]) {
             assert!((is - wanted).abs() < 1e-5, "{order:?}: {told:?}");
+        }
+    }
+    // Both sides of every frame, squared.
+    for (first, told) in first.iter().zip(&told) {
+        for (side, level) in [told.before, told.behind].into_iter().enumerate() {
+            let strength = (told.energy[side] - first.energy[side]) / 9_600.0;
+            let wanted: f64 = level.iter().map(|level| level * level).sum();
+            assert!((strength / wanted - 1.0).abs() < 1e-3, "{side}: {told:?}");
         }
     }
     let after = rig.control.take_peaks().inserts;

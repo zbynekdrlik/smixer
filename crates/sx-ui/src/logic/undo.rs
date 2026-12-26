@@ -83,6 +83,8 @@ pub fn back(
         | Command::SaveTuning
         | Command::Compare { .. }
         | Command::UseSaved
+        | Command::Learn { .. }
+        | Command::EndLearning { .. }
         | Command::Window { .. }
         | Command::Power { .. }
         | Command::End => return None,

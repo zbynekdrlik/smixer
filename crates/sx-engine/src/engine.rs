@@ -63,6 +63,8 @@ pub(crate) struct Settings {
     pub strips: Vec<StripSettings>,
     pub submasters: Vec<f64>,
     pub listen: Tap,
+    /// For the headphones.
+    pub listen_gain: f64,
     pub plan: Plan,
     /// A whole tuning on its way.
     pub turn: Option<Turn>,
@@ -221,6 +223,9 @@ pub struct Engine {
     /// Where the headphones go next, once they are silent.
     pub(crate) listen_next: Tap,
     pub(crate) phones: Ramp,
+    /// How loud the headphones get what they listen to, and will.
+    pub(crate) level: Ramp,
+    pub(crate) level_next: f64,
     pub(crate) settings: triple_buffer::Output<Settings>,
     pub(crate) meters: Producer<f32>,
     /// The headphones for another thread, while it wants them.
@@ -283,6 +288,11 @@ fn highest([left, right]: [&[f64]; 2]) -> [f64; 2] {
     [left, right].map(|side| side.iter().fold(0.0, |peak: f64, x| peak.max(x.abs())))
 }
 
+/// The squares of all samples.
+fn energy(sides: [&[f64]; 2]) -> f64 {
+    sides.into_iter().flatten().map(|x| x * x).sum()
+}
+
 impl Source {
     /// Takes what counts for the next block, which is in the stream at `heard`.
     /// How late the source arrives comes back.
@@ -329,7 +339,9 @@ impl Around<'_> {
         self.listen(0, sound);
         let mut rest = latency(inserts);
         for (nth, (insert, said)) in inserts.iter_mut().zip(self.said).enumerate() {
+            let [before, behind] = &said.energy;
             said.before.add(highest(sound.first(frames)));
+            before.add(energy(sound.first(frames)));
             let key = key.map_or([&[][..], &[][..]], |key| key.first(frames));
             rest -= insert.latency() as i64;
             insert.heard_at(self.heard.saturating_add_signed(rest));
@@ -338,6 +350,7 @@ impl Around<'_> {
                 Shared::count(self.broken, 1);
             }
             said.behind.add(highest(sound.first(frames)));
+            behind.add(energy(sound.first(frames)));
             self.listen(nth + 1, sound);
         }
     }
@@ -412,6 +425,7 @@ impl Engine {
             submaster.gain.set(*gain);
         }
         self.listen_next = new.listen;
+        self.level_next = new.listen_gain;
         self.plan = new.plan;
     }
 
@@ -590,14 +604,17 @@ impl Engine {
             self.headphones.take(heard, frames);
         }
         amplify(self.headphones.first_mut(frames), &mut self.phones);
+        amplify(self.headphones.first_mut(frames), &mut self.level);
     }
 
     /// Takes the headphones to where they shall listen: down, over, up.
     fn turn_phones(&mut self) {
         if self.listen == self.listen_next {
             self.phones.set(1.0);
+            self.level.set(self.level_next);
         } else if self.phones.value() == 0.0 {
             self.listen = self.listen_next;
+            self.level.jump(self.level_next);
             self.phones.set(1.0);
         } else {
             self.phones.set(0.0);

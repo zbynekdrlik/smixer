@@ -170,6 +170,46 @@ p { color: var(--soft); }
 .lowers strong { width: 74px; text-align: right; }
 .meter { flex: 1; display: block; height: 8px; border-radius: 4px; background: var(--track); overflow: hidden; }
 .meter span { display: block; height: 100%; background: var(--yellow); transform-origin: right; }
+/* The mastering of a group */
+.master { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); grid-template-rows: auto auto auto auto auto; align-content: start; gap: 8px; overflow-y: auto; }
+.master .bar, .master .lessons, .master .cards, .about-cards { grid-column: 1 / -1; }
+.master .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; } .master .bar .alike { margin-left: auto; }
+.tabs { display: flex; flex-wrap: wrap; gap: 6px; }
+.tab { min-height: 44px; padding: 0 16px; border: 1px solid var(--line); border-left: 4px solid var(--c); border-radius: 9px; background: var(--section); font: 700 18px/1 var(--display); letter-spacing: .3px; }
+.tab:hover { background: var(--hi); } .tab.on { background: var(--c); border-color: var(--c); color: #0b0b12; }
+.alike { display: flex; align-items: center; gap: 6px; } .alike .phones { color: var(--faint); }
+.lessons { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; min-height: 48px; padding: 4px 8px 4px 14px; border-radius: 10px; background: var(--hi); box-shadow: inset 3px 0 0 var(--accent); font-size: 15px; }
+.lessons p { flex: 1 1 300px; } .lessons progress { flex: 0 1 220px; height: 8px; accent-color: var(--accent); }
+.master .pan { overflow: visible; } .master .pan h3 { min-height: 30px; }
+.in { display: grid; grid-template-columns: 116px 122px minmax(120px, 1fr) minmax(84px, auto) auto; align-items: center; gap: 10px; min-height: 44px; }
+.in + .in { border-top: 1px solid var(--line); padding-top: 8px; }
+.in .nm { min-height: 40px; margin: 0; } .in strong { padding-left: 11px; font: 700 15px/1 var(--display); letter-spacing: .4px; }
+.in.mut { --c: var(--faint); } .in.mut .strength { opacity: .5; }
+.late-by { padding: 0; border: 0; background: none; text-align: left; font-size: 14px; color: var(--muted); } .late-by b { font: 600 14px/1 var(--mono); color: var(--text); }
+button.late-by { min-height: 40px; } button.late-by:hover { text-decoration: underline; }
+.strength { display: flex; align-items: center; gap: 10px; } .strength b { flex: none; width: 58px; text-align: right; font: 600 15px/1 var(--mono); } .strength b.fine { color: var(--fine); }
+.strength small { color: var(--muted); }
+.strength .spring { flex: 1; } .card > .spring { flex: none; width: 100%; }
+.strength .spring, .card > .spring { height: 22px; border-radius: 6px; background: var(--track); }
+.mend { text-align: right; } .mend .auto { color: var(--fine); font: 700 14px/1 var(--display); letter-spacing: .4px; }
+.loud .scr { min-height: 130px; }
+.loud .before { stroke: var(--faint); stroke-width: 1.5; } .loud .behind { stroke: var(--c); }
+.legend { display: flex; align-items: center; gap: 6px; margin-left: auto; font: 600 13px/1 var(--ui); color: var(--muted); } .legend i { width: 18px; height: 3px; margin-left: 8px; border-radius: 2px; background: var(--faint); } .legend .behind { background: var(--c); }
+.four { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 0; }
+.four div { padding: 7px 10px; border-radius: 8px; background: var(--section); } .four dt { font-size: 13px; line-height: 1.2; color: var(--muted); }
+.four dd { margin: 3px 0 0; font: 700 25px/1 var(--display); font-variant-numeric: tabular-nums; white-space: nowrap; } .four dd.fine { color: var(--fine); } .four dd small { margin-left: 4px; font: 600 12px/1 var(--ui); color: var(--muted); }
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 8px; }
+.card { display: flex; flex-direction: column; gap: 9px; padding: 10px; border-radius: 12px; border-top: 3px solid var(--c); background: var(--bar); }
+.card.off { border-top-color: var(--line); } .card.off .shot, .card.off .lowers { opacity: .45; }
+.card header { display: flex; align-items: center; gap: 8px; } .card h3 { flex: 1; font: 700 20px/1.1 var(--display); } .card h3 small { display: block; margin-top: 2px; font: 600 13px/1.2 var(--ui); color: var(--muted); }
+.shot { position: relative; display: flex; align-items: center; justify-content: center; height: 170px; padding: 0; border: 1px solid var(--line); border-radius: 9px; background: var(--track); overflow: hidden; } .shot:hover:enabled { border-color: var(--c); }
+.shot img { width: 100%; height: 100%; object-fit: contain; } .shot img[hidden] { display: none; } .shot.over img, .shot.over span { opacity: .3; } .shot em { position: absolute; inset: auto 0 0; padding: 6px 10px; background: rgba(7, 7, 12, .8); font: 600 13px/1.2 var(--ui); color: var(--yellow); }
+.shot span { padding: 0 16px; font-size: 14px; color: var(--muted); }
+.card p { font-size: 14.5px; line-height: 1.4; } .card .learned { flex: 1; } .card .learned.warns { color: var(--yellow); }
+.lesson { padding: 8px 10px; border-radius: 8px; background: var(--hi); } .lesson.bad { box-shadow: inset 3px 0 0 var(--red); }
+.lesson ul { max-height: 132px; margin-top: 4px; overflow-y: auto; } .lesson li { font-size: 13.5px; line-height: 1.5; color: var(--muted); overflow-wrap: anywhere; } .lesson li span { margin-right: 8px; color: var(--soft); } .lesson li b { color: var(--text); }
+.about-cards { padding: 0 4px; font-size: 14px; color: var(--muted); }
+
 /* A plug-in's own window over the page */
 .window { position: fixed; inset: 0; z-index: 5; display: flex; flex-direction: column; gap: 8px; padding: 8px; background: var(--bg); }
 .window header, .window footer { display: flex; align-items: center; gap: 10px; min-height: 48px; background: var(--bar); border-radius: 10px; padding: 4px 6px 4px 14px; }
@@ -196,6 +236,7 @@ p { color: var(--soft); }
   .about { display: none; }
   .one { grid-template-columns: 150px minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; }
   .why { grid-column: 1 / -1; }
+  .master { grid-template-columns: minmax(0, 1fr); }
 }
 /* A phone: who comes too weak or too strong, and the key that mends it. */
 @media (max-width: 700px) {
@@ -213,6 +254,10 @@ p { color: var(--soft); }
   .row { width: 100%; }
   .one, .engine { display: flex; flex-direction: column; }
   .engine { align-items: stretch; }
+  .master { display: flex; flex-direction: column; overflow: visible; }
+  .master .bar .alike { margin-left: 0; } .cards { grid-template-columns: minmax(0, 1fr); }
+  .in { grid-template-columns: minmax(0, 1fr) auto; } .in .strength { grid-column: 1 / -1; } .four { grid-template-columns: 1fr 1fr; }
+  .loud .scr { height: 160px; }
   .pan { overflow: visible; } .gain { order: 1; } .why { order: 2; }
   .gain .ws-fader { flex: none; height: 300px; } .st { min-width: 128px; } .turns { grid-template-columns: 1fr; }
   .scr { flex: none; height: 240px; } .tag span:nth-child(2), .levels i:last-child { display: none; }

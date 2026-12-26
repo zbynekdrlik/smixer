@@ -20,6 +20,11 @@ impl Pace {
         }
     }
 
+    /// From now on at most so many a second.
+    pub fn at_most(&mut self, per_second: u32) {
+        self.gap = Self::new(per_second).gap;
+    }
+
     /// The least time between two pictures.
     #[must_use]
     pub fn gap(&self) -> Duration {
@@ -92,6 +97,17 @@ mod tests {
         assert_eq!(pace.wait(start + ms(30)), ms(70));
         assert_eq!(pace.wait(start + ms(100)), ms(0));
         assert_eq!(pace.wait(start + ms(5000)), ms(0));
+    }
+
+    #[test]
+    fn the_pace_can_change() {
+        let start = Instant::now();
+        let mut pace = Pace::new(10);
+        pace.taken(start);
+        pace.at_most(1);
+        assert_eq!(pace.wait(start), ms(1000));
+        pace.at_most(20);
+        assert_eq!(pace.wait(start), ms(50));
     }
 
     #[test]
