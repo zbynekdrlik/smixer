@@ -6,6 +6,9 @@ use sx_proto::{AUTO_DB, HEARD_S, HISTORY_S, POINT_LUFS, SILENCE_DB, SPILL_LU, TR
 
 /// So near to its point a sound is as it should be, in LU, as in fohmixer.
 pub const FINE: f64 = 1.0;
+/// How loud the stream is meant to be, in LUFS: as loud as the video service
+/// plays it, and the target that fohmixer's page has for it.
+pub const TARGET_LUFS: f64 = -14.0;
 /// From here on AUTO adds all it may, as the page rounds it, in dB.
 const AT_END_DB: f64 = AUTO_DB - 0.05;
 /// The spring's room below the point and above it, in LU.
@@ -99,6 +102,12 @@ pub fn now(input: &Input) -> String {
         Some(now) => number(now),
         None => format!("<{}", number(POINT_LUFS.0)),
     }
+}
+
+/// Whether the stream is as loud as it is meant to be, as the page rounds it.
+#[must_use]
+pub fn on_target(loud: f64) -> bool {
+    (tenth(loud) - TARGET_LUFS).abs() <= FINE
 }
 
 /// To a tenth: nobody hears less.
@@ -368,6 +377,21 @@ mod tests {
         assert_eq!(of(&long), Some(-18.0));
         long.push(None);
         assert_eq!(of(&long), None);
+    }
+
+    #[test]
+    fn the_stream_is_on_its_target_within_a_unit_of_it() {
+        for (loud, on) in [
+            (-14.0, true),
+            (-15.04, true),
+            (-15.06, false),
+            (-12.96, true),
+            (-12.94, false),
+            (-21.1, false),
+            (14.0, false),
+        ] {
+            assert_eq!(on_target(loud), on, "{loud}");
+        }
     }
 
     #[test]

@@ -105,7 +105,7 @@ p { color: var(--soft); }
 
 .stream { grid-column: 4; grid-row: 1 / 4; display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 9px 8px; background: var(--section); border-left: 2px solid var(--green); }
 .stream > b { font: 700 18px/1 var(--display); letter-spacing: .5px; }
-.lufs { font: 700 36px/1 var(--display); color: var(--fine); font-variant-numeric: tabular-nums; }
+.lufs { font: 700 36px/1 var(--display); font-variant-numeric: tabular-nums; } .lufs.fine { color: var(--fine); }
 .stream small { font: 600 12.5px/1.2 var(--ui); color: var(--muted); text-align: center; }
 .stream .ws-key { width: 100%; padding: 0 4px; }
 .pair { display: flex; justify-content: space-between; width: 100%; font-size: 13px; color: var(--muted); }
