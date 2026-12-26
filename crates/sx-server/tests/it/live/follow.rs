@@ -1,4 +1,5 @@
-//! Beside Live: what is done to its faders is done here too.
+//! Beside Live: what is done to its faders is done here too, or the other way
+//! round while a hub is here.
 
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 
@@ -7,7 +8,7 @@ use sx_proto::{Command, Fader};
 use tokio_tungstenite::tungstenite::protocol::WebSocket;
 use tokio_tungstenite::tungstenite::{Message, accept};
 
-use super::{begin, desk};
+use super::{Hub, begin, desk};
 use crate::engine::Engine;
 use crate::http::get;
 use crate::{BOUND, free_port, until};
@@ -80,6 +81,49 @@ impl Listener {
         self.say(&json!({ "event": "values", "data": items }));
     }
 
+    /// What it is given next: the targets, the properties and the values. It
+    /// waits for the answer.
+    fn given(&mut self) -> Vec<(String, String, Value)> {
+        let message = loop {
+            if let Message::Text(text) = self.0.read().unwrap() {
+                break serde_json::from_str::<Value>(&text).unwrap();
+            }
+        };
+        let given = message["commands"].as_array().unwrap().iter().map(|it| {
+            assert_eq!(it["name"], "set_prop");
+            let text = |value: &Value| value.as_str().unwrap().to_owned();
+            let args = &it["args"];
+            (
+                text(&it["target"]),
+                text(&args["prop"]),
+                args["value"].clone(),
+            )
+        });
+        given.collect()
+    }
+
+    /// Takes what it was given, and tells it as every change.
+    fn take(&mut self, given: &[(String, String, Value)]) {
+        let items = given.iter().map(|(target, property, value)| {
+            // It keeps fewer digits.
+            let value = value.as_f64().map_or(value.clone(), |v| (v as f32).into());
+            json!({ "key": format!("{target}.{property}"), "value": value })
+        });
+        let done = vec![json!({ "ok": true, "data": null }); given.len()];
+        self.tell(&items.collect());
+        self.say(&json!({ "event": "result", "uuid": "lead", "data": done }));
+    }
+
+    /// The same, when it has to be exactly this.
+    fn takes(&mut self, expected: &[(&str, &str, Value)]) {
+        let given = self.given();
+        let is = given
+            .iter()
+            .map(|(at, name, value)| (&**at, &**name, value.clone()));
+        assert_eq!(is.collect::<Vec<_>>(), expected);
+        self.take(&given);
+    }
+
     /// Waits until it has taken everything that was said.
     fn settled(&mut self) {
         self.0.send(Message::Ping("all".into())).unwrap();
@@ -96,15 +140,40 @@ fn hand() -> Fader {
     Fader::Strip("hand-1".into())
 }
 
+/// What the engine was asked for because of Live.
+fn asked_by_live(engine: &Engine) -> Vec<Command> {
+    let asked = engine.asked().into_iter();
+    let by_live = asked.filter(|(by, _)| by == "Live");
+    by_live.map(|(_, command)| command).collect()
+}
+
 /// Waits until the engine was asked for as many things as these, and compares.
 fn asked(engine: &Engine, expected: &[Command]) {
     let asked = until("the engine is asked", || {
-        let asked = engine.asked();
+        let asked = asked_by_live(engine);
         (asked.len() >= expected.len()).then_some(asked)
     });
-    assert!(asked.iter().all(|(by, _)| by == "Live"), "{asked:?}");
-    let asked: Vec<_> = asked.into_iter().map(|(_, command)| command).collect();
     assert_eq!(asked, expected);
+}
+
+fn mute(muted: bool) -> Command {
+    Command::Mute { of: hand(), muted }
+}
+
+fn fader(db: f64) -> Command {
+    Command::Fader { of: hand(), db }
+}
+
+fn pan(pan: f64) -> Command {
+    let strip = "hand-1".into();
+    Command::Pan { strip, pan }
+}
+
+/// Waits until the server knows whether the engine mixes.
+fn is(server: &crate::Server, state: &str) {
+    until("the server knows the engine's state", || {
+        (get(server.address, "/api/status").json()["state"] == state).then_some(())
+    });
 }
 
 #[test]
@@ -123,13 +192,7 @@ fn the_faders_go_with_those_of_live() {
     ]);
     let hands = HANDS_VOLUME.split_once(" mixer").unwrap().0;
     assert_eq!(targets, [HAND_VOLUME, HAND_PAN, HAND, HANDS_VOLUME, hands]);
-    let mute = |muted| Command::Mute { of: hand(), muted };
-    let fader = |db| Command::Fader { of: hand(), db };
-    let pan = Command::Pan {
-        strip: "hand-1".into(),
-        pan: -0.5,
-    };
-    let mut done = vec![fader(0.0), pan.clone(), mute(true)];
+    let mut done = vec![fader(0.0), pan(-0.5), mute(true)];
     asked(&engine, &done);
 
     // One change after the other, among others that nobody asked for.
@@ -143,7 +206,7 @@ fn the_faders_go_with_those_of_live() {
 
     // An engine that was away is told everything as it is now.
     engine.cut();
-    done.extend([fader(-10.0), pan.clone(), mute(false)]);
+    done.extend([fader(-10.0), pan(-0.5), mute(false)]);
     asked(&engine, &done);
 
     // So it is when Live was away.
@@ -196,15 +259,10 @@ fn smixer_does_not_follow_a_smixer() {
 fn an_engine_that_is_switched_on_gets_the_faders_of_live() {
     let (script, port) = Script::start();
     let (engine, server, _) = begin(&format!("follow = {port}"));
-    let is = |state: &str| {
-        until("the server knows the engine's state", || {
-            (get(server.address, "/api/status").json()["state"] == state).then_some(())
-        });
-    };
-    is("on");
+    is(&server, "on");
     // So it is while its plug-ins are loaded too: it refuses everything.
     engine.change(|now| now.power = false);
-    is("off");
+    is(&server, "off");
     let mut live = script.greet("12.2.5");
     live.answer(&[(HANDS_VOLUME, "value", json!(0.0))]);
     live.tell(&json!([{ "key": format!("{HANDS_VOLUME}.value"), "value": 1.0 }]));
@@ -275,5 +333,122 @@ fn a_live_that_says_nothing_any_more_is_looked_for_again() {
     let (_engine, _server, _) = begin(&format!("follow = {port}"));
     let mut live = script.greet("12.2.5");
     live.answer(&[(HAND, "mute", json!(true))]);
+    script.greet("12.2.5");
+}
+
+/// How the hand stands in Live.
+fn stands(volume: f64, pan: f64, muted: bool) -> [(&'static str, &'static str, Value); 3] {
+    [
+        (HAND_VOLUME, "value", volume.into()),
+        (HAND_PAN, "value", pan.into()),
+        (HAND, "mute", muted.into()),
+    ]
+}
+
+#[test]
+fn live_goes_with_smixer_while_a_hub_is_here() {
+    let (script, port) = Script::start();
+    let (engine, server, hubs) = begin(&format!("follow = {port}"));
+    is(&server, "on");
+    let mut live = script.greet("12.2.5");
+    live.answer(&stands(0.85, 0.0, false));
+    let mut done = vec![fader(0.0), pan(0.0), mute(false)];
+    asked(&engine, &done);
+
+    // Somebody at smixer's own page. Live is given it when the hub comes.
+    engine.change(|now| now.state.strips.get_mut("hand-1").unwrap().muted = true);
+    let (mut hub, _) = Hub::there(hubs);
+    let given = live.given();
+    assert_eq!(given, [(HAND.into(), "mute".into(), json!(true))]);
+    // While it is busy with that, a fader moves on. It gets the last place, in
+    // its own numbers, and nothing of a fader that it does not have.
+    hub.set(HANDS_VOLUME, "value", json!(0.2));
+    hub.set(HAND_VOLUME, "value", json!(0.3));
+    hub.set(HAND_VOLUME, "value", json!(0.390_123_456));
+    live.take(&given);
+    live.takes(&[(HAND_VOLUME, "value", json!(0.390_123_456))]);
+
+    // What somebody does in Live now is not done here, and not undone there.
+    live.tell(&json!([{ "key": format!("{HAND}.mute"), "value": false }]));
+    live.settled();
+    hub.set(HAND_PAN, "value", json!(-0.5));
+    let given = live.given();
+    assert_eq!(given, [(HAND_PAN.into(), "value".into(), json!(-0.5))]);
+    // What it does not take is not tried for ever.
+    let no = json!({ "ok": false, "error": "live error", "errorType": "RuntimeError" });
+    live.say(&json!({ "event": "result", "uuid": "lead", "data": [no] }));
+    hub.set(HAND_PAN, "value", json!(0.25));
+    live.takes(&[(HAND_PAN, "value", json!(0.25))]);
+    asked(&engine, &done);
+
+    // The hub is at Live again.
+    drop(hub);
+    until("Live leads", || {
+        live.tell(&json!([{ "key": format!("{HAND_VOLUME}.value"), "value": 0.6 }]));
+        live.settled();
+        (asked_by_live(&engine).len() > done.len()).then_some(())
+    });
+    done.push(fader(-10.0));
+    asked(&engine, &done);
+}
+
+#[test]
+fn a_live_that_comes_back_is_given_the_faders_of_smixer() {
+    let (script, port) = Script::start();
+    let (engine, server, hubs) = begin(&format!("follow = {port}"));
+    is(&server, "on");
+    let (mut hub, _) = Hub::there(hubs);
+    hub.set(HAND_VOLUME, "value", json!(0.6));
+    hub.set(HAND, "mute", json!(true));
+    // With what the file of its set says.
+    for _ in 0..2 {
+        let mut live = script.greet("12.2.5");
+        live.answer(&stands(0.85, 0.0, false));
+        live.takes(&[
+            (HAND_VOLUME, "value", json!(0.6)),
+            (HAND, "mute", json!(true)),
+        ]);
+    }
+    asked(&engine, &[]);
+}
+
+#[test]
+fn an_engine_that_begins_to_mix_takes_the_faders_of_live_first() {
+    let (script, port) = Script::start();
+    let (engine, server, hubs) = begin(&format!("follow = {port}"));
+    is(&server, "on");
+    engine.change(|now| now.power = false);
+    is(&server, "off");
+    let mut live = script.greet("12.2.5");
+    live.answer(&stands(0.6, 0.0, true));
+    live.settled();
+    // The hub waits for it.
+    engine.change(|now| now.power = true);
+    let (mut hub, _) = Hub::there(hubs);
+    asked(&engine, &[fader(-10.0), pan(0.0), mute(true)]);
+    hub.set(HAND_PAN, "value", json!(0.5));
+    // Nothing of what the engine had kept.
+    live.takes(&[(HAND_PAN, "value", json!(0.5))]);
+    assert_eq!(hub.get(HAND_VOLUME, "value"), 0.6);
+}
+
+#[test]
+fn a_live_that_takes_nothing_is_looked_for_again() {
+    let (script, port) = Script::start();
+    let (engine, server, hubs) = begin(&format!("follow = {port}"));
+    is(&server, "on");
+    let mut live = script.greet("12.2.5");
+    live.answer(&stands(0.85, 0.0, false));
+    asked(&engine, &[fader(0.0), pan(0.0), mute(false)]);
+    let (mut hub, _) = Hub::there(hubs);
+    hub.set(HAND, "mute", json!(true));
+    assert_eq!(live.given().len(), 1);
+    // Its script goes on telling that it is there.
+    std::thread::spawn(move || {
+        let beat = json!({ "event": "heartbeat", "data": { "main_tick_age_ms": 9_999.0 } });
+        while live.0.send(Message::text(beat.to_string())).is_ok() {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    });
     script.greet("12.2.5");
 }
