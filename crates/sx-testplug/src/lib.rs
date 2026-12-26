@@ -39,6 +39,10 @@ const SAYS: Duration = Duration::from_millis(20);
 /// also change the gain.
 pub const WINDOW: &str = "SX_TESTPLUG_WINDOW";
 
+/// With this variable the plug-in's window is as on a screen that draws at so
+/// many percent, whatever the screen of the computer does.
+pub const SCREEN: &str = "SX_TESTPLUG_SCREEN";
+
 /// A sample at which the plug-in takes `milliseconds` longer, up to 999.
 #[must_use]
 pub fn stall(milliseconds: u16) -> f64 {

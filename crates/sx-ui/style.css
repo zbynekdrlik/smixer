@@ -49,12 +49,17 @@ p { color: var(--soft); }
 .nm:hover { background: var(--hi); }
 .nm small { display: block; font: 700 11.5px/1 var(--display); letter-spacing: .3px; color: var(--mute); }
 .nm small.no { color: var(--yellow); }
-.row.mut .nm { display: flex; align-items: center; justify-content: space-between; gap: 6px; width: 150px; z-index: 1; border-color: transparent; border-left-color: var(--line); background: none; color: var(--faint); white-space: nowrap; }
-.gauge { position: relative; display: flex; align-items: center; margin: -2px 0; padding: 0; border: 0; background: none; }
-.num { width: 62px; font: 600 14px/1 var(--mono); text-align: right; }
+.row.mut .nm { border-color: transparent; border-left-color: var(--line); background: none; color: var(--faint); white-space: nowrap; }
+.row .off { position: absolute; right: 4px; top: 50%; width: 50px; transform: translateY(-50%); text-align: center; font: 700 12.5px/1 var(--display); letter-spacing: .3px; color: var(--mute); }
+.gauge { position: relative; display: flex; align-items: stretch; margin: -2px 0; padding: 0; border: 0; background: none; }
+.num { flex: none; align-self: center; width: 62px; font: 600 14px/1 var(--mono); text-align: right; }
 .num.fine { color: var(--fine); }
-.row.mut .num { width: 112px; color: var(--faint); font-size: 12.5px; }
-.gauge .spring { position: absolute; left: 70px; right: 58px; width: calc(100% - 128px); height: 100%; }
+.row.mut .num { color: var(--faint); font-size: 12.5px; }
+/* What comes in, and where it lies against the point when there is one. */
+.lane { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 2px; margin: 0 58px 0 8px; padding: 3px 0; }
+.lane .spring { flex: 1 1 0px; height: 0; width: 100%; }
+.lane .ws-level { flex: none; height: 10px; }
+.row.mut .lane { opacity: .6; }
 .spring .zone, .scr .zone { fill: var(--fine); opacity: .12; }
 .spring line, .spring polyline, .scr line, .scr path, .ways line, .ways polyline { fill: none; vector-effect: non-scaling-stroke; }
 .spring .grid, .scr .grid { stroke: #22223a; }

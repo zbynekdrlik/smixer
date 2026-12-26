@@ -2,7 +2,7 @@
 
 use std::collections::VecDeque;
 
-use sx_proto::{AUTO_DB, HEARD_S, HISTORY_S, POINT_LUFS, SILENCE_DB, SPILL_LU, TRIM_DB};
+use sx_proto::{AUTO_DB, HEARD_S, HISTORY_S, POINT_LUFS, SILENCE_DB, SPILL_LU, TRIM_DB, Values};
 
 /// So near to its point a sound is as it should be, in LU, as in fohmixer.
 pub const FINE: f64 = 1.0;
@@ -137,6 +137,17 @@ pub fn is_silent(history: &VecDeque<Option<f32>>) -> bool {
     history.iter().all(Option::is_none)
 }
 
+/// The louder side of what the source `source` of the strip `strip` brings, in
+/// dB: behind its trim, before the devices, the fader and the mute.
+#[must_use]
+pub fn arriving(values: &Values, strip: usize, source: usize) -> f64 {
+    let sides = values.strips.get(strip);
+    let sides = sides.and_then(|strip| strip.sources.get(source));
+    // Of a mixer that is off nothing is told.
+    let [left, right] = sides.copied().unwrap_or([SILENCE_DB; 2]);
+    f64::from(left.max(right))
+}
+
 /// A loudness as it is told; nothing for silence.
 #[must_use]
 pub fn told(lufs: Option<f32>) -> Option<f64> {
@@ -237,6 +248,25 @@ mod tests {
             point,
             auto: None,
             untold: false,
+        }
+    }
+
+    #[test]
+    fn what_comes_in_is_the_louder_side_of_that_source() {
+        let sources = vec![[-30.0, -18.5], [-6.0, -50.0]];
+        let strip = sx_proto::StripValues {
+            sources,
+            ..Default::default()
+        };
+        let values = Values {
+            strips: vec![Default::default(), strip],
+            ..Default::default()
+        };
+        assert_eq!(arriving(&values, 1, 0), -18.5);
+        assert_eq!(arriving(&values, 1, 1), -6.0);
+        // Nothing is told: that is silence and not full scale.
+        for (strip, source) in [(1, 2), (0, 0), (2, 0)] {
+            assert_eq!(arriving(&values, strip, source), -120.0);
         }
     }
 
