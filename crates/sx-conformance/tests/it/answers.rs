@@ -392,7 +392,7 @@ fn both_have_the_same_faders_whoever_has_the_hub() {
                 && is(&state["submasters"]["hands"], hands)
                 && (hand["pan"].as_f64().unwrap() - pan).abs() < 1e-6
                 && hand["muted"] == muted
-                && state["submasters"]["ambience"]["fader_db"] == 0.0
+                && state["submasters"]["room"]["fader_db"] == 0.0
         });
     };
     stands(0.42, 0.85, 0.0, true);
