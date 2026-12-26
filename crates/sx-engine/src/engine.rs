@@ -283,6 +283,11 @@ fn highest([left, right]: [&[f64]; 2]) -> [f64; 2] {
     [left, right].map(|side| side.iter().fold(0.0, |peak: f64, x| peak.max(x.abs())))
 }
 
+/// The squares of all samples.
+fn energy(sides: [&[f64]; 2]) -> f64 {
+    sides.into_iter().flatten().map(|x| x * x).sum()
+}
+
 impl Source {
     /// Takes what counts for the next block, which is in the stream at `heard`.
     /// How late the source arrives comes back.
@@ -329,7 +334,9 @@ impl Around<'_> {
         self.listen(0, sound);
         let mut rest = latency(inserts);
         for (nth, (insert, said)) in inserts.iter_mut().zip(self.said).enumerate() {
+            let [before, behind] = &said.energy;
             said.before.add(highest(sound.first(frames)));
+            before.add(energy(sound.first(frames)));
             let key = key.map_or([&[][..], &[][..]], |key| key.first(frames));
             rest -= insert.latency() as i64;
             insert.heard_at(self.heard.saturating_add_signed(rest));
@@ -338,6 +345,7 @@ impl Around<'_> {
                 Shared::count(self.broken, 1);
             }
             said.behind.add(highest(sound.first(frames)));
+            behind.add(energy(sound.first(frames)));
             self.listen(nth + 1, sound);
         }
     }

@@ -15,6 +15,7 @@ use sx_proto::InsertId;
 use crate::hand::{self, Hand};
 use crate::phones::{Hearing, Phones};
 use crate::site::SiteFile;
+use crate::turns::Turns;
 
 /// The longest block the mixer computes at once.
 pub(crate) const BLOCK: usize = 1_024;
@@ -47,6 +48,8 @@ pub struct Running {
     pub device: Device,
     /// The chains in the order of the site.
     pub chains: Vec<Hand>,
+    /// What each insert of the site turns down, for the chains.
+    pub turns: Vec<Option<(usize, Turns)>>,
     /// The headphones for whoever listens away from this computer.
     _hearing: Option<Hearing>,
     network: Option<NetworkTime>,
@@ -117,7 +120,12 @@ impl Running {
         let (engine, mut control, loudness) = build(&site.mixer, state, on, &mut maker)?;
         let device = sx_dante::start(&site.dante, engine)?;
         let hearing = control.take_ears().and_then(|ears| phones.start(ears));
+        let turns = site.mixer.inserts().map(|(id, _)| {
+            let chain = chains.iter().position(|chain| chain.id == id);
+            chain.map(|chain| (chain, Turns::default()))
+        });
         Ok(Self {
+            turns: turns.collect(),
             control,
             loudness,
             device,

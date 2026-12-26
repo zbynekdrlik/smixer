@@ -1095,10 +1095,12 @@ fn every_place_of_a_path_can_be_heard_and_tells_its_level() {
     let error = rig.control.listen(nowhere).unwrap_err().to_string();
     assert!(error.contains("behind 3 inserts of the strip \"voice\""));
 
-    let _ = rig.control.take_peaks();
+    let first = rig.control.take_peaks();
     let end = rig.at + 9_600;
     rig.run(end, &sound);
-    let told = rig.control.take_peaks().inserts;
+    let told = rig.control.take_peaks();
+    assert_eq!(told.time - first.time, 9_600);
+    let (first, told) = (first.inserts, told.inserts);
     let order: Vec<_> = site.inserts().map(|(id, _)| (id.at, id.nth)).collect();
     let wanted = [
         (radio(), 0, 0.25, 0.5, 1.0),
@@ -1113,6 +1115,14 @@ fn every_place_of_a_path_can_be_heard_and_tells_its_level() {
         let is = [told.before[0], told.behind[1], told.lowest];
         for (is, wanted) in is.into_iter().zip([before, behind, lowest]) {
             assert!((is - wanted).abs() < 1e-5, "{order:?}: {told:?}");
+        }
+    }
+    // Both sides of every frame, squared.
+    for (first, told) in first.iter().zip(&told) {
+        for (side, level) in [told.before, told.behind].into_iter().enumerate() {
+            let strength = (told.energy[side] - first.energy[side]) / 9_600.0;
+            let wanted: f64 = level.iter().map(|level| level * level).sum();
+            assert!((strength / wanted - 1.0).abs() < 1e-3, "{side}: {told:?}");
         }
     }
     let after = rig.control.take_peaks().inserts;

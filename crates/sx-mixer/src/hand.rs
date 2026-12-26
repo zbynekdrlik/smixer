@@ -293,6 +293,11 @@ impl Hand {
         self.ask(Ask::Enough);
     }
 
+    /// Frames that those that are heard add.
+    pub fn latency(&self) -> u64 {
+        lock(&self.known).status.latency as u64
+    }
+
     /// Whether this plug-in is there and has a switch with which it learns.
     pub fn can_learn(&self, plugin: usize) -> bool {
         let known = lock(&self.known);

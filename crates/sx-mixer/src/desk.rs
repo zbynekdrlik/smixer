@@ -1215,6 +1215,11 @@ fn values(running: &mut Running, holds: bool) -> Values {
         control.hold_inputs(&loud.strip_inputs, VALUES.as_secs_f64());
     }
     let mut added = running.control.auto_db().into_iter();
+    let (rate, chains) = (running.control.site().rate, &running.chains);
+    let turns = running.turns.iter_mut().map(|turns| {
+        let (chain, turns) = turns.as_mut()?;
+        Some((turns, chains.get(*chain)?.latency()))
+    });
     let mut strips = loud.strips.into_iter().zip(loud.strip_inputs);
     let mut submasters = loud.submasters.into_iter().zip(loud.submaster_inputs);
     Values {
@@ -1241,11 +1246,17 @@ fn values(running: &mut Running, holds: bool) -> Values {
             true_peak: tenth(loud.stream.true_peak),
             limiter_db: level(peaks.limiter).min(0.0),
         },
-        inserts: (peaks.inserts.into_iter())
-            .map(|insert| InsertValues {
+        inserts: (peaks.inserts.into_iter().zip(turns))
+            .map(|(insert, turns)| InsertValues {
                 before: insert.before.map(level),
                 behind: insert.behind.map(level),
-                lowers_db: level(insert.lowest).min(0.0),
+                lowers_db: match turns {
+                    None => level(insert.lowest).min(0.0),
+                    Some((turns, latency)) => {
+                        let db = turns.look(rate, peaks.time, insert.energy, latency);
+                        tenth(Some(db)).unwrap_or_default()
+                    }
+                },
             })
             .collect(),
     }

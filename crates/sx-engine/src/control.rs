@@ -13,7 +13,7 @@ use crate::ears::Ears;
 use crate::engine::{Path, Plan, Settings, SourceSettings, StripSettings, Tap, Turn};
 use crate::loudness::Loud;
 use crate::played::DeviceHand;
-use crate::shared::{InsertShared, Shared};
+use crate::shared::{InsertShared, Shared, Sum};
 use crate::site::{Site, SiteError, SourceSite, StripSite, within};
 use crate::state::{as_set, fader, fader_db};
 use crate::{Surroundings, frames, look_ahead};
@@ -77,6 +77,8 @@ pub struct Peaks {
     pub stream: [f64; 2],
     /// The lowest gain of the safety limiter; one when it did nothing.
     pub limiter: f64,
+    /// The media time up to which all of this is, in frames.
+    pub time: u64,
 }
 
 /// The highest levels at an insert.
@@ -87,6 +89,9 @@ pub struct InsertPeaks {
     /// The lowest gain of a device of ours, without what it changes the level
     /// by behind that; one for plug-ins.
     pub lowest: f64,
+    /// The squares of all samples of both sides so far, before it and behind
+    /// it.
+    pub energy: [f64; 2],
 }
 
 /// How the mixer runs.
@@ -822,6 +827,7 @@ impl Control {
             submasters_before: submasters.iter().map(|s| s.levels.before.take()).collect(),
             stream: self.shared.stream.take(),
             limiter: self.shared.limiter.take(),
+            time: self.shared.time.load(Relaxed),
         }
     }
 
@@ -857,6 +863,7 @@ fn at(insert: &InsertShared) -> InsertPeaks {
         before: insert.before.take(),
         behind: insert.behind.take(),
         lowest: insert.lowest.take(),
+        energy: insert.energy.each_ref().map(Sum::get),
     }
 }
 

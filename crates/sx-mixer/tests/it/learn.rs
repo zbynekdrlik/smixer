@@ -1,7 +1,8 @@
 //! Plug-ins that learn beside the sound.
 
 use sx_proto::{
-    Command, Fader, InsertId, LessonState, LessonStatus, Place, PluginId, Status, TuningStatus,
+    Command, Fader, FromEngine, InsertId, LessonState, LessonStatus, Place, PluginId, Status,
+    TuningStatus,
 };
 
 use crate::client::Client;
@@ -45,6 +46,16 @@ fn until(client: &mut Client, wanted: &[LessonState]) -> Status {
 
 fn tuning(client: &mut Client, wanted: impl Fn(&TuningStatus) -> bool) {
     client.status(|status| wanted(status.tuning.as_ref().unwrap()));
+}
+
+/// Waits until the chain is told to turn down by so much.
+fn lowers(client: &mut Client, wanted: f32) {
+    client.wait(|message| match message {
+        FromEngine::Values(values) => {
+            ((values.inserts[0].lowers_db - wanted).abs() < 0.3).then_some(())
+        }
+        _ => None,
+    });
 }
 
 fn point(client: &Client) -> Option<f64> {
@@ -97,6 +108,12 @@ fn plug_ins_learn_beside_the_sound_and_what_they_learned_is_the_saved_tuning() {
     // Nobody heard anything of it.
     assert!(told.chains[0].plugins.iter().all(|it| it.learned.is_none()));
     assert_eq!(point(client), None);
+    // They take 12 dB more away than those of now, and that is told.
+    lowers(client, 0.0);
+    client.ask(compare(true)).unwrap();
+    lowers(client, -12.0);
+    client.ask(compare(false)).unwrap();
+    lowers(client, 0.0);
     stage.hum(0.0);
     hears(stage, HALVES);
 
