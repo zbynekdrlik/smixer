@@ -218,3 +218,7 @@ begins with how the faders were:
 A list that does not fit the site or the recording is refused before anything is
 computed; only a source later than its plug-ins and the place of the faders
 (`faders_ahead_ms` in the site) leave room for is found on the way.
+
+`--limiter hands:4.5:-1` puts astack's limiter in the place of the last plug-in of
+the submaster `hands`, 4.5 dB louder in front of it and with its ceiling at -1 dB.
+So it can be heard beside the plug-in; the live mixer does not have it.

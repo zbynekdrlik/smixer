@@ -7,7 +7,7 @@ use std::process::ExitCode;
 
 use clap::Parser;
 use sx_mixer::SiteFile;
-use sx_mixer::render::{Plan, Rendered, render};
+use sx_mixer::render::{OwnLimiter, Plan, Rendered, render};
 
 #[derive(Parser)]
 #[command(
@@ -29,6 +29,10 @@ struct Cli {
     /// in the order of time; all else stays as it is in the settings
     #[arg(long)]
     moves: Option<PathBuf>,
+    /// astack's limiter in the place of a submaster's last plug-in, to be heard
+    /// beside it: <submaster>:<gain in front of it, dB>:<its ceiling, dB>
+    #[arg(long = "limiter", allow_hyphen_values = true)]
+    limiters: Vec<OwnLimiter>,
     /// The folder the two sides of the stream are written into
     #[arg(long)]
     out: PathBuf,
@@ -59,6 +63,7 @@ fn run(cli: Cli) -> Result<Rendered, Box<dyn Error>> {
         recording: cli.recording,
         data: cli.data,
         moves: cli.moves,
+        limiters: cli.limiters,
         out: cli.out,
         application: std::env::current_exe()?,
     };
