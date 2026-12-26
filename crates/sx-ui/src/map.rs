@@ -34,7 +34,7 @@ pub fn Map() -> impl IntoView {
         <section class="map" aria-label="Map">
             <div class="hd who">"SOURCE"<small>"meno = MUTE"</small></div>
             <div class="hd strong">
-                "INPUT STRENGTH"<small>"pásik = čo príde, čiara = bod efektov"</small>
+                "INPUT STRENGTH"<small>"pásik = čo príde, čiara = bod"</small>
             </div>
             <div class="hd through">
                 "THE WAY OF THE SOUND"
