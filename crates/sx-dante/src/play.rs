@@ -389,6 +389,25 @@ mod tests {
     }
 
     #[test]
+    fn a_recording_longer_than_what_is_read_ahead_comes_out_whole() {
+        let folder = recording(2_500);
+        let files = Files::open(&sends(&["B", "A"]), folder.path()).unwrap();
+        let shared = Arc::new(Shared::default());
+        let (mut deck, ring) = ring(2, RATE, &shared);
+        let reading = Arc::clone(&shared);
+        let reader = std::thread::spawn(move || files.read_into(ring, false, &reading));
+        for at in (0..2_500).step_by(500) {
+            while deck.sound.slots() < 2 * 500 {
+                std::thread::yield_now();
+            }
+            let [_, a] = play(&mut deck, 500);
+            assert!(a.into_iter().eq((at..at + 500).map(|n| sample(1, n))));
+        }
+        reader.join().unwrap().unwrap();
+        assert_eq!(shared.late.load(Relaxed), 0);
+    }
+
+    #[test]
     fn the_player_has_forty_milliseconds_in_hand_unless_told_otherwise() {
         let mut asked = sends(&["A"]);
         asked.rate = 96_000;
