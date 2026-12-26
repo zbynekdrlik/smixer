@@ -273,7 +273,7 @@ async fn listen_socket(
             // It ends with the page, which is no fault.
             let _ = tokio::select! {
                 ended = let_hear(&mut socket, &shared) => ended,
-                () = shared.door.over(&headers) => Ok(()),
+                () = shared.door.over(&headers, WHOSE) => Ok(()),
             };
         })
 }
@@ -378,7 +378,7 @@ async fn show_window(mut socket: WebSocket, shared: Shared, headers: HeaderMap, 
     tracing::info!(who, ?of, "a plug-in's window is shown");
     let ended = tokio::select! {
         ended = work_window(&mut socket, &view) => ended,
-        () = shared.door.over(&headers) => Ok(Some(Ended::LoggedOut)),
+        () = shared.door.over(&headers, WHOSE) => Ok(Some(Ended::LoggedOut)),
     };
     match ended {
         Ok(Some(why)) => {
@@ -505,7 +505,7 @@ async fn talk(socket: WebSocket, shared: Shared, headers: HeaderMap, who: String
     let (answers, mut answered) = mpsc::unbounded_channel::<Utf8Bytes>();
     // Apart from what is told: a page may be slow to take it.
     let logged_in = async {
-        shared.door.over(&headers).await;
+        shared.door.over(&headers, WHOSE).await;
         Ok(())
     };
     let mut there = tokio::time::interval(THERE);

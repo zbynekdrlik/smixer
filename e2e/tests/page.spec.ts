@@ -20,10 +20,15 @@ const test = base.extend<{ allowed: RegExp[] }>({
   ],
 });
 
+/// With a finger, as on the page of fohmixer: the last digit is the end of it.
+async function type(page: Page, pin: string) {
+  const keys = page.getByRole('group', { name: 'Keypad' });
+  for (const digit of pin) await keys.getByRole('button', { name: digit, exact: true }).click();
+}
+
 async function enter(page: Page) {
   await page.goto('/');
-  await page.getByLabel('PIN').fill(PIN);
-  await page.getByRole('button', { name: 'ENTER' }).click();
+  await type(page, PIN);
   // The device and its plug-ins take a moment to start.
   await expect(page.getByTestId('state')).toHaveText(/ALL IS WELL|LOOK HERE|SOMETHING IS WRONG/);
   // Only once the sources come in is it known how long the network takes, which
@@ -72,11 +77,14 @@ test('only the PIN opens the page, and it stays open @phone', async ({ page, all
   expect(sent.headers()['content-encoding']).toBe('gzip');
   expect((await sent.request().sizes()).responseBodySize).toBeLessThan(700_000);
   allowed.push(/401 \(Unauthorized\)/);
-  await page.getByLabel('PIN').fill('1111');
-  await page.getByRole('button', { name: 'ENTER' }).click();
+  const version = /^version = "(.*)"/m.exec(readFileSync('../Cargo.toml', 'utf8'))?.[1];
+  await expect(page.getByText(`v${version}`, { exact: true })).toBeVisible();
+  // One screen without a field to press first, also with a keyboard.
+  await expect(page.getByRole('textbox')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '9', exact: true })).toBeInViewport();
+  await page.keyboard.type('1111');
   await expect(page.getByRole('status')).toHaveText('That is not the PIN.');
   await enter(page);
-  const version = /^version = "(.*)"/m.exec(readFileSync('../Cargo.toml', 'utf8'))?.[1];
   await expect(page.getByTestId('version')).toHaveText(`v${version}`);
   await page.reload();
   await expect(page.getByTestId('row')).toHaveCount(7);
@@ -95,7 +103,7 @@ test('only the PIN opens the page, and it stays open @phone', async ({ page, all
   await toMap(page);
   await page.getByRole('button', { name: 'ENGINE' }).click();
   await page.getByRole('button', { name: 'LOG OUT' }).click();
-  await expect(page.getByLabel('PIN')).toBeVisible();
+  await expect(page.getByRole('group', { name: 'Keypad' })).toBeVisible();
 });
 
 test('the map shows every way, and leads into it', async ({ page }) => {
@@ -595,6 +603,35 @@ test('a page that stays open over an update loads itself anew, once', async ({ p
   await expect(page.getByTestId('state')).toHaveText(/ALL IS WELL|LOOK HERE|SOMETHING IS WRONG/);
   await expect(page.getByTestId('stream')).toHaveText(/\d/);
   expect(loaded).toBe(2);
+});
+
+test('the stream says its target, and is green only near it @phone', async ({ page }) => {
+  let loud: number | null = null;
+  await page.routeWebSocket('**/ws', (socket) => {
+    const server = socket.connectToServer();
+    server.onMessage((message) => {
+      const said = JSON.parse(String(message));
+      if (said.type === 'values') said.stream.sound.loud.short_term = loud;
+      socket.send(JSON.stringify(said));
+    });
+  });
+  await enter(page);
+  const number = page.getByTestId('stream');
+  await expect(page.getByRole('complementary', { name: 'Stream' })).toContainText('cie\u013e \u221214');
+  const GREEN = 'rgb(47, 199, 154)';
+  for (const [value, text, near] of [
+    [-21.1, '\u221221.1', false],
+    [-14.96, '\u221215.0', true],
+    [-15.1, '\u221215.1', false],
+    [-13, '\u221213.0', true],
+    [-12.8, '\u221212.8', false],
+    [null, '\u2212\u221e', false],
+  ] as const) {
+    loud = value;
+    await expect(number).toHaveText(text);
+    if (near) await expect(number).toHaveCSS('color', GREEN);
+    else await expect(number).not.toHaveCSS('color', GREEN);
+  }
 });
 
 test('what the headphones get is heard in the browser too @phone', async ({ page }) => {

@@ -478,7 +478,9 @@ impl IEditControllerTrait for Effect {
                 settings: Arc::clone(&self.settings),
                 host: Arc::clone(&self.host),
             };
-            return crate::view::View::new(gain).into_view();
+            return ComWrapper::new(crate::view::View::new(gain))
+                .to_com_ptr::<IPlugView>()
+                .map_or(std::ptr::null_mut(), ComPtr::into_raw);
         }
         std::ptr::null_mut()
     }

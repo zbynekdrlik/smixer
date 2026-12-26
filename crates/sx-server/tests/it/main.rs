@@ -25,7 +25,7 @@ use free_port::free_port;
 /// after 30 seconds.
 const BOUND: Duration = Duration::from_secs(60);
 
-const PIN: &str = "246813";
+const PIN: &str = "2468";
 
 fn until<T>(what: &str, mut done: impl FnMut() -> Option<T>) -> T {
     let started = Instant::now();
