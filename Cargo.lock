@@ -3385,8 +3385,6 @@ dependencies = [
 [[package]]
 name = "plughost-formats"
 version = "0.6.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d489142d8b1cd6d6c57fedb60dfa5caffbb806cedb338ed594b6e2c12e5ff8bf"
 dependencies = [
  "block2",
  "clack-extensions",
