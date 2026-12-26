@@ -6,7 +6,6 @@ use wstack_look::Scale;
 use wstack_look::page::{Asked, Level};
 
 use crate::link::Link;
-use crate::logic::{read, step as step_from};
 
 /// A value that the engine keeps, while it is being set. `told` is the value as
 /// the engine tells it, `command` asks for another.
@@ -18,38 +17,6 @@ pub fn asked<T: Clone + PartialEq + Send + Sync>(
     Asked::new(told, move |value, answer| {
         link.ask_then(command(value), move |_| drop(answer));
     })
-}
-
-/// A number with a button on each side; it can be typed too. `wstack-look` has
-/// one, but no LUFS yet, and no tenths for a long time (wstack#14).
-#[component]
-pub fn Stepper(
-    label: &'static str,
-    held: Asked<f64>,
-    range: (f64, f64),
-    step: f64,
-) -> impl IntoView {
-    let shown = move || format!("{:.1}", held.shown() + 0.0);
-    let by = move |by: f64| held.set(step_from(untrack(|| held.shown()), by, range));
-    view! {
-        <div class="ws-stepper">
-            <button class="ws-key" aria-label=format!("{label} -") on:click=move |_| by(-step)>"-"</button>
-            <input
-                type="text"
-                class="ws-typed"
-                inputmode="decimal"
-                aria-label=label
-                prop:value=shown
-                on:change:target=move |event| {
-                    if let Some(value) = read(&event.target().value(), range) {
-                        held.set(value);
-                    }
-                    event.target().set_value(&untrack(shown));
-                }
-            />
-            <button class="ws-key" aria-label=format!("{label} +") on:click=move |_| by(step)>"+"</button>
-        </div>
-    }
 }
 
 /// Whether the headphones get `to`, and what puts it there; pressed again, the

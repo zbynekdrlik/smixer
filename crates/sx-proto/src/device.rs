@@ -123,8 +123,13 @@ mod tests {
             look_ahead_ms: 0.0,
             ..compressor()
         };
+        let louder = CompressorSettings {
+            gain_db: 3.0,
+            ..compressor()
+        };
         let compressor = DeviceSettings::Compressor(compressor());
         assert!(!compressor.can_become(&DeviceSettings::Compressor(longer)));
+        assert!(compressor.can_become(&DeviceSettings::Compressor(louder)));
         assert!(!compressor.can_become(&old));
         let bands = |change: fn(&mut Vec<BandSettings>)| {
             let mut new = equaliser();

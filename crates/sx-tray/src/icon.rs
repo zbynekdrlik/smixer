@@ -43,7 +43,6 @@ fn run(site: &Path) -> Result<Ended, Box<dyn std::error::Error>> {
     let status = place.status();
     let (clicked, opened) = (Rc::clone(&place), Rc::clone(&place));
     let ended = Tray::new("smixer-tray", shown(None))
-        .title("smixer")
         .click(move || open(&clicked.here()))
         .line("Open smixer", move || open(&opened.here()))
         .line("Copy its address", move || {

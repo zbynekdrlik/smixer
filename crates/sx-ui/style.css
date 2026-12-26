@@ -125,7 +125,7 @@ p { color: var(--soft); }
 .pan h3 { display: flex; align-items: center; gap: 8px; min-height: 38px; font: 700 20px/1.1 var(--display); }
 .pan h3 .ws-key:first-of-type { margin-left: auto; }
 .pan p { font-size: 14.5px; line-height: 1.45; }
-.power { min-width: 64px; } .ws-key.power.ws-on { background: var(--c); color: #0b0b12; box-shadow: none; border-color: var(--c); }
+.power { min-width: 64px; } .ws-key.power.ws-on, .ws-key.power.ws-on:hover:enabled { background: var(--c); color: #0b0b12; box-shadow: none; border-color: var(--c); }
 
 .gain { align-items: center; }
 .gain > small { font-size: 13px; line-height: 1; color: var(--muted); }

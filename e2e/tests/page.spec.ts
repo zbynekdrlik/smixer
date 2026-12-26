@@ -111,25 +111,25 @@ test('a later source waits less, and that outlives a reload', async ({ page }) =
   await open(page, 'BAND 2');
   await step(page, /^SYNC/).click();
   const late = page.getByLabel('Arrives late by', { exact: true });
-  await expect(late).toHaveValue('235.0');
+  await expect(late).toHaveValue('235.0 ms');
   const before = await waits(page);
   await page.getByRole('button', { name: 'Arrives late by +' }).click();
-  await expect(late).toHaveValue('236.0');
+  await expect(late).toHaveValue('236.0 ms');
   await expect.poll(() => waits(page)).toBeCloseTo(before - 1, 1);
   await late.fill('135,5');
   await late.press('Enter');
-  await expect(late).toHaveValue('135.5');
+  await expect(late).toHaveValue('135.5 ms');
   await expect.poll(() => waits(page)).toBeCloseTo(before + 99.5, 1);
   // What is no number changes nothing.
   await late.fill('soon');
   await late.press('Enter');
-  await expect(late).toHaveValue('135.5');
+  await expect(late).toHaveValue('135.5 ms');
   await toMap(page);
   await expect(page.getByRole('region', { name: 'ALREADY MASTERED' })).toContainText('136 ms neskôr');
   await page.reload();
   await open(page, 'BAND 2');
   await step(page, /^SYNC/).click();
-  await expect(late).toHaveValue('135.5');
+  await expect(late).toHaveValue('135.5 ms');
   await late.fill('235');
   await late.press('Enter');
   await expect.poll(() => waits(page)).toBeCloseTo(before, 1);
@@ -156,12 +156,12 @@ test('what cannot be is refused with its reason', async ({ page }) => {
   await open(page, 'CG');
   await step(page, /^SYNC/).click();
   const late = page.getByLabel('Arrives late by', { exact: true });
-  await expect(late).toHaveValue('60.0');
+  await expect(late).toHaveValue('60.0 ms');
   await late.fill('600');
   await late.press('Enter');
   const why = page.getByRole('alert');
   await expect(why).toContainText('ms');
-  await expect(late).toHaveValue('60.0');
+  await expect(late).toHaveValue('60.0 ms');
   await why.click();
   await expect(why).toBeHidden();
 });
@@ -172,7 +172,7 @@ test('a sound that comes too strong is brought back to its point', async ({ page
   const gain = page.getByLabel('Input gain');
   await expect(gain).toHaveAttribute('aria-valuetext', '0.0 dB');
   await page.getByRole('button', { name: 'THIS IS THE POINT' }).click();
-  await expect(page.getByLabel('Point', { exact: true })).toHaveValue(/^-\d+\.\d$/);
+  await expect(page.getByLabel('Point', { exact: true })).toHaveValue(/^-\d+\.\d LUFS$/);
   const strength = page.getByTestId('strength');
   await expect(strength).toContainText('na vyladenom bode');
   const before = await height(page);
@@ -473,7 +473,7 @@ test('what was saved is heard beside what is set now @phone', async ({ page }) =
   await expect(late).toHaveValue(before);
   await expect(key('SAVE')).toBeDisabled();
   await key('BACK TO NOW').click();
-  await expect(late).toHaveValue('200.0');
+  await expect(late).toHaveValue('200.0 ms');
   await expect(line).toBeHidden();
   // The saved one for good, which no UNDO crosses.
   await expect(key('UNDO')).toBeEnabled();
@@ -498,10 +498,12 @@ test('switching off wants a second press, and on again is on', async ({ page }) 
   await page.getByRole('button', { name: 'MAP' }).click();
   // Nothing sounds, so nothing is lit: not the last levels, and not a page
   // that comes only now.
-  const lit = () =>
-    page.locator('.upright > span').evaluateAll((all) => all.map((one) => (one as HTMLElement).style.clipPath));
+  const levels = () =>
+    page
+      .locator('.ws-level')
+      .evaluateAll((all) => all.map((one) => (one as HTMLElement).style.getPropertyValue('--ws-l')));
   const dark = async () => {
-    await expect.poll(async () => (await lit()).filter((one) => !one.startsWith('inset(100%'))).toEqual([]);
+    await expect.poll(levels).toEqual(['0.00%', '0.00%']);
     await expect(page.getByTestId('integrated')).not.toHaveText(/\d/);
     await expect(page.getByTestId('stream')).toHaveText('\u2212\u221e');
     await expect(row(page, 'BAND').getByTestId('now')).toHaveText('<\u221240.0');

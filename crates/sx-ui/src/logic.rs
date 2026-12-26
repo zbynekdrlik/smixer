@@ -289,25 +289,6 @@ pub fn ms(value: f64) -> String {
     format!("{:.1} ms", (value * 10.0).round() / 10.0 + 0.0)
 }
 
-/// One step further from `value`, on the grid of the steps, within `range`.
-#[must_use]
-pub fn step(value: f64, by: f64, (from, to): (f64, f64)) -> f64 {
-    let size = by.abs();
-    let on_grid = if by.is_sign_positive() {
-        (value / size + 1e-6).floor()
-    } else {
-        (value / size - 1e-6).ceil()
-    };
-    ((on_grid + by.signum()) * size).clamp(from, to)
-}
-
-/// A number as somebody typed it, within `range`; a comma is a point too.
-#[must_use]
-pub fn read(text: &str, (from, to): (f64, f64)) -> Option<f64> {
-    let value: f64 = text.trim().replace(',', ".").parse().ok()?;
-    value.is_finite().then(|| value.clamp(from, to))
-}
-
 /// A time in its two biggest units.
 #[must_use]
 pub fn for_time(seconds: u64) -> String {
@@ -570,30 +551,6 @@ pub(crate) mod tests {
             [ms(12.34), ms(-0.04), ms(500.0)],
             ["12.3 ms", "0.0 ms", "500.0 ms"]
         );
-    }
-
-    #[test]
-    fn steps_go_along_a_grid() {
-        let range = (-10.0, 10.0);
-        assert_eq!(step(2.0, 1.0, range), 3.0);
-        assert_eq!(step(2.0, -1.0, range), 1.0);
-        assert_eq!(step(2.3, 1.0, range), 3.0);
-        assert_eq!(step(2.3, -1.0, range), 2.0);
-        assert_eq!(step(-0.5, 0.5, range), 0.0);
-        assert_eq!(step(0.3, 0.1, range), 0.4);
-        assert_eq!(step(0.3, -0.1, range), 0.2);
-        assert_eq!(step(10.0, 1.0, range), 10.0);
-        assert_eq!(step(-9.7, -1.0, range), -10.0);
-    }
-
-    #[test]
-    fn typed_numbers_are_read() {
-        let read = |text| read(text, (-60.0, 40.0));
-        assert_eq!(
-            [read(" 1,5 "), read("-3"), read("99")],
-            [Some(1.5), Some(-3.0), Some(40.0)]
-        );
-        assert_eq!([read(""), read("x"), read("NaN"), read("1 2")], [None; 4]);
     }
 
     #[test]

@@ -31,10 +31,10 @@ impl Device {
     }
 
     /// Works by `settings` from the next frame on, or, when it is not `on`,
-    /// lets the sound through as it is, as late as before. What
-    /// [`DeviceSettings::can_become`] says must stay is left as it is; settings
-    /// of another device, and those out of range, change nothing: nobody can be
-    /// told here, so whoever sends them has checked them.
+    /// lets the sound through as it is, as late as before. Settings of another
+    /// device, and those out of range, change nothing: nobody can be told here,
+    /// so whoever sends them has checked them, and has asked
+    /// [`DeviceSettings::can_become`].
     pub fn set(&mut self, settings: &DeviceSettings, on: bool) {
         let _ = match (self, settings) {
             (Self::Gate(device), DeviceSettings::Gate(settings)) => device.set(settings, on),
@@ -361,6 +361,7 @@ mod tests {
         let out = steady(&mut device, 1.0, 100 * MS);
         near(db(out[out.len() - 1]), -15.0);
     }
+
     #[test]
     fn a_device_forgets_its_sound() {
         let mut device = self::device(&DeviceSettings::Compressor(compressor()));

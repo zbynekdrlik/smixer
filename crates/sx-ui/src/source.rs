@@ -7,13 +7,13 @@ use sx_proto::{
     ChainState, Command, Desk, Fader as Of, InsertId, InsertView, LATE_MS, Listen, POINT_LUFS,
     Place as At, SourceView, StripView, SubmasterView, TRIM_DB,
 };
-use wstack_look::page::{Asked, Fader};
+use wstack_look::page::{Asked, Fader, Stepper};
 use wstack_look::{Scale, Setting, Unit};
 
 use crate::app::{Place, Step, View, stream_loud};
 use crate::card::Device;
 use crate::compare::{can_tune, tuning};
-use crate::control::{Headphones, Stepper, Upright, asked, listening};
+use crate::control::{Headphones, Upright, asked, listening};
 use crate::gauge::{Mend, Spring, auto_of, group_input, is_fine, strip_input, trim_of};
 use crate::link::Link;
 use crate::logic::input::{
@@ -27,6 +27,12 @@ use crate::window::Opened;
 /// lowest; less than that can be set with the keys.
 const GAIN: Setting =
     Setting::new(Scale::even(-20.0, TRIM_DB.1), Unit::Db).within(TRIM_DB.0, TRIM_DB.1);
+
+/// The point of an input.
+const POINT: Setting = Setting::new(Scale::even(POINT_LUFS.0, POINT_LUFS.1), Unit::Lufs);
+
+/// How late a source arrives.
+const LATE: Setting = Setting::new(Scale::even(LATE_MS.0, LATE_MS.1), Unit::Ms).decimals(1);
 
 /// The strip that is shown, with its place and its group.
 #[derive(Clone)]
@@ -510,7 +516,16 @@ fn view_input(one: &One, input: Signal<Input>) -> impl IntoView + use<> {
                 </button>
             </Show>
             <Show when=move || known.get()>
-                <span class="by">"Bod, LUFS" <Stepper label="Point" held=point range=POINT_LUFS step=0.5 /></span>
+                <span class="by">
+                    "Bod"
+                    <Stepper
+                        label="Point"
+                        setting=POINT
+                        value=Signal::derive(move || point.shown())
+                        set=move |lufs| point.set(lufs)
+                        by=0.5
+                    />
+                </span>
             </Show>
         </div>
     }
@@ -582,7 +597,14 @@ fn view_sync(one: &One, nth: usize, way: Memo<Option<Way>>) -> impl IntoView + u
                 view! {
                     <div class="line2">
                         <span class="by">
-                            "Mešká o, ms" <Stepper label="Arrives late by" held=late range=LATE_MS step=1.0 />
+                            "Mešká o"
+                            <Stepper
+                                label="Arrives late by"
+                                setting=LATE
+                                value=Signal::derive(move || late.shown())
+                                set=move |ms| late.set(ms)
+                                by=1.0
+                            />
                         </span>
                     </div>
                 }
