@@ -600,23 +600,28 @@ fn a_source_that_is_too_late_is_refused_or_heard_as_early_as_it_can_be() {
 }
 
 #[test]
-fn a_submaster_is_steered_by_the_other_before_its_fader() {
+fn a_submaster_is_steered_by_the_others_as_they_go_to_the_stream() {
     let mut site = site();
+    site.submasters[0].key = vec!["speech".into(), "music".into()];
     site.submasters[0].inserts = vec![insert("key")];
     site.submasters[1].inserts = vec![insert("double")];
     let mut state = open(&site);
-    state.submasters.get_mut("speech").unwrap().fader_db = -90.0;
-    state.submasters.get_mut("music").unwrap().muted = true;
+    state.submasters.get_mut("speech").unwrap().fader_db = -6.0;
+    state.submasters.get_mut("music").unwrap().fader_db = -20.0;
+    let voice = 0.125 * 2.0 * 10_f64.powf(-0.3);
+    let band = 0.125 * 0.1;
     // The key has waited behind the faders as long as what it steers.
-    for ahead in [0.0, 250.0] {
+    for (ahead, muted) in [(0.0, false), (250.0, false), (0.0, true)] {
         site.faders_ahead_ms = ahead;
+        state.submasters.get_mut("music").unwrap().muted = muted;
         let mut rig = try_rig(&site, &state, &[]).unwrap();
         rig.run(80_000, &impulse(20_000));
-        // The room's own sound is gone; it gives the doubled voice.
+        // The room's own sound is gone; it gives once more what the others are.
         let sounds = rig.sounds();
         assert_eq!(sounds.len(), 1, "{sounds:?}");
         assert_eq!(sounds[0].0, heard(20_000));
-        assert!(near(sounds[0].1, [0.25; 2]), "{sounds:?}");
+        let key = if muted { voice } else { voice + band };
+        assert!(near(sounds[0].1, [2.0 * key; 2]), "{sounds:?}");
     }
 }
 
@@ -627,8 +632,8 @@ fn our_own_inserts_work_in_their_places() {
     site.strips[1].inserts = inserts(WALL);
     site.strips[2].sources[0].inserts = inserts(BELL);
     let mut state = open(&site);
-    // The key is the voice's group before its fader.
-    state.submasters.get_mut("speech").unwrap().muted = true;
+    // The voice steers the hall and stays out of its side.
+    state.strips.get_mut("voice").unwrap().pan = 1.0;
     let mut rig = try_rig(&site, &state, &[]).unwrap();
     let sine = |at: u64| (std::f64::consts::TAU * at as f64 / 96.0).sin();
     let voice = 100_000..130_000;
@@ -648,7 +653,7 @@ fn our_own_inserts_work_in_their_places() {
     near(level(heard(95_000), 0), 0.1 * db(6.0));
     near(level(heard(120_000), 0), 0.1 * db(1.0));
     near(level(heard(150_000), 0), 0.1 * db(6.0));
-    near(level(heard(120_000), 1), db(-10.0));
+    near(level(heard(95_000), 1), db(-10.0));
     // The delays of all three lines are taken off the waits.
     let waits = rig.control.health().waits;
     assert_eq!(waits[0][0] - waits[1][0], 9_440 + 960);

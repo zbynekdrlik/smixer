@@ -161,7 +161,7 @@ mod tests {
                 id: "speech".into(),
                 name: "Speech".into(),
                 about: String::new(),
-                key: None,
+                key: Vec::new(),
                 inserts: Vec::new(),
             }],
             strips: vec![StripSite {

@@ -179,8 +179,14 @@ pub(crate) struct Strip {
     pub sound: Stereo,
 }
 
+/// What steers the inserts of a submaster.
+pub(crate) struct Key {
+    /// The places of the submasters it is the sum of.
+    pub of: Vec<usize>,
+    pub sound: Stereo,
+}
+
 pub(crate) struct Submaster {
-    pub key: Option<usize>,
     /// Holds the sum of the strips until it is time for the inserts.
     pub line: Delay,
     pub inserts: Vec<Box<dyn Insert>>,
@@ -206,6 +212,8 @@ pub struct Engine {
     pub(crate) submasters: Vec<Submaster>,
     /// The order the submasters are computed in.
     pub(crate) order: Vec<usize>,
+    /// The key of every submaster.
+    pub(crate) keys: Vec<Key>,
     pub(crate) limiter: Limiter,
     pub(crate) stream: Stereo,
     pub(crate) headphones: Stereo,
@@ -455,8 +463,9 @@ impl Engine {
         let shared = Arc::clone(&self.shared);
         self.turn_phones();
         let (listen, headphones) = (self.listen, &mut self.headphones);
-        for submaster in &mut self.submasters {
-            for side in submaster.sound.first_mut(frames) {
+        let sums = self.submasters.iter_mut().map(|s| &mut s.sound);
+        for sum in sums.chain(self.keys.iter_mut().map(|key| &mut key.sound)) {
+            for side in sum.first_mut(frames) {
                 side.fill(0.0);
             }
         }
@@ -522,16 +531,8 @@ impl Engine {
             side.fill(0.0);
         }
         for &place in &self.order {
-            let key = self.submasters.get(place).and_then(|s| s.key);
-            let (submaster, key) = match key {
-                Some(key) => match self.submasters.get_disjoint_mut([place, key]) {
-                    Ok([submaster, key]) => (submaster, Some(&key.sound)),
-                    Err(_) => continue,
-                },
-                None => match self.submasters.get_mut(place) {
-                    Some(submaster) => (submaster, None),
-                    None => continue,
-                },
+            let Some(submaster) = self.submasters.get_mut(place) else {
+                continue;
             };
             let own = latency(&submaster.inserts);
             let line = &mut submaster.line;
@@ -549,7 +550,17 @@ impl Engine {
                 broken: &shared.broken,
                 tap: behind.map(|behind| (behind, &mut *headphones)),
             };
+            let key = self.keys.get(place).filter(|key| !key.of.is_empty());
+            let key = key.map(|key| &key.sound);
             around.run(&mut submaster.inserts, &mut submaster.sound, key);
+            for key in self.keys.iter_mut().filter(|key| key.of.contains(&place)) {
+                let mut gains = [submaster.gain; 2];
+                add(
+                    submaster.sound.first(frames),
+                    gains.each_mut(),
+                    key.sound.first_mut(frames),
+                );
+            }
             let mut gains = [submaster.gain; 2];
             let peaks = add(
                 submaster.sound.first(frames),

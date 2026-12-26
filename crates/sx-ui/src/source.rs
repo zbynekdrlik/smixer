@@ -785,11 +785,10 @@ fn view_why(desk: &Desk, one: &One, step: &Step) -> impl IntoView + use<> {
             let Some(insert) = desk.inserts(&id.at).get(id.nth) else {
                 return ().into_any();
             };
-            let key = one.group.key.as_ref().and_then(|key| {
-                let mut groups = desk.submasters.iter();
-                groups.find(|group| group.id == *key)
-            });
-            said.extend(words::purpose(insert, key.map(|group| &*group.name)));
+            let groups = desk.submasters.iter();
+            let steer = groups.filter(|group| one.group.key.contains(&group.id));
+            let names: Vec<_> = steer.map(|group| &*group.name).collect();
+            said.extend(words::purpose(insert, &names));
             let name = match id.at {
                 At::Submaster(_) => &one.group.name,
                 _ => &one.strip.name,
