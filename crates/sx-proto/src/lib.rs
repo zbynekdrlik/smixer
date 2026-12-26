@@ -12,6 +12,7 @@
 
 mod command;
 mod desk;
+mod device;
 mod message;
 mod page;
 mod state;
@@ -21,8 +22,11 @@ mod unheard;
 mod values;
 mod window;
 
+pub use astack_dynamics::{CompressorSettings, GateSettings};
+pub use astack_eq::settings::{BandSettings, EqualiserSettings, Shape};
 pub use command::Command;
 pub use desk::{Desk, Fader, InsertId, InsertView, Place, SourceView, StripView, SubmasterView};
+pub use device::DeviceSettings;
 pub use message::{FromEngine, PROTO, ToEngine};
 pub use page::{Ask, EngineView, HEARD_S, HISTORY_S, Heard, History, ServerView, ToPage};
 pub use state::{
@@ -32,9 +36,6 @@ pub use state::{
 pub use status::{
     ChainState, ChainStatus, DanteStatus, DeviceState, Health, LISTEN_OUTPUTS, Receiving,
     STREAM_OUTPUTS, Sending, Status, TuningStatus, WindowView,
-};
-pub use sx_dsp::{
-    BandSettings, CompressorSettings, DeviceSettings, EqualiserSettings, GateSettings, Shape,
 };
 pub use tuning::Tuning;
 pub use unheard::Unheard;

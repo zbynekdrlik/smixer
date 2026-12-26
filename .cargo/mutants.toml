@@ -19,8 +19,6 @@ exclude_globs = [
   "crates/sx-window/src/{windows/**,elsewhere.rs}",
 ]
 exclude_re = [
-  # Whether a filter's rest of 1e-30 counts as nothing changes the speed only.
-  "replace < with (<=|==) in flush",
   # What only a running Dante device shows. Those tests take seconds each, in
   # real time, and stay in the test job, as does the one filtered out below.
   # A field deleted from a struct with a base (`..Default::default()`) cannot be

@@ -14,7 +14,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use assert_no_alloc::{AllocDisabler, violation_count};
-use sx_dsp::Insert;
+use astack_core::Insert;
 use sx_host::{
     Event, Failure, HostError, Keeper, LiveChain, Plugin, Room, SavedState, Setting, Status,
     SteadyChain,

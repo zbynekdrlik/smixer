@@ -6,9 +6,9 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant};
 
+use astack_core::Insert;
 use clap::Args;
 use hound::{SampleFormat, WavReader};
-use sx_dsp::Insert;
 use sx_host::{Keeper, LiveChain, Plugin, QUANTUM, Room, Setting};
 
 /// The mixer's block, in frames.

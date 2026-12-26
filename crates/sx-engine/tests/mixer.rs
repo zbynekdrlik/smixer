@@ -11,8 +11,8 @@ use common::{
     BELL, DUCKING, Dice, INPUTS, LOUDER, NETWORK, RATE, RECEIVE, SEND, TOTAL, WALL, insert,
     inserts, open, rig, site, try_rig,
 };
-use sx_dsp::{CompressorSettings, DeviceSettings};
 use sx_engine::{ChangeError, DeviceSet, Fader, InsertId, Listen, Loud, Place, State, StripState};
+use sx_proto::{CompressorSettings, DeviceSettings};
 
 /// The media time at which a moment is heard: the block it leaves in carries
 /// the time of its inputs.

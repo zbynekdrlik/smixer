@@ -1,7 +1,7 @@
 //! What can be asked of the engine.
 
+use crate::DeviceSettings;
 use serde::{Deserialize, Serialize};
-use sx_dsp::DeviceSettings;
 
 use crate::desk::{Fader, InsertId};
 use crate::state::Listen;

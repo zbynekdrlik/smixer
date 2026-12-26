@@ -138,7 +138,7 @@ pub fn state_for(site: &Site, saved: &State) -> State {
 
 #[cfg(test)]
 mod tests {
-    use sx_dsp::{CompressorSettings, DeviceSettings};
+    use sx_proto::{CompressorSettings, DeviceSettings};
     use sx_proto::{InsertId, Place};
 
     use super::*;

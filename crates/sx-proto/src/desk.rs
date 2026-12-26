@@ -1,7 +1,7 @@
 //! What the mixer is made of, as everyone but the engine sees it.
 
+use crate::{CompressorSettings, DeviceSettings, EqualiserSettings, GateSettings};
 use serde::{Deserialize, Serialize};
-use sx_dsp::{CompressorSettings, DeviceSettings, EqualiserSettings, GateSettings};
 
 /// The mixer as its site file describes it, in the order in which it is shown.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
