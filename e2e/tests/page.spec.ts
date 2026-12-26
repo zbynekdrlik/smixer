@@ -59,7 +59,12 @@ async function height(page: Page) {
 }
 
 test('only the PIN opens the page, and it stays open @phone', async ({ page, allowed }) => {
+  const program = page.waitForResponse(/_bg\.wasm$/);
   await page.goto('/');
+  // Packed and small: it goes out beside the sound.
+  const sent = await program;
+  expect(sent.headers()['content-encoding']).toBe('gzip');
+  expect((await sent.request().sizes()).responseBodySize).toBeLessThan(700_000);
   allowed.push(/401 \(Unauthorized\)/);
   await page.getByLabel('PIN').fill('1111');
   await page.getByRole('button', { name: 'ENTER' }).click();

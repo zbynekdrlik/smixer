@@ -12,11 +12,11 @@ repository = "https://github.com/zbynekdrlik/smixer"
 [workspace.dependencies]
 # Our own audio crates, reused at a tag (design 5.1).
 # All of dstack from one tag.
-dlink = { git = "https://github.com/zbynekdrlik/dstack", tag = "v1.1.0" }
-dstack = { git = "https://github.com/zbynekdrlik/dstack", tag = "v1.1.0" }
-dstack-endpoint = { git = "https://github.com/zbynekdrlik/dstack", tag = "v1.1.0" }
-dstack-audio-io = { git = "https://github.com/zbynekdrlik/dstack", tag = "v1.1.0" }
-dstack-resample = { git = "https://github.com/zbynekdrlik/dstack", tag = "v1.1.0" }
+dlink = { git = "https://github.com/zbynekdrlik/dstack", tag = "v1.1.1" }
+dstack = { git = "https://github.com/zbynekdrlik/dstack", tag = "v1.1.1" }
+dstack-endpoint = { git = "https://github.com/zbynekdrlik/dstack", tag = "v1.1.1" }
+dstack-audio-io = { git = "https://github.com/zbynekdrlik/dstack", tag = "v1.1.1" }
+dstack-resample = { git = "https://github.com/zbynekdrlik/dstack", tag = "v1.1.1" }
 iem-engine-proto = { git = "https://github.com/zbynekdrlik/iemmixer", tag = "v3.3.12" }
 # What is done to the sound, all of astack from one tag.
 astack-core = { git = "https://github.com/zbynekdrlik/astack", tag = "v0.4.0" }
@@ -54,3 +54,12 @@ panic = "deny"
 [profile.release]
 lto = "thin"
 strip = "debuginfo"
+
+# The page: as small as it gets. Everybody who opens it fetches it from the
+# computer that sends the sound, whose network card has nothing to spare.
+[profile.page]
+inherits = "release"
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+panic = "abort"

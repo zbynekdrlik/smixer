@@ -123,13 +123,16 @@ tunnel.
 All three read one site file: `[mixer]`, `[dante]` and `[server]`.
 On a computer that other sound programs use too, `[computer]` says what the mixer
 and the processes with its plug-ins may take of it. That works on Windows only so
-far; with its MMCSS service running, the threads that compute have their priority
-from that. `work_margin_ns` in `[dante]` says how long the sound thread may be held
-up before sound is lost; the mixer takes that time off its total delay:
+far. The threads that compute have their priority from its MMCSS service, or, where
+that is switched off, Windows' highest one below real time. The class of the mixer
+says how the rest of it stands to other programs: "above normal" is enough, and with
+"high" the rest comes level with the sound and holds it up (#9). `work_margin_ns` in
+`[dante]` says how long the sound thread may be held up before sound is lost; the
+mixer takes that time off its total delay:
 
 ```toml
 [computer]
-mixer = { processors = [0, 1], priority = "high" }
+mixer = { processors = [0, 1], priority = "above normal" }
 plugins = { processors = [0, 1, 4, 5, 6, 7], priority = "below normal" }
 
 [dante]

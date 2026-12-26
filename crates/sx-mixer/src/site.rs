@@ -25,7 +25,7 @@ pub struct SiteFile {
 ///
 /// ```toml
 /// [computer]
-/// mixer = { processors = [0, 1], priority = "high" }
+/// mixer = { processors = [0, 1], priority = "above normal" }
 /// plugins = { processors = [0, 1, 4, 5], priority = "below normal" }
 /// ```
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

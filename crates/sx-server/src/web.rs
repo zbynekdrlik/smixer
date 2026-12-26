@@ -9,6 +9,7 @@ use axum::Router;
 use axum::body::Bytes;
 use axum::extract::ws::{Message, Utf8Bytes, WebSocket, WebSocketUpgrade};
 use axum::extract::{ConnectInfo, DefaultBodyLimit, Request, State};
+use axum::handler::Handler as _;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
@@ -25,6 +26,7 @@ use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 use tokio::time::Interval;
 use tower::ServiceExt as _;
+use tower_http::compression::CompressionLayer;
 use wstack_listen::send::{Beat, Line, newest, within};
 use wstack_login::{Door, Login};
 
@@ -149,7 +151,8 @@ impl Server {
             .route("/ws", get(socket))
             .route("/ws/window", get(window_socket))
             .route("/ws/listen", get(listen_socket))
-            .fallback(other)
+            // Packed, as the network card has nothing to spare beside the sound.
+            .fallback(other.layer(CompressionLayer::new()))
             .with_state(shared)
             .merge(door.routes())
             .layer(DefaultBodyLimit::max(LONGEST));

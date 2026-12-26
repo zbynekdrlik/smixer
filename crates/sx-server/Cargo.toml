@@ -36,6 +36,7 @@ tokio = { version = "1", features = ["io-util", "macros", "net", "process", "rt-
 tokio-tungstenite = { version = "0.29", default-features = false, features = ["handshake"] }
 toml = "1"
 tower = { version = "0.5", features = ["util"] }
+tower-http = { version = "0.7", features = ["compression-gzip"] }
 tracing = "0.1"
 wstack-listen = { workspace = true, features = ["encode", "send"] }
 wstack-login = { workspace = true, features = ["serve"] }
