@@ -15,7 +15,7 @@ use rtrb::{Consumer, Producer, RingBuffer};
 
 use crate::compare::{Channel as Mono, CompareError};
 use crate::device::{Device, StartError, Status, start};
-use crate::record::{ListError, Recording};
+use crate::record::{ListError, MARGIN, Recording};
 use crate::{Block, Process, Section};
 
 /// The seconds of sound that are read ahead.
@@ -92,7 +92,8 @@ impl Player {
             .name("sx-play-reader".into())
             .spawn(move || files.read_into(ring, again, &reading))
             .map_err(|_| PlayError::Reader)?;
-        let device = start(section, deck).inspect_err(|_| shared.stop.store(true, Relaxed))?;
+        let device =
+            start(&unhurried(section), deck).inspect_err(|_| shared.stop.store(true, Relaxed))?;
         Ok(Self {
             device,
             reader: Some(reader),
@@ -138,6 +139,16 @@ struct Files {
     files: Vec<Mono>,
     frames: u64,
     rate: u32,
+}
+
+/// The section with as much time in hand as a recorder has, unless it says
+/// otherwise: what comes from a file is no later for it, and on a computer that
+/// does much else 6 ms were too few, sixty times in nine minutes.
+fn unhurried(section: &Section) -> Section {
+    let mut section = section.clone();
+    let margin = &mut section.latency.margin_ns;
+    margin.get_or_insert(MARGIN * 1_000_000_000 / u64::from(section.rate.max(1)));
+    section
 }
 
 impl Files {
@@ -375,6 +386,15 @@ mod tests {
         play(&mut deck, 11);
         let counts = [&shared.played, &shared.late].map(|count| count.load(Relaxed));
         assert_eq!(counts, [200 + left as u64, 11]);
+    }
+
+    #[test]
+    fn the_player_has_forty_milliseconds_in_hand_unless_told_otherwise() {
+        let mut asked = sends(&["A"]);
+        asked.rate = 96_000;
+        assert_eq!(unhurried(&asked).latency.margin_ns, Some(40_000_000));
+        asked.latency.margin_ns = Some(9_000_000);
+        assert_eq!(unhurried(&asked).latency.margin_ns, Some(9_000_000));
     }
 
     #[test]

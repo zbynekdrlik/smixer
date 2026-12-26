@@ -40,7 +40,7 @@ const BUFFER_NS: u64 = 59_000_000;
 
 /// How late the sound thread may come before blocks are lost, in frames: 40 ms
 /// at 96 kHz. dstack takes up to 4096.
-const MARGIN: u64 = 3840;
+pub(crate) const MARGIN: u64 = 3840;
 
 /// How often the headers, the list and the disk are looked after.
 const CARE: Duration = Duration::from_secs(2);
