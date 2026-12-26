@@ -330,13 +330,20 @@ mod tests {
         };
         let mut device = self::device(&DeviceSettings::Gate(slow));
         steady(&mut device, 0.5, 50 * MS);
-        steady(&mut device, 0.001, 10 * MS);
+        // It goes by a power that needs 86 ms to fall under the threshold; then
+        // the hold keeps it open.
+        let holds = steady(&mut device, 0.001, 200 * MS);
+        near(db(holds[holds.len() - 1] / 0.001), 0.0);
         // The rest of the long hold does not count any more.
         device.set(&DeviceSettings::Gate(gate()), true);
         let closes = steady(&mut device, 0.001, 50 * MS);
         near(db(closes[closes.len() - 1] / 0.001), -10.0);
-        let part = (-1.0_f64).exp();
-        near(db(closes[5 * MS - 1] / 0.001), -10.0 * (1.0 - part));
+        // The gain moves in itself, not in dB.
+        let (floor, part) = (10_f64.powf(-0.5), (-1.0_f64).exp());
+        near(
+            db(closes[5 * MS - 1] / 0.001),
+            db(floor + (1.0 - floor) * part),
+        );
 
         let fast = CompressorSettings {
             attack_ms: 2.0,

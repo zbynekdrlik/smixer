@@ -105,6 +105,8 @@ struct Together {
     /// Who asked, and the numbers of the questions.
     askers: Vec<(u64, u64)>,
     what: What,
+    /// So many chains were asked to say their settings.
+    asked: usize,
     /// So many chains are not done.
     left: usize,
     problem: Option<String>,
@@ -532,6 +534,7 @@ impl Mixer {
         self.together = Some(Together {
             askers: vec![(peer, id)],
             what,
+            asked: 0,
             left: 0,
             problem: None,
         });
@@ -545,14 +548,20 @@ impl Mixer {
         Ok(false)
     }
 
-    /// Asks every chain for its part of what is done together.
+    /// Asks every chain for its part of what is done together, but for its
+    /// settings one after the other: saying them is much work beside the sound,
+    /// and with all at once a chain missed some of it now and then.
     fn ask_chains(&mut self) {
         let (Some(together), Phase::On(running)) = (&mut self.together, &self.phase) else {
             return;
         };
         self.rounds += 1;
         let round = self.rounds;
-        for hand in &running.chains {
+        let (first, most) = match together.what {
+            What::Save(_) => (together.asked, 1),
+            _ => (0, running.chains.len()),
+        };
+        for hand in running.chains.iter().skip(first).take(most) {
             let tell = self.tell.clone();
             let answer = move |result| {
                 let _ = tell.send(Event::Part { round, result });
@@ -562,6 +571,7 @@ impl Mixer {
                 What::Hear | What::CalledOff | What::Use => hand.prepare(Box::new(answer)),
                 What::HearNow => continue,
             }
+            together.asked += 1;
             together.left += 1;
         }
     }
@@ -586,12 +596,16 @@ impl Mixer {
         let Some(mut together) = self.together.take() else {
             return;
         };
-        if let What::Hear | What::Use = together.what
-            && together.problem.is_none()
-            && let Phase::On(running) = &self.phase
-            && running.chains.iter().any(Hand::is_unprepared)
-        {
+        let goes_on = |running: &Running| match together.what {
+            What::Save(_) => together.asked < running.chains.len(),
             // Something has happened to them since they were ready.
+            What::Hear | What::Use => running.chains.iter().any(Hand::is_unprepared),
+            What::CalledOff | What::HearNow => false,
+        };
+        if together.problem.is_none()
+            && let Phase::On(running) = &self.phase
+            && goes_on(running)
+        {
             self.together = Some(together);
             self.ask_chains();
             return;

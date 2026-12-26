@@ -31,6 +31,8 @@ pub const LONGER: f64 = 4000.0;
 /// although it stays the same.
 pub const RESTLESS: f64 = 6000.0;
 const STALL: f64 = 5000.0;
+/// So long the plug-in takes to say its settings.
+const SAYS: Duration = Duration::from_millis(20);
 
 /// With this variable in its environment, whatever it says, the plug-in has a
 /// window on Windows, 200 pixels wide: a slider for the gain. Then a host may

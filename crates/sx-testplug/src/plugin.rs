@@ -36,7 +36,7 @@ use vst3::Steinberg::{
 };
 use vst3::{Class, ComPtr, ComRef, ComWrapper, uid};
 
-use crate::{CRASH, HANG, LONGER, RESTLESS, SPOIL, STATE_BYTES, Settings, WINDOW, stalled};
+use crate::{CRASH, HANG, LONGER, RESTLESS, SAYS, SPOIL, STATE_BYTES, Settings, WINDOW, stalled};
 
 const CLASS: TUID = uid(0x736D_6978, 0x6572_2074, 0x6573_7420, 0x706C_7567);
 const NAME: &str = "sx-testplug";
@@ -271,8 +271,10 @@ impl IComponentTrait for Effect {
             return kInvalidArgument;
         };
         let mut state = lock(&self.settings).to_state();
-        let now = SystemTime::now().duration_since(UNIX_EPOCH);
-        state.extend_from_slice(&now.unwrap_or_default().as_nanos().to_le_bytes());
+        let since = || SystemTime::now().duration_since(UNIX_EPOCH);
+        state.extend_from_slice(&since().unwrap_or_default().as_nanos().to_le_bytes());
+        std::thread::sleep(SAYS);
+        state.extend_from_slice(&since().unwrap_or_default().as_nanos().to_le_bytes());
         let mut written = 0;
         // SAFETY: `state` holds the bytes offered, and the stream only reads them.
         unsafe { stream.write(state.as_mut_ptr().cast(), int(state.len()), &mut written) }
