@@ -57,7 +57,7 @@ p { color: var(--soft); }
 .row.mut .num { color: var(--faint); font-size: 12.5px; }
 /* What comes in, and where it lies against the point when there is one. */
 .lane { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 2px; margin: 0 58px 0 8px; padding: 3px 0; }
-.lane .spring { flex: 1; min-height: 0; width: 100%; }
+.lane .spring { flex: 1 1 0px; height: 0; width: 100%; }
 .lane .ws-level { flex: none; height: 10px; }
 .row.mut .lane { opacity: .6; }
 .spring .zone, .scr .zone { fill: var(--fine); opacity: .12; }
