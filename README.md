@@ -128,11 +128,14 @@ that is switched off, Windows' highest one below real time. The class of the mix
 says how the rest of it stands to other programs: "above normal" is enough, and with
 "high" the rest comes level with the sound and holds it up (#9). `work_margin_ns` in
 `[dante]` says how long the sound thread may be held up before sound is lost; the
-mixer takes that time off its total delay:
+mixer takes that time off its total delay. Give the mixer processors on which the
+computer's other programs do not run: one that finds no processor for about four
+seconds is lifted by Windows to the level of the sound's threads for a moment, and
+they wait until it is over (60 ms were seen):
 
 ```toml
 [computer]
-mixer = { processors = [0, 1], priority = "above normal" }
+mixer = { processors = [4, 5, 6, 7], priority = "above normal" }
 plugins = { processors = [0, 1, 4, 5, 6, 7], priority = "below normal" }
 
 [dante]

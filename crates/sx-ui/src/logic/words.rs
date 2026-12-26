@@ -195,9 +195,10 @@ pub fn sync(way: &Way) -> String {
     }
 }
 
-/// What an insert does and why it is there.
+/// What an insert does and why it is there. `key` are the names of the groups
+/// that steer it.
 #[must_use]
-pub fn purpose(insert: &InsertView, key: Option<&str>) -> Vec<String> {
+pub fn purpose(insert: &InsertView, key: &[&str]) -> Vec<String> {
     match insert {
         InsertView::Plugins { names } => {
             let mut said: Vec<_> = names.iter().map(|name| plugin(&short(name)).into()).collect();
@@ -210,9 +211,13 @@ pub fn purpose(insert: &InsertView, key: Option<&str>) -> Vec<String> {
                 .into(),
         ],
         InsertView::Gate { keyed: true, .. } => {
-            let key = key.unwrap_or("iná skupina");
+            let (plays, stops) = match key {
+                [] => ("iná skupina".to_owned(), "iná skupina"),
+                [one] => ((*one).to_owned(), *one),
+                [first @ .., last] => (format!("{} alebo {last}", first.join(", ")), "všetko"),
+            };
             vec![format!(
-                "Keď hrá {key}, táto skupina ustúpi, aby bolo rozumieť. Keď {key} stíchne, vráti sa."
+                "Keď hrá {plays}, táto skupina ustúpi, aby bolo rozumieť. Keď {stops} stíchne, vráti sa."
             )]
         }
         InsertView::Compressor { .. } => vec![
@@ -436,7 +441,7 @@ mod tests {
         let plugins = |names: &[&str]| InsertView::Plugins {
             names: names.iter().map(|name| (*name).to_owned()).collect(),
         };
-        let of = |name| purpose(&plugins(&[name]), None).remove(0);
+        let of = |name| purpose(&plugins(&[name]), &[]).remove(0);
         for (name, word) in [
             ("smart:comp 2", "Vyrovnáva hlasitosť"),
             ("smart:limit", "špičky"),
@@ -446,17 +451,25 @@ mod tests {
         ] {
             assert!(of(name).contains(word), "{name}");
         }
-        assert_eq!(purpose(&plugins(&["a:comp", "a:limit"]), None).len(), 2);
+        assert_eq!(purpose(&plugins(&["a:comp", "a:limit"]), &[]).len(), 2);
         let gate = |keyed| InsertView::Gate { keyed, site: None };
-        assert!(purpose(&gate(false), None)[0].contains("nikto nehovorí"));
-        assert!(purpose(&gate(true), Some("HANDS"))[0].starts_with("Keď hrá HANDS,"));
-        assert!(purpose(&gate(true), None)[0].contains("iná skupina"));
+        assert!(purpose(&gate(false), &[])[0].contains("nikto nehovorí"));
+        let steered = |by: &[&str]| purpose(&gate(true), by).remove(0);
+        assert_eq!(
+            steered(&["HANDS"]),
+            "Keď hrá HANDS, táto skupina ustúpi, aby bolo rozumieť. Keď HANDS stíchne, vráti sa."
+        );
+        assert_eq!(
+            steered(&["HANDS", "BANDS", "CG"]),
+            "Keď hrá HANDS, BANDS alebo CG, táto skupina ustúpi, aby bolo rozumieť. Keď všetko stíchne, vráti sa."
+        );
+        assert!(steered(&[]).starts_with("Keď hrá iná skupina, "));
         for (ours, word) in [
             (InsertView::Compressor { site: None }, "pritlačí"),
             (InsertView::BrickWall { site: None }, "Strop"),
             (InsertView::Equaliser { site: None }, "farba"),
         ] {
-            assert!(purpose(&ours, None)[0].contains(word));
+            assert!(purpose(&ours, &[])[0].contains(word));
         }
     }
 
