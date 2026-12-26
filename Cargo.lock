@@ -1010,8 +1010,8 @@ dependencies = [
 
 [[package]]
 name = "dlink"
-version = "1.0.6"
-source = "git+https://github.com/zbynekdrlik/dstack?tag=v1.0.6#2f156a85a08a88c37928b3ba25d6ea7ef056f1ed"
+version = "1.1.0"
+source = "git+https://github.com/zbynekdrlik/dstack?tag=v1.1.0#011fcbe273700bc811affdc28526249c90beeda7"
 dependencies = [
  "dstack",
  "dstack-audio-io",
@@ -1049,8 +1049,8 @@ checksum = "669a445ee724c5c69b1b06fe0b63e70a1c84bc9bb7d9696cd4f4e3ec45050408"
 
 [[package]]
 name = "dstack"
-version = "1.0.6"
-source = "git+https://github.com/zbynekdrlik/dstack?tag=v1.0.6#2f156a85a08a88c37928b3ba25d6ea7ef056f1ed"
+version = "1.1.0"
+source = "git+https://github.com/zbynekdrlik/dstack?tag=v1.1.0#011fcbe273700bc811affdc28526249c90beeda7"
 dependencies = [
  "dstack-audio-io",
  "dsync-ptp",
@@ -1073,13 +1073,13 @@ dependencies = [
 
 [[package]]
 name = "dstack-audio-io"
-version = "1.0.6"
-source = "git+https://github.com/zbynekdrlik/dstack?tag=v1.0.6#2f156a85a08a88c37928b3ba25d6ea7ef056f1ed"
+version = "1.1.0"
+source = "git+https://github.com/zbynekdrlik/dstack?tag=v1.1.0#011fcbe273700bc811affdc28526249c90beeda7"
 
 [[package]]
 name = "dstack-endpoint"
-version = "1.0.6"
-source = "git+https://github.com/zbynekdrlik/dstack?tag=v1.0.6#2f156a85a08a88c37928b3ba25d6ea7ef056f1ed"
+version = "1.1.0"
+source = "git+https://github.com/zbynekdrlik/dstack?tag=v1.1.0#011fcbe273700bc811affdc28526249c90beeda7"
 dependencies = [
  "alsa-sys",
  "axum",
@@ -1097,8 +1097,8 @@ dependencies = [
 
 [[package]]
 name = "dstack-resample"
-version = "1.0.6"
-source = "git+https://github.com/zbynekdrlik/dstack?tag=v1.0.6#2f156a85a08a88c37928b3ba25d6ea7ef056f1ed"
+version = "1.1.0"
+source = "git+https://github.com/zbynekdrlik/dstack?tag=v1.1.0#011fcbe273700bc811affdc28526249c90beeda7"
 dependencies = [
  "rubato",
 ]
@@ -2341,7 +2341,7 @@ checksum = "47e1ffaa40ddd1f3ed91f717a33c8c0ee23fff369e3aa8772b9605cc1d22f4c3"
 [[package]]
 name = "mdns-sd"
 version = "0.21.6"
-source = "git+https://github.com/zbynekdrlik/dstack?tag=v1.0.6#2f156a85a08a88c37928b3ba25d6ea7ef056f1ed"
+source = "git+https://github.com/zbynekdrlik/dstack?tag=v1.1.0#011fcbe273700bc811affdc28526249c90beeda7"
 dependencies = [
  "fastrand",
  "flume",
@@ -3910,7 +3910,6 @@ dependencies = [
  "toml 1.2.3+spec-1.1.0",
  "tracing",
  "tracing-subscriber",
- "windows 0.62.2",
 ]
 
 [[package]]

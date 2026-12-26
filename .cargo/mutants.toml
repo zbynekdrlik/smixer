@@ -14,8 +14,6 @@ exclude_globs = [
   # What only the taskbar of Windows shows; no other system builds it. What the
   # icon says is in view.rs.
   "crates/sx-tray/src/{main,windows_tray}.rs",
-  # Windows' own functions again; its test runs there.
-  "crates/sx-dante/src/device/threads.rs",
   # What only a window of Windows shows; tests/window.rs looks at one there.
   # What the other systems say is no more than that.
   "crates/sx-window/src/{windows/**,elsewhere.rs}",

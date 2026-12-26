@@ -12,11 +12,11 @@ repository = "https://github.com/zbynekdrlik/smixer"
 [workspace.dependencies]
 # Our own audio crates, reused at a tag (design 5.1).
 # All of dstack from one tag.
-dlink = { git = "https://github.com/zbynekdrlik/dstack", tag = "v1.0.6" }
-dstack = { git = "https://github.com/zbynekdrlik/dstack", tag = "v1.0.6" }
-dstack-endpoint = { git = "https://github.com/zbynekdrlik/dstack", tag = "v1.0.6" }
-dstack-audio-io = { git = "https://github.com/zbynekdrlik/dstack", tag = "v1.0.6" }
-dstack-resample = { git = "https://github.com/zbynekdrlik/dstack", tag = "v1.0.6" }
+dlink = { git = "https://github.com/zbynekdrlik/dstack", tag = "v1.1.0" }
+dstack = { git = "https://github.com/zbynekdrlik/dstack", tag = "v1.1.0" }
+dstack-endpoint = { git = "https://github.com/zbynekdrlik/dstack", tag = "v1.1.0" }
+dstack-audio-io = { git = "https://github.com/zbynekdrlik/dstack", tag = "v1.1.0" }
+dstack-resample = { git = "https://github.com/zbynekdrlik/dstack", tag = "v1.1.0" }
 iem-dsp = { git = "https://github.com/zbynekdrlik/iemmixer", tag = "v3.3.12" }
 iem-engine-proto = { git = "https://github.com/zbynekdrlik/iemmixer", tag = "v3.3.12" }
 # What fohmixer's hub and Live's control script say to each other.
