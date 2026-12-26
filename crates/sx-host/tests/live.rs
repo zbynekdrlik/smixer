@@ -587,6 +587,34 @@ fn runs_where(process: u32) -> String {
     String::from_utf8_lossy(&told.stdout).trim().to_string()
 }
 
+/// How Windows scales what the process draws: 0 when it draws small and Windows
+/// blows it up, 2 when it knows each screen.
+#[cfg(windows)]
+#[allow(unsafe_code)] // Windows' own functions.
+fn knows_the_screen(process: u32) -> i32 {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_INFORMATION};
+    use windows::Win32::UI::HiDpi::GetProcessDpiAwareness;
+
+    // SAFETY: the handle is asked for here, used for one question and closed.
+    unsafe {
+        let process = OpenProcess(PROCESS_QUERY_INFORMATION, false, process).expect("it is there");
+        let known = GetProcessDpiAwareness(Some(process)).expect("Windows says it");
+        CloseHandle(process).expect("it was open");
+        known.0
+    }
+}
+
+/// On a screen of 125 % the window of a plug-in was a quarter larger than what
+/// the plug-in drew in it, and the rest was black (26.12.2026).
+#[cfg(windows)]
+#[test]
+fn a_plug_in_knows_how_large_the_screen_draws() {
+    let run = Run::open(&[QUARTER]);
+    let process = run.keeper().status().process.expect("it runs");
+    assert_eq!(knows_the_screen(process), 2);
+}
+
 #[cfg(windows)]
 #[test]
 fn the_process_runs_where_it_is_told_after_a_crash_too() {
