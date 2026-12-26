@@ -34,9 +34,12 @@ function Wait-Until([string]$What, [scriptblock]$Is, [int]$Seconds = 60) {
 
 function Get-Status { try { Invoke-RestMethod "$api/status" -TimeoutSec 3 } catch { $null } }
 function Get-One([string]$Name) {
-    $all = @(Get-Ours $root $Name)
-    # The plug-ins run in further processes of the engine's program.
-    $all | Sort-Object StartTime | Select-Object -First 1
+    # The plug-ins run in further processes of the engine's program. One that ends
+    # meanwhile does not tell when it began.
+    $began = foreach ($process in Get-Ours $root $Name) {
+        try { [pscustomobject]@{ At = $process.StartTime; Process = $process } } catch { Write-Host "$Name $($process.Id) ended" }
+    }
+    $began | Where-Object At | Sort-Object At | Select-Object -First 1 -ExpandProperty Process
 }
 
 # The same programs as another version.
