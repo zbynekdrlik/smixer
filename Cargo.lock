@@ -1160,8 +1160,8 @@ dependencies = [
 
 [[package]]
 name = "dlink"
-version = "1.1.1"
-source = "git+https://github.com/zbynekdrlik/dstack?tag=v1.1.1#7ba61ea90c19e3a92bad304bdac74375e9bed606"
+version = "1.1.2"
+source = "git+https://github.com/zbynekdrlik/dstack?tag=v1.1.2#5a1e0b122a8e4abd6367103f9aafe6b903395d29"
 dependencies = [
  "dstack",
  "dstack-audio-io",
@@ -1199,8 +1199,8 @@ checksum = "669a445ee724c5c69b1b06fe0b63e70a1c84bc9bb7d9696cd4f4e3ec45050408"
 
 [[package]]
 name = "dstack"
-version = "1.1.1"
-source = "git+https://github.com/zbynekdrlik/dstack?tag=v1.1.1#7ba61ea90c19e3a92bad304bdac74375e9bed606"
+version = "1.1.2"
+source = "git+https://github.com/zbynekdrlik/dstack?tag=v1.1.2#5a1e0b122a8e4abd6367103f9aafe6b903395d29"
 dependencies = [
  "dstack-audio-io",
  "dsync-ptp",
@@ -1223,13 +1223,13 @@ dependencies = [
 
 [[package]]
 name = "dstack-audio-io"
-version = "1.1.1"
-source = "git+https://github.com/zbynekdrlik/dstack?tag=v1.1.1#7ba61ea90c19e3a92bad304bdac74375e9bed606"
+version = "1.1.2"
+source = "git+https://github.com/zbynekdrlik/dstack?tag=v1.1.2#5a1e0b122a8e4abd6367103f9aafe6b903395d29"
 
 [[package]]
 name = "dstack-endpoint"
-version = "1.1.1"
-source = "git+https://github.com/zbynekdrlik/dstack?tag=v1.1.1#7ba61ea90c19e3a92bad304bdac74375e9bed606"
+version = "1.1.2"
+source = "git+https://github.com/zbynekdrlik/dstack?tag=v1.1.2#5a1e0b122a8e4abd6367103f9aafe6b903395d29"
 dependencies = [
  "alsa-sys",
  "axum",
@@ -1247,8 +1247,8 @@ dependencies = [
 
 [[package]]
 name = "dstack-resample"
-version = "1.1.1"
-source = "git+https://github.com/zbynekdrlik/dstack?tag=v1.1.1#7ba61ea90c19e3a92bad304bdac74375e9bed606"
+version = "1.1.2"
+source = "git+https://github.com/zbynekdrlik/dstack?tag=v1.1.2#5a1e0b122a8e4abd6367103f9aafe6b903395d29"
 dependencies = [
  "rubato",
 ]
@@ -2725,7 +2725,7 @@ checksum = "47e1ffaa40ddd1f3ed91f717a33c8c0ee23fff369e3aa8772b9605cc1d22f4c3"
 [[package]]
 name = "mdns-sd"
 version = "0.21.6"
-source = "git+https://github.com/zbynekdrlik/dstack?tag=v1.1.1#7ba61ea90c19e3a92bad304bdac74375e9bed606"
+source = "git+https://github.com/zbynekdrlik/dstack?tag=v1.1.2#5a1e0b122a8e4abd6367103f9aafe6b903395d29"
 dependencies = [
  "fastrand",
  "flume",
