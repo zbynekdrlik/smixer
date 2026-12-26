@@ -1,12 +1,16 @@
 //! The page's one PIN. Logging in with it is `wstack-login`'s.
 
-use std::io::{self, ErrorKind};
+use std::fs::File;
+use std::io::{self, ErrorKind, Write};
 use std::path::Path;
+use std::time::SystemTime;
 
 use wstack_login::{PinError, Pins};
 
 /// Whoever knows the PIN may do everything, so it is nobody's in particular.
 pub const WHOSE: &str = "everybody";
+/// Where `wstack-login` keeps the PIN's hash.
+const NOW: &str = "pins.json";
 /// Where the PIN's hash was until 0.11, alone in a file.
 const BEFORE: &str = "pin";
 
@@ -20,6 +24,7 @@ pub fn set_pin(data: &Path, line: &str) -> Result<(), PinError> {
     // Windows PowerShell puts a byte order mark before what it hands over, when
     // its console is set to UTF-8.
     let pin = line.trim_start_matches('\u{feff}').trim();
+    put_aside(data)?;
     Pins::new(data, None).set(WHOSE, pin)?;
     match std::fs::remove_file(data.join(BEFORE)) {
         Err(error) if error.kind() != ErrorKind::NotFound => Err(error.into()),
@@ -27,30 +32,64 @@ pub fn set_pin(data: &Path, line: &str) -> Result<(), PinError> {
     }
 }
 
-/// Lets the PIN of a version up to 0.11 stay the PIN. Its file is left where it
-/// is until another PIN is set: that version may be put back.
+/// Makes the PIN's file ready for the login. A damaged one goes aside: nobody
+/// can log in then, but smixer runs, and a new PIN can be set.
+///
+/// The PIN of a version up to 0.11 stays the PIN, also one that was set while
+/// such a version was back for some time. Its file is left where it is until
+/// another PIN is set: that version may be put back.
 pub fn make_ready(data: &Path) -> io::Result<()> {
-    let now = data.join("pins.json");
-    if now.try_exists()? {
+    put_aside(data)?;
+    let (before, now) = (data.join(BEFORE), data.join(NOW));
+    let Some(set) = changed(&before)? else {
+        return Ok(());
+    };
+    if changed(&now)?.is_some_and(|now| now >= set) {
         return Ok(());
     }
-    let hash = match std::fs::read_to_string(data.join(BEFORE)) {
-        Ok(hash) => hash,
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(error),
-    };
-    let hashes = serde_json::json!({ WHOSE: hash.trim() }).to_string();
+    let hash = std::fs::read(&before)?;
+    let hash = String::from_utf8_lossy(&hash);
+    let hash = hash.trim();
+    if !hash.starts_with("$argon2id$") {
+        tracing::warn!("the PIN of the version before is damaged and not taken over");
+        return Ok(());
+    }
     let new = data.join("pins.new");
-    std::fs::write(&new, hashes)?;
+    let mut file = File::create(&new)?;
+    file.set_permissions(std::fs::metadata(&before)?.permissions())?;
+    file.write_all(serde_json::json!({ WHOSE: hash }).to_string().as_bytes())?;
+    file.sync_all()?;
+    drop(file);
     std::fs::rename(new, now)?;
     tracing::info!("the PIN of the version before is taken over");
     Ok(())
 }
 
+/// The library opens no file that it does not understand, and writes over none:
+/// it would take the PINs of others with it. Here there is only the one.
+fn put_aside(data: &Path) -> io::Result<()> {
+    match Pins::new(data, None).names() {
+        Err(error) if error.kind() == ErrorKind::InvalidData => {
+            // What is wrong stays untold: it can name a PIN somebody wrote there.
+            tracing::error!("the file of the PIN is damaged: it is pins.damaged now");
+            std::fs::rename(data.join(NOW), data.join("pins.damaged"))
+        }
+        others => others.map(drop),
+    }
+}
+
+/// When `file` was written, if it is there.
+fn changed(file: &Path) -> io::Result<Option<SystemTime>> {
+    match std::fs::metadata(file) {
+        Ok(about) => about.modified().map(Some),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use std::io::Write;
-    use std::time::{Duration, SystemTime};
+    use std::time::Duration;
 
     use super::*;
 
@@ -79,7 +118,7 @@ mod tests {
 
     /// `file` in `data` with this in it, written so many seconds from now.
     fn written(data: &Path, file: &str, content: &[u8], later: i64) {
-        let mut open = std::fs::File::create(data.join(file)).unwrap();
+        let mut open = File::create(data.join(file)).unwrap();
         open.write_all(content).unwrap();
         let by = Duration::from_secs(later.unsigned_abs());
         let now = SystemTime::now();
