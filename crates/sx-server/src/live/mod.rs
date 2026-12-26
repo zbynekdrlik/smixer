@@ -6,7 +6,7 @@
 //! fohmixer notices the change: a set with a track for every fader ([`set`]),
 //! what it says at a moment ([`moment`]), the commands ([`commands`]), the
 //! connection ([`talk`]), and the loudness ([`loudness`]). As long as Live mixes
-//! too, its faders are followed ([`follow`]).
+//! too, both have the same faders ([`follow`]).
 //!
 //! It is there only while the mixer plays. A hub that comes earlier is turned
 //! away, as it is while Live does not run, and tries again.
@@ -125,7 +125,7 @@ impl Service {
         let served = tokio::select! {
             served = async { axum::serve(listener, router).await } => served,
             failed = loudness::send(&live, live.section.loudness) => failed,
-            () = follow::follow(&live.engine, &live.section) => Ok(()),
+            () = follow::follow(&live) => Ok(()),
             () = end => Ok(()),
         };
         live.end.send_replace(());

@@ -177,14 +177,19 @@ the site file turns it on:
 [fohmixer]
 port = 39121                   # where the hub on this computer finds it
 # loudness = "127.0.0.1:39110" # where that hub takes loudness, while it is connected
-# follow = 39103               # Live's control script, as long as both mix: the
-                               # faders, mutes and pans go with those of Live
+# follow = 39103               # Live's control script, as long as both mix: both
+                               # have the same faders, mutes and pans
 
 [[fohmixer.track]]
 strip = "hand-1"               # or: submaster = "hands"
 name = "Hand 1 st"             # the track's name in the set
 marker = '"HAND 1" +G:MBC:1 +LUFS:-18'  # what makes a fader of it in fohmixer
 ```
+
+With `follow` whoever has the hub leads. While the hub is at Live, smixer does
+what is done there. While it is connected to smixer, Live is given what is done
+here, on whatever page, so that it stays a way back. A Live that is started
+meanwhile gets smixer's faders; a mixer that is switched on gets those of Live.
 
 A strip without such an entry is there under its own name, for what camera-box
 asks through the hub: which tracks can be heard in the stream. That is answered
