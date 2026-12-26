@@ -174,4 +174,15 @@ mod tests {
             Err(PinError::Digits)
         ));
     }
+
+    #[test]
+    fn what_cannot_be_read_is_told_and_stays_where_it_is() {
+        let folder = tempfile::tempdir().unwrap();
+        let pins = folder.path().join(NOW);
+        std::fs::create_dir(&pins).unwrap();
+        assert!(make_ready(folder.path()).is_err());
+        assert!(pins.is_dir());
+        // No system has a file of such a name, and none says that it is missing.
+        assert!(changed(Path::new("a\0b")).is_err());
+    }
 }
