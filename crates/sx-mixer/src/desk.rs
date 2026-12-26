@@ -10,7 +10,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use sx_dante::device;
-use sx_engine::{Auto, Loud, Trimmed, state_for};
+use sx_engine::{Auto, Loud, state_for};
 use sx_proto::{
     Change, Command, DanteStatus, Desk, DeviceState, Fader, FromEngine, InsertId, InsertValues,
     Learned, LessonState, Listen, Place, PluginId, Receiving, Sending, SoundValues, SpectrumValues,
@@ -163,8 +163,6 @@ struct School {
     step: Step,
     /// The chains that have no second plug-ins yet.
     left: VecDeque<InsertId>,
-    /// The sounds that were brought to their points for it.
-    trimmed: Vec<Trimmed>,
 }
 
 /// The mixer's program without its command line.
@@ -285,6 +283,7 @@ impl Mixer {
                 round += 1;
             }
         }
+        self.end_comparison();
         if let Err(error) = self.keep.write() {
             tracing::error!(%error, "what was set last is not saved");
         }
@@ -497,6 +496,15 @@ impl Mixer {
             Phase::Starting => return Err("it starts just now; try again in a moment".into()),
             _ => return Err("it is switched off".into()),
         };
+        if let Some(school) = &mut self.school {
+            match &command {
+                Command::Trim { .. } | Command::Auto { .. } | Command::Plugins { .. } => {
+                    school.learning.begin_again();
+                }
+                Command::Choose { strip, .. } => school.learning.other(strip),
+                _ => {}
+            }
+        }
         let command = match command {
             Command::SaveTuning => {
                 let saved = &self.keep.saved;
@@ -504,9 +512,7 @@ impl Mixer {
                     at: self.saved_at(),
                     tuning: Tuning::of(&saved.state, &saved.off),
                 };
-                self.together(vec![(peer, id)], What::Save(compared))?;
-                self.school = None;
-                return Ok(false);
+                return self.together(vec![(peer, id)], What::Save(compared));
             }
             Command::Learn { plugins } => {
                 return self.together(vec![(peer, id)], What::Learn(plugins));
@@ -702,10 +708,13 @@ impl Mixer {
         let result = match (together.problem.take(), together.what) {
             (Some(problem), _) => Err(problem),
             (None, What::Use) => {
-                let now = self.keep.now.clone().unwrap_or_default();
+                // Without what a lesson did to the inputs: so they come back
+                // with the plug-ins that had not learned.
+                let now = self.keep.content();
+                let tuning = Tuning::of(&now.state, &now.off);
                 let compared = Compared {
                     at: self.saved_at(),
-                    tuning: now,
+                    tuning,
                 };
                 // Which is done at once without any plug-ins.
                 self.together = Some(Together {
@@ -739,6 +748,7 @@ impl Mixer {
                 // Nor by the next SAVE: that one is of now.
                 school.learning.lose(why);
                 self.release();
+                self.trim_back();
             }
         }
         self.tell_state();
@@ -752,10 +762,21 @@ impl Mixer {
     /// tuning from now on. The settings saved before go only when the file says
     /// so.
     fn saved(&mut self, compared: Compared) -> Result<(), String> {
+        // Somebody saves what is set now, with what a lesson did to the inputs.
+        // The lesson itself has not asked yet whether that stays.
+        let is_all = (self.school.as_ref()).is_none_or(|school| school.step != Step::Keeps);
+        let mut trimmed = Vec::new();
+        if is_all {
+            trimmed.append(&mut self.keep.trimmed);
+        }
         let before = self.keep.saved.compared.replace(compared);
         if let Err(error) = self.keep.write() {
             self.keep.saved.compared = before;
+            self.keep.trimmed.append(&mut trimmed);
             return Err(format!("{STATE}: {error}"));
+        }
+        if is_all {
+            self.school = None;
         }
         if let Phase::On(running) = &self.phase {
             running.chains.iter().for_each(Hand::saved);
@@ -861,14 +882,11 @@ impl Mixer {
             return Err("no plug-in was named".into());
         }
         self.rounds += 1;
-        // What was done for those before is still set.
-        let trimmed = self.school.take().map(|before| before.trimmed);
         self.school = Some(School {
             number: self.rounds,
             left: wishes.iter().map(|wish| wish.insert.clone()).collect(),
             learning: Learning::new(wishes),
             step: Step::Learns,
-            trimmed: trimmed.unwrap_or_default(),
         });
         self.load_next();
         Ok(())
@@ -890,7 +908,7 @@ impl Mixer {
                     Act::Trim { strip, by_db } => {
                         is_moved = true;
                         let done = running.control.trim_by(strip, *by_db);
-                        let done = done.map(|done| school.trimmed.extend(done));
+                        let done = done.map(|done| self.keep.trimmed.extend(done));
                         done.map_err(|error| error.to_string())
                     }
                     Act::Begin(PluginId { insert, plugin }) => running.hand(insert).map(|hand| {
@@ -939,22 +957,31 @@ impl Mixer {
         }
         if keep && let Some(school) = &mut self.school {
             school.learning.end();
+            if let Phase::On(running) = &self.phase {
+                running.chains.iter().for_each(Hand::break_off);
+            }
             return Ok(!self.keep_learned(vec![(peer, id)]));
         }
         if self.learns() {
             self.release();
         }
-        let trimmed = self.school.take().map(|school| school.trimmed);
+        self.school = None;
+        self.trim_back();
+        Ok(true)
+    }
+
+    /// Puts the inputs back as they were before somebody had plug-ins learn.
+    fn trim_back(&mut self) {
+        let trimmed = std::mem::take(&mut self.keep.trimmed);
         if let Phase::On(running) = &mut self.phase {
             // The last one first: another one may have been before it.
-            for trimmed in trimmed.iter().flatten().rev() {
+            for trimmed in trimmed.iter().rev() {
                 if let Err(error) = running.control.trim_back(trimmed) {
                     tracing::error!(%error, ?trimmed, "an input is not put back");
                 }
             }
             self.keep.saved.state = running.control.state().clone();
         }
-        Ok(true)
     }
 
     fn release(&self) {
@@ -1001,6 +1028,8 @@ impl Mixer {
         if !is_any {
             school.step = Step::Over;
             self.release();
+            self.trim_back();
+            self.tell_state();
             self.tell_status(Instant::now());
             return false;
         }
@@ -1010,11 +1039,14 @@ impl Mixer {
     }
 
     fn use_saved(&mut self, now: Compared) -> Result<(), String> {
+        // What a lesson did to the inputs is a part of the saved one.
+        let trimmed = std::mem::take(&mut self.keep.trimmed);
         let before = (self.keep.now.take(), self.keep.saved.compared.replace(now));
         // Before the chains write theirs: what is started again has one or the
         // other.
         if let Err(error) = self.keep.write() {
             (self.keep.now, self.keep.saved.compared) = before;
+            self.keep.trimmed = trimmed;
             return Err(format!("{STATE}: {error}"));
         }
         self.auto = None;
@@ -1097,13 +1129,8 @@ impl Mixer {
         self.ready = None;
         self.auto = None;
         self.turning = None;
-        if let Some(now) = self.keep.now.take() {
-            now.put(&mut self.keep.saved.state, &mut self.keep.saved.off);
-        }
-        let trimmed = self.school.take().map(|school| school.trimmed);
-        for trimmed in trimmed.iter().flatten().rev() {
-            trimmed.back_in(&mut self.keep.saved.state);
-        }
+        self.school = None;
+        self.keep.go_back();
         self.tell_state();
         if let Some(together) = self.together.take() {
             for (peer, id) in together.askers {

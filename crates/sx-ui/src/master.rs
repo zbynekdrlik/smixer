@@ -356,6 +356,9 @@ fn Spectrum(nth: usize) -> impl IntoView {
         link.values.with(|values| {
             if let Some(spectrum) = values.spectra.iter().find(|it| it.of == nth) {
                 now.set(spectrum.clone());
+            } else if values.submasters.is_empty() {
+                // Nothing sounds, or nobody knows.
+                now.set(SpectrumValues::default());
             }
         });
     });
@@ -497,7 +500,13 @@ fn Lessons() -> impl IntoView {
                         "HEAR IT IN THE STREAM"
                     </button>
                 </Show>
-                <button class="ws-key" title=words::LEAVE on:click=end(false)>"LEAVE IT AS IT WAS"</button>
+                <button
+                    class="ws-key"
+                    title=move || if is_any.get() { words::LEAVE } else { words::NOTHING_LEARNED }
+                    on:click=end(false)
+                >
+                    "LEAVE IT AS IT WAS"
+                </button>
             }
             .into_any()
         }

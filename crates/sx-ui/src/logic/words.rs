@@ -305,6 +305,9 @@ pub const CANCEL: &str = "Učenie skončí bez výsledku a vstupy sa vrátia na 
 /// What becomes of what they learned when nobody takes it.
 pub const LEAVE: &str = "V streame ostane pôvodný zvuk a vstupy sa vrátia na silu, akú mali \
      predtým. Naučené zostane uložené pod COMPARE.";
+/// The same when nobody has learned anything.
+pub const NOTHING_LEARNED: &str = "Zatvorí túto správu. Vstupy už majú silu, akú mali predtým, a pod \
+     COMPARE sa nič nezmenilo.";
 /// Beside the other views, while plug-ins learn.
 pub const LEARNS_NOW: &str = "Pluginy sa práve učia. SAVE a COMPARE pôjdu, keď skončia.";
 /// Of a plug-in without a switch for it.

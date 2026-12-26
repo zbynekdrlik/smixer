@@ -17,11 +17,14 @@ const HALF: &str = "[[mixer.strip.insert]]\nkind = \"plugins\"\n\
 pub const NOTHING_SET: &str = "[[mixer.strip.insert]]\nkind = \"plugins\"\n\
                            [[mixer.strip.insert.plugin]]\nfile = \"sx-testplug.vst3\"\n";
 
+/// The plug-in with the settings `limits` lets no more in than this.
+pub const LIMIT: f64 = 0.05;
+
 fn settings(gain: f64) -> Vec<u8> {
     sx_testplug::Settings {
         gain,
         delay: 6_144,
-        cut: 0.0,
+        ..sx_testplug::Settings::default()
     }
     .to_state()
 }
@@ -67,6 +70,11 @@ impl Set {
             ..sx_testplug::Settings::default()
         };
         std::fs::write(folder.path().join("learned"), learned.to_state()).unwrap();
+        let limits = sx_testplug::Settings {
+            most: LIMIT,
+            ..sx_testplug::Settings::default()
+        };
+        std::fs::write(folder.path().join("limits"), limits.to_state()).unwrap();
         let site = write_site(folder.path(), &mixer, &stage, insert);
         let stage = Stage::start(folder.path(), &stage, &mixer);
         let (engine, mut client) = Self::engine(&site, &folder);
@@ -86,6 +94,13 @@ impl Set {
         let mut client = Client::listening(engine.address);
         client.status(|status| !status.waits_ms.is_empty());
         (engine, client)
+    }
+
+    /// What was written last, as it ends.
+    pub fn end(self) -> String {
+        self.engine.stop();
+        self.stage.stop();
+        std::fs::read_to_string(self.folder.path().join("data/state.json")).unwrap()
     }
 
     /// Stops the engine, does `what` with the settings kept of the only plug-in,
@@ -312,7 +327,7 @@ fn a_tuning_has_its_lateness_whatever_the_other_one_holds() {
         sx_testplug::Settings {
             gain,
             delay,
-            cut: 0.0,
+            ..sx_testplug::Settings::default()
         }
         .to_state()
     };

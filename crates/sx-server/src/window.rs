@@ -435,27 +435,34 @@ impl Windows {
         // A pointer that only passes changes nothing.
         let passes = matches!(input, Input::Move(_) | Input::Release(_));
         if !passes && !view.works.load(Ordering::Relaxed) {
-            let mut open = self.open.lock().await;
-            if let Some(of) = open.works(&view.shown, view.who) {
-                match timeout(SOON, self.engine.ask(who, of.ask(How::Works))).await {
-                    Ok(Ok(())) => {}
-                    Ok(Err(error)) => {
-                        tracing::warn!(who, ?of, error, "nobody works in a plug-in's window now");
-                        open.rests(&view.shown, view.who);
-                        return Ok(Some(Missed::NotNow));
-                    }
-                    // It has heard it, and the next press is one in a window
-                    // that is worked in. This one would come too late: whoever
-                    // pressed has gone on.
-                    Err(_) => {
-                        tracing::warn!(who, ?of, "the engine is busy, a press is dropped");
-                        return Ok(Some(Missed::NotNow));
-                    }
-                }
+            // Later than that it would come too late: whoever pressed has gone
+            // on. When the engine has heard it by then, the next press is one in
+            // a window that is worked in.
+            let may = timeout(SOON, self.begin_work(who, view)).await;
+            if may.is_err() {
+                tracing::warn!(who, "the engine is busy, a press is dropped");
+            }
+            if may != Ok(true) {
+                return Ok(Some(Missed::NotNow));
             }
             view.works.store(true, Ordering::Relaxed);
         }
         view.act(input)
+    }
+
+    /// Has the engine know that somebody works in the window. False: they cannot
+    /// now.
+    async fn begin_work(&self, who: &str, view: &View) -> bool {
+        let mut open = self.open.lock().await;
+        let Some(of) = open.works(&view.shown, view.who) else {
+            return true;
+        };
+        let told = self.engine.ask(who, of.ask(How::Works)).await;
+        if let Err(error) = &told {
+            tracing::warn!(who, ?of, error, "nobody works in a plug-in's window now");
+            open.rests(&view.shown, view.who);
+        }
+        told.is_ok()
     }
 
     /// The page of `who` does not look at it any more.

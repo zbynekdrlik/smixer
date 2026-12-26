@@ -72,6 +72,8 @@ enum Ask {
     Learn(usize, Answer<Vec<Change>>),
     /// It has heard enough.
     Enough,
+    /// It learns no more, and has not learned.
+    BreakOff,
 }
 
 /// What is known of a chain.
@@ -300,6 +302,12 @@ impl Hand {
     /// The one that learns has heard enough.
     pub fn enough(&self) {
         self.ask(Ask::Enough);
+    }
+
+    /// Whoever learns just now stops, without an answer. Those that have
+    /// learned keep it.
+    pub fn break_off(&self) {
+        self.ask(Ask::BreakOff);
     }
 
     /// The place of the plug-ins that are heard, and what they do to the sound
@@ -565,6 +573,7 @@ impl Watch {
                 }),
                 Err(problem) => answer(Err(problem)),
             },
+            Ask::BreakOff => self.break_off(),
             Ask::Enough => {
                 let pupil = self.class.as_mut().and_then(|class| {
                     let is_open = |it: &mut Pupil| !matches!(it.stage, Stage::Settles);
@@ -1069,6 +1078,15 @@ impl Watch {
         pupil.next = Instant::now() + Duration::from_secs(1) / LOOKS;
         if let Some(class) = &mut self.class {
             class.pupil = Some(pupil);
+        }
+    }
+
+    /// Whoever learns just now has not, and nobody waits for it.
+    fn break_off(&mut self) {
+        if let Some(class) = &mut self.class
+            && class.pupil.take().is_some()
+        {
+            class.is_whole = false;
         }
     }
 

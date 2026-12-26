@@ -52,6 +52,8 @@ struct Ear {
     heard: Vec<f64>,
     /// Until the next value, in seconds.
     wait: f64,
+    /// It sounds now, and not only what others spill into its microphone.
+    sounds: bool,
     /// It was brought to its point, or was there.
     is_settled: bool,
 }
@@ -63,6 +65,7 @@ impl Ear {
             heard: Vec::new(),
             // Its gain may have been changed just before.
             wait: MIXED,
+            sounds: false,
             is_settled: false,
         }
     }
@@ -71,7 +74,9 @@ impl Ear {
     /// what others spill into an open microphone.
     fn hear(&mut self, seconds: f64, input: Input) -> Option<f64> {
         let is_own = |voice: &f64| input.point.is_none_or(|point| *voice >= point - SPILL_LU);
-        let voice = input.voice.filter(is_own)?;
+        let voice = input.voice.filter(is_own);
+        self.sounds = voice.is_some();
+        let voice = voice?;
         self.wait -= seconds;
         if self.wait > 0.0 {
             return None;
@@ -136,12 +141,10 @@ impl Course {
         }
     }
 
-    /// Its sound did not come for so many more seconds. True: that was too long,
-    /// now.
+    /// Its sound did not come for so many more seconds. True: that is too long.
     fn waits(&mut self, seconds: f64) -> bool {
-        let before = self.waited;
         self.waited += seconds;
-        before < PATIENCE && self.waited >= PATIENCE
+        self.waited >= PATIENCE
     }
 
     /// Nobody of it learns any more.
@@ -256,6 +259,21 @@ impl Learning {
         };
     }
 
+    /// Somebody has changed how a sound comes. Whose it is part of is not known
+    /// here: all are heard anew.
+    pub fn begin_again(&mut self) {
+        self.ears.iter_mut().for_each(Ear::begin_again);
+    }
+
+    /// Another source sounds on this strip from now on, and is brought to its
+    /// point too.
+    pub fn other(&mut self, strip: &str) {
+        self.begin_again();
+        for ear in &mut self.ears {
+            ear.is_settled &= !matches!(&ear.of, Fader::Strip(id) if id == strip);
+        }
+    }
+
     /// Goes on by `seconds`, in which the sounds came like that.
     pub fn hear(&mut self, seconds: f64, input: impl Fn(&Fader) -> Input) -> Vec<Act> {
         let mut acts = Vec::new();
@@ -274,14 +292,17 @@ impl Learning {
                 continue;
             };
             match state {
+                LessonState::Waits if !self.ears[ear].sounds => {
+                    if course.waits(seconds) {
+                        course.fail(NO_SOUND);
+                    }
+                }
                 LessonState::Waits => {
-                    let mended = if self.ears[ear].is_there() {
-                        mend(&mut self.ears, &course.strips, &held, &input)
-                    } else {
-                        None
-                    };
-                    match mended {
-                        None if course.waits(seconds) => course.fail(NO_SOUND),
+                    course.waited = 0.0;
+                    if !self.ears[ear].is_there() {
+                        continue;
+                    }
+                    match mend(&mut self.ears, &course.strips, &held, &input) {
                         None => {}
                         Some(trims) if trims.is_empty() => {
                             course.begin();
@@ -296,7 +317,7 @@ impl Learning {
                         }
                     }
                 }
-                LessonState::Learns if input(&course.of).voice.is_some() => {
+                LessonState::Learns if self.ears[ear].sounds => {
                     course.heard.extend(values[ear]);
                     course.waited = 0.0;
                     let before = course.sound;
@@ -305,9 +326,12 @@ impl Learning {
                         acts.push(Act::Enough(plugin.insert));
                     }
                 }
-                // What it has heard by then has to be enough.
-                LessonState::Learns if course.waits(seconds) => {
-                    acts.push(Act::Enough(plugin.insert));
+                LessonState::Learns => {
+                    let before = course.waited;
+                    if course.waits(seconds) && before < PATIENCE {
+                        // What it has heard by then has to be enough.
+                        acts.push(Act::Enough(plugin.insert));
+                    }
                 }
                 _ => {}
             }
@@ -595,6 +619,56 @@ mod tests {
         let enough = vec![Act::Enough(chain(&voice))];
         assert_eq!(next(&mut learning, LIMIT, silent), (LIMIT, enough));
         assert_eq!(next(&mut learning, LIMIT, silent).1, []);
+        // The next one does not begin with what was heard before, and does not
+        // wait as long once more: there is no sound.
+        learning.learned(&chain(&voice), Ok(Vec::new()));
+        assert_eq!(next(&mut learning, 1, silent).1, []);
+        let states: Vec<_> = learning.lessons().iter().map(|it| it.state).collect();
+        assert_eq!(states, [LessonState::Learned, LessonState::Failed]);
+
+        // With a sound that comes back it waits as long as the first one.
+        let mut learning = begin();
+        next(&mut learning, 14, loud);
+        learning.learned(&chain(&voice), Ok(Vec::new()));
+        assert_eq!(next(&mut learning, LIMIT - 1, silent).1, []);
+        assert!(!learning.is_over());
+        let second = vec![Act::Begin(plugin(&voice, 1))];
+        assert_eq!(next(&mut learning, 1, loud), (1, second));
+    }
+
+    #[test]
+    fn what_somebody_sets_meanwhile_counts() {
+        let (voice, radio) = (strip("voice"), strip("radio"));
+        let wishes = vec![
+            wish(voice.clone(), &[0, 1], &["voice"]),
+            wish(radio.clone(), &[0, 1], &["radio"]),
+        ];
+        let mut learning = Learning::new(wishes);
+        let low = |_: &Fader| heard(-29.0, Some(-23.0));
+        let fine = |_: &Fader| heard(-23.0, Some(-23.0));
+        // As long as the plug-ins are not there yet it is heard already.
+        assert_eq!(next(&mut learning, 100, low).1, []);
+        learning.begin_again();
+        assert_eq!(next(&mut learning, 7, fine).1, []);
+        for of in [&voice, &radio] {
+            learning.loaded(&chain(of), Ok(()));
+        }
+        let begin = |nth| [&voice, &radio].map(|of| Act::Begin(plugin(of, nth)));
+        // What was heard before is not made up for once more.
+        let (rounds, acts) = next(&mut learning, 100, fine);
+        assert_eq!((rounds, &acts[..]), (7, &begin(0)[..]));
+        // Then each stays as it is, but another source is another sound.
+        learning.other("voice");
+        for of in [&voice, &radio] {
+            learning.learned(&chain(of), Ok(Vec::new()));
+        }
+        let trim = Act::Trim {
+            strip: "voice".into(),
+            by_db: 6.0,
+        };
+        assert_eq!(next(&mut learning, 100, low), (14, vec![trim]));
+        let (rounds, acts) = next(&mut learning, 100, low);
+        assert_eq!((rounds, &acts[..]), (14, &begin(1)[..]));
     }
 
     #[test]

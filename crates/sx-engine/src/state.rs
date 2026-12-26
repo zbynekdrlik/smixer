@@ -40,11 +40,11 @@ pub(crate) fn as_set(source: &SourceSite, strip: Option<&StripState>) -> (f64, f
 /// strip.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Trimmed {
-    pub(crate) strip: String,
-    pub(crate) source: String,
+    pub strip: String,
+    pub source: String,
     /// The trim before it and after it, as [`SourceState`] has it.
-    pub(crate) before: Option<f64>,
-    pub(crate) after: Option<f64>,
+    pub before: Option<f64>,
+    pub after: Option<f64>,
 }
 
 impl Trimmed {

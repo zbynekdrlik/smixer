@@ -152,7 +152,7 @@ impl Effect {
     }
 
     /// Takes one sample and gives the one that is due.
-    fn sample(&self, line: &mut VecDeque<f32>, gain: f64, sample: f32) -> f32 {
+    fn sample(&self, line: &mut VecDeque<f32>, settings: Settings, sample: f32) -> f32 {
         let level = f64::from(sample);
         if level == CRASH {
             // Not `abort`: the system may take seconds to write down why, and
@@ -175,7 +175,9 @@ impl Effect {
             std::thread::sleep(time);
         }
         line.push_back(if level == SPOIL { f32::NAN } else { sample });
-        (f64::from(line.pop_front().unwrap_or_default()) * gain) as f32
+        let due = f64::from(line.pop_front().unwrap_or_default());
+        let due = due.clamp(-settings.most, settings.most);
+        (due * settings.gain * (1.0 - settings.cut)) as f32
     }
 
     /// Learns from a sample of one side, if it was told to.
@@ -392,7 +394,6 @@ impl IAudioProcessorTrait for Effect {
             return kInvalidArgument;
         }
         let settings = *lock(&self.settings);
-        let gain = settings.gain * (1.0 - settings.cut);
         for (channel, line) in lock(&self.lines).iter_mut().enumerate() {
             // SAFETY: two channels a bus, checked above, of `frames` samples of
             // the size `canProcessSampleSize` agreed to.
@@ -411,7 +412,7 @@ impl IAudioProcessorTrait for Effect {
                     if channel == 0 {
                         self.learn(sample);
                     }
-                    to.add(frame).write(self.sample(line, gain, sample));
+                    to.add(frame).write(self.sample(line, settings, sample));
                 };
             }
         }

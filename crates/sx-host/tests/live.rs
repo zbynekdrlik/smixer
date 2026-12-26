@@ -393,6 +393,7 @@ const QUARTER: Settings = Settings {
     gain: 0.25,
     delay: 480,
     cut: 0.0,
+    most: f64::INFINITY,
 };
 
 #[test]
@@ -402,7 +403,7 @@ fn a_live_chain_and_a_steady_one_give_the_same_samples_at_the_delay_they_tell() 
         Settings {
             gain: 0.5,
             delay: 1000,
-            cut: 0.0,
+            ..Settings::default()
         },
     ];
     let latency = ADDED + 480 + 1000;
@@ -533,7 +534,7 @@ fn failure(sample: f64, how: Failure, missing: usize) {
     let settings = Settings {
         gain: 0.25,
         delay: 6144,
-        cut: 0.0,
+        ..Settings::default()
     };
     let mut run = Run::open(&[settings]);
     run.until_plugins();

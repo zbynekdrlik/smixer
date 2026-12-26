@@ -8,7 +8,7 @@ use sx_proto::{
 };
 
 use crate::client::Client;
-use crate::compare::{NOTHING_SET, Set, compare, processes, said_in_turn, trim};
+use crate::compare::{LIMIT, NOTHING_SET, Set, compare, processes, said_in_turn, trim};
 use crate::hold;
 use crate::mixer::hears;
 use crate::stage::PLAYED;
@@ -60,6 +60,14 @@ fn lowers_nothing(client: &mut Client) {
         }
         (begun.elapsed() > Duration::from_secs(2)).then_some(())
     });
+}
+
+/// By how many dB the chain is said to turn down now.
+fn lowers(client: &mut Client) -> f64 {
+    client.wait(|message| match message {
+        FromEngine::Values(values) => Some(f64::from(values.inserts[0].lowers_db)),
+        _ => None,
+    })
 }
 
 /// How often the plug-ins of these processes have said their settings.
@@ -265,6 +273,63 @@ fn an_input_goes_back_when_nobody_wants_what_was_learned() {
         }
         _ => None,
     });
+
+    // And when the program ends.
+    client.ask(Command::Power { on: true }).unwrap();
+    client.status(|status| !status.waits_ms.is_empty());
+    client.ask(learn(&[1])).unwrap();
+    until(client, &[LessonState::Learns]);
+    assert!(trimmed(client).unwrap() > 3.0);
+    let written = set.end();
+    assert!(written.contains("\"trim_db\": 1.0"), "{written}");
+}
+
+/// Somebody helps the sound while the plug-ins wait: what was heard before that is
+/// not made up for once more.
+#[test]
+fn a_trim_that_somebody_sets_meanwhile_is_enough() {
+    let _one = hold();
+    let mut set = Set::start("helped", TWO);
+    let (client, stage) = (&mut set.client, &set.stage);
+    client.ask(loud_at(-16.0)).unwrap();
+    stage.hum(HUM);
+    client.ask(learn(&[0])).unwrap();
+    until(client, &[LessonState::Learns]);
+    let needed = trimmed(client).unwrap();
+    client.ask(Command::EndLearning { keep: false }).unwrap();
+    assert_eq!(trimmed(client), None);
+
+    client.ask(learn(&[0])).unwrap();
+    // It has heard the voice for a moment then, but not for long enough.
+    std::thread::sleep(Duration::from_millis(5_500));
+    client.ask(trim(needed)).unwrap();
+    until(client, &[LessonState::Learns]);
+    assert_eq!(trimmed(client), Some(needed));
+    set.stop();
+}
+
+/// What was learned takes the place of what is set now, and is put back: with
+/// the input as it was.
+#[test]
+fn the_way_back_has_the_input_from_before_the_lesson() {
+    let _one = hold();
+    let mut set = Set::start("way", TWO);
+    let (client, stage) = (&mut set.client, &set.stage);
+    client.ask(trim(1.0)).unwrap();
+    client.ask(loud_at(-16.0)).unwrap();
+    stage.hum(HUM);
+    client.ask(learn(&[0])).unwrap();
+    client.status(|status| status.tuning.as_ref().unwrap().is_learned);
+    let learned = trimmed(client).unwrap();
+    assert!(learned > 3.0, "{learned}");
+    client.ask(compare(true)).unwrap();
+    client.ask(Command::UseSaved).unwrap();
+    assert_eq!(trimmed(client), Some(learned));
+    client.ask(compare(true)).unwrap();
+    assert_eq!(trimmed(client), Some(1.0));
+    client.ask(Command::UseSaved).unwrap();
+    client.status(|status| status.tuning.as_ref().unwrap().used == 2);
+    assert_eq!(trimmed(client), Some(1.0));
     set.stop();
 }
 
@@ -279,15 +344,50 @@ fn nobody_learns_before_the_last_change_is_heard() {
     client.ask(learn(&[0])).unwrap();
     until(client, &[LessonState::Learned]);
     client.status(|status| status.tuning.as_ref().unwrap().is_learned);
-    client.ask(compare(true)).unwrap();
-    // The one of before is heard until then.
-    std::thread::sleep(Duration::from_secs(2));
-    stage.loudest();
-    client.ask(compare(false)).unwrap();
-    client.ask(learn(&[0])).unwrap();
-    until(client, &[LessonState::Learned]);
-    let loudest = stage.loudest() / HUM;
-    assert!((0.24..0.26).contains(&loudest), "times {loudest}");
+    let missed = |client: &mut Client| {
+        // Nothing that was told before is read then.
+        client.ask(Command::MeasureAgain).unwrap();
+        client.status(|_| true).chains[0].missed
+    };
+    // Of a chain that was late the sound without it is heard too: then nobody
+    // knows, and it is tried again.
+    let heard = (0..9).find_map(|_| {
+        client.ask(compare(true)).unwrap();
+        // The one of before is heard until then.
+        std::thread::sleep(Duration::from_secs(2));
+        let before = missed(client);
+        stage.loudest();
+        client.ask(compare(false)).unwrap();
+        client.ask(learn(&[0])).unwrap();
+        // As long as the change was on its way at the most, and what was heard.
+        std::thread::sleep(Duration::from_secs(1));
+        let loudest = stage.loudest() / HUM;
+        let is_known = missed(client) == before;
+        until(client, &[LessonState::Waits]);
+        client.ask(Command::EndLearning { keep: false }).unwrap();
+        is_known.then_some(loudest)
+    });
+    let heard = heard.expect("once it was not late");
+    assert!((0.24..0.26).contains(&heard), "times {heard}");
+    set.stop();
+}
+
+/// The plug-in cuts off what is louder than its limit.
+#[test]
+fn what_a_chain_turns_down_is_told() {
+    let _one = hold();
+    let one = TWO.split_inclusive("settings = \"half\"\n").next().unwrap();
+    let mut set = Set::start("lowers", &one.replace("half", "limits"));
+    let (client, stage) = (&mut set.client, &set.stage);
+    stage.hum(LIMIT * 0.9);
+    // As long as that is in the measurement.
+    std::thread::sleep(Duration::from_secs(3));
+    lowers_nothing(client);
+    // Of a tone of four times its limit little more than that is left.
+    stage.hum(LIMIT * 4.0);
+    crate::until("it is told", || (-11.0..-8.0).contains(&lowers(client)));
+    stage.hum(LIMIT * 0.9);
+    crate::until("it is over", || lowers(client) > -0.3);
     set.stop();
 }
 
@@ -352,10 +452,12 @@ fn a_plug_in_that_dies_while_it_learns_takes_nothing_with_it() {
     let mut set = Set::start("dies", TWO);
     let (client, stage) = (&mut set.client, &set.stage);
     let before = processes();
+    client.ask(loud_at(-16.0)).unwrap();
     client.ask(learn(&[0, 1])).unwrap();
     until(client, &[LessonState::Waits; 2]);
     stage.hum(HUM);
     until(client, &[LessonState::Learns, LessonState::Waits]);
+    assert!(trimmed(client).unwrap() > 3.0);
     let mut second = processes();
     second.retain(|process| !before.contains(process));
     let killed = std::process::Command::new("kill")
@@ -366,6 +468,8 @@ fn a_plug_in_that_dies_while_it_learns_takes_nothing_with_it() {
     let told = until(client, &[LessonState::Failed; 2]);
     assert!(told.lessons.iter().all(|it| it.problem.is_some()));
     tuning(client, |it| it.saved_at.is_none() && !it.is_learned);
+    // Nor the input that was made louder for it.
+    assert_eq!(trimmed(client), None);
     stage.hum(0.0);
     hears(stage, HALVES);
     crate::until("they have ended", || processes() == before);
