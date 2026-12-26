@@ -442,7 +442,7 @@ mod tests {
         [[submaster]]
         id = "room"
         name = "Room"
-        key = "speech"
+        key = ["speech"]
 
         [[submaster]]
         id = "speech"
@@ -560,8 +560,15 @@ mod tests {
     fn a_submaster_comes_after_the_one_that_steers_it() {
         assert_eq!(site().order(), Ok(vec![1, 0]));
         let mut free = site();
-        free.submasters[0].key = None;
+        free.submasters[0].key.clear();
         assert_eq!(free.order(), Ok(vec![0, 1]));
+        // Behind all of them, wherever they stand in the file.
+        let mut last = free.submasters[1].clone();
+        last.id = "music".into();
+        free.submasters.push(last);
+        free.submasters[0].key = vec!["speech".into(), "music".into()];
+        free.submasters[1].key = vec!["music".into()];
+        assert_eq!(free.order(), Ok(vec![2, 1, 0]));
     }
 
     /// Changes the gate of the hall's source.
@@ -674,15 +681,15 @@ mod tests {
                 "the strip \"voice\" belongs to the submaster \"x\"",
             ),
             (
-                refused(|s| s.submasters[0].key = Some("x".into())),
-                "the key of \"room\"",
+                refused(|s| s.submasters[0].key = vec!["speech".into(), "x".into()]),
+                "the key of \"room\" belongs to the submaster \"x\"",
             ),
             (
-                refused(|s| s.submasters[0].key = Some("room".into())),
+                refused(|s| s.submasters[0].key = vec!["speech".into(), "room".into()]),
                 "\"room\" is steered by itself",
             ),
             (
-                refused(|s| s.submasters[1].key = Some("room".into())),
+                refused(|s| s.submasters[1].key = vec!["room".into()]),
                 "is steered by itself",
             ),
             (

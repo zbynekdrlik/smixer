@@ -32,7 +32,7 @@ pub const SITE: &str = r#"
     [[submaster]]
     id = "room"
     name = "Room"
-    key = "speech"
+    key = ["speech"]
     [[submaster]]
     id = "speech"
     name = "Speech"
