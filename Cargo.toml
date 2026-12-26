@@ -3,7 +3,7 @@ members = ["crates/*"]
 resolver = "2"
 
 [workspace.package]
-version = "0.13.2"
+version = "0.13.3"
 edition = "2024"
 authors = ["smixer contributors"]
 license = "MIT OR Apache-2.0"
@@ -26,7 +26,7 @@ astack-eq = { git = "https://github.com/zbynekdrlik/astack", tag = "v0.6.0" }
 astack-loudness = { git = "https://github.com/zbynekdrlik/astack", tag = "v0.6.0" }
 astack-pan = { git = "https://github.com/zbynekdrlik/astack", tag = "v0.6.0" }
 # What fohmixer's hub and Live's control script say to each other.
-fohmixer-proto = { git = "https://github.com/zbynekdrlik/fohmixer", tag = "v2.2.0" }
+fohmixer-proto = { git = "https://github.com/zbynekdrlik/fohmixer", tag = "v2.3.0" }
 # The shared parts around a page, all of wstack from one tag.
 wstack-listen = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.6.1" }
 wstack-login = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.6.1" }
