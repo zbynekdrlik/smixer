@@ -597,6 +597,35 @@ test('a page that stays open over an update loads itself anew, once', async ({ p
   expect(loaded).toBe(2);
 });
 
+test('the stream says its target, and is green only near it @phone', async ({ page }) => {
+  let loud: number | null = null;
+  await page.routeWebSocket('**/ws', (socket) => {
+    const server = socket.connectToServer();
+    server.onMessage((message) => {
+      const said = JSON.parse(String(message));
+      if (said.type === 'values') said.stream.sound.loud.short_term = loud;
+      socket.send(JSON.stringify(said));
+    });
+  });
+  await enter(page);
+  const number = page.getByTestId('stream');
+  await expect(page.getByRole('complementary', { name: 'Stream' })).toContainText('cie\u013e \u221214');
+  const GREEN = 'rgb(47, 199, 154)';
+  for (const [value, text, near] of [
+    [-21.1, '\u221221.1', false],
+    [-14.96, '\u221215.0', true],
+    [-15.1, '\u221215.1', false],
+    [-13, '\u221213.0', true],
+    [-12.8, '\u221212.8', false],
+    [null, '\u2212\u221e', false],
+  ] as const) {
+    loud = value;
+    await expect(number).toHaveText(text);
+    if (near) await expect(number).toHaveCSS('color', GREEN);
+    else await expect(number).not.toHaveCSS('color', GREEN);
+  }
+});
+
 test('what the headphones get is heard in the browser too @phone', async ({ page }) => {
   const connections: WebSocketRoute[] = [];
   let deaf = false;
