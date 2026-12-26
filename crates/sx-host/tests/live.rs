@@ -615,6 +615,52 @@ fn a_plug_in_knows_how_large_the_screen_draws() {
     assert_eq!(knows_the_screen(process), 2);
 }
 
+/// How large `window` is inside, and how large what the plug-in put in it.
+#[cfg(windows)]
+#[allow(unsafe_code)] // Windows' own functions.
+fn window_and_plug_in(window: sx_window::Window) -> [(i32, i32); 2] {
+    use windows::Win32::Foundation::{HWND, RECT};
+    use windows::Win32::UI::HiDpi::{
+        DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{GW_CHILD, GetClientRect, GetWindow};
+
+    let inside = |window: HWND| {
+        let mut inside = RECT::default();
+        // SAFETY: a plain question; Windows itself checks the handle.
+        unsafe { GetClientRect(window, &raw mut inside) }.expect("the window is there");
+        (inside.right, inside.bottom)
+    };
+    let window = HWND(window.handle as usize as *mut std::ffi::c_void);
+    // SAFETY: it concerns this thread only, which is told of real pixels then,
+    // whatever screen the computer has.
+    unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+    // SAFETY: as above.
+    let plug_in = unsafe { GetWindow(window, GW_CHILD) }.expect("the plug-in put one in it");
+    [inside(window), inside(plug_in)]
+}
+
+/// The other half of the same fault: a plug-in made with JUCE says at once that
+/// it is larger, but has the size only when it is told so.
+#[cfg(windows)]
+#[test]
+fn a_plug_in_fills_its_window_on_a_scaled_screen() {
+    let variables = [(sx_testplug::WINDOW, "1"), (sx_testplug::SCREEN, "125")];
+    let variables = variables.map(|(name, value)| (name.into(), value.into()));
+    let setting = Setting {
+        variables: variables.into(),
+        ..setting()
+    };
+    let run = Run::open_as(&setting, &[QUARTER]);
+    let window = run.keeper().open_window(0).expect("it has a window");
+    let due = Instant::now() + LONGEST_WAIT;
+    while window_and_plug_in(window) != [(250, 50); 2] {
+        let now = window_and_plug_in(window);
+        assert!(Instant::now() < due, "the window and the plug-in: {now:?}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
 #[cfg(windows)]
 #[test]
 fn the_process_runs_where_it_is_told_after_a_crash_too() {
