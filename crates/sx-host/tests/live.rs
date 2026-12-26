@@ -587,78 +587,43 @@ fn runs_where(process: u32) -> String {
     String::from_utf8_lossy(&told.stdout).trim().to_string()
 }
 
-/// How Windows scales what the process draws: 0 when it draws small and Windows
-/// blows it up, 2 when it knows each screen.
+/// How Windows scales what `window` shows, and what the plug-in put in it: 0
+/// when it is told of an unscaled screen and Windows blows it up, 2 when it is
+/// told of each screen's pixels.
 #[cfg(windows)]
 #[allow(unsafe_code)] // Windows' own functions.
-fn knows_the_screen(process: u32) -> i32 {
-    use windows::Win32::Foundation::CloseHandle;
-    use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_INFORMATION};
-    use windows::Win32::UI::HiDpi::GetProcessDpiAwareness;
-
-    // SAFETY: the handle is asked for here, used for one question and closed.
-    unsafe {
-        let process = OpenProcess(PROCESS_QUERY_INFORMATION, false, process).expect("it is there");
-        let known = GetProcessDpiAwareness(Some(process)).expect("Windows says it");
-        CloseHandle(process).expect("it was open");
-        known.0
-    }
-}
-
-/// On a screen of 125 % the window of a plug-in was a quarter larger than what
-/// the plug-in drew in it, and the rest was black (26.12.2026).
-#[cfg(windows)]
-#[test]
-fn a_plug_in_knows_how_large_the_screen_draws() {
-    let run = Run::open(&[QUARTER]);
-    let process = run.keeper().status().process.expect("it runs");
-    assert_eq!(knows_the_screen(process), 2);
-}
-
-/// How large `window` is inside, and how large what the plug-in put in it.
-#[cfg(windows)]
-#[allow(unsafe_code)] // Windows' own functions.
-fn window_and_plug_in(window: sx_window::Window) -> [(i32, i32); 2] {
-    use windows::Win32::Foundation::{HWND, RECT};
+fn told_of_the_screen(window: sx_window::Window) -> [i32; 2] {
+    use windows::Win32::Foundation::HWND;
     use windows::Win32::UI::HiDpi::{
-        DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext,
+        GetAwarenessFromDpiAwarenessContext, GetWindowDpiAwarenessContext,
     };
-    use windows::Win32::UI::WindowsAndMessaging::{GW_CHILD, GetClientRect, GetWindow};
+    use windows::Win32::UI::WindowsAndMessaging::{GW_CHILD, GetWindow};
 
-    let inside = |window: HWND| {
-        let mut inside = RECT::default();
-        // SAFETY: a plain question; Windows itself checks the handle.
-        unsafe { GetClientRect(window, &raw mut inside) }.expect("the window is there");
-        (inside.right, inside.bottom)
+    // SAFETY: plain questions; Windows itself checks the handle.
+    let told = |window: HWND| unsafe {
+        GetAwarenessFromDpiAwarenessContext(GetWindowDpiAwarenessContext(window)).0
     };
     let window = HWND(window.handle as usize as *mut std::ffi::c_void);
-    // SAFETY: it concerns this thread only, which is told of real pixels then,
-    // whatever screen the computer has.
-    unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
     // SAFETY: as above.
     let plug_in = unsafe { GetWindow(window, GW_CHILD) }.expect("the plug-in put one in it");
-    [inside(window), inside(plug_in)]
+    [told(window), told(plug_in)]
 }
 
-/// The other half of the same fault: a plug-in made with JUCE says at once that
-/// it is larger, but has the size only when it is told so.
+/// The plug-ins in use draw as large as they are told, but take a press as if
+/// the screen were not scaled. On one of 125 % the menus did not open, because
+/// each press hit something else (26.12.2026). Before that the two windows were
+/// told of different screens, and a part of the outer one was black.
 #[cfg(windows)]
 #[test]
-fn a_plug_in_fills_its_window_on_a_scaled_screen() {
-    let variables = [(sx_testplug::WINDOW, "1"), (sx_testplug::SCREEN, "150")];
-    let variables = variables.map(|(name, value)| (name.into(), value.into()));
+fn a_plug_in_and_its_window_know_nothing_of_a_scaled_screen() {
+    let variables = [(sx_testplug::WINDOW.into(), "1".into())];
     let setting = Setting {
         variables: variables.into(),
         ..setting()
     };
     let run = Run::open_as(&setting, &[QUARTER]);
     let window = run.keeper().open_window(0).expect("it has a window");
-    let due = Instant::now() + LONGEST_WAIT;
-    while window_and_plug_in(window) != [(300, 60); 2] {
-        let now = window_and_plug_in(window);
-        assert!(Instant::now() < due, "the window and the plug-in: {now:?}");
-        std::thread::sleep(Duration::from_millis(50));
-    }
+    assert_eq!(told_of_the_screen(window), [0, 0]);
 }
 
 #[cfg(windows)]
