@@ -193,7 +193,9 @@ async fn listen(
                 let message = message?;
                 if message["event"] == "result" {
                     owes = None;
-                    refused(&message["data"]);
+                    for why in refused(&message["data"]) {
+                        tracing::error!(why, "Live does not take a fader of smixer");
+                    }
                 }
                 if message["event"] != "values" {
                     continue;
@@ -235,14 +237,14 @@ async fn listen(
     }
 }
 
-/// Says what Live did not take. It is not tried again before the fader moves.
-fn refused(answers: &Value) {
-    for answer in answers.as_array().into_iter().flatten() {
-        if answer["ok"] != true {
-            let why = answer["error"].as_str().unwrap_or_default();
-            tracing::error!(why, "Live does not take a fader of smixer");
-        }
-    }
+/// Why Live did not take something. It is not tried again before the fader
+/// moves.
+fn refused(answers: &Value) -> Vec<&str> {
+    let answers = answers.as_array().into_iter().flatten();
+    let refused = answers.filter(|answer| answer["ok"] != true);
+    refused
+        .map(|answer| answer["error"].as_str().unwrap_or_default())
+        .collect()
 }
 
 /// The faders that both have.
@@ -259,10 +261,8 @@ impl Faders<'_> {
     /// Live says a value.
     async fn hear(&mut self, nth: usize, value: &Value) {
         self.theirs[nth] = value.clone();
-        // A hub that has just gone may be at Live already. What Live says then
-        // may still be what it was given.
-        let is_ours = |given: &Vec<Value>| self.live.is_asked() || !is_another(&given[nth], value);
-        if !self.given.as_ref().is_some_and(is_ours) {
+        let given = self.given.as_ref().map(|given| &given[nth]);
+        if counts_here(given, self.live.is_asked(), value) {
             self.tell(nth).await;
         }
     }
@@ -337,6 +337,13 @@ impl Faders<'_> {
     }
 }
 
+/// Whether the engine is to do what Live `said`. While smixer leads, Live was
+/// `given` a value and is not listened to; a hub that has just gone may be at
+/// Live already, but what Live says then may still be what it was given.
+fn counts_here(given: Option<&Value>, is_asked: bool, said: &Value) -> bool {
+    given.is_none_or(|given| !is_asked && is_another(given, said))
+}
+
 /// Whether two values are more than a hair apart. What Live does not have is
 /// never another one.
 fn is_another(theirs: &Value, ours: &Value) -> bool {
@@ -355,11 +362,35 @@ mod tests {
         assert!(!is(json!(0.6), json!(0.6004)));
         assert!(is(json!(0.6), json!(0.6006)));
         assert!(is(json!(0.6), json!(0.5994)));
+        assert!(!is(json!(0.0), json!(HAIR)));
         assert!(is(json!(false), json!(true)));
         assert!(!is(json!(true), json!(true)));
         // Live says a mute as a number, too.
         assert!(!is(json!(1), json!(true)));
         assert!(!is(Value::Null, json!(0.6)));
         assert!(!is(Value::Null, json!(true)));
+    }
+
+    #[test]
+    fn live_counts_again_once_the_hub_has_gone() {
+        let counts = |given: Option<f64>, is_asked, said: f64| {
+            counts_here(given.map(Value::from).as_ref(), is_asked, &json!(said))
+        };
+        assert!(counts(None, false, 0.6));
+        assert!(!counts(Some(0.6), true, 0.8));
+        assert!(counts(Some(0.6), false, 0.8));
+        // Its own value, as Live gives it back.
+        assert!(!counts(Some(0.6), false, 0.6));
+    }
+
+    #[test]
+    fn what_live_does_not_take_has_a_reason() {
+        let answers = json!([
+            { "ok": true, "data": null },
+            { "ok": false, "error": "Invalid value" },
+            { "ok": false },
+        ]);
+        assert_eq!(refused(&answers), ["Invalid value", ""]);
+        assert!(refused(&Value::Null).is_empty());
     }
 }
