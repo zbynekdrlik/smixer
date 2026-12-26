@@ -36,6 +36,37 @@ pub(crate) fn as_set(source: &SourceSite, strip: Option<&StripState>) -> (f64, f
     )
 }
 
+/// What [`Control::trim_by`](crate::Control::trim_by) did to the source of a
+/// strip.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Trimmed {
+    pub strip: String,
+    pub source: String,
+    /// The trim before it and after it, as [`SourceState`] has it.
+    pub before: Option<f64>,
+    pub after: Option<f64>,
+}
+
+impl Trimmed {
+    /// Takes it back in what is set. False: it has another trim by now.
+    pub fn back_in(&self, state: &mut State) -> bool {
+        let Some(strip) = state.strips.get_mut(&self.strip) else {
+            return false;
+        };
+        let mut set = strip.sources.get(&self.source).copied().unwrap_or_default();
+        if set.trim_db != self.after {
+            return false;
+        }
+        set.trim_db = self.before;
+        if set == SourceState::default() {
+            strip.sources.remove(&self.source);
+        } else {
+            strip.sources.insert(self.source.clone(), set);
+        }
+        true
+    }
+}
+
 /// A point that was saved, when it is a possible one.
 fn point(saved: Option<f64>) -> Option<f64> {
     saved.filter(|lufs| within(String::new, "", *lufs, POINT_LUFS).is_ok())

@@ -154,6 +154,15 @@ impl Keeper {
         self.shared.on.get()
     }
 
+    /// How much stronger the sound comes out of the plug-ins than it went in, in
+    /// dB, over the last moments and as the same sound is compared. There is no
+    /// number in silence, and while the dry sound is heard.
+    #[must_use]
+    pub fn gain(&self) -> Option<f64> {
+        let gain = f64::from_bits(self.shared.gain.load(Ordering::Relaxed));
+        (!gain.is_nan()).then_some(gain)
+    }
+
     /// The chain in numbers, a few hundredths of a second old.
     #[must_use]
     pub fn status(&self) -> Status {

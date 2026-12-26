@@ -5,11 +5,13 @@
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use sx_proto::{Command, Ended, InsertId, Missed, ToWindow, WindowKey};
 use sx_window::{Hand, Input, Key, NOTCH, Picture, Pictures, Settings, Spot, Window, WindowError};
 use tokio::sync::watch;
 use tokio::task::spawn_blocking;
+use tokio::time::timeout;
 
 use crate::engine::Engine;
 use crate::lock;
@@ -39,6 +41,10 @@ impl Of {
         }
     }
 }
+
+/// A press that has to wait longer is dropped. The engine is busy for longer when
+/// it loads plug-ins or reads their settings.
+const SOON: Duration = Duration::from_secs(1);
 
 /// So many pictures a second are enough where it is only shown small.
 const SMALL: u32 = 1;
@@ -429,17 +435,34 @@ impl Windows {
         // A pointer that only passes changes nothing.
         let passes = matches!(input, Input::Move(_) | Input::Release(_));
         if !passes && !view.works.load(Ordering::Relaxed) {
-            let mut open = self.open.lock().await;
-            if let Some(of) = open.works(&view.shown, view.who)
-                && let Err(error) = self.engine.ask(who, of.ask(How::Works)).await
-            {
-                tracing::warn!(who, ?of, error, "nobody works in a plug-in's window now");
-                open.rests(&view.shown, view.who);
+            // Later than that it would come too late: whoever pressed has gone
+            // on. When the engine has heard it by then, the next press is one in
+            // a window that is worked in.
+            let may = timeout(SOON, self.begin_work(who, view)).await;
+            if may.is_err() {
+                tracing::warn!(who, "the engine is busy, a press is dropped");
+            }
+            if may != Ok(true) {
                 return Ok(Some(Missed::NotNow));
             }
             view.works.store(true, Ordering::Relaxed);
         }
         view.act(input)
+    }
+
+    /// Has the engine know that somebody works in the window. False: they cannot
+    /// now.
+    async fn begin_work(&self, who: &str, view: &View) -> bool {
+        let mut open = self.open.lock().await;
+        let Some(of) = open.works(&view.shown, view.who) else {
+            return true;
+        };
+        let told = self.engine.ask(who, of.ask(How::Works)).await;
+        if let Err(error) = &told {
+            tracing::warn!(who, ?of, error, "nobody works in a plug-in's window now");
+            open.rests(&view.shown, view.who);
+        }
+        told.is_ok()
     }
 
     /// The page of `who` does not look at it any more.
@@ -543,6 +566,31 @@ mod tests {
         }
         assert_eq!(holder.act(1, &Input::Release(HERE), |_| Ok(())), Ok(None));
         assert_eq!(holder.act(2, &press, |_| Ok(())), Ok(None));
+    }
+
+    #[test]
+    fn the_engine_is_asked_for_a_window_to_look_at_or_to_work_in() {
+        let insert = InsertId {
+            at: Place::Strip("one".into()),
+            nth: 2,
+        };
+        let of = Of {
+            insert: insert.clone(),
+            plugin: 1,
+        };
+        for (how, open, looks) in [
+            (How::Looks, true, true),
+            (How::Works, true, false),
+            (How::Closed, false, false),
+        ] {
+            let window = Command::Window {
+                insert: insert.clone(),
+                plugin: 1,
+                open,
+                looks,
+            };
+            assert_eq!(of.ask(how), window);
+        }
     }
 
     #[test]

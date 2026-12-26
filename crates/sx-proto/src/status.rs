@@ -67,6 +67,9 @@ pub struct LessonStatus {
     pub changes: Vec<Change>,
 }
 
+/// The [`LessonStatus::problem`] of a plug-in that waited for its sound too long.
+pub const NO_SOUND: &str = "no sound came that it could learn from";
+
 /// A setting of a plug-in before it learned and after, in its own words.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Change {

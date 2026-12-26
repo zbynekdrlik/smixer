@@ -6,6 +6,8 @@
 //! passes. `--nocapture` shows which it was.
 #![cfg(windows)]
 #![allow(clippy::unwrap_used, clippy::panic)]
+// Only Windows itself can move its mouse.
+#![allow(unsafe_code)]
 
 use std::process::Command;
 use std::sync::mpsc::channel;
@@ -14,6 +16,11 @@ use std::time::Duration;
 use sx_window::WindowError;
 use sx_window::answers::{self, Answers};
 use sx_window::{Area, Hand, Input, Key, NOTCH, Picture, Pictures, Settings, Spot, Window};
+use windows::Win32::Foundation::HWND;
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_MOVE, MOUSEINPUT, SendInput,
+};
+use windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow;
 
 mod sample;
 
@@ -136,6 +143,50 @@ fn a_window_that_is_gone_is_said() {
     assert_eq!(Hand::new(window).err(), Some(WindowError::Gone));
     let started = Pictures::start(window, Settings::default(), |_| {});
     assert_eq!(started.err(), Some(WindowError::Gone));
+}
+
+/// Somebody at the computer moves its mouse, but not off its place.
+fn mouse() {
+    let moved = INPUT {
+        r#type: INPUT_MOUSE,
+        Anonymous: INPUT_0 {
+            mi: MOUSEINPUT {
+                dwFlags: MOUSEEVENTF_MOVE,
+                ..Default::default()
+            },
+        },
+    };
+    // SAFETY: one input of the size that is told.
+    let sent = unsafe { SendInput(&[moved], size_of::<INPUT>() as i32) };
+    assert_eq!(sent, 1);
+}
+
+/// Other tests open their windows meanwhile, and Windows puts them in front.
+#[test]
+fn whoever_works_at_the_computer_itself_is_seen() {
+    let samples = [Sample::new(), Sample::new()];
+    for (front, other) in [(0, 1), (1, 0)] {
+        let started = std::time::Instant::now();
+        loop {
+            assert!(
+                started.elapsed() < sample::LONG,
+                "it does not come in front"
+            );
+            let window = HWND(samples[front].window.handle as usize as *mut _);
+            mouse();
+            // SAFETY: a plain call. Who sent the last input may do it.
+            let _ = unsafe { SetForegroundWindow(window) };
+            std::thread::sleep(Duration::from_millis(50));
+            let worked = [front, other].map(|nth| samples[nth].window.worked_here().unwrap());
+            if let [Some(ago), None] = worked {
+                assert!(ago < Duration::from_secs(5), "{ago:?}");
+                break;
+            }
+        }
+    }
+    let gone = samples[0].window;
+    drop(samples);
+    assert_eq!(gone.worked_here(), Err(WindowError::Gone));
 }
 
 /// A window that asks Windows where the pointer is gets the place of the hand,

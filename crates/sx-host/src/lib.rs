@@ -14,6 +14,7 @@
 mod chain;
 mod cover;
 mod events;
+mod gain;
 mod gather;
 mod keeper;
 mod live;

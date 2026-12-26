@@ -708,5 +708,6 @@ mod tests {
         assert_eq!(Hand::with_answers(window).err(), Some(WindowError::System));
         assert_eq!(window.menus(), Err(WindowError::System));
         assert_eq!(window.to_the_back(), Err(WindowError::System));
+        assert_eq!(window.worked_here(), Err(WindowError::System));
     }
 }

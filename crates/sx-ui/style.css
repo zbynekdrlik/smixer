@@ -171,8 +171,10 @@ p { color: var(--soft); }
 .meter { flex: 1; display: block; height: 8px; border-radius: 4px; background: var(--track); overflow: hidden; }
 .meter span { display: block; height: 100%; background: var(--yellow); transform-origin: right; }
 /* The mastering of a group */
-.master { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); grid-template-rows: auto auto auto auto auto; align-content: start; gap: 8px; overflow-y: auto; }
-.master .bar, .master .lessons, .master .cards, .about-cards { grid-column: 1 / -1; }
+.master { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-auto-rows: auto; align-content: start; gap: 8px; overflow-y: auto; }
+.master .bar, .master .lessons, .master .inputs, .master .cards, .about-cards { grid-column: 1 / -1; }
+/* Without devices of its own a group has no spectrum. */
+.inputs + .loud:not(:has(+ .loud)) { grid-column: 1 / -1; }
 .master .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; } .master .bar .alike { margin-left: auto; }
 .tabs { display: flex; flex-wrap: wrap; gap: 6px; }
 .tab { min-height: 44px; padding: 0 16px; border: 1px solid var(--line); border-left: 4px solid var(--c); border-radius: 9px; background: var(--section); font: 700 18px/1 var(--display); letter-spacing: .3px; }
@@ -192,10 +194,13 @@ button.late-by { min-height: 40px; } button.late-by:hover { text-decoration: und
 .strength .spring { flex: 1; } .card > .spring { flex: none; width: 100%; }
 .strength .spring, .card > .spring { height: 22px; border-radius: 6px; background: var(--track); }
 .mend { text-align: right; } .mend .auto { color: var(--fine); font: 700 14px/1 var(--display); letter-spacing: .4px; }
-.loud .scr { min-height: 130px; }
+.loud .scr { min-height: 130px; touch-action: pan-y; } .loud .scr > * { pointer-events: none; }
+.loud h3, .loud .legend { white-space: nowrap; }
+.loud .cross { stroke: var(--text); opacity: .6; }
+.marks { position: relative; height: 14px; margin-top: 4px; } .marks i { position: absolute; transform: translateX(-50%); font: 600 12px/1 var(--mono); color: var(--faint); white-space: nowrap; }
 .loud .before { stroke: var(--faint); stroke-width: 1.5; } .loud .behind { stroke: var(--c); }
 .legend { display: flex; align-items: center; gap: 6px; margin-left: auto; font: 600 13px/1 var(--ui); color: var(--muted); } .legend i { width: 18px; height: 3px; margin-left: 8px; border-radius: 2px; background: var(--faint); } .legend .behind { background: var(--c); }
-.four { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 0; }
+.four { display: grid; grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)); gap: 8px; margin: 0; }
 .four div { padding: 7px 10px; border-radius: 8px; background: var(--section); } .four dt { font-size: 13px; line-height: 1.2; color: var(--muted); }
 .four dd { margin: 3px 0 0; font: 700 25px/1 var(--display); font-variant-numeric: tabular-nums; white-space: nowrap; } .four dd.fine { color: var(--fine); } .four dd small { margin-left: 4px; font: 600 12px/1 var(--ui); color: var(--muted); }
 .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 8px; }
@@ -227,6 +232,12 @@ button.late-by { min-height: 40px; } button.late-by:hover { text-decoration: und
 .problems li { padding: 10px 12px; border-radius: 8px; background: var(--section); font-size: 15px; overflow-wrap: anywhere; }
 
 .toast { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); width: max-content; max-width: 92vw; z-index: 2; padding: 12px 16px; border: 1px solid var(--red); border-radius: 10px; background: #2a1015; overflow-wrap: anywhere; }
+
+/* Room for all three beside each other. */
+@media (min-width: 1480px) {
+  .master { grid-template-columns: minmax(740px, 3fr) minmax(0, 2fr) minmax(0, 2fr); }
+  .master .inputs { grid-column: auto; } .inputs + .loud:not(:has(+ .loud)) { grid-column: 2 / -1; }
+}
 
 /* An iPad upright: the explanation goes below. */
 @media (max-width: 1000px) {

@@ -8,6 +8,8 @@
 
 use std::collections::VecDeque;
 use std::ffi::{c_char, c_void};
+use std::fs::File;
+use std::io::Write;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -37,7 +39,8 @@ use vst3::Steinberg::{
 use vst3::{Class, ComPtr, ComRef, ComWrapper, uid};
 
 use crate::{
-    CRASH, HANG, LEARNED, LEARNS, LONGER, RESTLESS, SAYS, SPOIL, STATE_BYTES, Settings, stalled,
+    CRASH, HANG, LEARNED, LEARNS, LONGER, RESTLESS, SAID, SAYS, SPOIL, STATE_BYTES, Settings,
+    stalled,
 };
 
 const CLASS: TUID = uid(0x736D_6978, 0x6572_2074, 0x6573_7420, 0x706C_7567);
@@ -54,6 +57,16 @@ const SOUND: f64 = 0.001;
 /// and the fields and arguments they go into are neither always.
 fn int(value: impl TryInto<i32>) -> i32 {
     value.try_into().unwrap_or(-1)
+}
+
+/// Notes that the plug-in says its settings, if a test wants to know it.
+fn note_said() {
+    if let Some(file) = std::env::var_os(SAID)
+        && let Ok(mut file) = File::options().create(true).append(true).open(file)
+    {
+        // Without the note the test fails.
+        let _ = writeln!(file, "{}", std::process::id());
+    }
 }
 
 fn copy_c(text: &str, out: &mut [c_char]) {
@@ -139,7 +152,7 @@ impl Effect {
     }
 
     /// Takes one sample and gives the one that is due.
-    fn sample(&self, line: &mut VecDeque<f32>, gain: f64, sample: f32) -> f32 {
+    fn sample(&self, line: &mut VecDeque<f32>, settings: Settings, sample: f32) -> f32 {
         let level = f64::from(sample);
         if level == CRASH {
             // Not `abort`: the system may take seconds to write down why, and
@@ -162,7 +175,9 @@ impl Effect {
             std::thread::sleep(time);
         }
         line.push_back(if level == SPOIL { f32::NAN } else { sample });
-        (f64::from(line.pop_front().unwrap_or_default()) * gain) as f32
+        let due = f64::from(line.pop_front().unwrap_or_default());
+        let due = due.clamp(-settings.most, settings.most);
+        (due * settings.gain * (1.0 - settings.cut)) as f32
     }
 
     /// Learns from a sample of one side, if it was told to.
@@ -295,6 +310,7 @@ impl IComponentTrait for Effect {
         let Some(stream) = (unsafe { ComRef::from_raw(state) }) else {
             return kInvalidArgument;
         };
+        note_said();
         let mut state = lock(&self.settings).to_state();
         let since = || SystemTime::now().duration_since(UNIX_EPOCH);
         state.extend_from_slice(&since().unwrap_or_default().as_nanos().to_le_bytes());
@@ -378,7 +394,6 @@ impl IAudioProcessorTrait for Effect {
             return kInvalidArgument;
         }
         let settings = *lock(&self.settings);
-        let gain = settings.gain * (1.0 - settings.cut);
         for (channel, line) in lock(&self.lines).iter_mut().enumerate() {
             // SAFETY: two channels a bus, checked above, of `frames` samples of
             // the size `canProcessSampleSize` agreed to.
@@ -397,7 +412,7 @@ impl IAudioProcessorTrait for Effect {
                     if channel == 0 {
                         self.learn(sample);
                     }
-                    to.add(frame).write(self.sample(line, gain, sample));
+                    to.add(frame).write(self.sample(line, settings, sample));
                 };
             }
         }

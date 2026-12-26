@@ -4,11 +4,11 @@
 use leptos::prelude::*;
 use leptos::web_sys;
 use sx_proto::{
-    ChainState, Change, Command, Desk, LessonState, Listen, Place as At, PluginStatus, StripView,
-    SubmasterView,
+    ChainState, Change, Command, Desk, LessonState, Listen, Place as At, PluginStatus,
+    SpectrumValues, StripView, SubmasterView,
 };
 
-use crate::app::{Place, Step, stream_loud};
+use crate::app::{Place, Step, View, stream_loud};
 use crate::compare::{at_time, learning, tuning};
 use crate::control::{Headphones, listening};
 use crate::gauge::{Mend, Spring, auto_of, group_input, is_fine, strip_input};
@@ -17,12 +17,14 @@ use crate::logic::input::{
     Input, TARGET_LUFS, now as strength_now, number, on_target, signed, told,
 };
 use crate::logic::master::{Card, Kind, Lately, cards, group, groups, height, lesson, progress};
-use crate::logic::{arrives, chain, late_ms_of, words};
+use crate::logic::{arrives, chain, late_ms_of, spectrum, words};
 use crate::source::Power;
 use crate::window::{Opened, SmallWindow};
 
 /// The loudness is noted so often, in milliseconds.
 const NOTED_MS: f64 = 250.0;
+/// So many bands has a spectrum.
+const BANDS: usize = 57;
 
 #[component]
 pub fn Master() -> impl IntoView {
@@ -104,6 +106,7 @@ fn view_group(desk: &Desk, nth: usize, group: &SubmasterView) -> impl IntoView +
                 <h3>"Vstupy"</h3>
                 {rows}
             </div>
+            {(!group.inserts.is_empty()).then(|| view! { <Spectrum nth=nth /> })}
             <Loudness nth=nth />
             <div class="cards">{cards.collect_view()}</div>
             <p class="about-cards">{words::MASTER}</p>
@@ -268,6 +271,120 @@ fn Strength(input: Signal<Input>) -> impl IntoView {
     }
 }
 
+/// A picture of two lines, before the devices and behind them. Where somebody
+/// points, what they say there stands in the place of the legend.
+#[component]
+fn Lines(
+    title: &'static str,
+    /// The levels written at the left, and where, in percent from above.
+    levels: Vec<(f64, f64)>,
+    /// What is written below, and where, in percent from the left.
+    #[prop(optional)]
+    below: Vec<(f64, &'static str)>,
+    /// The line before the devices, 0, and behind them, 1.
+    #[prop(into)]
+    line: Callback<usize, String>,
+    /// What both say, from 0 at the left to 1 at the right.
+    #[prop(into)]
+    says: Callback<f64, Option<String>>,
+) -> impl IntoView {
+    let pointed = RwSignal::new(None);
+    let point = move |event: web_sys::PointerEvent| {
+        let width = event_target::<web_sys::Element>(&event).client_width();
+        pointed.set(Some(f64::from(event.offset_x()) / f64::from(width.max(1))));
+    };
+    let lines = levels.iter().map(|(_, at)| {
+        let y = format!("{at:.2}");
+        view! { <line class="grid" x1="0" x2="100" y1=y.clone() y2=y></line> }
+    });
+    let uprights = below.iter().map(|(at, _)| {
+        let x = format!("{at:.2}");
+        view! { <line class="grid" x1=x.clone() x2=x y1="0" y2="100"></line> }
+    });
+    let grid = view! { {lines.collect_view()}{uprights.collect_view()} };
+    let labels = levels.iter().map(|(level, at)| {
+        let level = number(*level).trim_end_matches(".0").to_owned();
+        view! { <i style:top=format!("{at:.2}%")>{level}</i> }
+    });
+    let marks = below
+        .iter()
+        .map(|(at, mark)| view! { <i style:left=format!("{at:.2}%")>{*mark}</i> });
+    let marks = (!below.is_empty()).then(|| {
+        view! { <div class="marks" aria-hidden="true">{marks.collect_view()}</div> }
+    });
+    let cross = move || {
+        let x = pointed.get().map(|at| format!("{:.2}", at * 100.0))?;
+        Some(view! { <line class="cross" x1=x.clone() x2=x y1="0" y2="100"></line> })
+    };
+    view! {
+        <h3>
+            {title}
+            <span class="legend">
+                {move || match pointed.get().and_then(|at| says.run(at)) {
+                    Some(said) => said.into_any(),
+                    None => view! { <i class="before"></i>"pred" <i class="behind"></i>"po" }.into_any(),
+                }}
+            </span>
+        </h3>
+        <div
+            class="scr"
+            on:pointermove=point
+            on:pointerdown=point
+            on:pointerleave=move |_| pointed.set(None)
+            on:pointercancel=move |_| pointed.set(None)
+        >
+            <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+                {grid}
+                {cross}
+                <path class="before" data-testid="before" d=move || line.run(0)></path>
+                <path class="behind" data-testid="behind" d=move || line.run(1)></path>
+            </svg>
+            <span class="levels" aria-hidden="true">{labels.collect_view()}</span>
+        </div>
+        {marks}
+    }
+}
+
+/// How strong the group's sound is by frequency, as it comes to its devices and
+/// behind them.
+#[component]
+fn Spectrum(nth: usize) -> impl IntoView {
+    let link = expect_context::<Link>();
+    // Most of the values bring none.
+    let now = RwSignal::new(SpectrumValues::default());
+    Effect::new(move |_| {
+        link.values.with(|values| {
+            if let Some(spectrum) = values.spectra.iter().find(|it| it.of == nth) {
+                now.set(spectrum.clone());
+            } else if values.submasters.is_empty() {
+                // Nothing sounds, or nobody knows.
+                now.set(SpectrumValues::default());
+            }
+        });
+    });
+    let levels = [-24.0, -36.0, -48.0, -60.0].map(|db| (db, spectrum::height(db)));
+    let marks = [(100.0, "100"), (1_000.0, "1 kHz"), (10_000.0, "10 kHz")];
+    let marks = marks.map(|(hertz, mark)| (spectrum::across(hertz, BANDS), mark));
+    let line = move |side| {
+        now.with(|now| spectrum::line(if side == 0 { &now.before } else { &now.behind }))
+    };
+    // An older engine tells none.
+    let is_told = Memo::new(move |_| now.with(|now| !now.before.is_empty()));
+    view! {
+        <Show when=move || is_told.get()>
+            <div class="pan loud" data-testid="spectrum">
+                <Lines
+                    title="Spektrum teraz"
+                    levels=levels.to_vec()
+                    below=marks.to_vec()
+                    line=line
+                    says=move |at| now.with(|now| spectrum::says(now, at))
+                />
+            </div>
+        </Show>
+    }
+}
+
 /// How loud the group leaves its devices, and how loud it came to them, in the
 /// last half minute.
 #[component]
@@ -297,28 +414,15 @@ fn Loudness(nth: usize) -> impl IntoView {
     let words = |value: Option<f64>| value.map_or("\u{2013}".into(), number);
     let stream = Memo::new(move |_| stream_loud(link));
     let is_on_target = move || stream.get().is_some_and(on_target);
-    let labels = [-10.0, -20.0, -30.0, -40.0, -50.0].map(|lufs| {
-        let at = format!("{:.2}", height(lufs));
-        view! { <i style:top=format!("{at}%")>{number(lufs).trim_end_matches(".0").to_owned()}</i> }
-    });
-    let grid = [-10.0, -20.0, -30.0, -40.0, -50.0].map(|lufs| {
-        let y = format!("{:.2}", height(lufs));
-        view! { <line class="grid" x1="0" x2="100" y1=y.clone() y2=y></line> }
-    });
+    let levels = [-10.0, -20.0, -30.0, -40.0, -50.0].map(|lufs| (lufs, height(lufs)));
     view! {
-        <div class="pan loud">
-            <h3>
-                "Hlasitosť, posledných 30 sekúnd"
-                <span class="legend"><i class="before"></i>"pred" <i class="behind"></i>"po"</span>
-            </h3>
-            <div class="scr">
-                <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
-                    {grid.collect_view()}
-                    <path class="before" data-testid="before" d=move || lately.with(|it| it.line(0))></path>
-                    <path class="behind" data-testid="behind" d=move || lately.with(|it| it.line(1))></path>
-                </svg>
-                <span class="levels" aria-hidden="true">{labels.collect_view()}</span>
-            </div>
+        <div class="pan loud" data-testid="loudness">
+            <Lines
+                title="Hlasitosť za 30 s"
+                levels=levels.to_vec()
+                line=move |side| lately.with(|it| it.line(side))
+                says=move |at| lately.with(|it| it.says(at))
+            />
             <dl class="four">
                 <div><dt>"Skupina von"</dt><dd data-testid="out">{move || words(now.get())} <small>"LUFS"</small></dd></div>
                 <div><dt>"Zmena spolu"</dt><dd>{move || lately.with(Lately::added).map_or("\u{2013}".into(), signed)} <small>"dB"</small></dd></div>
@@ -329,6 +433,31 @@ fn Loudness(nth: usize) -> impl IntoView {
                 </div>
             </dl>
         </div>
+    }
+}
+
+/// In the other views, while plug-ins learn: why nothing can be saved, the way to
+/// them, and the way out.
+#[component]
+pub fn LearnsLine() -> impl IntoView {
+    let link = expect_context::<Link>();
+    let place = expect_context::<Place>();
+    let learning = learning(link);
+    let is_elsewhere = move || learning.get() && place.view.get() != View::Master;
+    view! {
+        <Show when=is_elsewhere>
+            <div class="lessons" data-testid="learns">
+                <p role="status">{words::LEARNS_NOW}</p>
+                <button class="ws-key go" on:click=move |_| place.view.set(View::Master)>"SHOW THEM"</button>
+                <button
+                    class="ws-key"
+                    title=words::CANCEL
+                    on:click=move |_| link.ask(Command::EndLearning { keep: false })
+                >
+                    "CANCEL"
+                </button>
+            </div>
+        </Show>
     }
 }
 
@@ -350,6 +479,7 @@ fn Lessons() -> impl IntoView {
         lessons.with(|all| all.iter().any(|it| is_learned(it.state)))
     });
     let is_heard = move || tuning.with(|now| now.is_saved || now.is_coming);
+    let loses = Memo::new(move |_| tuning.with(|now| now.saved_at.is_some() && now.differs));
     let end = move |keep| move |_| link.ask(Command::EndLearning { keep });
     let keys = move || {
         if learning.get() {
@@ -357,7 +487,7 @@ fn Lessons() -> impl IntoView {
                 <Show when=move || is_any.get()>
                     <button class="ws-key" on:click=end(true)>"ENOUGH, KEEP THESE"</button>
                 </Show>
-                <button class="ws-key" on:click=end(false)>"CANCEL"</button>
+                <button class="ws-key" title=words::CANCEL on:click=end(false)>"CANCEL"</button>
             }
             .into_any()
         } else {
@@ -370,7 +500,13 @@ fn Lessons() -> impl IntoView {
                         "HEAR IT IN THE STREAM"
                     </button>
                 </Show>
-                <button class="ws-key" on:click=end(false)>"LEAVE IT AS IT WAS"</button>
+                <button
+                    class="ws-key"
+                    title=move || if is_any.get() { words::LEAVE } else { words::NOTHING_LEARNED }
+                    on:click=end(false)
+                >
+                    "LEAVE IT AS IT WAS"
+                </button>
             }
             .into_any()
         }
@@ -378,7 +514,7 @@ fn Lessons() -> impl IntoView {
     view! {
         <Show when=move || lessons.with(|all| !all.is_empty()) && !is_heard()>
             <div class="lessons" data-testid="lessons">
-                <p role="status">{move || lessons.with(|all| words::lessons(all))}</p>
+                <p role="status">{move || lessons.with(|all| words::lessons(all, loses.get()))}</p>
                 <Show when=move || learning.get()>
                     <progress max="100" value=move || format!("{:.0}", lessons.with(|all| progress(all)))></progress>
                 </Show>
@@ -420,6 +556,10 @@ fn view_card(card: Card, is_seen: Memo<bool>) -> impl IntoView {
         let has_picture = card.with_value(crate::logic::master::has_picture);
         move || {
             if !has_picture {
+                view! { <span>{words::NO_PICTURE}</span> }.into_any()
+            } else if usable.get() && known.with(Option::is_none) {
+                // An engine that does not tell of it would take a look at the
+                // window for work in it.
                 view! { <span>{words::NO_PICTURE}</span> }.into_any()
             } else if usable.get() && is_seen.get() {
                 view! { <SmallWindow opened=opened.clone() /> }.into_any()

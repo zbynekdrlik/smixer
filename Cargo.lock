@@ -152,18 +152,18 @@ checksum = "55ca83137a482d61d916ceb1eba52a684f98004f18e0cafea230fe5579c178a3"
 
 [[package]]
 name = "astack-core"
-version = "0.8.0"
-source = "git+https://github.com/zbynekdrlik/astack?tag=v0.8.0#2287e049379b6d3ca814f83b2a8815d4d8664e25"
+version = "0.13.0"
+source = "git+https://github.com/zbynekdrlik/astack?tag=v0.13.0#72f24e549af788c74b0f024957dec7b18f2b5fed"
 
 [[package]]
 name = "astack-delay"
-version = "0.8.0"
-source = "git+https://github.com/zbynekdrlik/astack?tag=v0.8.0#2287e049379b6d3ca814f83b2a8815d4d8664e25"
+version = "0.13.0"
+source = "git+https://github.com/zbynekdrlik/astack?tag=v0.13.0#72f24e549af788c74b0f024957dec7b18f2b5fed"
 
 [[package]]
 name = "astack-dynamics"
-version = "0.8.0"
-source = "git+https://github.com/zbynekdrlik/astack?tag=v0.8.0#2287e049379b6d3ca814f83b2a8815d4d8664e25"
+version = "0.13.0"
+source = "git+https://github.com/zbynekdrlik/astack?tag=v0.13.0#72f24e549af788c74b0f024957dec7b18f2b5fed"
 dependencies = [
  "astack-core",
  "serde",
@@ -171,8 +171,8 @@ dependencies = [
 
 [[package]]
 name = "astack-eq"
-version = "0.8.0"
-source = "git+https://github.com/zbynekdrlik/astack?tag=v0.8.0#2287e049379b6d3ca814f83b2a8815d4d8664e25"
+version = "0.13.0"
+source = "git+https://github.com/zbynekdrlik/astack?tag=v0.13.0#72f24e549af788c74b0f024957dec7b18f2b5fed"
 dependencies = [
  "astack-core",
  "serde",
@@ -180,18 +180,27 @@ dependencies = [
 
 [[package]]
 name = "astack-loudness"
-version = "0.8.0"
-source = "git+https://github.com/zbynekdrlik/astack?tag=v0.8.0#2287e049379b6d3ca814f83b2a8815d4d8664e25"
+version = "0.13.0"
+source = "git+https://github.com/zbynekdrlik/astack?tag=v0.13.0#72f24e549af788c74b0f024957dec7b18f2b5fed"
 dependencies = [
  "astack-core",
 ]
 
 [[package]]
 name = "astack-pan"
-version = "0.8.0"
-source = "git+https://github.com/zbynekdrlik/astack?tag=v0.8.0#2287e049379b6d3ca814f83b2a8815d4d8664e25"
+version = "0.13.0"
+source = "git+https://github.com/zbynekdrlik/astack?tag=v0.13.0#72f24e549af788c74b0f024957dec7b18f2b5fed"
 dependencies = [
  "astack-core",
+]
+
+[[package]]
+name = "astack-spectrum"
+version = "0.13.0"
+source = "git+https://github.com/zbynekdrlik/astack?tag=v0.13.0#72f24e549af788c74b0f024957dec7b18f2b5fed"
+dependencies = [
+ "astack-core",
+ "rustfft",
 ]
 
 [[package]]
@@ -4346,6 +4355,7 @@ dependencies = [
  "astack-eq",
  "astack-loudness",
  "astack-pan",
+ "astack-spectrum",
  "dstack-audio-io",
  "ebur128",
  "rtrb",

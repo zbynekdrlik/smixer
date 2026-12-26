@@ -13,9 +13,9 @@ use crate::ears::Ears;
 use crate::engine::{Path, Plan, Settings, SourceSettings, StripSettings, Tap, Turn};
 use crate::loudness::Loud;
 use crate::played::DeviceHand;
-use crate::shared::{InsertShared, Shared, Sum};
+use crate::shared::{InsertShared, Shared};
 use crate::site::{Site, SiteError, SourceSite, StripSite, within};
-use crate::state::{as_set, fader, fader_db};
+use crate::state::{Trimmed, as_set, fader, fader_db};
 use crate::{Surroundings, frames, look_ahead};
 use sx_proto::DeviceSettings;
 use sx_proto::{
@@ -77,11 +77,6 @@ pub struct Peaks {
     pub stream: [f64; 2],
     /// The lowest gain of the safety limiter; one when it did nothing.
     pub limiter: f64,
-    /// The media time up to which all of this is, in frames.
-    pub time: u64,
-    /// Grows whenever the inserts have not heard all of the sound: frames were
-    /// lost, or the time went back.
-    pub gaps: u64,
 }
 
 /// The highest levels at an insert.
@@ -92,9 +87,6 @@ pub struct InsertPeaks {
     /// The lowest gain of a device of ours, without what it changes the level
     /// by behind that; one for plug-ins.
     pub lowest: f64,
-    /// The squares of all samples of both sides so far, before it and behind
-    /// it.
-    pub energy: [f64; 2],
 }
 
 /// How the mixer runs.
@@ -544,19 +536,42 @@ impl Control {
     }
 
     /// Makes what comes to the first insert of a strip louder by `by_db`, at the
-    /// source that is chosen, as far as a trim goes. AUTO does that itself.
+    /// source that is chosen, as far as a trim goes, and says what it did; see
+    /// [`trim_back`](Self::trim_back). AUTO does that itself.
     ///
     /// # Errors
     ///
     /// Fails when there is no such strip.
-    pub fn trim_by(&mut self, strip: &str, by_db: f64) -> Result<(), ChangeError> {
+    pub fn trim_by(&mut self, strip: &str, by_db: f64) -> Result<Option<Trimmed>, ChangeError> {
         let set = self.strip(strip)?.clone();
         if set.auto {
-            return Ok(());
+            return Ok(None);
         }
         let (_, _, source) = self.source(strip, &set.source)?;
         let trim = ((as_set(source, Some(&set)).0 + by_db) * 10.0).round() / 10.0;
-        self.set_trim(strip, &set.source, trim.clamp(TRIM_DB.0, TRIM_DB.1))
+        self.set_trim(strip, &set.source, trim.clamp(TRIM_DB.0, TRIM_DB.1))?;
+        let trim_db = |set: &StripState| set.sources.get(&set.source)?.trim_db;
+        let trimmed = Trimmed {
+            before: trim_db(&set),
+            after: trim_db(self.strip(strip)?),
+            strip: strip.into(),
+            source: set.source,
+        };
+        Ok(Some(trimmed).filter(|it| it.before != it.after))
+    }
+
+    /// Takes that back, unless somebody has set another trim since.
+    ///
+    /// # Errors
+    ///
+    /// Fails when there is no such source.
+    pub fn trim_back(&mut self, trimmed: &Trimmed) -> Result<(), ChangeError> {
+        let (place, nth, _) = self.source(&trimmed.strip, &trimmed.source)?;
+        if trimmed.back_in(&mut self.state) {
+            self.hold(place, nth, Hold::changed);
+            self.tell();
+        }
+        Ok(())
     }
 
     /// Keeps what plug-ins learned. It changes nothing of the sound.
@@ -862,8 +877,6 @@ impl Control {
             submasters_before: submasters.iter().map(|s| s.levels.before.take()).collect(),
             stream: self.shared.stream.take(),
             limiter: self.shared.limiter.take(),
-            time: self.shared.time.load(Relaxed),
-            gaps: self.shared.lost_frames.load(Relaxed) + self.shared.restarts.load(Relaxed),
         }
     }
 
@@ -899,7 +912,6 @@ fn at(insert: &InsertShared) -> InsertPeaks {
         before: insert.before.take(),
         behind: insert.behind.take(),
         lowest: insert.lowest.take(),
-        energy: insert.energy.each_ref().map(Sum::get),
     }
 }
 

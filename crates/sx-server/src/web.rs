@@ -15,10 +15,10 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::serve::ListenerExt as _;
 use dstack_endpoint::contract::{self, Info, machine};
-use futures_util::{SinkExt, StreamExt};
+use futures_util::{FutureExt, SinkExt, StreamExt};
 use rust_embed::RustEmbed;
 use serde::Serialize;
-use sx_proto::{Ask, Ended, FromWindow, PictureHead, ToPage, ToWindow};
+use sx_proto::{Ask, Ended, FromWindow, Missed, PictureHead, ToPage, ToWindow};
 use sx_window::{Picture, Reader};
 use tokio::net::TcpListener;
 use tokio::sync::broadcast::error::RecvError;
@@ -445,6 +445,9 @@ async fn work_window(
     let mut look = view.look();
     let mut reader = Reader::default();
     let mut pulse = Pulse::new();
+    // Whether a press was dropped that had to wait: what is there already was
+    // done meanwhile, and comes too late as well.
+    let mut is_late = false;
     loop {
         // Apart from the sending: the lock is the pictures' too.
         let now = look.borrow_and_update().clone();
@@ -456,23 +459,31 @@ async fn work_window(
             Look::Ended(why) => return Ok(Some(why)),
             Look::Now(_) | Look::Coming => {}
         }
-        let said = tokio::select! {
-            changed = look.changed() => {
-                if changed.is_err() {
-                    return Ok(Some(Ended::Gone));
+        let there = match is_late {
+            true => socket.recv().now_or_never(),
+            false => None,
+        };
+        is_late = there.is_some();
+        let said = match there {
+            Some(said) => said,
+            None => tokio::select! {
+                changed = look.changed() => {
+                    if changed.is_err() {
+                        return Ok(Some(Ended::Gone));
+                    }
+                    continue;
                 }
-                continue;
-            }
-            said = socket.recv() => said,
-            there = pulse.beat() => {
-                if !there {
-                    return Ok(None);
+                said = socket.recv() => said,
+                there = pulse.beat() => {
+                    if !there {
+                        return Ok(None);
+                    }
+                    // The one for the browser, the other for the page.
+                    send(socket, ping()).await?;
+                    send(socket, text(&FromWindow::There)).await?;
+                    continue;
                 }
-                // The one for the browser, the other for the page.
-                send(socket, ping()).await?;
-                send(socket, text(&FromWindow::There)).await?;
-                continue;
-            }
+            },
         };
         pulse.heard();
         let said = match said.transpose()? {
@@ -487,12 +498,15 @@ async fn work_window(
         if let ToWindow::Seen { picture } = said {
             reader.seen(picture);
         }
-        let Some(input) = window::input(&said) else {
+        let Some(input) = window::input(&said).filter(|_| !is_late) else {
             continue;
         };
         match shared.windows.act(who, view, &input).await {
             Ok(None) => {}
-            Ok(Some(why)) => send(socket, text(&FromWindow::Missed { why })).await?,
+            Ok(Some(why)) => {
+                is_late = why == Missed::NotNow;
+                send(socket, text(&FromWindow::Missed { why })).await?;
+            }
             Err(why) => return Ok(Some(why)),
         }
     }

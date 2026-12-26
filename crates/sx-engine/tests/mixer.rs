@@ -278,7 +278,6 @@ fn after_a_long_loss_or_a_step_back_everything_is_in_its_place_again() {
         let lost = u64::try_from(jump).unwrap_or(0);
         let back = u64::from(jump < 0);
         assert_eq!((health.lost_frames, health.restarts), (lost, back));
-        assert_eq!(rig.control.take_peaks().gaps, lost + back);
     }
 }
 
@@ -514,17 +513,41 @@ fn a_strip_is_made_louder_at_the_source_that_is_heard() {
         let trim = |source| set.get(source).and_then(|it: &SourceState| it.trim_db);
         (trim("cable"), trim("radio"))
     };
-    rig.control.trim_by("voice", 2.04).unwrap();
-    rig.control.trim_by("voice", 1.04).unwrap();
+    let first = rig.control.trim_by("voice", 2.04).unwrap().unwrap();
+    let second = rig.control.trim_by("voice", 1.04).unwrap().unwrap();
     assert_eq!(trims(&rig), (Some(3.0), None));
+    // Each is taken back while it is what is set, whatever else is.
+    rig.control.set_late("voice", "cable", 1.0).unwrap();
+    rig.control.trim_back(&first).unwrap();
+    assert_eq!(trims(&rig), (Some(3.0), None));
+    rig.control.trim_back(&second).unwrap();
+    assert_eq!(trims(&rig), (Some(2.0), None));
+    rig.control.trim_back(&first).unwrap();
+    assert_eq!(trims(&rig), (None, None));
+    let cable = rig.control.state().strips["voice"].sources["cable"];
+    assert_eq!(cable.late_ms, Some(1.0));
+    let mut set = rig.control.state().clone();
+    set.strips.get_mut("voice").unwrap().sources.clear();
+    let bare = set.clone();
+    assert!(!first.back_in(&mut set));
+    rig.control.trim_by("voice", 2.0).unwrap();
+    rig.control.set_late("voice", "cable", 0.0).unwrap();
+    rig.control.trim_back(&first).unwrap();
+    assert_eq!(rig.control.state(), &bare);
+    set.strips.clear();
+    assert!(!first.back_in(&mut set));
+
+    rig.control.set_trim("voice", "cable", 3.0).unwrap();
     rig.control.choose("voice", "radio").unwrap();
-    rig.control.trim_by("voice", 100.0).unwrap();
+    let all = rig.control.trim_by("voice", 100.0).unwrap();
+    assert!(all.is_some());
     assert_eq!(trims(&rig), (Some(3.0), Some(sx_proto::TRIM_DB.1)));
+    assert_eq!(rig.control.trim_by("voice", 1.0).unwrap(), None);
     rig.control.trim_by("voice", -100.0).unwrap();
     assert_eq!(trims(&rig), (Some(3.0), Some(sx_proto::TRIM_DB.0)));
     // AUTO brings it there, and would do it a second time.
     rig.control.set_auto("voice", true).unwrap();
-    rig.control.trim_by("voice", 5.0).unwrap();
+    assert_eq!(rig.control.trim_by("voice", 5.0).unwrap(), None);
     assert_eq!(trims(&rig), (Some(3.0), Some(sx_proto::TRIM_DB.0)));
     rig.control.trim_by("room", 1.0).unwrap_err();
     assert_eq!(rig.control.state().learned, []);
@@ -1139,12 +1162,10 @@ fn every_place_of_a_path_can_be_heard_and_tells_its_level() {
     let end = rig.at + 9_600;
     rig.run(end, &sound);
 
-    let first = rig.control.take_peaks();
+    let _ = rig.control.take_peaks();
     let end = rig.at + 9_600;
     rig.run(end, &sound);
-    let told = rig.control.take_peaks();
-    assert_eq!(told.time - first.time, 9_600);
-    let (first, told) = (first.inserts, told.inserts);
+    let told = rig.control.take_peaks().inserts;
     let order: Vec<_> = site.inserts().map(|(id, _)| (id.at, id.nth)).collect();
     let wanted = [
         (radio(), 0, 0.25, 0.5, 1.0),
@@ -1159,14 +1180,6 @@ fn every_place_of_a_path_can_be_heard_and_tells_its_level() {
         let is = [told.before[0], told.behind[1], told.lowest];
         for (is, wanted) in is.into_iter().zip([before, behind, lowest]) {
             assert!((is - wanted).abs() < 1e-5, "{order:?}: {told:?}");
-        }
-    }
-    // Both sides of every frame, squared.
-    for (first, told) in first.iter().zip(&told) {
-        for (side, level) in [told.before, told.behind].into_iter().enumerate() {
-            let strength = (told.energy[side] - first.energy[side]) / 9_600.0;
-            let wanted: f64 = level.iter().map(|level| level * level).sum();
-            assert!((strength / wanted - 1.0).abs() < 1e-3, "{side}: {told:?}");
         }
     }
     let after = rig.control.take_peaks().inserts;
@@ -1280,6 +1293,14 @@ fn how_loud_a_sound_comes_to_its_inserts_is_told_too() {
     // Behind the trim and before the first of the inserts, of the strip and of
     // the submaster; behind the last of them.
     assert_eq!(told(&mut rig), [-20.0, -8.0, -28.0, -22.0].map(Some));
+    // By frequency too, of the submaster that has inserts.
+    let spectra: Vec<_> = rig.loudness.spectra().collect();
+    let [(1, [before, behind])] = spectra[..] else {
+        panic!("those of {} submasters", spectra.len());
+    };
+    let kilohertz = sx_proto::BAND_1_KHZ as usize;
+    let added = behind[kilohertz] - before[kilohertz];
+    assert!((added - 6.02).abs() < 0.1, "{added}");
     // A muted strip tells it too, and always of the source that is heard.
     rig.control.mute_strip("voice", true).unwrap();
     rig.control.choose("voice", "radio").unwrap();

@@ -144,6 +144,9 @@ fn view_small(
     let before = StoredValue::new(None::<String>);
     let timer = StoredValue::new(None::<TimeoutHandle>);
     let later = move |what: Box<dyn FnOnce()>, after| {
+        if let Some(timer) = timer.get_value() {
+            timer.clear();
+        }
         let handle = set_timeout_with_handle(what, after);
         timer.set_value(handle.ok());
     };
@@ -152,9 +155,10 @@ fn view_small(
         if let Some(timer) = timer.get_value() {
             timer.clear();
         }
-        if let Some((_, url)) = shown.picture.get_untracked() {
-            forget(&url);
-        }
+        // The one on the screen, and the next one that is not there yet.
+        let next = shown.picture.get_untracked().map(|(_, url)| url);
+        let before = before.get_value().filter(|url| next.as_ref() != Some(url));
+        next.iter().chain(&before).for_each(|url| forget(url));
     });
     let there = move |_| {
         let Some((head, url)) = shown.picture.get_untracked() else {

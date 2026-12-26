@@ -393,6 +393,7 @@ const QUARTER: Settings = Settings {
     gain: 0.25,
     delay: 480,
     cut: 0.0,
+    most: f64::INFINITY,
 };
 
 #[test]
@@ -402,7 +403,7 @@ fn a_live_chain_and_a_steady_one_give_the_same_samples_at_the_delay_they_tell() 
         Settings {
             gain: 0.5,
             delay: 1000,
-            cut: 0.0,
+            ..Settings::default()
         },
     ];
     let latency = ADDED + 480 + 1000;
@@ -445,7 +446,13 @@ fn a_live_chain_and_a_steady_one_give_the_same_samples_at_the_delay_they_tell() 
             assert_eq!(left, right);
             computed.extend(left);
             run.wait();
+            // It is the same for every sound, also where one begins or ends.
+            if let Some(gain) = run.keeper().gain() {
+                let wanted = 20.0 * 0.125_f64.log10();
+                assert!((gain - wanted).abs() < 1e-3, "{gain}, not {wanted}");
+            }
         }
+        assert!(run.keeper().gain().is_some());
 
         assert_eq!(run.heard, computed);
         let first = computed.iter().position(|sample| *sample != 0.0);
@@ -527,7 +534,7 @@ fn failure(sample: f64, how: Failure, missing: usize) {
     let settings = Settings {
         gain: 0.25,
         delay: 6144,
-        cut: 0.0,
+        ..Settings::default()
     };
     let mut run = Run::open(&[settings]);
     run.until_plugins();

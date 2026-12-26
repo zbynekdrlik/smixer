@@ -12,7 +12,7 @@ use crate::listen::{Hearing, ListenKey, ListenLine};
 use crate::logic::input::told;
 use crate::logic::{headline, heard};
 use crate::map::Map;
-use crate::master::Master;
+use crate::master::{LearnsLine, Master};
 use crate::source::Source;
 use crate::window::{Opened, PluginWindow};
 
@@ -114,6 +114,7 @@ fn Desk() -> impl IntoView {
         <main class="app">
             <Top />
             <SavedLine />
+            <LearnsLine />
             <ListenLine />
             <Show when=move || !link.there.get()>
                 <div class="gone" role="alert">"The server does not answer. Looking for it."</div>

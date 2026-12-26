@@ -3,8 +3,8 @@
 //! fohmixer.
 
 use sx_proto::{
-    ChainState, ChainStatus, Ended, InsertView, LessonState, LessonStatus, Missed, POINT_LUFS,
-    Place, PluginStatus, Unheard,
+    ChainState, ChainStatus, Ended, InsertView, LessonState, LessonStatus, Missed, NO_SOUND,
+    POINT_LUFS, Place, PluginStatus, Unheard,
 };
 use wstack_listen::rules::Phase;
 
@@ -73,7 +73,7 @@ pub fn missed(why: Missed) -> &'static str {
         Missed::Nothing => "Na tom mieste plugin nič nemá.",
         Missed::NoField => "Plugin nemá kam písať. Najprv v okne ťukni na políčko s hodnotou.",
         Missed::NotNow => {
-            "Teraz sa v okne nič nezmení: hrá uložený zvuk, alebo plugin práve nebeží."
+            "Teraz sa v okne nič nezmení: hrá uložený zvuk, alebo plugin práve nemá čas. Skús to o chvíľu."
         }
         Missed::Held => "V okne práve niečo drží niekto iný. Skús to, keď to pustí.",
     }
@@ -293,11 +293,23 @@ pub fn kind(kind: Kind) -> &'static str {
 }
 
 /// What LEARN ALL does.
-pub const LEARN_ALL: &str = "Pluginy tejto skupiny sa naučia zo zvuku, ktorý práve ide. V streame \
-     sa zatiaľ nič nezmení: učia sa vedľa neho a výsledok si najprv vypočuješ.";
+pub const LEARN_ALL: &str = "Pluginy tejto skupiny sa naučia zo zvuku, ktorý práve ide. Učia sa \
+     vedľa streamu a výsledok si najprv vypočuješ. V streame počuť len to, že vstupy, ktoré sú \
+     mimo svojho bodu, naň najprv dorovná.";
 /// What LEARN does.
-pub const LEARN: &str = "Naučí sa zo zvuku, ktorý práve ide. V streame sa zatiaľ nič nezmení: učí \
-     sa vedľa neho a výsledok si najprv vypočuješ.";
+pub const LEARN: &str = "Naučí sa zo zvuku, ktorý práve ide. Učí sa vedľa streamu a výsledok si \
+     najprv vypočuješ. V streame počuť len to, že vstup, ktorý je mimo svojho bodu, naň najprv \
+     dorovná.";
+/// What CANCEL does with those who learn.
+pub const CANCEL: &str = "Učenie skončí bez výsledku a vstupy sa vrátia na silu, akú mali predtým.";
+/// What becomes of what they learned when nobody takes it.
+pub const LEAVE: &str = "V streame ostane pôvodný zvuk a vstupy sa vrátia na silu, akú mali \
+     predtým. Naučené zostane uložené pod COMPARE.";
+/// The same when nobody has learned anything.
+pub const NOTHING_LEARNED: &str = "Zatvorí túto správu. Vstupy už majú silu, akú mali predtým, a pod \
+     COMPARE sa nič nezmenilo.";
+/// Beside the other views, while plug-ins learn.
+pub const LEARNS_NOW: &str = "Pluginy sa práve učia. SAVE a COMPARE pôjdu, keď skončia.";
 /// Of a plug-in without a switch for it.
 pub const LEARNS_INSIDE: &str = "Učí sa tlačidlom vo svojom okne.";
 /// Of one whose chain has one window at a time.
@@ -393,22 +405,31 @@ pub fn lesson(lesson: &LessonStatus) -> String {
             };
             format!("Nanovo naučený{from}.{more}")
         }
-        LessonState::Failed => format!(
-            "Nenaučil sa: {}",
-            lesson.problem.as_deref().unwrap_or("dôvod nepovedal")
-        ),
+        LessonState::Failed => match lesson.problem.as_deref() {
+            Some(NO_SOUND) => "Nenaučil sa: zvuk, z ktorého by sa učil, tak dlho neprišiel.".into(),
+            problem => format!("Nenaučil sa: {}", problem.unwrap_or("dôvod nepovedal")),
+        },
     }
 }
 
-/// How it goes with all of them: while somebody still learns, and after.
+/// How it goes with all of them: while somebody still learns, and after. `loses`
+/// says that a tuning is saved that is not the one of now.
 #[must_use]
-pub fn lessons(all: &[LessonStatus]) -> String {
+pub fn lessons(all: &[LessonStatus], loses: bool) -> String {
     let count = |state| all.iter().filter(|it| it.state == state).count();
     if super::master::learns(all) {
-        return "Pluginy sa učia zo zvuku, ktorý práve ide. V streame sa zatiaľ nič nemení.".into();
+        let more = if loses {
+            " Čo sa naučia, sa uloží namiesto toho, čo je teraz pod COMPARE."
+        } else {
+            ""
+        };
+        return format!(
+            "Pluginy sa učia zo zvuku, ktorý práve ide. V streame sa mení len sila vstupov, ktoré \
+             boli mimo svojho bodu.{more}"
+        );
     }
     match (count(LessonState::Learned), count(LessonState::Failed)) {
-        (0, _) => "Nenaučil sa žiadny plugin. V streame sa nič nezmenilo.".into(),
+        (0, _) => "Nenaučil sa žiadny plugin. V streame hrá pôvodné vyladenie.".into(),
         (_, 0) => "Naučené. V streame zatiaľ hrá pôvodné: vypočuj si nové a potom rozhodni.".into(),
         (learned, failed) => format!(
             "Naučené: {learned}, nenaučené: {failed}. V streame zatiaľ hrá pôvodné: vypočuj si nové a potom rozhodni."
@@ -788,10 +809,16 @@ mod tests {
         let said = on_the_way.map(|state| lesson(&one(state, None, 0)));
         assert!(said[0] != said[1] && said[1] != said[2]);
         let waits = one(LessonState::Waits, None, 0);
-        assert!(lessons(&[learned.clone(), waits]).contains("učia"));
-        assert!(lessons(std::slice::from_ref(&learned)).starts_with("Naučené. "));
-        let both = lessons(&[learned, failed.clone()]);
+        let learn = [learned.clone(), waits];
+        let said = [false, true].map(|loses| lessons(&learn, loses));
+        assert!(said[0].contains("učia") && !said[0].contains("COMPARE"));
+        assert!(said[1].starts_with(&said[0]) && said[1].ends_with("pod COMPARE."));
+        assert!(lessons(std::slice::from_ref(&learned), true).starts_with("Naučené. "));
+        let both = lessons(&[learned, failed.clone()], false);
         assert!(both.starts_with("Naučené: 1, nenaučené: 1."), "{both}");
-        assert!(lessons(&[failed]).starts_with("Nenaučil sa žiadny"));
+        let mut silent = failed.clone();
+        silent.problem = Some(NO_SOUND.into());
+        assert!(lesson(&silent).ends_with("neprišiel."));
+        assert!(lessons(&[failed], false).starts_with("Nenaučil sa žiadny"));
     }
 }

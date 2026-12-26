@@ -16,6 +16,8 @@
 //!
 //! It works on Windows only. Everywhere else each call says so.
 
+use std::time::Duration;
+
 pub mod answers;
 mod imports;
 mod input;
@@ -80,6 +82,17 @@ impl Window {
     /// As [`area`](Self::area), and when Windows refuses.
     pub fn to_the_back(&self) -> Result<(), WindowError> {
         system::to_the_back(*self)
+    }
+
+    /// How long ago somebody at the computer itself used its mouse or its
+    /// keyboard, if that is for the program of this window now. What a
+    /// [`Hand`] does does not count.
+    ///
+    /// # Errors
+    ///
+    /// As [`area`](Self::area).
+    pub fn worked_here(&self) -> Result<Option<Duration>, WindowError> {
+        system::worked_here(*self)
     }
 
     /// Where the windows are that the plug-in opened besides its own: menus and

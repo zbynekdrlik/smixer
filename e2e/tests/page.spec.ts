@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { expect, test as base, type Page, type WebSocketRoute } from '@playwright/test';
+import { expect, test as base, type Locator, type Page, type WebSocketRoute } from '@playwright/test';
 
 const PIN = '2468';
 
@@ -38,6 +38,35 @@ async function enter(page: Page) {
     return status.problems.filter((one: string) => /(comes from|waits for) the network|engine/.test(one));
   };
   await expect.poll(missing).toEqual([]);
+}
+
+/// How far the slider in the picture of the test plug-in's window is filled,
+/// from 0 to 1.
+const filled = (picture: Locator) =>
+  picture.evaluate(async (image: HTMLImageElement) => {
+    // Between two pictures there is none for a moment.
+    while (!image.naturalWidth) await new Promise(requestAnimationFrame);
+    const canvas = document.createElement('canvas');
+    [canvas.width, canvas.height] = [image.naturalWidth, image.naturalHeight];
+    const pen = canvas.getContext('2d')!;
+    pen.drawImage(image, 0, 0);
+    const row = pen.getImageData(0, canvas.height / 2, canvas.width, 1).data;
+    const first = row.slice(0, 3).join();
+    let wide = 0;
+    const near = (at: number) =>
+      [0, 1, 2].every((part) => Math.abs(row[at * 4 + part] - Number(first.split(',')[part])) < 60);
+    while (wide < canvas.width && near(wide)) wide += 1;
+    return wide / canvas.width;
+  });
+
+/// Moves that slider with the mouse, and lets it go.
+async function slide(page: Page, picture: Locator, from: number, to: number) {
+  const box = (await picture.boundingBox())!;
+  const at = (part: number) => [box.x + part * box.width, box.y + box.height / 2] as const;
+  await page.mouse.move(...at(from));
+  await page.mouse.down();
+  await page.mouse.move(...at(to), { steps: 5 });
+  await page.mouse.up();
 }
 
 const row = (page: Page, name: string) =>
@@ -408,25 +437,8 @@ test("a plug-in's own window is worked in the page @windows", async ({ page }) =
   const window = page.getByRole('dialog', { name: /^The window of/ });
   const picture = window.getByRole('img');
   await expect(picture).toBeVisible();
-  // How far the slider is filled, from 0 to 1.
-  const filled = () =>
-    picture.evaluate(async (image: HTMLImageElement) => {
-      // Between two pictures there is none for a moment.
-      while (!image.naturalWidth) await new Promise(requestAnimationFrame);
-      const canvas = document.createElement('canvas');
-      [canvas.width, canvas.height] = [image.naturalWidth, image.naturalHeight];
-      const pen = canvas.getContext('2d')!;
-      pen.drawImage(image, 0, 0);
-      const row = pen.getImageData(0, canvas.height / 2, canvas.width, 1).data;
-      const first = row.slice(0, 3).join();
-      let wide = 0;
-      const near = (at: number) =>
-        [0, 1, 2].every((part) => Math.abs(row[at * 4 + part] - Number(first.split(',')[part])) < 60);
-      while (wide < canvas.width && near(wide)) wide += 1;
-      return wide / canvas.width;
-    });
   // As the rehearsal sets it.
-  await expect.poll(filled).toBeCloseTo(0.9, 1);
+  await expect.poll(() => filled(picture)).toBeCloseTo(0.9, 1);
   const box = (await picture.boundingBox())!;
   const at = (part: number) => [box.x + part * box.width, box.y + box.height / 2] as const;
   await page.mouse.move(...at(0.5));
@@ -434,7 +446,7 @@ test("a plug-in's own window is worked in the page @windows", async ({ page }) =
   await page.mouse.move(...at(0.7), { steps: 5 });
   await page.mouse.move(...at(0.8), { steps: 5 });
   await page.mouse.up();
-  await expect.poll(filled).toBeCloseTo(0.8, 1);
+  await expect.poll(() => filled(picture)).toBeCloseTo(0.8, 1);
 
   // Two look at one window: while one holds something, the other only watches,
   // and what is held is let go when that one is gone.
@@ -450,24 +462,24 @@ test("a plug-in's own window is worked in the page @windows", async ({ page }) =
   await other.mouse.move(...beside(0.8));
   await other.mouse.down();
   await other.mouse.move(...beside(0.6), { steps: 5 });
-  await expect.poll(filled).toBeCloseTo(0.6, 1);
+  await expect.poll(() => filled(picture)).toBeCloseTo(0.6, 1);
   await page.mouse.move(...at(0.3), { steps: 5 });
   // As long as a finger rests on it, and it can still be read after that.
   await page.mouse.click(...at(0.3), { delay: 500 });
   await expect(window.getByRole('status')).toContainText('drží niekto iný');
-  expect(await filled()).toBeCloseTo(0.6, 1);
+  expect(await filled(picture)).toBeCloseTo(0.6, 1);
   await other.close();
   await page.mouse.move(...at(0.6));
   await page.mouse.down();
   await page.mouse.move(...at(0.8), { steps: 5 });
   await page.mouse.up();
-  await expect.poll(filled).toBeCloseTo(0.8, 1);
+  await expect.poll(() => filled(picture)).toBeCloseTo(0.8, 1);
 
   // It is the plug-in that changed, not the picture: a new look shows the same.
   await window.getByRole('button', { name: 'CLOSE' }).click();
   await page.getByRole('button', { name: /^Open the window/ }).first().click();
   await expect(picture).toBeVisible();
-  await expect.poll(filled).toBeCloseTo(0.8, 1);
+  await expect.poll(() => filled(picture)).toBeCloseTo(0.8, 1);
 
   // What was saved before all that is still there, in a plug-in beside it.
   await window.getByRole('button', { name: 'CLOSE' }).click();
@@ -478,13 +490,15 @@ test("a plug-in's own window is worked in the page @windows", async ({ page }) =
   await page.getByRole('button', { name: 'USE THE SAVED ONE' }).click();
   await opens.click();
   await expect(picture).toBeVisible();
-  await expect.poll(filled).toBeCloseTo(0.9, 1);
+  await expect.poll(() => filled(picture)).toBeCloseTo(0.9, 1);
 });
 
 // The windows of all plug-ins of a group are seen small, all the time; only who
 // opens one large works in it.
 test('the plug-ins of a group are seen as they are @windows', async ({ page }) => {
   await enter(page);
+  await save(page);
+  const compare = page.getByRole('button', { name: 'COMPARE: NOW' });
   await page.getByRole('button', { name: 'MASTERING' }).click();
   const shots = page.getByRole('button', { name: /^Open the window of/ });
   await expect(shots).toHaveCount(3);
@@ -493,9 +507,6 @@ test('the plug-ins of a group are seen as they are @windows', async ({ page }) =
   // The two of the group share a chain, which has one window at a time.
   await expect(shots.nth(1).locator('img')).toBeVisible();
   await expect(shots.nth(2).locator('img')).toHaveCount(0);
-  // A new picture comes again and again.
-  const first = await small.getAttribute('src');
-  await expect(small).not.toHaveAttribute('src', first!);
 
   await shots.nth(0).click();
   const large = page.getByRole('dialog', { name: /^The window of/ });
@@ -512,6 +523,45 @@ test('the plug-ins of a group are seen as they are @windows', async ({ page }) =
   await expect(shots.nth(1).locator('img')).toBeVisible({ timeout: 30_000 });
   // Nobody has changed anything by looking.
   await expect(page.getByRole('alert')).toBeHidden();
+  await expect(compare).toBeDisabled();
+
+  // What somebody else does in the large one is seen in the small one, which is
+  // never opened anew for it.
+  await expect.poll(() => filled(small)).toBeCloseTo(0.9, 1);
+  const other = await page.context().newPage();
+  await other.goto('/');
+  await other.getByRole('button', { name: 'MASTERING' }).click();
+  await other.getByRole('button', { name: /^Open the window of/ }).nth(0).click();
+  const theirs = other.getByRole('dialog', { name: /^The window of/ });
+  await expect(theirs.getByRole('img')).toBeVisible();
+  await slide(other, theirs.getByRole('img'), 0.8, 0.4);
+  await expect.poll(() => filled(small)).toBeCloseTo(0.4, 1);
+  await theirs.getByRole('button', { name: 'CLOSE' }).click();
+  await other.close();
+  // And now there is something to compare, and to go back to.
+  await compare.click();
+  await page.getByRole('button', { name: 'USE THE SAVED ONE' }).click();
+  await expect.poll(() => filled(small)).toBeCloseTo(0.9, 1);
+});
+
+test('of an engine from before the mastering page only what it knows is shown', async ({ page }) => {
+  await page.routeWebSocket('**/ws', (socket) => {
+    const server = socket.connectToServer();
+    server.onMessage((message) => {
+      const said = JSON.parse(String(message));
+      delete said.spectra;
+      for (const chain of said.chains ?? []) delete chain.plugins;
+      socket.send(JSON.stringify(said));
+    });
+  });
+  await enter(page);
+  await page.getByRole('button', { name: 'MASTERING' }).click();
+  // A look at a window would be work in it for that engine.
+  const shots = page.getByRole('button', { name: /^Open the window of/ });
+  await expect(shots).toHaveText(Array(3).fill('Ťuknutím otvoríš jeho okno'));
+  await expect(page.getByRole('button', { name: 'LEARN ALL' })).toBeDisabled();
+  await expect(page.getByTestId('loudness').getByTestId('behind')).toHaveAttribute('d', /^M[\d.,]+ L/);
+  await expect(page.getByTestId('spectrum')).toBeHidden();
 });
 
 test('what was saved is heard beside what is set now @phone', async ({ page }) => {
@@ -581,7 +631,19 @@ test('the mastering of a group is on one page, and its plug-ins learn beside the
   expect(await wide()).toBeLessThanOrEqual(0);
   // How loud it came and left is a line that grows.
   await expect(master.getByTestId('out')).toContainText(/\d+\.\d LUFS|\d+\.\dLUFS/);
-  await expect(master.getByTestId('behind')).toHaveAttribute('d', /^M[\d.,]+ L/);
+  const loudness = master.getByTestId('loudness');
+  await expect(loudness.getByTestId('behind')).toHaveAttribute('d', /^M[\d.,]+ L/);
+  // How strong it is by frequency, and what the lines say where somebody points.
+  const spectrum = master.getByTestId('spectrum');
+  for (const side of ['before', 'behind']) {
+    const line = spectrum.getByTestId(side);
+    await expect(line).toHaveAttribute('d', /^M0\.00,[\d.]+ (L[\d.]+,[\d.]+ ){55}L100\.00,[\d.]+ $/);
+  }
+  await expect(spectrum.getByRole('heading')).toHaveText(/pred\s*po$/);
+  await spectrum.locator('.scr').hover();
+  await expect(spectrum.getByRole('heading')).toContainText(/7\d\d Hz: pred −?\d+\.\d, po −?\d+\.\d dB/);
+  await loudness.locator('.scr').hover();
+  await expect(spectrum.getByRole('heading')).toHaveText(/pred\s*po$/);
 
   // The headphones hear it without what the plug-ins do.
   const ears = page.getByTitle('Back to the stream');
@@ -598,6 +660,12 @@ test('the mastering of a group is on one page, and its plug-ins learn beside the
   await key('LEARN ALL').click();
   await expect(lessons).toContainText('Pluginy sa učia');
   await expect(key('SAVE')).toBeDisabled();
+  // Whoever is elsewhere is told why.
+  await expect(page.getByTestId('learns')).toBeHidden();
+  await key('MAP').click();
+  await expect(page.getByTestId('learns')).toContainText('Pluginy sa práve učia');
+  expect(await wide()).toBeLessThanOrEqual(0);
+  await key('SHOW THEM').click();
   await lessons.getByRole('button', { name: 'CANCEL' }).click();
   await expect(lessons).toBeHidden();
   await key('LEARN ALL').click();
@@ -605,25 +673,33 @@ test('the mastering of a group is on one page, and its plug-ins learn beside the
   const lesson = cards.nth(0).getByTestId('lesson');
   await expect(lesson).toContainText('Nanovo naučený pri');
   await expect(lesson).toContainText('times 0.500');
-  // By how much the first one turns down now, in dB.
-  const lowers = async () =>
-    Number.parseFloat(await cards.nth(0).getByTestId('lowers').locator('strong').innerText());
-  await expect.poll(lowers).toBeLessThan(2);
+  // Those that learned let less through all the time, which is no turning down.
+  const lowers = cards.nth(0).getByTestId('lowers').locator('strong');
+  const most = async () => {
+    let most = 0;
+    for (let look = 0; look < 20; look++) {
+      most = Math.max(most, Number.parseFloat(await lowers.innerText()));
+      await page.waitForTimeout(100);
+    }
+    return most;
+  };
   const line = page.getByTestId('saved');
   await key('HEAR IT IN THE STREAM').click();
   await expect(line).toContainText('čo sa pluginy naučili');
-  await expect.poll(lowers).toBeGreaterThan(5);
+  expect(await most()).toBeLessThan(2);
   await key('BACK TO NOW').click();
-  await expect.poll(lowers).toBeLessThan(2);
+  await expect(line).toBeHidden();
+  expect(await most()).toBeLessThan(2);
   await key('COMPARE: NOW').click();
   await key('USE WHAT THEY LEARNED').click();
   await expect(line).toBeHidden();
   await expect(cards.nth(0).getByTestId('learned')).toContainText(/Učil sa .* LUFS\. Vstup sedí\./);
-  await expect.poll(lowers).toBeGreaterThan(5);
   // What was before took its place, and comes back in the same way.
   await key('COMPARE: NOW').click();
   await key('USE THE SAVED ONE').click();
-  await expect.poll(lowers).toBeLessThan(2);
+  await expect(line).toBeHidden();
+  await expect(cards.nth(0).getByTestId('learned')).not.toContainText('Učil sa');
+  expect(await most()).toBeLessThan(2);
 });
 
 test('switching off wants a second press, and on again is on', async ({ page }) => {

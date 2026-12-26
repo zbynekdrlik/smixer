@@ -46,6 +46,10 @@ pub const LEARNED: (f64, f64) = (0.5, 1.0);
 /// window on Windows, 200 pixels wide: a slider for the gain.
 pub const WINDOW: &str = "SX_TESTPLUG_WINDOW";
 
+/// The variable with the file in which the plug-in notes the number of its
+/// process whenever it says its settings.
+pub const SAID: &str = "SX_TESTPLUG_SAID";
+
 /// A sample at which the plug-in takes `milliseconds` longer, up to 999.
 #[must_use]
 pub fn stall(milliseconds: u16) -> f64 {
@@ -68,6 +72,9 @@ pub struct Settings {
     pub delay: u32,
     /// The share of the sound that it takes away.
     pub cut: f64,
+    /// It lets no more than this level in: what is louder is cut off there, as a
+    /// limiter does it that knows no better.
+    pub most: f64,
 }
 
 impl Default for Settings {
@@ -76,12 +83,13 @@ impl Default for Settings {
             gain: 0.5,
             delay: 480,
             cut: 0.0,
+            most: f64::INFINITY,
         }
     }
 }
 
 const MAGIC: [u8; 4] = *b"sxtp";
-const STATE_BYTES: usize = 24;
+const STATE_BYTES: usize = 32;
 
 impl Settings {
     /// A state with these settings. The plug-in itself puts something behind it
@@ -92,6 +100,7 @@ impl Settings {
         state.extend_from_slice(&self.delay.to_le_bytes());
         state.extend_from_slice(&self.gain.to_le_bytes());
         state.extend_from_slice(&self.cut.to_le_bytes());
+        state.extend_from_slice(&self.most.to_le_bytes());
         state
     }
 
@@ -100,11 +109,13 @@ impl Settings {
     pub fn from_state(state: &[u8]) -> Option<Self> {
         let settings = state.strip_prefix(&MAGIC)?;
         let (delay, settings) = settings.split_first_chunk()?;
-        let (gain, cut) = settings.split_first_chunk()?;
+        let (gain, settings) = settings.split_first_chunk()?;
+        let (cut, most) = settings.split_first_chunk()?;
         Some(Self {
             gain: f64::from_le_bytes(*gain),
             delay: u32::from_le_bytes(*delay),
-            cut: f64::from_le_bytes(*cut.first_chunk()?),
+            cut: f64::from_le_bytes(*cut),
+            most: f64::from_le_bytes(*most.first_chunk()?),
         })
     }
 }
@@ -158,6 +169,7 @@ mod tests {
             gain: 0.3,
             delay: 6144,
             cut: 0.2,
+            most: 0.7,
         };
         assert_eq!(Settings::from_state(&settings.to_state()), Some(settings));
         assert_eq!(settings.to_state().len(), STATE_BYTES);

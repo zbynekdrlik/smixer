@@ -14,14 +14,17 @@ use crate::{hold, unique, until, write_site};
 
 const HALF: &str = "[[mixer.strip.insert]]\nkind = \"plugins\"\n\
                     [[mixer.strip.insert.plugin]]\nfile = \"sx-testplug.vst3\"\nsettings = \"half\"\n";
-const NOTHING_SET: &str = "[[mixer.strip.insert]]\nkind = \"plugins\"\n\
+pub const NOTHING_SET: &str = "[[mixer.strip.insert]]\nkind = \"plugins\"\n\
                            [[mixer.strip.insert.plugin]]\nfile = \"sx-testplug.vst3\"\n";
+
+/// The plug-in with the settings `limits` lets no more in than this.
+pub const LIMIT: f64 = 0.05;
 
 fn settings(gain: f64) -> Vec<u8> {
     sx_testplug::Settings {
         gain,
         delay: 6_144,
-        cut: 0.0,
+        ..sx_testplug::Settings::default()
     }
     .to_state()
 }
@@ -49,6 +52,10 @@ pub struct Set {
 
 impl Set {
     pub fn start(name: &str, insert: &str) -> Self {
+        // So that those that are counted are its own.
+        until("those of the test before have ended", || {
+            processes().is_empty()
+        });
         let folder = tempfile::tempdir().unwrap();
         let (mixer, stage) = (
             unique(&format!("{name}-mixer")),
@@ -63,6 +70,11 @@ impl Set {
             ..sx_testplug::Settings::default()
         };
         std::fs::write(folder.path().join("learned"), learned.to_state()).unwrap();
+        let limits = sx_testplug::Settings {
+            most: LIMIT,
+            ..sx_testplug::Settings::default()
+        };
+        std::fs::write(folder.path().join("limits"), limits.to_state()).unwrap();
         let site = write_site(folder.path(), &mixer, &stage, insert);
         let stage = Stage::start(folder.path(), &stage, &mixer);
         let (engine, mut client) = Self::engine(&site, &folder);
@@ -82,6 +94,13 @@ impl Set {
         let mut client = Client::listening(engine.address);
         client.status(|status| !status.waits_ms.is_empty());
         (engine, client)
+    }
+
+    /// What was written last, as it ends.
+    pub fn end(self) -> String {
+        self.engine.stop();
+        self.stage.stop();
+        std::fs::read_to_string(self.folder.path().join("data/state.json")).unwrap()
     }
 
     /// Stops the engine, does `what` with the settings kept of the only plug-in,
@@ -308,7 +327,7 @@ fn a_tuning_has_its_lateness_whatever_the_other_one_holds() {
         sx_testplug::Settings {
             gain,
             delay,
-            cut: 0.0,
+            ..sx_testplug::Settings::default()
         }
         .to_state()
     };
@@ -503,9 +522,16 @@ fn the_plug_ins_say_their_settings_one_after_the_other() {
     let mut set = Set::start("turns", &NOTHING_SET.repeat(4));
     set.client.ask(Command::SaveTuning).unwrap();
     tuning(&mut set.client, false, false);
+    said_in_turn(&set, "saved");
+    set.stop();
+}
+
+/// The plug-ins of four chains have said their settings, which are in files that
+/// end so, one after the other.
+pub fn said_in_turn(set: &Set, end: &str) {
     let kept = std::fs::read_dir(set.folder.path().join("data/plugins")).unwrap();
     let kept = kept.map(|file| file.unwrap().path());
-    let kept = kept.filter(|file| file.extension().unwrap() == "saved");
+    let kept = kept.filter(|file| file.extension().unwrap() == end);
     let mut said: Vec<_> = kept
         .map(|file| {
             // The last of a state are the moments its saying began and ended.
@@ -520,7 +546,6 @@ fn the_plug_ins_say_their_settings_one_after_the_other() {
     for two in said.windows(2) {
         assert!(two[0].1 <= two[1].0, "two at once: {said:?}");
     }
-    set.stop();
 }
 
 /// The page shows the windows small, all day.
@@ -560,6 +585,8 @@ fn a_window_that_is_only_looked_at_changes_nothing() {
     client.ask(window(true, false)).unwrap();
     tuning(&mut client, false, true);
     client.ask(window(true, true)).unwrap();
+    // What they have changed is known now, and saved it is no difference.
+    client.ask(Command::SaveTuning).unwrap();
     tuning(&mut client, false, false);
     assert_eq!(handle(&mut client), opened, "it stays open");
     client.ask(window(false, false)).unwrap();
