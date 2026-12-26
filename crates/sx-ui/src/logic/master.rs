@@ -5,12 +5,15 @@ use std::collections::VecDeque;
 
 use sx_proto::{Desk, InsertView, LessonState, LessonStatus, Place, PluginId, SubmasterView};
 
+use super::input::number;
 use super::short;
 
 /// So far from what a plug-in learned from the sound may be, in LU.
 pub const NEAR: f64 = 2.0;
 /// So many seconds of the loudness are shown.
 pub const SHOWN_S: f64 = 30.0;
+/// Looks at it are not farther apart than this, in seconds.
+const GAP_S: f64 = 1.0;
 /// The loudness at the lower and the upper edge of that picture, in LUFS.
 pub const EDGES: (f64, f64) = (-60.0, 0.0);
 
@@ -183,6 +186,26 @@ impl Lately {
         both.get(both.len() / 2).copied()
     }
 
+    /// What the lines say at `at`, from 0 at the left to 1, which is now.
+    #[must_use]
+    pub fn says(&self, at: f64) -> Option<String> {
+        let ago = (1.0 - at.clamp(0.0, 1.0)) * SHOWN_S;
+        let then = self.looks.back()?.0 - ago;
+        let looks = self.looks.iter();
+        let near = looks.min_by(|a, b| (a.0 - then).abs().total_cmp(&(b.0 - then).abs()))?;
+        let (_, loud, _) = near;
+        // Before the first look there is nothing to tell.
+        if (near.0 - then).abs() > GAP_S {
+            return None;
+        }
+        let [before, behind] = loud.map(|loud| loud.map_or("\u{2013}".into(), number));
+        let when = match ago.round() {
+            0.0 => "teraz".into(),
+            ago => format!("\u{2212}{ago} s"),
+        };
+        Some(format!("{when}: pred {before}, po {behind} LUFS"))
+    }
+
     /// The line of one side for a picture of 100 by 100: now is at the right,
     /// and a pause is a gap.
     #[must_use]
@@ -209,8 +232,14 @@ impl Lately {
 /// Where a loudness lies in that picture, in percent from above.
 #[must_use]
 pub fn height(lufs: f64) -> f64 {
-    let (low, high) = EDGES;
-    (high - lufs.clamp(low, high)) / (high - low) * 100.0
+    from_above(lufs, EDGES)
+}
+
+/// Where a value lies between the lower and the upper edge of a picture, in
+/// percent from above.
+#[must_use]
+pub fn from_above(value: f64, (low, high): (f64, f64)) -> f64 {
+    (high - value.clamp(low, high)) / (high - low) * 100.0
 }
 
 #[cfg(test)]
@@ -313,6 +342,25 @@ mod tests {
         lately.add(40.0, [Some(-90.0), Some(-3.0)], -9.0);
         // What is older is forgotten.
         assert_eq!(lately.peak(), Some(-9.0));
+        let said = |at| lately.says(at);
+        for now in [1.0, 2.0, 1.0 - 0.2 / 30.0] {
+            let now = said(now);
+            assert_eq!(
+                now.as_deref(),
+                Some("teraz: pred \u{2212}90.0, po \u{2212}3.0 LUFS")
+            );
+        }
+        assert_eq!(
+            said(0.0).as_deref(),
+            Some("\u{2212}30 s: pred \u{2212}30.0, po \u{2212}24.0 LUFS")
+        );
+        // Of a second before the gap it is still told, and no longer of more.
+        assert_eq!(
+            said(16.0 / 30.0).unwrap(),
+            "\u{2212}14 s: pred \u{2013}, po \u{2013} LUFS"
+        );
+        assert_eq!(said(17.0 / 30.0), None);
+        assert_eq!(Lately::default().says(1.0), None);
         assert_eq!(lately.line(0), "M0.00,50.00 M98.33,50.00 L100.00,100.00 ");
         assert_eq!(lately.line(1), "M0.00,40.00 M100.00,5.00 ");
         assert_eq!(lately.added(), Some(87.0));

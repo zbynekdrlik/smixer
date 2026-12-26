@@ -18,6 +18,7 @@ astack-dynamics.workspace = true
 astack-eq.workspace = true
 astack-loudness.workspace = true
 astack-pan.workspace = true
+astack-spectrum.workspace = true
 dstack-audio-io.workspace = true
 ebur128 = "0.1.11"
 rtrb = "0.4"

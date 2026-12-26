@@ -445,7 +445,13 @@ fn a_live_chain_and_a_steady_one_give_the_same_samples_at_the_delay_they_tell() 
             assert_eq!(left, right);
             computed.extend(left);
             run.wait();
+            // It is the same for every sound, also where one begins or ends.
+            if let Some(gain) = run.keeper().gain() {
+                let wanted = 20.0 * 0.125_f64.log10();
+                assert!((gain - wanted).abs() < 1e-3, "{gain}, not {wanted}");
+            }
         }
+        assert!(run.keeper().gain().is_some());
 
         assert_eq!(run.heard, computed);
         let first = computed.iter().position(|sample| *sample != 0.0);

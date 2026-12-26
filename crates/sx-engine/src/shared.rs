@@ -42,27 +42,11 @@ impl Lowest {
     }
 }
 
-/// A sum that only the sound thread adds to.
-#[derive(Debug, Default)]
-pub(crate) struct Sum(AtomicU64);
-
-impl Sum {
-    pub fn add(&self, more: f64) {
-        self.0.store((self.get() + more).to_bits(), Relaxed);
-    }
-
-    pub fn get(&self) -> f64 {
-        f64::from_bits(self.0.load(Relaxed))
-    }
-}
-
 /// The sound at an insert.
 #[derive(Debug, Default)]
 pub(crate) struct InsertShared {
     pub before: Peak,
     pub behind: Peak,
-    /// The squares of all samples so far, before it and behind it.
-    pub energy: [Sum; 2],
     /// The lowest gain of a device of ours.
     pub lowest: Arc<Lowest>,
 }
@@ -135,14 +119,6 @@ mod tests {
         peak.add([-0.75, 0.125]);
         assert_eq!(peak.take(), [0.75, 0.25]);
         assert_eq!(peak.take(), [0.0, 0.0]);
-    }
-
-    #[test]
-    fn a_sum_only_grows() {
-        let sum = Sum::default();
-        sum.add(0.25);
-        sum.add(2.0);
-        assert_eq!([sum.get(), sum.get()], [2.25; 2]);
     }
 
     #[test]

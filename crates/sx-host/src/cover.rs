@@ -1,6 +1,7 @@
 //! What is heard of a chain: the plug-ins' sound while it is there, and while
 //! it is not, the dry sound from the same place in time.
 
+use crate::gain::Energy;
 use crate::gather::{Quantum, Single};
 
 /// The past of one channel, to play it later. Before it there is silence.
@@ -78,7 +79,8 @@ impl Cover {
     /// is the way through the chain in frames, which the dry sound takes too.
     /// `plugins` is their sound for the quantum to be heard, or `None` when
     /// there is none; `wanted` is false when the dry sound is heard all the
-    /// same.
+    /// same. What comes back is how strong the dry sound and theirs are, when
+    /// only theirs is heard.
     pub(crate) fn play(
         &mut self,
         coming: &Quantum,
@@ -86,8 +88,9 @@ impl Cover {
         wanted: bool,
         latency: usize,
         heard: &mut Quantum,
-    ) {
+    ) -> Option<Energy> {
         let wet = wanted && plugins.is_some();
+        let mut energy = [0.0; 2];
         for (channel, heard) in heard.iter_mut().enumerate() {
             let past = &mut self.past[channel];
             past.push(&coming[channel]);
@@ -108,7 +111,12 @@ impl Cover {
                     Some(sound) => {
                         let sound = f64::from(sound[channel][frame]);
                         match (self.wet, wet) {
-                            (true, true) => sound,
+                            (true, true) => {
+                                for (sum, sample) in energy.iter_mut().zip([dry, sound]) {
+                                    *sum += sample * sample;
+                                }
+                                sound
+                            }
                             (true, false) => sound + (dry - sound) * share,
                             (false, true) => dry + (sound - dry) * share,
                             (false, false) => dry,
@@ -119,7 +127,9 @@ impl Cover {
             }
             self.last[channel] = heard.last().copied().unwrap_or_default();
         }
+        let only_wet = self.wet && wet;
         self.wet = wet;
+        only_wet.then_some(energy)
     }
 }
 
@@ -133,6 +143,8 @@ mod tests {
     struct Rig {
         cover: Cover,
         frame: usize,
+        /// What was said of the last quantum.
+        energy: Option<Energy>,
     }
 
     impl Rig {
@@ -140,6 +152,7 @@ mod tests {
             Self {
                 cover: Cover::new(100),
                 frame: 0,
+                energy: None,
             }
         }
 
@@ -165,7 +178,7 @@ mod tests {
                 std::array::from_fn(|frame| Self::dry(self.frame + frame, latency));
             let halved: Vec<f32> = dry.iter().map(|sample| *sample as f32 / 2.0).collect();
             let mut heard = [vec![0.0; QUANTUM], vec![0.0; QUANTUM]];
-            self.cover.play(
+            self.energy = self.cover.play(
                 &[coming.clone(), coming],
                 there.then_some(&[halved.clone(), halved]),
                 wanted,
@@ -187,6 +200,9 @@ mod tests {
         for _ in 0..5 {
             let (heard, dry) = rig.next(true, true, 6);
             assert_eq!(heard, half(dry));
+            // Of both sides, and of the same moment.
+            let dry: f64 = dry.iter().map(|sample| 2.0 * sample * sample).sum();
+            assert_eq!(rig.energy, Some([dry, dry / 4.0]));
         }
     }
 
@@ -198,6 +214,7 @@ mod tests {
         }
         // Heard last: frame 15, half of 9, so 4.5 below the dry sound.
         let (heard, dry) = rig.next(false, true, 6);
+        assert_eq!(rig.energy, None);
         assert_eq!(dry, [10.0, 11.0, 12.0, 13.0]);
         assert_eq!(
             heard,
@@ -211,6 +228,7 @@ mod tests {
             heard,
             [dry[0] * 0.875, dry[1] * 0.75, dry[2] * 0.625, dry[3] * 0.5]
         );
+        assert_eq!(rig.energy, None, "both are heard");
         let (heard, dry) = rig.next(true, true, 6);
         assert_eq!(heard, half(dry));
     }

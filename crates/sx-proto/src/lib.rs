@@ -39,12 +39,13 @@ pub use state::{
 };
 pub use status::{
     ChainState, ChainStatus, Change, DanteStatus, DeviceState, Health, LISTEN_OUTPUTS, LessonState,
-    LessonStatus, PluginStatus, Receiving, STREAM_OUTPUTS, Sending, Status, TuningStatus,
+    LessonStatus, NO_SOUND, PluginStatus, Receiving, STREAM_OUTPUTS, Sending, Status, TuningStatus,
     WindowView,
 };
 pub use tuning::Tuning;
 pub use unheard::Unheard;
 pub use values::{
-    InsertValues, Loud, SILENCE_DB, SoundValues, StreamValues, StripValues, Values, level,
+    BAND_1_KHZ, BANDS_AN_OCTAVE, InsertValues, Loud, SILENCE_DB, SoundValues, SpectrumValues,
+    StreamValues, StripValues, Values, level,
 };
 pub use window::{Ended, FromWindow, Missed, PictureHead, ToWindow, WindowKey};

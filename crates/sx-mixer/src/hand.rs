@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use sx_engine::PluginsSite;
 use sx_host::{Event, Failure, HostError, Keeper, LiveChain, Plugin, SavedState, Setting};
 use sx_proto::{ChainState, ChainStatus, Change, InsertId, Learned, PluginStatus, WindowView};
+use sx_window::Window;
 use sx_window::answers::{self, Answers};
 
 use crate::keep::replace;
@@ -190,6 +191,7 @@ pub fn open(
         class: None,
         missed: 0,
         works: false,
+        rests: Instant::now(),
         touched: None,
         known: Arc::clone(&known),
     };
@@ -300,14 +302,12 @@ impl Hand {
         self.ask(Ask::Enough);
     }
 
-    /// Frames that those that are heard add.
-    pub fn latency(&self) -> u64 {
-        lock(&self.known).status.latency as u64
-    }
-
-    /// Quanta that its plug-ins missed so far.
-    pub fn missed(&self) -> u64 {
-        lock(&self.known).missed
+    /// The place of the plug-ins that are heard, and what they do to the sound
+    /// now, in dB. Nobody knows that in silence, or when they are off.
+    pub fn gain(&self) -> (usize, Option<f64>) {
+        let (known, place) = (lock(&self.known), self.heard.get());
+        let keeper = known.keepers[place].as_ref().filter(|_| known.on);
+        (place, keeper.and_then(|keeper| keeper.gain()))
     }
 
     /// Whether this plug-in is there and has a switch with which it learns.
@@ -430,8 +430,15 @@ struct Class {
 }
 
 impl Class {
-    fn is_as_taught(&self) -> bool {
-        self.is_whole && self.pupil.is_none() && self.taught.iter().any(Option::is_some)
+    /// Whether they have the settings that were `kept`: what they learned, and
+    /// for the rest those they were `loaded` with. Somebody may have changed
+    /// these meanwhile in the plug-ins of now.
+    fn has(&self, loaded: &[Option<SavedState>], kept: &[Option<SavedState>]) -> bool {
+        let mut all = self.taught.iter().zip(loaded).zip(kept);
+        self.is_whole
+            && self.pupil.is_none()
+            && self.taught.iter().any(Option::is_some)
+            && all.all(|((taught, loaded), kept)| taught.is_some() || loaded == kept)
     }
 }
 
@@ -462,6 +469,8 @@ struct Watch {
     missed: u64,
     /// Somebody works in the window that is open.
     works: bool,
+    /// What was changed in it at the computer itself before that is saved.
+    rests: Instant,
     /// Since when a window may have changed something that is not saved.
     touched: Option<Instant>,
     known: Arc<Mutex<Known>>,
@@ -509,6 +518,7 @@ impl Watch {
                 Err(RecvTimeoutError::Disconnected) => break,
             }
             self.look();
+            self.look_at_window();
             self.way.clear();
             if let Some((_, answer)) = self.coming.take_if(|(at, _)| Instant::now() >= *at) {
                 answer(self.is_ready());
@@ -680,6 +690,7 @@ impl Watch {
             if let Err(error) = window.to_the_back() {
                 tracing::warn!(chain = ?self.id, %error, "a plug-in's window stays in front");
             }
+            self.rests = Instant::now();
             lock(&self.known).window = Some(WindowView {
                 plugin,
                 handle: window.handle,
@@ -696,6 +707,27 @@ impl Watch {
         Ok(())
     }
 
+    /// Whoever sits at the computer can find the window behind the others, and
+    /// work in it without the page.
+    fn look_at_window(&mut self) {
+        let window = lock(&self.known).window;
+        let Some(window) = window.filter(|_| self.touched.is_none()) else {
+            return;
+        };
+        let window = Window {
+            handle: window.handle,
+            process: window.process,
+        };
+        // One that is gone is seen when it is asked for again.
+        if let Ok(Some(ago)) = window.worked_here()
+            && ago < self.rests.elapsed()
+        {
+            tracing::info!(chain = ?self.id, "somebody works in a window at the computer itself");
+            self.touched = Some(Instant::now());
+            self.tell_difference();
+        }
+    }
+
     /// Saves what was changed, and once more later if somebody still works in a
     /// window or this did not work.
     fn keep(&mut self) {
@@ -707,6 +739,7 @@ impl Watch {
             lock(&self.known).window = None;
             self.works = false;
         }
+        self.rests = Instant::now();
         let saved = self.save(true);
         self.touched = (self.works || !saved).then(Instant::now);
         self.tell_difference();
@@ -754,6 +787,10 @@ impl Watch {
         let Some(side) = &mut self.now else {
             return true;
         };
+        if !all && side.settings.iter().all(Option::is_some) {
+            // Saying them is much work beside the sound.
+            return true;
+        }
         let now = match side.keeper.save() {
             Ok(now) => now,
             Err(error) => {
@@ -848,10 +885,13 @@ impl Watch {
         let Some((at, settings)) = self.kept.take() else {
             return;
         };
-        self.compare_with(at, settings);
         // They have the settings that were saved before, unless it is they who
         // learned, all of it.
-        let is_theirs = self.class.take().is_some_and(|class| class.is_as_taught());
+        let is_theirs = match (self.class.take(), &self.saved) {
+            (Some(class), Some(pupils)) => class.has(&pupils.settings, &settings),
+            _ => false,
+        };
+        self.compare_with(at, settings);
         if let Some(saved) = self.saved.take_if(|it| !is_theirs || !runs(&it.keeper)) {
             self.retire(saved);
         }
@@ -1139,6 +1179,26 @@ impl Watch {
 mod tests {
     use super::*;
     use sx_proto::Place;
+
+    #[test]
+    fn those_that_learned_are_compared_with_only_as_what_was_kept() {
+        let state = |text: &str| Some(SavedState::raw(text.as_bytes().to_vec()));
+        let class = |taught: &[Option<SavedState>], is_whole| Class {
+            taught: taught.to_vec(),
+            is_whole,
+            pupil: None,
+        };
+        let loaded = [state("a"), state("b")];
+        let one = class(&[state("new"), None], true);
+        assert!(one.has(&loaded, &[state("new"), state("b")]));
+        // Somebody worked in the window of the other one while it learned.
+        assert!(!one.has(&loaded, &[state("new"), state("c")]));
+        let both = class(&[state("new"), state("newer")], true);
+        assert!(both.has(&loaded, &[state("new"), state("newer")]));
+        assert!(!class(&[None, None], true).has(&loaded, &loaded));
+        // One of them tried in vain, and is as nobody knows.
+        assert!(!class(&[state("new"), None], false).has(&loaded, &[state("new"), state("b")]));
+    }
 
     #[test]
     fn changed_settings_belong_to_one_plug_in_and_to_the_settings_they_come_from() {

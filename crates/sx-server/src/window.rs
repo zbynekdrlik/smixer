@@ -5,11 +5,13 @@
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use sx_proto::{Command, Ended, InsertId, Missed, ToWindow, WindowKey};
 use sx_window::{Hand, Input, Key, NOTCH, Picture, Pictures, Settings, Spot, Window, WindowError};
 use tokio::sync::watch;
 use tokio::task::spawn_blocking;
+use tokio::time::timeout;
 
 use crate::engine::Engine;
 use crate::lock;
@@ -39,6 +41,10 @@ impl Of {
         }
     }
 }
+
+/// A press that has to wait longer is dropped. The engine is busy for longer when
+/// it loads plug-ins or reads their settings.
+const SOON: Duration = Duration::from_secs(1);
 
 /// So many pictures a second are enough where it is only shown small.
 const SMALL: u32 = 1;
@@ -430,12 +436,22 @@ impl Windows {
         let passes = matches!(input, Input::Move(_) | Input::Release(_));
         if !passes && !view.works.load(Ordering::Relaxed) {
             let mut open = self.open.lock().await;
-            if let Some(of) = open.works(&view.shown, view.who)
-                && let Err(error) = self.engine.ask(who, of.ask(How::Works)).await
-            {
-                tracing::warn!(who, ?of, error, "nobody works in a plug-in's window now");
-                open.rests(&view.shown, view.who);
-                return Ok(Some(Missed::NotNow));
+            if let Some(of) = open.works(&view.shown, view.who) {
+                match timeout(SOON, self.engine.ask(who, of.ask(How::Works))).await {
+                    Ok(Ok(())) => {}
+                    Ok(Err(error)) => {
+                        tracing::warn!(who, ?of, error, "nobody works in a plug-in's window now");
+                        open.rests(&view.shown, view.who);
+                        return Ok(Some(Missed::NotNow));
+                    }
+                    // It has heard it, and the next press is one in a window
+                    // that is worked in. This one would come too late: whoever
+                    // pressed has gone on.
+                    Err(_) => {
+                        tracing::warn!(who, ?of, "the engine is busy, a press is dropped");
+                        return Ok(Some(Missed::NotNow));
+                    }
+                }
             }
             view.works.store(true, Ordering::Relaxed);
         }

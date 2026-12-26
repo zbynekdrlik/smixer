@@ -116,7 +116,8 @@ tuning of now. Taking the saved one over makes the two change places: the one of
 now is the saved one then, and the same two keys bring it back.
 
 MASTERING shows one group on one page: how each of its sounds comes, its
-plug-ins in the order of the sound, and how loud it leaves. Their windows are seen
+plug-ins in the order of the sound, how loud it leaves, and how strong it is by
+frequency before the group's own plug-ins and behind them. Their windows are seen
 small there, a picture a second; to look at them changes nothing. How much a
 plug-in turns down is measured, as none of them tells it: the sound behind its
 chain against the same moment before it, and that against the most it let through
@@ -124,10 +125,13 @@ in the last half minute, which leaves its make-up gain out. Plug-ins that share 
 chain share that number, their window and their switch.
 
 LEARN has a plug-in learn from the sound that comes, if it has a switch for that.
-It happens in a second one beside the first, once the sound is at its point, and
-the stream does not change. What was learned is then the saved tuning, to be heard
-with COMPARE and taken over or left; the loudness it learned from becomes the
-point of its strip or group where there was none.
+It happens in a second one beside the first, once the sound is at its point. An
+input that is off its point is brought there first, which the stream hears;
+nothing else changes in it. What was learned takes the place of the saved tuning,
+to be heard with COMPARE and taken over or left; the loudness it learned from
+becomes the point of its strip or group where there was none. When it is left, or
+called off, the inputs go back to where they were. A plug-in that waits for a sound
+for five minutes gives up.
 
 The key IN BROWSER plays in the page what the operator's headphones get, a few
 tenths of a second later; whoever chooses another place to listen to chooses it

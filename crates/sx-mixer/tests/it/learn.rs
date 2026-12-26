@@ -1,12 +1,14 @@
 //! Plug-ins that learn beside the sound.
 
+use std::time::{Duration, Instant};
+
 use sx_proto::{
     Command, Fader, FromEngine, InsertId, LessonState, LessonStatus, Place, PluginId, Status,
     TuningStatus,
 };
 
 use crate::client::Client;
-use crate::compare::{Set, compare, processes, trim};
+use crate::compare::{NOTHING_SET, Set, compare, processes, said_in_turn, trim};
 use crate::hold;
 use crate::mixer::hears;
 use crate::stage::PLAYED;
@@ -48,14 +50,40 @@ fn tuning(client: &mut Client, wanted: impl Fn(&TuningStatus) -> bool) {
     client.status(|status| wanted(status.tuning.as_ref().unwrap()));
 }
 
-/// Waits until the chain is told to turn down by so much.
-fn lowers(client: &mut Client, wanted: f32) {
-    client.wait(|message| match message {
-        FromEngine::Values(values) => {
-            ((values.inserts[0].lowers_db - wanted).abs() < 0.3).then_some(())
+/// For two seconds the chain is not said to turn anything down.
+fn lowers_nothing(client: &mut Client) {
+    let begun = Instant::now();
+    client.wait(|message| {
+        if let FromEngine::Values(values) = message {
+            let lowers = values.inserts[0].lowers_db;
+            assert!(lowers > -0.3, "{lowers} dB");
         }
-        _ => None,
+        (begun.elapsed() > Duration::from_secs(2)).then_some(())
     });
+}
+
+/// How often the plug-ins of these processes have said their settings.
+fn said(processes: &[String]) -> usize {
+    let file = std::env::var_os(sx_testplug::SAID).unwrap();
+    let said = std::fs::read_to_string(file).unwrap_or_default();
+    let said = said
+        .lines()
+        .filter(|it| processes.iter().any(|of| of == it));
+    said.count()
+}
+
+/// What the voice's gain is corrected by.
+fn trimmed(client: &Client) -> Option<f64> {
+    let state = client.state.as_ref().unwrap();
+    let source = state.strips["voice"].sources.get("cable");
+    source.and_then(|it| it.trim_db)
+}
+
+fn loud_at(lufs: f64) -> Command {
+    Command::Point {
+        of: Fader::Strip("voice".into()),
+        lufs: Some(lufs),
+    }
 }
 
 fn point(client: &Client) -> Option<f64> {
@@ -79,7 +107,8 @@ fn plug_ins_learn_beside_the_sound_and_what_they_learned_is_the_saved_tuning() {
         let refused = Command::Learn { plugins: nobody };
         client.ask(refused).unwrap_err();
     }
-    let before = processes().len();
+    let first = processes();
+    let (before, said_before) = (first.len(), said(&first));
 
     client.ask(learn(&[1, 0])).unwrap();
     until(client, &[LessonState::Waits; 2]);
@@ -114,12 +143,19 @@ fn plug_ins_learn_beside_the_sound_and_what_they_learned_is_the_saved_tuning() {
     // Nobody heard anything of it.
     assert!(told.chains[0].plugins.iter().all(|it| it.learned.is_none()));
     assert_eq!(point(client), None);
-    // They take 12 dB more away than those of now, and that is told.
-    lowers(client, 0.0);
+    // Those that are heard were not asked for settings that are known: that is
+    // much work beside the sound.
+    assert_eq!(said(&first), said_before);
+    let mut second = processes();
+    second.retain(|process| !first.contains(process));
+    assert!(said(&second) >= 2);
+    // They let 12 dB less through than those of now, but none of them turns the
+    // sound down more at one moment than at another.
+    lowers_nothing(client);
     client.ask(compare(true)).unwrap();
-    lowers(client, -12.0);
+    lowers_nothing(client);
     client.ask(compare(false)).unwrap();
-    lowers(client, 0.0);
+    lowers_nothing(client);
     stage.hum(0.0);
     hears(stage, HALVES);
 
@@ -160,16 +196,7 @@ fn learning_begins_on_the_point_and_ends_when_somebody_wants() {
     let _one = hold();
     let mut set = Set::start("ends", TWO);
     let (client, stage) = (&mut set.client, &set.stage);
-    let on = |lufs| Command::Point {
-        of: Fader::Strip("voice".into()),
-        lufs: Some(lufs),
-    };
-    let trimmed = |client: &Client| {
-        let state = client.state.as_ref().unwrap();
-        let source = state.strips["voice"].sources.get("cable");
-        source.and_then(|it| it.trim_db)
-    };
-    client.ask(on(-16.0)).unwrap();
+    client.ask(loud_at(-16.0)).unwrap();
     let before = processes();
     stage.hum(HUM);
     client.ask(learn(&[0, 1])).unwrap();
@@ -198,6 +225,108 @@ fn learning_begins_on_the_point_and_ends_when_somebody_wants() {
     tuning(client, |it| it.is_learned);
     client.ask(compare(true)).unwrap();
     hears(stage, HALVES * 0.5 * gain);
+    set.stop();
+}
+
+#[test]
+fn an_input_goes_back_when_nobody_wants_what_was_learned() {
+    let _one = hold();
+    let mut set = Set::start("back", TWO);
+    let (client, stage) = (&mut set.client, &set.stage);
+    let leave = Command::EndLearning { keep: false };
+    client.ask(trim(1.0)).unwrap();
+    client.ask(loud_at(-16.0)).unwrap();
+    stage.hum(HUM);
+    client.ask(learn(&[0, 1])).unwrap();
+    until(client, &[LessonState::Learns, LessonState::Waits]);
+    assert!(trimmed(client).unwrap() > 3.0);
+    client.ask(leave.clone()).unwrap();
+    assert_eq!(trimmed(client), Some(1.0));
+
+    // Also after it was heard, but not while it is.
+    client.ask(learn(&[0])).unwrap();
+    until(client, &[LessonState::Learned]);
+    client.status(|status| status.tuning.as_ref().unwrap().is_learned);
+    client.ask(compare(true)).unwrap();
+    client.ask(leave.clone()).unwrap_err();
+    client.ask(compare(false)).unwrap();
+    assert!(trimmed(client).unwrap() > 3.0);
+    client.ask(leave).unwrap();
+    assert_eq!(trimmed(client), Some(1.0));
+    client.status(|status| status.lessons.is_empty());
+
+    client.ask(learn(&[1])).unwrap();
+    until(client, &[LessonState::Learns]);
+    assert!(trimmed(client).unwrap() > 3.0);
+    client.ask(Command::Power { on: false }).unwrap();
+    client.wait(|message| match message {
+        FromEngine::State(state) => {
+            (state.strips["voice"].sources["cable"].trim_db == Some(1.0)).then_some(())
+        }
+        _ => None,
+    });
+    set.stop();
+}
+
+/// Its plug-ins would end while they are heard, and the sound be there without
+/// any.
+#[test]
+fn nobody_learns_before_the_last_change_is_heard() {
+    let _one = hold();
+    let mut set = Set::start("hurry", TWO);
+    let (client, stage) = (&mut set.client, &set.stage);
+    stage.hum(HUM);
+    client.ask(learn(&[0])).unwrap();
+    until(client, &[LessonState::Learned]);
+    client.status(|status| status.tuning.as_ref().unwrap().is_learned);
+    client.ask(compare(true)).unwrap();
+    // The one of before is heard until then.
+    std::thread::sleep(Duration::from_secs(2));
+    stage.loudest();
+    client.ask(compare(false)).unwrap();
+    client.ask(learn(&[0])).unwrap();
+    until(client, &[LessonState::Learned]);
+    let loudest = stage.loudest() / HUM;
+    assert!((0.24..0.26).contains(&loudest), "times {loudest}");
+    set.stop();
+}
+
+/// Four chains whose plug-ins began as they are made: each has to say how that
+/// is.
+#[test]
+fn the_chains_that_learn_are_loaded_one_after_the_other() {
+    let _one = hold();
+    let mut set = Set::start("row", &NOTHING_SET.repeat(4));
+    let plugins = (0..4).map(|nth| plugin(nth, 0)).collect();
+    set.client.ask(Command::Learn { plugins }).unwrap();
+    until(&mut set.client, &[LessonState::Waits; 4]);
+    said_in_turn(&set, "state");
+    set.stop();
+}
+
+/// A folder stands where the file is written before it takes its place.
+#[test]
+fn what_could_not_be_kept_is_not_kept_by_the_next_save() {
+    let _one = hold();
+    let mut set = Set::start("lost", TWO);
+    let (client, stage) = (&mut set.client, &set.stage);
+    client.ask(learn(&[0])).unwrap();
+    until(client, &[LessonState::Waits]);
+    let beside = set.folder.path().join("data/state.json.new");
+    crate::until("nothing is being written", || {
+        std::fs::create_dir(&beside).is_ok()
+    });
+    stage.hum(HUM);
+    let told = until(client, &[LessonState::Failed]);
+    let problem = told.lessons[0].problem.as_deref().unwrap();
+    assert!(problem.contains("state.json"), "{problem}");
+    assert_eq!(told.tuning.unwrap().saved_at, None);
+    std::fs::remove_dir(&beside).unwrap();
+    client.ask(Command::SaveTuning).unwrap();
+    tuning(client, |it| !it.differs && !it.is_learned);
+    stage.hum(0.0);
+    client.ask(compare(true)).unwrap();
+    hears(stage, HALVES);
     set.stop();
 }
 

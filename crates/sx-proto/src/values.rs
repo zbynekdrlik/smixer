@@ -21,6 +21,26 @@ pub struct Values {
     pub stream: StreamValues,
     /// In the order of [`crate::Desk::all_inserts`].
     pub inserts: Vec<InsertValues>,
+    /// Of the submasters with inserts. A few times a second: in the other values
+    /// there are none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub spectra: Vec<SpectrumValues>,
+}
+
+/// The band of a spectrum around 1 kHz, and how many of them an octave has.
+pub const BAND_1_KHZ: f64 = 30.0;
+pub const BANDS_AN_OCTAVE: f64 = 6.0;
+
+/// How strong the sound of a submaster is by frequency, in dB in each band.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SpectrumValues {
+    /// Its place in [`crate::Desk::submasters`].
+    pub of: usize,
+    /// As it comes to its inserts, from the lowest band on.
+    pub before: Vec<f32>,
+    /// Behind them.
+    pub behind: Vec<f32>,
 }
 
 /// The sound at an insert: the highest levels since the values before, left

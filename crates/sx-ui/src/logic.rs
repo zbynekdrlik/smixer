@@ -5,6 +5,7 @@ pub mod input;
 pub mod knobs;
 pub mod map;
 pub mod master;
+pub mod spectrum;
 pub mod undo;
 pub mod window;
 pub mod words;

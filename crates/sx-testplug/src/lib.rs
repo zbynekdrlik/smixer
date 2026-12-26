@@ -46,6 +46,10 @@ pub const LEARNED: (f64, f64) = (0.5, 1.0);
 /// window on Windows, 200 pixels wide: a slider for the gain.
 pub const WINDOW: &str = "SX_TESTPLUG_WINDOW";
 
+/// The variable with the file in which the plug-in notes the number of its
+/// process whenever it says its settings.
+pub const SAID: &str = "SX_TESTPLUG_SAID";
+
 /// A sample at which the plug-in takes `milliseconds` longer, up to 999.
 #[must_use]
 pub fn stall(milliseconds: u16) -> f64 {
