@@ -481,6 +481,39 @@ test("a plug-in's own window is worked in the page @windows", async ({ page }) =
   await expect.poll(filled).toBeCloseTo(0.9, 1);
 });
 
+// The windows of all plug-ins of a group are seen small, all the time; only who
+// opens one large works in it.
+test('the plug-ins of a group are seen as they are @windows', async ({ page }) => {
+  await enter(page);
+  await page.getByRole('button', { name: 'MASTERING' }).click();
+  const shots = page.getByRole('button', { name: /^Open the window of/ });
+  await expect(shots).toHaveCount(3);
+  const small = shots.nth(0).locator('img');
+  await expect(small).toBeVisible();
+  // The two of the group share a chain, which has one window at a time.
+  await expect(shots.nth(1).locator('img')).toBeVisible();
+  await expect(shots.nth(2).locator('img')).toHaveCount(0);
+  // A new picture comes again and again.
+  const first = await small.getAttribute('src');
+  await expect(small).not.toHaveAttribute('src', first!);
+
+  await shots.nth(0).click();
+  const large = page.getByRole('dialog', { name: /^The window of/ });
+  await expect(large.getByRole('img')).toBeVisible();
+  await large.getByRole('button', { name: 'CLOSE' }).click();
+  await expect(large).toBeHidden();
+  await expect(small).toBeVisible();
+
+  // The other one of the chain is opened instead of its neighbour, whose picture
+  // comes back once that is closed.
+  await shots.nth(2).click();
+  await expect(large.getByRole('img')).toBeVisible();
+  await large.getByRole('button', { name: 'CLOSE' }).click();
+  await expect(shots.nth(1).locator('img')).toBeVisible({ timeout: 30_000 });
+  // Nobody has changed anything by looking.
+  await expect(page.getByRole('alert')).toBeHidden();
+});
+
 test('what was saved is heard beside what is set now @phone', async ({ page }) => {
   await enter(page);
   const key = (name: string | RegExp) => page.getByRole('button', { name, exact: true });
@@ -575,7 +608,7 @@ test('the mastering of a group is on one page, and its plug-ins learn beside the
   // By how much the first one turns down now, in dB.
   const lowers = async () =>
     Number.parseFloat(await cards.nth(0).getByTestId('lowers').locator('strong').innerText());
-  expect(await lowers()).toBeLessThan(2);
+  await expect.poll(lowers).toBeLessThan(2);
   const line = page.getByTestId('saved');
   await key('HEAR IT IN THE STREAM').click();
   await expect(line).toContainText('čo sa pluginy naučili');

@@ -25,19 +25,32 @@ pub struct Turns {
     /// What the chain did to the sound, in dB.
     gains: VecDeque<(u64, f64)>,
     latency: u64,
+    gaps: u64,
+    /// What was said last.
+    said: f64,
 }
 
 impl Turns {
     /// At the time `at` the sums were these, and the chain adds `latency`
     /// frames. By how many dB it turns down now, as 0 or less.
-    pub fn look(&mut self, rate: u32, at: u64, energy: Energy, latency: u64) -> f64 {
+    ///
+    /// `gaps` grows whenever sound was missing, or a plug-in did not come in
+    /// time: what came out then says nothing about what went in. It is measured
+    /// anew from there on, and what was said last holds until then.
+    pub fn look(&mut self, rate: u32, at: u64, energy: Energy, latency: u64, gaps: u64) -> f64 {
         let last = self.sums.back().map(|(last, _)| *last);
         if latency != self.latency || last.is_some_and(|last| at < last) {
             *self = Self {
                 latency,
+                gaps,
                 ..Self::default()
             };
         }
+        if gaps != self.gaps {
+            self.gaps = gaps;
+            self.sums.clear();
+        }
+        let last = self.sums.back().map(|(last, _)| *last);
         if last != Some(at) {
             self.sums.push_back((at, energy));
         }
@@ -52,16 +65,19 @@ impl Turns {
         while self.gains.front().is_some_and(|(at, _)| *at < lately) {
             self.gains.pop_front();
         }
-        let Some(gain) = self.gain(at, window) else {
-            return 0.0;
-        };
-        self.gains.push_back((at, gain));
-        let most = self.gains.iter().map(|(_, gain)| *gain);
-        gain - most.fold(gain, f64::max)
+        if let Some(gain) = self.gain(at, window) {
+            self.said = gain.map_or(0.0, |gain| {
+                self.gains.push_back((at, gain));
+                let most = self.gains.iter().map(|(_, gain)| *gain);
+                gain - most.fold(gain, f64::max)
+            });
+        }
+        self.said
     }
 
-    /// The gain in the `window` that ends now; nothing in silence.
-    fn gain(&self, at: u64, window: u64) -> Option<f64> {
+    /// The gain in the `window` that ends now, of which there is none in
+    /// silence. Nothing before enough was heard.
+    fn gain(&self, at: u64, window: u64) -> Option<Option<f64>> {
         let within = |side: usize, end: Option<u64>| {
             let end = end?;
             let begin = self.sum(side, end.checked_sub(window)?)?;
@@ -70,7 +86,7 @@ impl Turns {
         let before = within(0, at.checked_sub(self.latency))?;
         let behind = within(1, Some(at))?;
         let is_sound = before > 10_f64.powf(SILENCE / 10.0) && behind > 0.0;
-        is_sound.then(|| 10.0 * (behind / before).log10())
+        Some(is_sound.then(|| 10.0 * (behind / before).log10()))
     }
 
     /// The sum of a side at the time `at`, on the line between two looks.
@@ -100,6 +116,7 @@ mod tests {
         late: u64,
         at: u64,
         sums: Energy,
+        gaps: u64,
     }
 
     impl Chain {
@@ -109,6 +126,7 @@ mod tests {
                 late,
                 at: 1_000_000,
                 sums: [5.0, 7.0],
+                gaps: 0,
             }
         }
 
@@ -128,7 +146,7 @@ mod tests {
                     self.sums[1] += square(sound(then) + gain(then));
                 }
                 self.at += LOOK;
-                (self.turns).look(RATE, self.at, self.sums, self.late)
+                (self.turns).look(RATE, self.at, self.sums, self.late, self.gaps)
             };
             (0..looks).map(look).collect()
         }
@@ -204,6 +222,29 @@ mod tests {
         near(chain.run(20, |_| -20.0, |_| 0.0)[19], 0.0);
         // No sound came since the last look.
         let (at, sums) = (chain.at, chain.sums);
-        near(chain.turns.look(RATE, at, sums, 10), 0.0);
+        near(chain.turns.look(RATE, at, sums, 10, 0), 0.0);
+    }
+
+    #[test]
+    fn a_gap_in_the_sound_is_not_taken_for_a_turn() {
+        let mut chain = Chain::new(250);
+        let turned = chain.at + 6_600;
+        let gain = |at| if at < turned { 0.0 } else { -4.0 };
+        near(chain.run(200, |_| -20.0, gain)[199], -4.0);
+        // The time goes on without any sound, and what was in the chain is gone:
+        // it is silent for as long as it is late.
+        chain.at += 3_000;
+        chain.gaps += 1;
+        let begins = chain.at;
+        let after = |at| if at < begins { -200.0 } else { -20.0 };
+        let told = chain.run(50, after, gain);
+        assert!(
+            told.iter().all(|db| (-4.05..=-3.95).contains(db)),
+            "{told:?}"
+        );
+        // It is measured again from then on.
+        let louder = chain.at;
+        let told = chain.run(50, after, |at| if at < louder { -4.0 } else { -1.0 });
+        near(told[49], -1.0);
     }
 }

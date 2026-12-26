@@ -1263,7 +1263,7 @@ fn values(running: &mut Running, holds: bool) -> Values {
     let (rate, chains) = (running.control.site().rate, &running.chains);
     let turns = running.turns.iter_mut().map(|turns| {
         let (chain, turns) = turns.as_mut()?;
-        Some((turns, chains.get(*chain)?.latency()))
+        Some((turns, chains.get(*chain)?))
     });
     let mut strips = loud.strips.into_iter().zip(loud.strip_inputs);
     let mut submasters = loud.submasters.into_iter().zip(loud.submaster_inputs);
@@ -1297,8 +1297,9 @@ fn values(running: &mut Running, holds: bool) -> Values {
                 behind: insert.behind.map(level),
                 lowers_db: match turns {
                     None => level(insert.lowest).min(0.0),
-                    Some((turns, latency)) => {
-                        let db = turns.look(rate, peaks.time, insert.energy, latency);
+                    Some((turns, chain)) => {
+                        let (latency, gaps) = (chain.latency(), peaks.gaps + chain.missed());
+                        let db = turns.look(rate, peaks.time, insert.energy, latency, gaps);
                         tenth(Some(db)).unwrap_or_default()
                     }
                 },

@@ -11,7 +11,7 @@ use sx_proto::{
 use crate::app::{Place, Step, stream_loud};
 use crate::compare::{at_time, learning, tuning};
 use crate::control::{Headphones, listening};
-use crate::gauge::{Mend, Spring, auto_of, group_input, is_fine, strip_input, strip_lately};
+use crate::gauge::{Mend, Spring, auto_of, group_input, is_fine, strip_input};
 use crate::link::Link;
 use crate::logic::input::{
     Input, TARGET_LUFS, now as strength_now, number, on_target, signed, told,
@@ -439,6 +439,8 @@ fn view_card(card: Card, is_seen: Memo<bool>) -> impl IntoView {
     };
     let input = of_lesson(link, card);
     let busy = busy(link);
+    let tuning = tuning(link);
+    let is_heard = Memo::new(move |_| tuning.with(|now| now.is_saved));
     let can_learn =
         Memo::new(move |_| known.with(|it| it.as_ref().is_some_and(|it| it.1.can_learn)));
     let learn = move |_| {
@@ -466,11 +468,13 @@ fn view_card(card: Card, is_seen: Memo<bool>) -> impl IntoView {
             </header>
             <button
                 class="shot"
+                class:over=is_heard
                 disabled=move || !usable.get()
                 aria-label=format!("Open the window of {title}")
                 on:click=large
             >
                 {picture}
+                {move || is_heard.get().then(|| view! { <em>{words::PICTURE_OF_NOW}</em> })}
             </button>
             {(kind != Kind::Equaliser).then(|| view_lowers(card, known, lowers))}
             <p class="learned" class:warns=move || !said.get().0 data-testid="learned">{move || said.get().1}</p>
@@ -508,13 +512,7 @@ fn of_lesson(link: Link, card: StoredValue<Card>) -> Signal<Input> {
         })
     });
     let input = match shown {
-        Ok((nth, strip)) => {
-            let now = strip_input(link, nth, &strip);
-            Signal::derive(move || Input {
-                lately: strip_lately(link, nth, &strip).lately,
-                ..now.get()
-            })
-        }
+        Ok((nth, strip)) => strip_input(link, nth, &strip),
         Err(nth) => {
             let id = link
                 .desk

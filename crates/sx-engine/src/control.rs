@@ -79,6 +79,9 @@ pub struct Peaks {
     pub limiter: f64,
     /// The media time up to which all of this is, in frames.
     pub time: u64,
+    /// Grows whenever the inserts have not heard all of the sound: frames were
+    /// lost, or the time went back.
+    pub gaps: u64,
 }
 
 /// The highest levels at an insert.
@@ -860,6 +863,7 @@ impl Control {
             stream: self.shared.stream.take(),
             limiter: self.shared.limiter.take(),
             time: self.shared.time.load(Relaxed),
+            gaps: self.shared.lost_frames.load(Relaxed) + self.shared.restarts.load(Relaxed),
         }
     }
 

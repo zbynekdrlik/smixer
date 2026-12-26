@@ -304,6 +304,8 @@ pub const LEARNS_INSIDE: &str = "Učí sa tlačidlom vo svojom okne.";
 pub const NO_PICTURE: &str = "Ťuknutím otvoríš jeho okno";
 /// What stands where the picture of a window will be.
 pub const PICTURE_COMES: &str = "Obrázok okna sa pripravuje…";
+/// Over the picture while the saved tuning, or what was learned, is heard.
+pub const PICTURE_OF_NOW: &str = "Obrázok je z pôvodného vyladenia";
 /// What the headphones compare.
 pub const ALIKE: &str = "Len v slúchadlách a v prehliadači, stream sa nemení. Hlasnejší z oboch sa \
      stíši, aby rozhodovala kvalita, nie hlasitosť.";

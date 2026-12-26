@@ -278,6 +278,7 @@ fn after_a_long_loss_or_a_step_back_everything_is_in_its_place_again() {
         let lost = u64::try_from(jump).unwrap_or(0);
         let back = u64::from(jump < 0);
         assert_eq!((health.lost_frames, health.restarts), (lost, back));
+        assert_eq!(rig.control.take_peaks().gaps, lost + back);
     }
 }
 

@@ -305,6 +305,11 @@ impl Hand {
         lock(&self.known).status.latency as u64
     }
 
+    /// Quanta that its plug-ins missed so far.
+    pub fn missed(&self) -> u64 {
+        lock(&self.known).missed
+    }
+
     /// Whether this plug-in is there and has a switch with which it learns.
     pub fn can_learn(&self, plugin: usize) -> bool {
         let known = lock(&self.known);
