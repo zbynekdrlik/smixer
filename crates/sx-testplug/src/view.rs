@@ -26,9 +26,10 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::UI::Input::KeyboardAndMouse::{TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GWLP_USERDATA, GetClientRect, GetMessagePos,
-    GetWindowLongPtrW, GetWindowRect, PostMessageW, RegisterClassW, SWP_NOACTIVATE, SWP_NOMOVE,
-    SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos, WM_DPICHANGED, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY, WM_PAINT, WNDCLASSW, WS_CHILD, WS_VISIBLE,
+    GetParent, GetWindowLongPtrW, GetWindowRect, PostMessageW, RegisterClassW, SWP_NOACTIVATE,
+    SWP_NOMOVE, SWP_NOZORDER, SendMessageW, SetWindowLongPtrW, SetWindowPos, WM_APP, WM_DPICHANGED,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY, WM_PAINT, WNDCLASSW,
+    WS_CHILD, WS_VISIBLE,
 };
 use windows::core::w;
 
@@ -38,6 +39,8 @@ use crate::plugin::{Gain, lock};
 const WIDTH: i32 = 200;
 const HEIGHT: i32 = 40;
 const LEAVE: u32 = 0x2a3;
+/// Our own: from now on the screen has so many dots an inch.
+const SCREEN_CHANGES: u32 = WM_APP;
 
 pub(crate) struct View {
     gain: Gain,
@@ -48,8 +51,6 @@ pub(crate) struct View {
     frame: Mutex<Option<ComPtr<IPlugFrame>>>,
     /// Itself as the host has it, as a number: it does not keep itself alive.
     me: Mutex<usize>,
-    /// Where the host's window is when the screen changes; it reads it later.
-    screen: Mutex<Option<Box<RECT>>>,
 }
 
 impl View {
@@ -60,7 +61,6 @@ impl View {
             size: Mutex::new((WIDTH, HEIGHT)),
             frame: Mutex::new(None),
             me: Mutex::new(0),
-            screen: Mutex::new(None),
         }
     }
 
@@ -72,20 +72,22 @@ impl View {
         *lock(&view.me) = given as usize;
         given
     }
+}
 
-    /// Has Windows say to the host's window what it says to one that comes to a
-    /// screen of another scale.
-    fn come_to(&self, percent: usize, parent: HWND) {
-        let mut place = Box::new(RECT::default());
-        let dots = 96 * percent / 100;
-        // SAFETY: a plain question, and a message to a window of this process.
-        // The rectangle stays where it is as long as this view lives.
-        let _ = unsafe { GetWindowRect(parent, &raw mut *place) }.and_then(|()| {
-            let address = LPARAM(&raw const *place as isize);
-            let both = WPARAM(dots << 16 | dots);
-            unsafe { PostMessageW(Some(parent), WM_DPICHANGED, both, address) }
-        });
-        *lock(&self.screen) = Some(place);
+/// Says to the host's window what Windows says to one that comes to a screen
+/// where so many dots are an inch. Windows lets nobody post that.
+fn come_to(dots: usize, slider: HWND) {
+    let mut place = RECT::default();
+    // SAFETY: plain questions, and a message to the window that the slider lies
+    // in, which is this thread's own and is done with the rectangle when it
+    // answers.
+    unsafe {
+        if let Ok(parent) = GetParent(slider)
+            && GetWindowRect(parent, &raw mut place).is_ok()
+        {
+            let (both, there) = (WPARAM(dots << 16 | dots), LPARAM(&raw const place as isize));
+            SendMessageW(parent, WM_DPICHANGED, Some(both), Some(there));
+        }
     }
 }
 
@@ -167,8 +169,14 @@ impl IPlugViewTrait for View {
             *lock(&self.window) = Some(window.0 as usize);
         }
         let screen = std::env::var(SCREEN).ok();
-        if let Some(percent) = screen.and_then(|percent| percent.parse().ok()) {
-            self.come_to(percent, HWND(parent));
+        let percent = screen.and_then(|percent| percent.parse::<usize>().ok());
+        if let (Some(percent), Some(window)) = (percent, *lock(&self.window)) {
+            // Only once the host is done with opening it.
+            let (window, dots) = (HWND(window as *mut c_void), WPARAM(96 * percent / 100));
+            // SAFETY: the window is ours.
+            if unsafe { PostMessageW(Some(window), SCREEN_CHANGES, dots, LPARAM(0)) }.is_err() {
+                return kResultFalse;
+            }
         }
         kResultOk
     }
@@ -307,6 +315,7 @@ impl Slider {
                 self.put(window, place(second).x);
             }
             WM_LBUTTONUP => self.held.set(false),
+            SCREEN_CHANGES => come_to(first, window),
             WM_MOUSEMOVE => {
                 if !self.inside.replace(true) {
                     let mut leave = TRACKMOUSEEVENT {

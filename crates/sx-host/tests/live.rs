@@ -645,7 +645,7 @@ fn window_and_plug_in(window: sx_window::Window) -> [(i32, i32); 2] {
 #[cfg(windows)]
 #[test]
 fn a_plug_in_fills_its_window_on_a_scaled_screen() {
-    let variables = [(sx_testplug::WINDOW, "1"), (sx_testplug::SCREEN, "125")];
+    let variables = [(sx_testplug::WINDOW, "1"), (sx_testplug::SCREEN, "150")];
     let variables = variables.map(|(name, value)| (name.into(), value.into()));
     let setting = Setting {
         variables: variables.into(),
@@ -654,7 +654,7 @@ fn a_plug_in_fills_its_window_on_a_scaled_screen() {
     let run = Run::open_as(&setting, &[QUARTER]);
     let window = run.keeper().open_window(0).expect("it has a window");
     let due = Instant::now() + LONGEST_WAIT;
-    while window_and_plug_in(window) != [(250, 50); 2] {
+    while window_and_plug_in(window) != [(300, 60); 2] {
         let now = window_and_plug_in(window);
         assert!(Instant::now() < due, "the window and the plug-in: {now:?}");
         std::thread::sleep(Duration::from_millis(50));
