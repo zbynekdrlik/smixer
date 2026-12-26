@@ -356,6 +356,7 @@ mod tests {
             restarts: 0,
             missed: 0,
             window: None,
+            plugins: Vec::new(),
         };
         let status = Status {
             chains: vec![
@@ -436,6 +437,7 @@ mod tests {
                         restarts: 0,
                         missed: n,
                         window: None,
+                        plugins: Vec::new(),
                     }];
                 },
                 Health::Warn,

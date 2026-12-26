@@ -48,6 +48,29 @@ pub struct Parameter {
     pub automatic: bool,
 }
 
+/// One setting as a number, without the plug-in's words for it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Knob {
+    pub id: u64,
+    pub title: String,
+    /// Where the value lies in its range, 0 to 1.
+    pub at: f64,
+    /// The steps from the least value to the greatest. 0 is none: any value.
+    pub steps: u32,
+    /// The plug-in lets it be changed while it plays.
+    pub automatic: bool,
+}
+
+impl Knob {
+    /// Whether it is the switch with which the plug-in learns. All of those of
+    /// the stream call it so that it begins like this: "Learning On/Off" in one,
+    /// "Learn On/Off" in another.
+    #[must_use]
+    pub fn learns(&self) -> bool {
+        self.steps == 1 && self.title.starts_with("Learn")
+    }
+}
+
 /// What [`Chain::render`] wrote.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rendered {
@@ -283,6 +306,27 @@ impl Chain {
             });
         }
         Ok(parameters)
+    }
+
+    /// The settings of the plug-in at `slot` that have a value, as numbers: one
+    /// question for all of them, where [`parameters`](Self::parameters) asks for
+    /// every one.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the plug-in's process is gone.
+    pub fn knobs(&mut self, slot: usize) -> Result<Vec<Knob>, HostError> {
+        let knobs = self.inner.parameters(slot)?.into_iter();
+        let knobs = knobs.filter_map(|(info, value)| {
+            Some(Knob {
+                id: info.id,
+                title: info.title,
+                at: value?,
+                steps: info.step_count,
+                automatic: info.flags.automatable,
+            })
+        });
+        Ok(knobs.collect())
     }
 
     /// The plug-in's words for the value that lies at `at` in the range of the

@@ -246,6 +246,7 @@ fn plug_ins_that_did_not_start_are_tried_again_until_they_do() {
     let settings = sx_testplug::Settings {
         gain: 0.5,
         delay: 6_144,
+        cut: 0.0,
     };
     std::fs::write(folder.path().join("half"), settings.to_state()).unwrap();
     let insert = "[[mixer.strip.insert]]\nkind = \"plugins\"\n\
@@ -340,6 +341,7 @@ fn plug_ins_are_heard_at_the_same_moment_and_can_be_taken_out() {
     let settings = sx_testplug::Settings {
         gain: 0.5,
         delay: 6_144,
+        cut: 0.0,
     };
     std::fs::write(folder.path().join("half"), settings.to_state()).unwrap();
     // Its files are beside the site file.

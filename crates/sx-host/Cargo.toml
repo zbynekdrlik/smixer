@@ -13,6 +13,8 @@ workspace = true
 
 [dependencies]
 astack-core.workspace = true
+# For sx-probe alone.
+astack-loudness.workspace = true
 clap = { version = "4.5", features = ["derive"] }
 hound = "3.5"
 # Young and still 0.x: pinned exactly, and kept behind this crate's own types (#1).

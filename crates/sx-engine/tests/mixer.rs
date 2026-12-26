@@ -12,7 +12,7 @@ use common::{
     inserts, open, rig, site, try_rig,
 };
 use sx_engine::{ChangeError, DeviceSet, Fader, InsertId, Listen, Loud, Place, State, StripState};
-use sx_proto::{CompressorSettings, DeviceSettings};
+use sx_proto::{CompressorSettings, DeviceSettings, Learned, PluginId, SourceState};
 
 /// The media time at which a moment is heard: the block it leaves in carries
 /// the time of its inputs.
@@ -503,6 +503,44 @@ fn what_is_set_as_in_the_site_file_is_not_kept() {
     assert_eq!(rig.control.state().strips["voice"].sources.len(), 1);
     rig.control.set_trim("voice", "radio", 0.0).unwrap();
     assert!(rig.control.state().strips["voice"].sources.is_empty());
+}
+
+#[test]
+fn a_strip_is_made_louder_at_the_source_that_is_heard() {
+    let mut rig = rig(&site(), &[]);
+    let trims = |rig: &common::Rig| {
+        let set = rig.control.state().strips["voice"].sources.clone();
+        let trim = |source| set.get(source).and_then(|it: &SourceState| it.trim_db);
+        (trim("cable"), trim("radio"))
+    };
+    rig.control.trim_by("voice", 2.04).unwrap();
+    rig.control.trim_by("voice", 1.04).unwrap();
+    assert_eq!(trims(&rig), (Some(3.0), None));
+    rig.control.choose("voice", "radio").unwrap();
+    rig.control.trim_by("voice", 100.0).unwrap();
+    assert_eq!(trims(&rig), (Some(3.0), Some(sx_proto::TRIM_DB.1)));
+    rig.control.trim_by("voice", -100.0).unwrap();
+    assert_eq!(trims(&rig), (Some(3.0), Some(sx_proto::TRIM_DB.0)));
+    // AUTO brings it there, and would do it a second time.
+    rig.control.set_auto("voice", true).unwrap();
+    rig.control.trim_by("voice", 5.0).unwrap();
+    assert_eq!(trims(&rig), (Some(3.0), Some(sx_proto::TRIM_DB.0)));
+    rig.control.trim_by("room", 1.0).unwrap_err();
+    assert_eq!(rig.control.state().learned, []);
+    let learned = Learned {
+        plugin: PluginId {
+            insert: InsertId {
+                at: Place::Strip("voice".into()),
+                nth: 0,
+            },
+            plugin: 0,
+        },
+        from: String::new(),
+        at: 1,
+        lufs: None,
+    };
+    rig.control.know_learned(vec![learned.clone()]);
+    assert_eq!(rig.control.state().learned, [learned]);
 }
 
 #[test]

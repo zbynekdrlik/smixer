@@ -8,7 +8,7 @@
 
 use std::collections::VecDeque;
 use std::ffi::{c_char, c_void};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -18,7 +18,7 @@ use vst3::Steinberg::Vst::BusDirections_::kInput;
 use vst3::Steinberg::Vst::BusInfo_::BusFlags_::kDefaultActive;
 use vst3::Steinberg::Vst::BusTypes_::kMain;
 use vst3::Steinberg::Vst::MediaTypes_::kAudio;
-use vst3::Steinberg::Vst::ParameterInfo_::ParameterFlags_::{kCanAutomate, kIsReadOnly};
+use vst3::Steinberg::Vst::ParameterInfo_::ParameterFlags_::kCanAutomate;
 use vst3::Steinberg::Vst::RestartFlags_::kLatencyChanged;
 use vst3::Steinberg::Vst::SpeakerArr::kStereo;
 use vst3::Steinberg::Vst::SymbolicSampleSizes_::kSample32;
@@ -36,13 +36,19 @@ use vst3::Steinberg::{
 };
 use vst3::{Class, ComPtr, ComRef, ComWrapper, uid};
 
-use crate::{CRASH, HANG, LONGER, RESTLESS, SAYS, SPOIL, STATE_BYTES, Settings, WINDOW, stalled};
+use crate::{
+    CRASH, HANG, LEARNED, LEARNS, LONGER, RESTLESS, SAYS, SPOIL, STATE_BYTES, Settings, stalled,
+};
 
 const CLASS: TUID = uid(0x736D_6978, 0x6572_2074, 0x6573_7420, 0x706C_7567);
 const NAME: &str = "sx-testplug";
-/// The gain, for a host that reads a plug-in's settings one by one. It is set
-/// with the state only, unless the plug-in has its window.
+/// Its settings one by one, but for the delay, which only the state has.
 const GAIN: ParamID = 0;
+const LEARN: ParamID = 1;
+const CUT: ParamID = 2;
+const TITLES: [&str; 3] = ["Gain", "Learn On/Off", "Cut"];
+/// Under this level there is nothing to learn from.
+const SOUND: f64 = 0.001;
 
 /// The interfaces' enumerations are signed on Windows and unsigned elsewhere,
 /// and the fields and arguments they go into are neither always.
@@ -67,8 +73,9 @@ pub(crate) fn lock<T>(value: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 /// Whether the plug-in has a window.
+#[cfg(windows)]
 fn with_window() -> bool {
-    cfg!(windows) && std::env::var_os(WINDOW).is_some()
+    std::env::var_os(crate::WINDOW).is_some()
 }
 
 /// The host's ear for changes.
@@ -113,6 +120,10 @@ struct Effect {
     host: Host,
     /// It announces another delay in every call.
     restless: AtomicBool,
+    /// The switch.
+    learns: AtomicBool,
+    /// Frames of sound since it was switched on.
+    heard: AtomicUsize,
 }
 
 impl Effect {
@@ -122,6 +133,8 @@ impl Effect {
             lines: Mutex::new([VecDeque::new(), VecDeque::new()]),
             host: Arc::default(),
             restless: AtomicBool::new(false),
+            learns: AtomicBool::new(false),
+            heard: AtomicUsize::new(0),
         }
     }
 
@@ -150,6 +163,18 @@ impl Effect {
         }
         line.push_back(if level == SPOIL { f32::NAN } else { sample });
         (f64::from(line.pop_front().unwrap_or_default()) * gain) as f32
+    }
+
+    /// Learns from a sample of one side, if it was told to.
+    fn learn(&self, sample: f32) {
+        let is_sound = (SOUND..=1.0).contains(&f64::from(sample.abs()));
+        if is_sound
+            && self.learns.load(Ordering::Relaxed)
+            && self.heard.fetch_add(1, Ordering::Relaxed) + 1 == LEARNS
+        {
+            let mut settings = lock(&self.settings);
+            (settings.cut, settings.gain) = LEARNED;
+        }
     }
 
     /// Tells the host that the delay is another from the next start on.
@@ -352,7 +377,8 @@ impl IAudioProcessorTrait for Effect {
         if input.numChannels != 2 || output.numChannels != 2 {
             return kInvalidArgument;
         }
-        let gain = lock(&self.settings).gain;
+        let settings = *lock(&self.settings);
+        let gain = settings.gain * (1.0 - settings.cut);
         for (channel, line) in lock(&self.lines).iter_mut().enumerate() {
             // SAFETY: two channels a bus, checked above, of `frames` samples of
             // the size `canProcessSampleSize` agreed to.
@@ -367,8 +393,11 @@ impl IAudioProcessorTrait for Effect {
                 // is read before the one in its place is written, and no slices
                 // are made of them.
                 unsafe {
-                    to.add(frame)
-                        .write(self.sample(line, gain, from.add(frame).read()))
+                    let sample = from.add(frame).read();
+                    if channel == 0 {
+                        self.learn(sample);
+                    }
+                    to.add(frame).write(self.sample(line, gain, sample));
                 };
             }
         }
@@ -398,32 +427,36 @@ impl IEditControllerTrait for Effect {
     }
 
     unsafe fn getParameterCount(&self) -> int32 {
-        1
+        int(TITLES.len())
     }
 
     unsafe fn getParameterInfo(&self, index: int32, info: *mut ParameterInfo) -> tresult {
         // SAFETY: the host passes the information to fill, or null.
-        let (0, Some(info)) = (index, unsafe { info.as_mut() }) else {
+        let info = unsafe { info.as_mut() };
+        let id = u32::try_from(index).unwrap_or(u32::MAX);
+        let title = usize::try_from(index).ok().and_then(|nth| TITLES.get(nth));
+        let (Some(info), Some(title)) = (info, title) else {
             return kInvalidArgument;
         };
-        info.id = GAIN;
-        copy_wide("Gain", &mut info.title);
-        copy_wide("Gain", &mut info.shortTitle);
+        let new = Settings::default();
+        info.id = id;
+        copy_wide(title, &mut info.title);
+        copy_wide(title, &mut info.shortTitle);
         copy_wide("", &mut info.units);
-        info.stepCount = 0;
-        info.defaultNormalizedValue = Settings::default().gain;
+        info.stepCount = i32::from(id == LEARN);
+        info.defaultNormalizedValue = match id {
+            GAIN => new.gain,
+            CUT => new.cut,
+            _ => 0.0,
+        };
         info.unitId = 0;
-        info.flags = int(if with_window() {
-            kCanAutomate
-        } else {
-            kIsReadOnly
-        });
+        info.flags = int(kCanAutomate);
         kResultOk
     }
 
     unsafe fn getParamStringByValue(
         &self,
-        _id: ParamID,
+        id: ParamID,
         value: ParamValue,
         text: *mut String128,
     ) -> tresult {
@@ -431,7 +464,12 @@ impl IEditControllerTrait for Effect {
         let Some(text) = (unsafe { text.as_mut() }) else {
             return kInvalidArgument;
         };
-        copy_wide(&format!("times {value:.3}"), text);
+        let words = match id {
+            LEARN if value < 0.5 => "Off".into(),
+            LEARN => "On".into(),
+            _ => format!("times {value:.3}"),
+        };
+        copy_wide(&words, text);
         kResultOk
     }
 
@@ -452,15 +490,24 @@ impl IEditControllerTrait for Effect {
         value
     }
 
-    unsafe fn getParamNormalized(&self, _id: ParamID) -> ParamValue {
-        lock(&self.settings).gain
+    unsafe fn getParamNormalized(&self, id: ParamID) -> ParamValue {
+        match id {
+            GAIN => lock(&self.settings).gain,
+            CUT => lock(&self.settings).cut,
+            _ => f64::from(u8::from(self.learns.load(Ordering::Relaxed))),
+        }
     }
 
-    unsafe fn setParamNormalized(&self, _id: ParamID, value: ParamValue) -> tresult {
-        if !with_window() {
-            return kResultFalse;
+    unsafe fn setParamNormalized(&self, id: ParamID, value: ParamValue) -> tresult {
+        match id {
+            GAIN => lock(&self.settings).gain = value,
+            CUT => lock(&self.settings).cut = value,
+            LEARN => {
+                self.heard.store(0, Ordering::Relaxed);
+                self.learns.store(value >= 0.5, Ordering::Relaxed);
+            }
+            _ => return kInvalidArgument,
         }
-        lock(&self.settings).gain = value;
         kResultOk
     }
 

@@ -18,10 +18,15 @@ const NOTHING_SET: &str = "[[mixer.strip.insert]]\nkind = \"plugins\"\n\
                            [[mixer.strip.insert.plugin]]\nfile = \"sx-testplug.vst3\"\n";
 
 fn settings(gain: f64) -> Vec<u8> {
-    sx_testplug::Settings { gain, delay: 6_144 }.to_state()
+    sx_testplug::Settings {
+        gain,
+        delay: 6_144,
+        cut: 0.0,
+    }
+    .to_state()
 }
 
-fn trim(db: f64) -> Command {
+pub fn trim(db: f64) -> Command {
     Command::Trim {
         strip: "voice".into(),
         source: "cable".into(),
@@ -29,21 +34,21 @@ fn trim(db: f64) -> Command {
     }
 }
 
-fn compare(saved: bool) -> Command {
+pub fn compare(saved: bool) -> Command {
     Command::Compare { saved }
 }
 
 /// The voice alone, open, with inserts of our own choice.
-struct Set {
-    folder: tempfile::TempDir,
+pub struct Set {
+    pub folder: tempfile::TempDir,
     site: PathBuf,
-    stage: Stage,
+    pub stage: Stage,
     engine: Engine,
-    client: Client,
+    pub client: Client,
 }
 
 impl Set {
-    fn start(name: &str, insert: &str) -> Self {
+    pub fn start(name: &str, insert: &str) -> Self {
         let folder = tempfile::tempdir().unwrap();
         let (mixer, stage) = (
             unique(&format!("{name}-mixer")),
@@ -51,6 +56,13 @@ impl Set {
         );
         sx_testplug::install(folder.path()).unwrap();
         std::fs::write(folder.path().join("half"), settings(0.5)).unwrap();
+        let (cut, gain) = sx_testplug::LEARNED;
+        let learned = sx_testplug::Settings {
+            cut,
+            gain,
+            ..sx_testplug::Settings::default()
+        };
+        std::fs::write(folder.path().join("learned"), learned.to_state()).unwrap();
         let site = write_site(folder.path(), &mixer, &stage, insert);
         let stage = Stage::start(folder.path(), &stage, &mixer);
         let (engine, mut client) = Self::engine(&site, &folder);
@@ -75,6 +87,11 @@ impl Set {
     /// Stops the engine, does `what` with the settings kept of the only plug-in,
     /// and starts it again.
     fn again(self, what: impl FnOnce(PathBuf)) -> Self {
+        self.again_with(0.5, what)
+    }
+
+    /// The same, when the saved settings have this gain.
+    fn again_with(self, gain: f64, what: impl FnOnce(PathBuf)) -> Self {
         self.engine.stop();
         let kept = std::fs::read_dir(self.folder.path().join("data/plugins")).unwrap();
         let kept = kept.map(|file| file.unwrap().path());
@@ -83,7 +100,7 @@ impl Set {
         let [saved] = &kept[..] else {
             panic!("they are saved once: {kept:?}");
         };
-        assert_eq!(std::fs::read(saved).unwrap(), settings(0.5));
+        assert_eq!(std::fs::read(saved).unwrap(), settings(gain));
         let name = saved.file_name().unwrap().to_str().unwrap();
         let (chain, _) = name.split_once('.').unwrap();
         what(saved.with_file_name(format!("{chain}.state")));
@@ -95,7 +112,7 @@ impl Set {
         }
     }
 
-    fn stop(self) {
+    pub fn stop(self) {
         self.engine.stop();
         self.stage.stop();
     }
@@ -113,7 +130,7 @@ fn tuning(client: &mut Client, saved: bool, differs: bool) {
 
 /// The processes this one has started for plug-ins.
 #[cfg(unix)]
-fn processes() -> Vec<String> {
+pub fn processes() -> Vec<String> {
     let me = std::process::id().to_string();
     let all = std::fs::read_dir("/proc").unwrap().flatten();
     let all = all.filter_map(|process| {
@@ -127,7 +144,7 @@ fn processes() -> Vec<String> {
 }
 
 #[cfg(windows)]
-fn processes() -> Vec<String> {
+pub fn processes() -> Vec<String> {
     crate::mixer::processes_with_plug_ins(std::process::id())
 }
 
@@ -194,14 +211,34 @@ fn a_saved_tuning_is_heard_beside_the_one_of_now_and_can_take_its_place() {
     });
     client.ask(Command::UseSaved).unwrap();
     // What was changed before cannot be taken back over that.
-    let first = client.status(|status| !status.tuning.as_ref().unwrap().is_saved);
-    let first = first.tuning.unwrap();
-    assert_eq!((first.used, first.differs), (1, false));
+    let used = client.status(|status| !status.tuning.as_ref().unwrap().is_saved);
+    let used = used.tuning.unwrap();
+    assert_eq!((used.used, used.differs), (1, true));
     hears(stage, saved * gain(-2.0));
-    let mut set = set.again(|now| assert_eq!(std::fs::read(now).unwrap(), settings(0.5)));
+    // But the whole of it can: it is the saved one now.
+    assert_eq!(processes().len(), 2);
+    client.ask(compare(true)).unwrap();
+    hears(stage, now * gain(-2.0));
+    client.ask(Command::UseSaved).unwrap();
+    hears(stage, now * gain(-2.0));
+    client.ask(compare(true)).unwrap();
+    client.ask(Command::UseSaved).unwrap();
+    let told = client.status(|status| status.tuning.as_ref().unwrap().used == 3);
+    assert!(told.tuning.unwrap().differs);
+    // Both outlive a new start.
+    let mut set = set.again_with(0.8, |now| {
+        assert_eq!(std::fs::read(now).unwrap(), settings(0.5));
+    });
+    let (client, stage) = (&mut set.client, &set.stage);
+    tuning(client, false, true);
+    hears(stage, saved * gain(-2.0));
+    client.ask(compare(true)).unwrap();
+    hears(stage, now * gain(-2.0));
+    client.ask(compare(false)).unwrap();
+    let mut set = set;
+    set.client.ask(Command::SaveTuning).unwrap();
     let (client, stage) = (&mut set.client, &set.stage);
     tuning(client, false, false);
-    hears(stage, saved * gain(-2.0));
     // The end of the sound is the end of the comparison.
     client.ask(trim(0.0)).unwrap();
     client.ask(compare(true)).unwrap();
@@ -267,7 +304,14 @@ fn a_tuning_has_its_lateness_whatever_the_other_one_holds() {
         source: "cable".into(),
         ms,
     };
-    let state = |gain, delay| sx_testplug::Settings { gain, delay }.to_state();
+    let state = |gain, delay| {
+        sx_testplug::Settings {
+            gain,
+            delay,
+            cut: 0.0,
+        }
+        .to_state()
+    };
     // 250 ms are left before the fader: 64 of them in these plug-ins, 160 in
     // those of now.
     set.client.ask(late(100.0)).unwrap();
@@ -519,10 +563,12 @@ fn what_is_changed_meanwhile_is_compared_too() {
     });
     // Whether the second window came before the sound or after it.
     client.ask(Command::UseSaved).unwrap();
-    tuning(&mut client, false, false);
-    until("those of before have ended", || processes() == 2);
-    // The windows went with them, and whoever closes one now changes nothing.
+    // Nobody works in the windows of those that are not of now any more.
+    client.status(|status| status.chains.iter().all(|chain| chain.window.is_none()));
+    tuning(&mut client, false, true);
     let _ = other.ask(window(1, false));
+    client.ask(Command::SaveTuning).unwrap();
+    until("those of before have ended", || processes() == 2);
     for _ in 0..3 {
         let told = client.status(|_| true);
         assert!(!told.tuning.unwrap().differs);

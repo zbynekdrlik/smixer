@@ -460,6 +460,7 @@ fn a_plug_ins_window_is_opened_for_who_looks_and_closed_after_them() {
         restarts: 0,
         missed: 0,
         window,
+        plugins: Vec::new(),
     };
     engine.change(|now| now.chains = vec![running(None)]);
     assert_eq!(window(&server, &cookie, 1), Ended::Older);

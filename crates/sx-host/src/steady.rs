@@ -75,6 +75,12 @@ impl SteadyChain {
         })
     }
 
+    /// The chain itself, to be asked between two calls of
+    /// [`process`](Insert::process).
+    pub fn chain(&mut self) -> &mut Chain {
+        &mut self.steps.chain
+    }
+
     /// Whether everything heard so far is the plug-ins' sound.
     ///
     /// # Errors

@@ -11,14 +11,15 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use sx_dante::device;
 use sx_engine::{Auto, Loud, state_for};
 use sx_proto::{
-    Command, DanteStatus, Desk, DeviceState, FromEngine, InsertId, InsertValues, Receiving,
-    Sending, SoundValues, State, Status, StreamValues, StripValues, Tuning, TuningStatus, Values,
-    level,
+    Command, DanteStatus, Desk, DeviceState, Fader, FromEngine, InsertId, InsertValues, Learned,
+    LessonState, Place, PluginId, Receiving, Sending, SoundValues, State, Status, StreamValues,
+    StripValues, Tuning, TuningStatus, Values, level,
 };
 
-use crate::hand::Hand;
+use crate::hand::{Answer, Hand};
 use crate::health::Judge;
 use crate::keep::{Compared, Keep};
+use crate::learn::{Act, Input, Learning, Wish};
 use crate::moves;
 use crate::phones::Phones;
 use crate::running::{Places, Running, StartError};
@@ -45,6 +46,7 @@ const MARGIN: Duration = Duration::from_millis(100);
 /// is no sound.
 const STANDS: Duration = Duration::from_secs(1);
 const NOT_DONE: &str = "the plug-ins are not done yet; try again in a moment";
+const LEARNS: &str = "plug-ins learn just now: end that first";
 
 /// What the program is started with.
 #[derive(Clone, Debug)]
@@ -69,6 +71,14 @@ enum Event {
     /// A chain has done its part of what was begun in this round.
     Part {
         round: u64,
+        result: Result<(), String>,
+    },
+    /// The second plug-ins of a chain are there, or the one of them that learned
+    /// has.
+    Lesson {
+        school: u64,
+        chain: InsertId,
+        is_loaded: bool,
         result: Result<(), String>,
     },
     Started(Box<Result<Running, StartError>>),
@@ -120,8 +130,19 @@ enum What {
     CalledOff,
     /// The tuning of now shall be heard.
     HearNow,
-    /// The saved tuning shall take its place.
+    /// The saved tuning shall take its place: once its plug-ins are there.
     Use,
+    /// They are, and this one, which is that of now, is to be the saved one.
+    Swap(Compared),
+}
+
+/// Plug-ins that learn, or have.
+struct School {
+    /// So that a late answer is known.
+    number: u64,
+    learning: Learning,
+    /// What they learned is the saved tuning now, or becomes it.
+    is_over: bool,
 }
 
 /// The mixer's program without its command line.
@@ -138,6 +159,7 @@ pub struct Mixer {
     windows: Vec<(u64, InsertId, usize)>,
     phones: Phones,
     together: Option<Together>,
+    school: Option<School>,
     /// Counts what was done together, so that a late answer is known.
     rounds: u64,
     /// What AUTO did for the tuning of now, while the saved one is heard.
@@ -193,6 +215,7 @@ impl Mixer {
             windows: Vec::new(),
             phones,
             together: None,
+            school: None,
             rounds: 0,
             auto: None,
             turning: None,
@@ -371,6 +394,25 @@ impl Mixer {
                     self.finish();
                 }
             }
+            Event::Lesson {
+                school: number,
+                chain,
+                is_loaded,
+                result,
+            } => {
+                let school = self.school.as_mut();
+                if let Some(school) = school.filter(|it| it.number == number && !it.is_over) {
+                    if let Err(problem) = &result {
+                        tracing::warn!(?chain, problem, "a plug-in did not learn");
+                    }
+                    if is_loaded {
+                        school.learning.loaded(&chain, result);
+                    } else {
+                        school.learning.learned(&chain, result);
+                    }
+                    self.tell_status(Instant::now());
+                }
+            }
             Event::Started(running) => {
                 self.phase = match *running {
                     Ok(running) => {
@@ -414,8 +456,13 @@ impl Mixer {
             self.ending = true;
             return Ok(true);
         }
-        if self.keep.now.is_some() && (command.tunes() || command == Command::SaveTuning) {
+        let is_of_now = matches!(command, Command::SaveTuning | Command::Learn { .. });
+        if self.keep.now.is_some() && (command.tunes() || is_of_now) {
             return Err("the saved tuning is heard: go back to the one of now first".into());
+        }
+        let is_of_both = matches!(command, Command::Compare { .. } | Command::UseSaved);
+        if self.school.as_ref().is_some_and(|it| !it.is_over) && (is_of_now || is_of_both) {
+            return Err(LEARNS.into());
         }
         let running = match &mut self.phase {
             Phase::On(running) => running,
@@ -425,19 +472,22 @@ impl Mixer {
         let command = match command {
             Command::SaveTuning => {
                 let saved = &self.keep.saved;
-                let at = SystemTime::now().duration_since(UNIX_EPOCH);
                 let compared = Compared {
-                    at: at.unwrap_or_default().as_secs(),
+                    at: self.saved_at(),
                     tuning: Tuning::of(&saved.state, &saved.off),
                 };
-                return self.together(peer, id, What::Save(compared));
+                self.together(vec![(peer, id)], What::Save(compared))?;
+                self.school = None;
+                return Ok(false);
             }
+            Command::Learn { plugins } => return self.learn(&plugins),
+            Command::EndLearning { keep } => return self.end_learning(peer, id, keep),
             Command::Compare { saved } => return self.compare(peer, id, saved),
             Command::UseSaved => {
                 if self.keep.now.is_none() {
                     return Err("the saved tuning is not heard".into());
                 }
-                return self.together(peer, id, What::Use);
+                return self.together(vec![(peer, id)], What::Use);
             }
             Command::MeasureAgain => {
                 running.loudness.begin_again();
@@ -517,22 +567,22 @@ impl Mixer {
             return Ok(true);
         }
         if !saved {
-            return self.together(peer, id, What::HearNow);
+            return self.together(vec![(peer, id)], What::HearNow);
         }
         if self.keep.saved.compared.is_none() {
             return Err("no tuning was saved yet".into());
         }
-        self.together(peer, id, What::Hear)
+        self.together(vec![(peer, id)], What::Hear)
     }
 
     /// Has all chains do their part of `what`; the answer comes when the last
     /// one has, and when the change before is heard.
-    fn together(&mut self, peer: u64, id: u64, what: What) -> Result<bool, String> {
+    fn together(&mut self, askers: Vec<(u64, u64)>, what: What) -> Result<bool, String> {
         if self.together.is_some() {
             return Err(NOT_DONE.into());
         }
         self.together = Some(Together {
-            askers: vec![(peer, id)],
+            askers,
             what,
             asked: 0,
             left: 0,
@@ -558,7 +608,7 @@ impl Mixer {
         self.rounds += 1;
         let round = self.rounds;
         let (first, most) = match together.what {
-            What::Save(_) => (together.asked, 1),
+            What::Save(_) | What::Swap(_) => (together.asked, 1),
             _ => (0, running.chains.len()),
         };
         for hand in running.chains.iter().skip(first).take(most) {
@@ -567,7 +617,9 @@ impl Mixer {
                 let _ = tell.send(Event::Part { round, result });
             };
             match &together.what {
-                What::Save(compared) => hand.save(compared.at, Box::new(answer)),
+                What::Save(compared) | What::Swap(compared) => {
+                    hand.save(compared.at, Box::new(answer));
+                }
                 What::Hear | What::CalledOff | What::Use => hand.prepare(Box::new(answer)),
                 What::HearNow => continue,
             }
@@ -597,7 +649,7 @@ impl Mixer {
             return;
         };
         let goes_on = |running: &Running| match together.what {
-            What::Save(_) => together.asked < running.chains.len(),
+            What::Save(_) | What::Swap(_) => together.asked < running.chains.len(),
             // Something has happened to them since they were ready.
             What::Hear | What::Use => running.chains.iter().any(Hand::is_unprepared),
             What::CalledOff | What::HearNow => false,
@@ -610,17 +662,39 @@ impl Mixer {
             self.ask_chains();
             return;
         }
+        let is_saved = matches!(together.what, What::Save(_));
         let result = match (together.problem.take(), together.what) {
             (Some(problem), _) => Err(problem),
+            (None, What::Use) => {
+                let now = self.keep.now.clone().unwrap_or_default();
+                let compared = Compared {
+                    at: self.saved_at(),
+                    tuning: now,
+                };
+                // Which is done at once without any plug-ins.
+                self.together = Some(Together {
+                    askers: together.askers,
+                    what: What::Swap(compared),
+                    asked: 0,
+                    left: 0,
+                    problem: None,
+                });
+                self.ask_chains();
+                self.finish();
+                return;
+            }
             (None, What::Save(compared)) => self.saved(compared),
             (None, What::Hear) => self.hear_saved(),
             (None, What::CalledOff) => Ok(()),
             (None, What::HearNow) => self.hear_now(),
-            (None, What::Use) => self.use_saved(),
+            (None, What::Swap(now)) => self.use_saved(now),
         };
         self.ready = self.keep.now.is_none().then(Instant::now);
         if let Err(why) = &result {
             tracing::warn!(why, "saving or comparing did not work");
+            if let Some(school) = self.school.as_mut().filter(|_| is_saved) {
+                school.learning.lose(why);
+            }
         }
         self.tell_state();
         self.tell_status(Instant::now());
@@ -644,18 +718,192 @@ impl Mixer {
         Ok(())
     }
 
-    fn use_saved(&mut self) -> Result<(), String> {
-        let now = self.keep.now.take();
+    /// Now, in seconds since 1970, and another moment than that of the tuning
+    /// saved last: the settings of the plug-ins are known by it.
+    fn saved_at(&self) -> u64 {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH);
+        let last = self.keep.saved.compared.as_ref();
+        let next = last.map_or(0, |compared| compared.at + 1);
+        now.unwrap_or_default().as_secs().max(next)
+    }
+
+    /// Has these plug-ins learn, in second ones beside them.
+    fn learn(&mut self, plugins: &[PluginId]) -> Result<bool, String> {
+        if self.together.is_some() {
+            return Err(NOT_DONE.into());
+        }
+        let Phase::On(running) = &self.phase else {
+            return Err("it is switched off".into());
+        };
+        let mut wishes: Vec<Wish> = Vec::new();
+        for PluginId { insert, plugin } in plugins {
+            if !running.hand(insert)?.can_learn(*plugin) {
+                let at = &insert.at;
+                return Err(format!("the plug-in {plugin} at {at} does not learn"));
+            }
+            if let Some(wish) = wishes.iter_mut().find(|wish| wish.insert == *insert) {
+                wish.plugins.push(*plugin);
+                continue;
+            }
+            let (of, strips) = match &insert.at {
+                Place::Strip(strip) | Place::Source { strip, .. } => {
+                    (Fader::Strip(strip.clone()), vec![strip.clone()])
+                }
+                Place::Submaster(id) => {
+                    let strips = self.desk.strips.iter();
+                    let strips = strips.filter(|strip| strip.submaster == *id);
+                    let strips = strips.map(|strip| strip.id.clone()).collect();
+                    (Fader::Submaster(id.clone()), strips)
+                }
+            };
+            wishes.push(Wish {
+                insert: insert.clone(),
+                plugins: vec![*plugin],
+                of,
+                strips,
+            });
+        }
+        if wishes.is_empty() {
+            return Err("no plug-in was named".into());
+        }
+        self.rounds += 1;
+        let number = self.rounds;
+        for wish in &wishes {
+            running
+                .hand(&wish.insert)?
+                .teach(lesson(&self.tell, number, &wish.insert, true));
+        }
+        // They would go when the plug-ins of the last comparison do.
+        self.ready = None;
+        self.school = Some(School {
+            number,
+            learning: Learning::new(wishes),
+            is_over: false,
+        });
+        self.tell_status(Instant::now());
+        Ok(true)
+    }
+
+    /// Goes on with those that learn, with the levels of this round.
+    fn go_on_learning(&mut self, values: &Values) {
+        let mut school = self.school.take();
+        if let Some(school) = school.as_mut().filter(|school| !school.is_over)
+            && let Phase::On(running) = &mut self.phase
+        {
+            let state = &self.keep.saved.state;
+            let input = |of: &Fader| input(&self.desk, state, values, of);
+            let acts = school.learning.hear(VALUES.as_secs_f64(), input);
+            let mut is_moved = false;
+            for act in acts {
+                tracing::info!(?act, "for a plug-in that learns");
+                let done = match &act {
+                    Act::Trim { strip, by_db } => {
+                        is_moved = true;
+                        let done = running.control.trim_by(strip, *by_db);
+                        done.map_err(|error| error.to_string())
+                    }
+                    Act::Begin(PluginId { insert, plugin }) => running.hand(insert).map(|hand| {
+                        let answer = lesson(&self.tell, school.number, insert, false);
+                        hand.learn(*plugin, answer);
+                    }),
+                    Act::Enough(chain) => running.hand(chain).map(Hand::enough),
+                };
+                if let Err(why) = done {
+                    tracing::error!(why, ?act, "a plug-in that learns is not helped");
+                }
+            }
+            if is_moved {
+                self.keep.saved.state = running.control.state().clone();
+                self.tell_state();
+            }
+        }
+        self.school = school;
+        let is_done = |school: &School| !school.is_over && school.learning.is_over();
+        if self.together.is_none() && self.school.as_ref().is_some_and(is_done) {
+            self.keep_learned(Vec::new());
+        }
+    }
+
+    /// Ends the learning early, or takes what came of it off the page.
+    fn end_learning(&mut self, peer: u64, id: u64, keep: bool) -> Result<bool, String> {
+        match &mut self.school {
+            Some(school) if !school.is_over && keep => {
+                school.learning.end();
+                Ok(!self.keep_learned(vec![(peer, id)]))
+            }
+            school => {
+                if school.take().is_some_and(|school| !school.is_over) {
+                    self.release();
+                }
+                Ok(true)
+            }
+        }
+    }
+
+    fn release(&self) {
+        if let Phase::On(running) = &self.phase {
+            running.chains.iter().for_each(Hand::release);
+        }
+    }
+
+    /// What was learned becomes the saved tuning, beside everything that is set
+    /// now. False: nobody has learned anything.
+    fn keep_learned(&mut self, askers: Vec<(u64, u64)>) -> bool {
+        let at = self.saved_at();
+        let (Some(school), Phase::On(running)) = (&mut self.school, &self.phase) else {
+            return false;
+        };
+        school.is_over = true;
+        let saved = &self.keep.saved;
+        let mut tuning = Tuning::of(&saved.state, &saved.off);
+        let mut is_any = false;
+        for lesson in school.learning.lessons() {
+            let PluginId { insert, plugin } = &lesson.plugin;
+            if lesson.state != LessonState::Learned {
+                continue;
+            }
+            if let Ok(hand) = running.hand(insert) {
+                is_any = true;
+                tuning.learned.retain(|it| it.plugin != lesson.plugin);
+                tuning.learned.push(Learned {
+                    from: hand.mark(*plugin),
+                    plugin: lesson.plugin,
+                    at,
+                    lufs: lesson.lufs,
+                });
+            }
+        }
+        for (of, lufs) in school.learning.points() {
+            // One that somebody set meanwhile counts.
+            match of {
+                Fader::Strip(id) => tuning.strip_points.entry(id),
+                Fader::Submaster(id) => tuning.submaster_points.entry(id),
+            }
+            .or_insert(lufs);
+        }
+        if !is_any {
+            self.release();
+            self.tell_status(Instant::now());
+            return false;
+        }
+        // Nothing else is done together while plug-ins learn.
+        self.together(askers, What::Save(Compared { at, tuning }))
+            .is_ok()
+    }
+
+    fn use_saved(&mut self, now: Compared) -> Result<(), String> {
+        let before = (self.keep.now.take(), self.keep.saved.compared.replace(now));
         // Before the chains write theirs: what is started again has one or the
         // other.
         if let Err(error) = self.keep.write() {
-            self.keep.now = now;
+            (self.keep.now, self.keep.saved.compared) = before;
             return Err(format!("{STATE}: {error}"));
         }
         self.auto = None;
+        self.school = None;
         self.used += 1;
         if let Phase::On(running) = &self.phase {
-            running.chains.iter().for_each(Hand::adopt);
+            running.chains.iter().for_each(Hand::swap);
         }
         tracing::info!("the saved tuning is the one of now");
         Ok(())
@@ -720,6 +968,7 @@ impl Mixer {
                 tracing::error!(why, ?step, "a part of a tuning cannot be set");
             }
         }
+        running.control.know_learned(tuning.learned.clone());
         self.keep.saved.off.clone_from(&tuning.off);
         self.keep.saved.state = running.control.state().clone();
         Ok(())
@@ -730,6 +979,7 @@ impl Mixer {
         self.ready = None;
         self.auto = None;
         self.turning = None;
+        self.school = None;
         if let Some(now) = self.keep.now.take() {
             now.put(&mut self.keep.saved.state, &mut self.keep.saved.off);
             self.tell_state();
@@ -764,6 +1014,15 @@ impl Mixer {
             }),
             is_saved: self.keep.now.is_some(),
             is_coming: self.together.as_ref().is_some_and(hear),
+            is_learned: saved.compared.as_ref().is_some_and(|compared| {
+                let now = self.keep.now.as_ref();
+                let now = now.map_or(&saved.state.learned, |now| &now.learned);
+                let is_new = |learned: &Learned| {
+                    let mut now = now.iter().filter(|it| it.plugin == learned.plugin);
+                    now.all(|it| it.at < learned.at)
+                };
+                compared.tuning.learned.iter().any(is_new)
+            }),
             used: self.used,
         }
     }
@@ -793,6 +1052,7 @@ impl Mixer {
             }
             // AUTO rests while the saved tuning is heard: it is a comparison.
             let values = values(running, self.keep.now.is_none());
+            self.go_on_learning(&values);
             self.send(&FromEngine::Values(values));
         }
         self.finish();
@@ -824,8 +1084,12 @@ impl Mixer {
                 status.held_ms = in_ms(health.held);
             }
             status.dante = Some(dante(running.device.status()));
-            status.chains = running.chains.iter().map(Hand::status).collect();
+            let learned = &self.keep.saved.state.learned;
+            let chains = running.chains.iter().map(|hand| hand.status(learned));
+            status.chains = chains.collect();
         }
+        let school = self.school.iter();
+        status.lessons = (school.flat_map(|it| it.learning.lessons())).collect();
         let state: &State = &self.keep.saved.state;
         self.judge.judge(now, &self.desk, state, &mut status);
         let phase = match &self.phase {
@@ -878,6 +1142,43 @@ impl Mixer {
             Ok(frame) => self.peers.retain(|peer| peer.id != to || peer.send(&frame)),
             Err(error) => tracing::error!(%error, "an answer could not be made"),
         }
+    }
+}
+
+/// What a chain answers to whoever teaches it.
+fn lesson(tell: &Sender<Event>, school: u64, chain: &InsertId, is_loaded: bool) -> Answer {
+    let (tell, chain) = (tell.clone(), chain.clone());
+    Box::new(move |result| {
+        let _ = tell.send(Event::Lesson {
+            school,
+            chain,
+            is_loaded,
+            result,
+        });
+    })
+}
+
+/// How the sound comes to the inserts of a strip or a submaster.
+fn input(desk: &Desk, state: &State, values: &Values, of: &Fader) -> Input {
+    let (point, sound) = match of {
+        Fader::Strip(id) => {
+            let nth = desk.strips.iter().position(|strip| strip.id == *id);
+            let sound = nth.and_then(|nth| values.strips.get(nth));
+            let point = state.strips.get(id).and_then(|it| it.point_lufs);
+            (point, sound.map(|strip| strip.sound))
+        }
+        Fader::Submaster(id) => {
+            let nth = desk.submasters.iter().position(|it| it.id == *id);
+            let point = state.submasters.get(id).and_then(|it| it.point_lufs);
+            (
+                point,
+                nth.and_then(|nth| values.submasters.get(nth)).copied(),
+            )
+        }
+    };
+    Input {
+        voice: sound.and_then(|sound| sound.input.voice).map(f64::from),
+        point,
     }
 }
 

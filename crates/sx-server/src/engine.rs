@@ -352,7 +352,10 @@ pub struct Pending {
 /// How long the answer may take.
 fn patience(command: &Command) -> Duration {
     match command {
-        Command::SaveTuning | Command::Compare { .. } | Command::UseSaved => ALL_ANSWER,
+        Command::SaveTuning
+        | Command::Compare { .. }
+        | Command::UseSaved
+        | Command::EndLearning { keep: true } => ALL_ANSWER,
         _ => ANSWER,
     }
 }
@@ -418,9 +421,17 @@ mod tests {
     #[test]
     fn whoever_loads_plug_ins_is_waited_for_longer() {
         // As long as the engine's own bound for a start, and what follows it.
-        let long = [Command::SaveTuning, Command::Compare { saved: true }];
+        let long = [
+            Command::SaveTuning,
+            Command::Compare { saved: true },
+            Command::UseSaved,
+            Command::EndLearning { keep: true },
+        ];
         assert!(long.iter().all(|it| patience(it) > Duration::from_secs(60)));
-        assert_eq!(patience(&Command::MeasureAgain), ANSWER);
+        let nothing = Command::EndLearning { keep: false };
+        for short in [Command::MeasureAgain, nothing] {
+            assert_eq!(patience(&short), ANSWER);
+        }
     }
 
     #[tokio::test]

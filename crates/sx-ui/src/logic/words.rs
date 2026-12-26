@@ -501,6 +501,7 @@ mod tests {
             restarts: 0,
             missed: 0,
             window: None,
+            plugins: Vec::new(),
         };
         assert_eq!(health(&chain), "Beží.");
         (chain.missed, chain.restarts) = (3, 1);

@@ -19,8 +19,8 @@ use crate::state::{as_set, fader, fader_db};
 use crate::{Surroundings, frames, look_ahead};
 use sx_proto::DeviceSettings;
 use sx_proto::{
-    DeviceSet, Fader, InsertId, LATE_MS, Listen, POINT_LUFS, Place, SourceState, State, StripState,
-    SubmasterState, TRIM_DB,
+    DeviceSet, Fader, InsertId, LATE_MS, Learned, Listen, POINT_LUFS, Place, SourceState, State,
+    StripState, SubmasterState, TRIM_DB,
 };
 
 fn lateness(strip: &str, source: &str, ms: f64) -> Result<f64, SiteError> {
@@ -516,6 +516,27 @@ impl Control {
         self.set_source(strip, source, |set, site| {
             set.trim_db = Some(db).filter(|db| *db != site.trim_db);
         })
+    }
+
+    /// Makes what comes to the first insert of a strip louder by `by_db`, at the
+    /// source that is chosen, as far as a trim goes. AUTO does that itself.
+    ///
+    /// # Errors
+    ///
+    /// Fails when there is no such strip.
+    pub fn trim_by(&mut self, strip: &str, by_db: f64) -> Result<(), ChangeError> {
+        let set = self.strip(strip)?.clone();
+        if set.auto {
+            return Ok(());
+        }
+        let (_, _, source) = self.source(strip, &set.source)?;
+        let trim = ((as_set(source, Some(&set)).0 + by_db) * 10.0).round() / 10.0;
+        self.set_trim(strip, &set.source, trim.clamp(TRIM_DB.0, TRIM_DB.1))
+    }
+
+    /// Keeps what plug-ins learned. It changes nothing of the sound.
+    pub fn know_learned(&mut self, learned: Vec<Learned>) {
+        self.state.learned = learned;
     }
 
     fn hold(&mut self, place: usize, nth: usize, what: fn(&mut Hold)) {

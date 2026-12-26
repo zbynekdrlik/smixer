@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::command::Command;
 use crate::desk::{Desk, Fader, InsertId, InsertView};
-use crate::state::{DeviceSet, SourceState, State};
+use crate::state::{DeviceSet, Learned, SourceState, State};
 
 /// The strength and the time of every source, the points, our devices, and
 /// which plug-ins are in the sound. Faders, mutes, pans, the chosen sources and
@@ -26,6 +26,9 @@ pub struct Tuning {
     pub auto: BTreeSet<String>,
     /// The chains of plug-ins that are not in the sound.
     pub off: BTreeSet<InsertId>,
+    /// What plug-ins learned. It goes with their settings, which are not here.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub learned: Vec<Learned>,
 }
 
 impl Tuning {
@@ -52,6 +55,7 @@ impl Tuning {
                 .map(|(id, _)| id.clone())
                 .collect(),
             off: off.clone(),
+            learned: state.learned.clone(),
         }
     }
 
@@ -67,6 +71,7 @@ impl Tuning {
         }
         state.devices.clone_from(&self.devices);
         off.clone_from(&self.off);
+        state.learned.clone_from(&self.learned);
     }
 
     fn source(&self, strip: &str, source: &str) -> SourceState {

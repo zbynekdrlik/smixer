@@ -12,6 +12,8 @@ mod frames;
 mod hand;
 mod health;
 mod keep;
+mod learn;
+mod lesson;
 mod moves;
 pub mod phones;
 pub mod render;

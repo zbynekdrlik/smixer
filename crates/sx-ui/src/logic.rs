@@ -367,6 +367,7 @@ pub(crate) mod tests {
             restarts: 0,
             missed: 0,
             window: None,
+            plugins: Vec::new(),
         }
     }
 

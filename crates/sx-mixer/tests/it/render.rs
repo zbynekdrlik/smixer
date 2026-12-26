@@ -160,6 +160,7 @@ fn its_plug_ins_are_heard_as_they_were_set_and_not_when_they_are_off() {
     let half = sx_testplug::Settings {
         gain: 0.5,
         delay: 6_144,
+        cut: 0.0,
     };
     std::fs::write(stage.at("half"), half.to_state()).unwrap();
     let (done, said) = stage.render();
@@ -201,7 +202,11 @@ fn our_limiter_takes_the_place_of_a_submasters_last_plug_in() {
     for (plugins, gain) in [(&["half", "silent"][..], 1.0), (&["silent"], 2.0)] {
         let stage = Stage::new("", &sound, RATE);
         for (name, gain) in [("half", 0.5), ("silent", 0.0)] {
-            let settings = sx_testplug::Settings { gain, delay: 6_144 };
+            let settings = sx_testplug::Settings {
+                gain,
+                delay: 6_144,
+                cut: 0.0,
+            };
             std::fs::write(stage.at(name), settings.to_state()).unwrap();
         }
         with_plugins(&stage, plugins);
@@ -253,6 +258,7 @@ fn a_plug_in_that_fails_on_the_way_ends_it() {
     let broken = sx_testplug::Settings {
         gain: f64::INFINITY,
         delay: 0,
+        cut: 0.0,
     };
     std::fs::write(stage.at("broken"), broken.to_state()).unwrap();
     let text = std::fs::read_to_string(&stage.site).unwrap();
