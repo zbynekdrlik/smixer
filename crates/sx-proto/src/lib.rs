@@ -38,7 +38,7 @@ pub use state::{
     SourceState, State, StripState, SubmasterState, TRIM_DB,
 };
 pub use status::{
-    ChainState, ChainStatus, DanteStatus, DeviceState, Health, LISTEN_OUTPUTS, LessonState,
+    ChainState, ChainStatus, Change, DanteStatus, DeviceState, Health, LISTEN_OUTPUTS, LessonState,
     LessonStatus, PluginStatus, Receiving, STREAM_OUTPUTS, Sending, Status, TuningStatus,
     WindowView,
 };

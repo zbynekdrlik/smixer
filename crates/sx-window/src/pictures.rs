@@ -1,5 +1,6 @@
 //! Pictures of a window, taken when something in it changed.
 
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -79,12 +80,13 @@ impl Pictures {
         mut tell: impl FnMut(Result<Picture, WindowError>) + Send + 'static,
     ) -> Result<Self, WindowError> {
         window.area()?;
-        let bell = Arc::new(Bell::default());
+        let bell = Arc::new(Bell::new(settings.per_second));
         let worker = std::thread::Builder::new().name("window".into()).spawn({
             let bell = Arc::clone(&bell);
             move || {
-                let end = system::Pixels::open(window, &bell)
-                    .and_then(|mut pixels| take(&mut pixels, &bell, settings, FIRST, &mut tell));
+                let end = system::Pixels::open(window, &bell).and_then(|mut pixels| {
+                    take(&mut pixels, &bell, settings.quality, FIRST, &mut tell)
+                });
                 if let Err(error) = end {
                     tell(Err(error));
                 }
@@ -95,6 +97,11 @@ impl Pictures {
             bell,
             worker: Some(worker),
         })
+    }
+
+    /// From now on at most so many a second.
+    pub fn at_most(&self, per_second: u32) {
+        self.bell.per_second.store(per_second, Relaxed);
     }
 }
 
@@ -123,16 +130,17 @@ pub(crate) trait Source {
 fn take(
     source: &mut impl Source,
     bell: &Bell,
-    settings: Settings,
+    quality: u8,
     first: Duration,
     tell: &mut impl FnMut(Result<Picture, WindowError>),
 ) -> Result<(), WindowError> {
     let start = Instant::now();
-    let mut pace = Pace::new(settings.per_second);
+    let mut pace = Pace::new(bell.per_second.load(Relaxed));
     let mut last: Option<(Spot, Raster)> = None;
     let mut number = 0;
     while let Some(rung) = bell.wait(LOOK) {
         if source.look()? || rung {
+            pace.at_most(bell.per_second.load(Relaxed));
             if !bell.rest(pace.wait(Instant::now())) {
                 return Ok(());
             }
@@ -156,7 +164,7 @@ fn take(
                     width: now.1.width,
                     height: now.1.height,
                     corner,
-                    jpeg: raster::jpeg(&now.1, settings.quality)?,
+                    jpeg: raster::jpeg(&now.1, quality)?,
                     took: begun.elapsed(),
                 }));
                 last = Some(now);
@@ -177,6 +185,8 @@ fn take(
 pub(crate) struct Bell {
     rung: Mutex<Rung>,
     heard: Condvar,
+    /// So many pictures may be taken.
+    per_second: AtomicU32,
 }
 
 #[derive(Default)]
@@ -186,6 +196,13 @@ struct Rung {
 }
 
 impl Bell {
+    fn new(per_second: u32) -> Self {
+        Self {
+            per_second: per_second.into(),
+            ..Self::default()
+        }
+    }
+
     /// The window changed.
     #[cfg_attr(not(windows), allow(dead_code))]
     pub(crate) fn change(&self) {
@@ -308,7 +325,8 @@ mod tests {
     ) -> (Vec<Picture>, Result<(), WindowError>) {
         let mut pictures = Vec::new();
         let bell = source.bell;
-        let end = take(source, bell, settings, first, &mut |picture| {
+        bell.per_second.store(settings.per_second, Relaxed);
+        let end = take(source, bell, settings.quality, first, &mut |picture| {
             pictures.push(picture.unwrap());
         });
         (pictures, end)
@@ -378,6 +396,22 @@ mod tests {
         for pair in script.taken.windows(2) {
             assert!(pair[1] - pair[0] >= ms(50), "{:?}", pair[1] - pair[0]);
         }
+    }
+
+    #[test]
+    fn they_come_slower_when_they_are_told_to() {
+        let bell = Bell::new(FAST.per_second);
+        let mut script = Script::new(&bell, [1, 2, 3].map(|colour| Ok(vec![window(colour)])));
+        let mut told = |picture: Result<Picture, _>| {
+            if picture.unwrap().number == 2 {
+                bell.per_second.store(20, Relaxed);
+            }
+        };
+        take(&mut script, &bell, FAST.quality, FIRST, &mut told).unwrap();
+        let [first, second, third] = script.taken[..] else {
+            panic!("{:?}", script.taken)
+        };
+        assert!(third - second >= ms(50) && second - first < third - second);
     }
 
     #[test]

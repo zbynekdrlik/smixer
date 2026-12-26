@@ -11,12 +11,12 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use sx_dante::device;
 use sx_engine::{Auto, Loud, state_for};
 use sx_proto::{
-    Command, DanteStatus, Desk, DeviceState, Fader, FromEngine, InsertId, InsertValues, Learned,
-    LessonState, Listen, Place, PluginId, Receiving, Sending, SoundValues, State, Status,
+    Change, Command, DanteStatus, Desk, DeviceState, Fader, FromEngine, InsertId, InsertValues,
+    Learned, LessonState, Listen, Place, PluginId, Receiving, Sending, SoundValues, State, Status,
     StreamValues, StripValues, Tuning, TuningStatus, Values, level,
 };
 
-use crate::hand::{Answer, Hand};
+use crate::hand::{Hand, Wanted};
 use crate::health::Judge;
 use crate::keep::{Compared, Keep};
 use crate::learn::{Act, Input, Learning, Wish};
@@ -73,13 +73,17 @@ enum Event {
         round: u64,
         result: Result<(), String>,
     },
-    /// The second plug-ins of a chain are there, or the one of them that learned
-    /// has.
-    Lesson {
+    /// The second plug-ins of a chain are there.
+    Loaded {
         school: u64,
         chain: InsertId,
-        is_loaded: bool,
         result: Result<(), String>,
+    },
+    /// The one of them that learned has, and has set this anew.
+    Learned {
+        school: u64,
+        chain: InsertId,
+        result: Result<Vec<Change>, String>,
     },
     Started(Box<Result<Running, StartError>>),
     Stopped,
@@ -394,25 +398,16 @@ impl Mixer {
                     self.finish();
                 }
             }
-            Event::Lesson {
-                school: number,
+            Event::Loaded {
+                school,
                 chain,
-                is_loaded,
                 result,
-            } => {
-                let school = self.school.as_mut();
-                if let Some(school) = school.filter(|it| it.number == number && !it.is_over) {
-                    if let Err(problem) = &result {
-                        tracing::warn!(?chain, problem, "a plug-in did not learn");
-                    }
-                    if is_loaded {
-                        school.learning.loaded(&chain, result);
-                    } else {
-                        school.learning.learned(&chain, result);
-                    }
-                    self.tell_status(Instant::now());
-                }
-            }
+            } => self.teach(school, &chain, result, Learning::loaded),
+            Event::Learned {
+                school,
+                chain,
+                result,
+            } => self.teach(school, &chain, result, Learning::learned),
             Event::Started(running) => {
                 self.phase = match *running {
                     Ok(running) => {
@@ -507,14 +502,20 @@ impl Mixer {
                 insert,
                 plugin,
                 open,
+                looks,
             } => {
+                let wanted = match (open, looks) {
+                    (false, _) => Wanted::Closed,
+                    (true, true) => Wanted::Looks,
+                    (true, false) => Wanted::Works,
+                };
                 let tell = self.tell.clone();
                 let answer = move |result| {
                     let _ = tell.send(Event::Done { peer, id, result });
                 };
                 running
                     .hand(&insert)?
-                    .window(plugin, open, Box::new(answer));
+                    .window(plugin, wanted, Box::new(answer));
                 self.windows
                     .retain(|(_, at, nth)| (at, *nth) != (&insert, plugin));
                 if open {
@@ -728,6 +729,24 @@ impl Mixer {
         now.unwrap_or_default().as_secs().max(next)
     }
 
+    /// Tells those who learn, or learned, what a chain answered them.
+    fn teach<T>(
+        &mut self,
+        number: u64,
+        chain: &InsertId,
+        result: Result<T, String>,
+        tell: impl FnOnce(&mut Learning, &InsertId, Result<T, String>),
+    ) {
+        let school = self.school.as_mut();
+        if let Some(school) = school.filter(|it| it.number == number && !it.is_over) {
+            if let Err(problem) = &result {
+                tracing::warn!(?chain, problem, "a plug-in did not learn");
+            }
+            tell(&mut school.learning, chain, result);
+            self.tell_status(Instant::now());
+        }
+    }
+
     /// Has these plug-ins learn, in second ones beside them.
     fn learn(&mut self, plugins: &[PluginId]) -> Result<bool, String> {
         if self.together.is_some() {
@@ -770,9 +789,14 @@ impl Mixer {
         self.rounds += 1;
         let number = self.rounds;
         for wish in &wishes {
-            running
-                .hand(&wish.insert)?
-                .teach(lesson(&self.tell, number, &wish.insert, true));
+            let (tell, chain) = (self.tell.clone(), wish.insert.clone());
+            running.hand(&wish.insert)?.teach(Box::new(move |result| {
+                let _ = tell.send(Event::Loaded {
+                    school: number,
+                    chain,
+                    result,
+                });
+            }));
         }
         // They would go when the plug-ins of the last comparison do.
         self.ready = None;
@@ -804,8 +828,16 @@ impl Mixer {
                         done.map_err(|error| error.to_string())
                     }
                     Act::Begin(PluginId { insert, plugin }) => running.hand(insert).map(|hand| {
-                        let answer = lesson(&self.tell, school.number, insert, false);
-                        hand.learn(*plugin, answer);
+                        let (tell, chain) = (self.tell.clone(), insert.clone());
+                        let school = school.number;
+                        let answer = move |result| {
+                            let _ = tell.send(Event::Learned {
+                                school,
+                                chain,
+                                result,
+                            });
+                        };
+                        hand.learn(*plugin, Box::new(answer));
                     }),
                     Act::Enough(chain) => running.hand(chain).map(Hand::enough),
                 };
@@ -1039,7 +1071,7 @@ impl Mixer {
         };
         for (_, insert, plugin) in theirs {
             if let Ok(hand) = running.hand(&insert) {
-                hand.window(plugin, false, Box::new(|_| {}));
+                hand.window(plugin, Wanted::Closed, Box::new(|_| {}));
             }
         }
     }
@@ -1145,19 +1177,6 @@ impl Mixer {
             Err(error) => tracing::error!(%error, "an answer could not be made"),
         }
     }
-}
-
-/// What a chain answers to whoever teaches it.
-fn lesson(tell: &Sender<Event>, school: u64, chain: &InsertId, is_loaded: bool) -> Answer {
-    let (tell, chain) = (tell.clone(), chain.clone());
-    Box::new(move |result| {
-        let _ = tell.send(Event::Lesson {
-            school,
-            chain,
-            is_loaded,
-            result,
-        });
-    })
 }
 
 /// How the sound comes to the inserts of a strip or a submaster.

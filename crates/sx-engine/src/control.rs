@@ -250,10 +250,16 @@ pub(crate) fn settings(
             place.map(Tap::Submaster)
         }
         Listen::Inside { at, behind } => path(site, at).map(|path| Tap::Inside(path, *behind)),
-        Listen::Alike { at, behind } => {
-            let inserts = site.inserts_at(at).map_or(0, <[_]>::len);
-            path(site, at).map(|path| Tap::Inside(path, if *behind { inserts } else { 0 }))
-        }
+        Listen::Alike { at, behind } => path(site, at).map(|path| match path {
+            _ if *behind => Tap::Inside(path, site.inserts_at(at).map_or(0, <[_]>::len)),
+            // The devices of its source are its first ones.
+            Path::Strip(strip) => {
+                let set = site.strips.get(strip);
+                let source = set.map_or(0, |set| chosen(set, state.strips.get(&set.id)));
+                Tap::Inside(Path::Source(strip, source), 0)
+            }
+            _ => Tap::Inside(path, 0),
+        }),
     };
     Settings {
         strips: strips.collect(),

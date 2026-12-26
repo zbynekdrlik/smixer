@@ -523,6 +523,51 @@ fn the_plug_ins_say_their_settings_one_after_the_other() {
     set.stop();
 }
 
+/// The page shows the windows small, all day.
+#[cfg(windows)]
+#[test]
+fn a_window_that_is_only_looked_at_changes_nothing() {
+    let _one = hold();
+    let folder = tempfile::tempdir().unwrap();
+    sx_testplug::install(folder.path()).unwrap();
+    std::fs::write(folder.path().join("half"), settings(0.5)).unwrap();
+    let site = write_site(folder.path(), &unique("looks"), "nobody", HALF);
+    let port = crate::free_port::free_port();
+    let engine = crate::program::start(&site, &folder.path().join("data"), port);
+    let mut client = crate::program::listening(port);
+    let window = |open, looks| Command::Window {
+        insert: sx_proto::InsertId {
+            at: sx_proto::Place::Strip("voice".into()),
+            nth: 0,
+        },
+        plugin: 0,
+        open,
+        looks,
+    };
+    client.status(|status| {
+        let mut chains = status.chains.iter();
+        chains.any(|chain| chain.state == sx_proto::ChainState::Running)
+    });
+    client.ask(Command::SaveTuning).unwrap();
+    client.ask(window(true, true)).unwrap();
+    let handle = |client: &mut Client| {
+        let told = client.status(|status| status.chains[0].window.is_some());
+        assert!(!told.tuning.unwrap().differs);
+        told.chains[0].window.unwrap().handle
+    };
+    let opened = handle(&mut client);
+    // Whoever works in it may change it at any moment, until they only look.
+    client.ask(window(true, false)).unwrap();
+    tuning(&mut client, false, true);
+    client.ask(window(true, true)).unwrap();
+    tuning(&mut client, false, false);
+    assert_eq!(handle(&mut client), opened, "it stays open");
+    client.ask(window(false, false)).unwrap();
+    client.status(|status| status.chains[0].window.is_none());
+    client.ask(Command::End).unwrap();
+    assert!(engine.wait_with_output().unwrap().status.success());
+}
+
 /// Loading takes its time, in which somebody opens the window of another chain.
 #[cfg(windows)]
 #[test]
@@ -543,6 +588,7 @@ fn what_is_changed_meanwhile_is_compared_too() {
         },
         plugin: 0,
         open,
+        looks: false,
     };
     let mut client = crate::program::listening(port);
     client.status(|status| {

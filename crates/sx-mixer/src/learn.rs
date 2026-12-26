@@ -5,7 +5,9 @@
 //! other: each hears what the one before it does. One begins once its sound is
 //! there and, where a point is known, on that point.
 
-use sx_proto::{Fader, InsertId, LessonState, LessonStatus, POINT_LUFS, PluginId, SPILL_LU};
+use sx_proto::{
+    Change, Fader, InsertId, LessonState, LessonStatus, POINT_LUFS, PluginId, SPILL_LU,
+};
 
 /// How loud a sound is, is noted so often, in seconds in which it is heard.
 const EVERY: f64 = 1.0;
@@ -160,6 +162,7 @@ impl Learning {
                 state: LessonState::Loads,
                 lufs: None,
                 problem: None,
+                changes: Vec::new(),
             });
             courses.push(Course {
                 lessons: lessons.collect(),
@@ -196,8 +199,9 @@ impl Learning {
         }
     }
 
-    /// The plug-in of this chain that learned has done so, or has not.
-    pub fn learned(&mut self, chain: &InsertId, result: Result<(), String>) {
+    /// The plug-in of this chain that learned has done so, and what it has set
+    /// anew, or has not.
+    pub fn learned(&mut self, chain: &InsertId, result: Result<Vec<Change>, String>) {
         let Some(course) = self.course(chain) else {
             return;
         };
@@ -207,7 +211,10 @@ impl Learning {
             return;
         };
         (lesson.state, lesson.lufs, lesson.problem) = match result {
-            Ok(()) => (LessonState::Learned, lufs, None),
+            Ok(changes) => {
+                lesson.changes = changes;
+                (LessonState::Learned, lufs, None)
+            }
             Err(problem) => (LessonState::Failed, None, Some(problem)),
         };
     }
@@ -410,13 +417,13 @@ mod tests {
         for voice in [-30.0, -30.0, -20.0, -10.04] {
             assert_eq!(next(&mut learning, 2, |_| heard(voice, None)).1, []);
         }
-        learning.learned(&chain(&strip("other")), Ok(()));
-        learning.learned(&chain(&voice), Ok(()));
+        learning.learned(&chain(&strip("other")), Ok(Vec::new()));
+        learning.learned(&chain(&voice), Ok(Vec::new()));
         assert_eq!(states(&learning)[0], (0, LessonState::Learned, Some(-25.0)));
         assert_eq!(next(&mut learning, 1, loud), (1, begin(1)));
         // The next one goes by what it heard itself.
         assert_eq!(next(&mut learning, 3, loud).1, []);
-        learning.learned(&chain(&voice), Ok(()));
+        learning.learned(&chain(&voice), Ok(Vec::new()));
         let done = states(&learning);
         assert_eq!(done[1], (1, LessonState::Learned, Some(-20.0)));
         assert!(learning.is_over());
@@ -506,7 +513,7 @@ mod tests {
         learning.loaded(&chain(&voice), Ok(()));
         next(&mut learning, 100, loud);
         next(&mut learning, 4, loud);
-        learning.learned(&chain(&voice), Ok(()));
+        learning.learned(&chain(&voice), Ok(Vec::new()));
         next(&mut learning, 100, loud);
         learning.learned(&chain(&voice), Err("it crashed".into()));
         next(&mut learning, 100, loud);

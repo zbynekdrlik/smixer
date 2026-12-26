@@ -57,6 +57,9 @@ pub fn missed(why: Missed) -> &'static str {
     match why {
         Missed::Nothing => "Na tom mieste plugin nič nemá.",
         Missed::NoField => "Plugin nemá kam písať. Najprv v okne ťukni na políčko s hodnotou.",
+        Missed::NotNow => {
+            "Teraz sa v okne nič nezmení: hrá uložený zvuk, alebo plugin práve nebeží."
+        }
         Missed::Held => "V okne práve niečo drží niekto iný. Skús to, keď to pustí.",
     }
 }

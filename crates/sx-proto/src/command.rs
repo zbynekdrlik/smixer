@@ -99,6 +99,10 @@ pub enum Command {
         insert: InsertId,
         plugin: usize,
         open: bool,
+        /// It is only looked at: nothing in it changes until it is asked for
+        /// without this.
+        #[serde(default, skip_serializing_if = "is_not")]
+        looks: bool,
     },
     /// On, or off: no Dante device, no plug-ins, no sound. It outlives a
     /// restart.
@@ -108,6 +112,12 @@ pub enum Command {
     /// Ends the engine's program once everything that was set is saved: how a
     /// new version takes its place.
     End,
+}
+
+// serde wants it by reference.
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_not(it: &bool) -> bool {
+    !it
 }
 
 impl Command {

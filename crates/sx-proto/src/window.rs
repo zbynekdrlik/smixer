@@ -15,6 +15,9 @@ pub enum ToWindow {
     Show {
         insert: InsertId,
         plugin: usize,
+        /// Shown small, among others: a picture a second is enough.
+        #[serde(default)]
+        small: bool,
     },
     /// The picture with this number is there; the next one may come.
     Seen {
@@ -77,6 +80,8 @@ pub enum FromWindow {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Missed {
+    /// The engine has nobody work in it now: the saved tuning is heard, say.
+    NotNow,
     /// Nothing of the plug-in is at that place.
     Nothing,
     /// No field of the plug-in was pressed that takes text.
@@ -179,6 +184,7 @@ mod tests {
                 nth: 0,
             },
             plugin: 1,
+            small: true,
         };
         let key = ToWindow::Key {
             key: WindowKey::Backspace,
@@ -186,7 +192,7 @@ mod tests {
         for (said, text) in [
             (
                 show,
-                r#"{"do":"show","insert":{"at":{"submaster":"speech"},"nth":0},"plugin":1}"#,
+                r#"{"do":"show","insert":{"at":{"submaster":"speech"},"nth":0},"plugin":1,"small":true}"#,
             ),
             (key, r#"{"do":"key","key":"backspace"}"#),
             (

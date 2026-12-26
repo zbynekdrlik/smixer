@@ -224,6 +224,7 @@ fn plug_ins_that_do_not_start_are_told_and_the_sound_goes_past_them() {
         insert: insert(0),
         plugin: 0,
         open: true,
+        looks: false,
     };
     let refused = client.ask(window).unwrap_err();
     assert!(refused.contains("do not run"), "{refused}");
@@ -394,6 +395,7 @@ fn plug_ins_are_heard_at_the_same_moment_and_can_be_taken_out() {
         },
         plugin,
         open: true,
+        looks: false,
     };
     client.ask(window(0)).unwrap_err();
     client.ask(window(7)).unwrap_err();

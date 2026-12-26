@@ -103,6 +103,12 @@ fn plug_ins_learn_beside_the_sound_and_what_they_learned_is_the_saved_tuning() {
     let told = client.status(|status| status.tuning.as_ref().unwrap().is_learned);
     let tuning_ = told.tuning.unwrap();
     assert!(tuning_.differs && !tuning_.is_saved, "{tuning_:?}");
+    // What they learned, but not the gain, which went back.
+    for lesson in &told.lessons {
+        let changes = lesson.changes.iter();
+        let changes: Vec<_> = changes.map(|it| [&*it.title, &*it.from, &*it.to]).collect();
+        assert_eq!(changes, [["Cut", "times 0.000", "times 0.500"]]);
+    }
     let lufs = told.lessons[0].lufs.unwrap();
     assert!((-24.0..-19.0).contains(&lufs), "{lufs}");
     // Nobody heard anything of it.

@@ -59,6 +59,7 @@ enum Command {
     Close(usize, Answer<()>),
     HasWindow(Answer<bool>),
     Knobs(usize, Answer<Vec<Knob>>),
+    Words(usize, u64, f64, Answer<String>),
     Turn(usize, u64, f64, Answer<()>),
     End,
 }
@@ -224,6 +225,16 @@ impl Keeper {
         self.ask(|answer| Command::Knobs(slot, answer))
     }
 
+    /// The plug-in's words for the value that lies at `at` in the range of the
+    /// setting `id`, 0 to 1.
+    ///
+    /// # Errors
+    ///
+    /// Fails while the plug-ins do not run, and when it has no words for it.
+    pub fn words(&self, slot: usize, id: u64, at: f64) -> Result<String, HostError> {
+        self.ask(|answer| Command::Words(slot, id, at, answer))
+    }
+
     /// Changes the setting `id` of the plug-in at `slot` to `at`, 0 to 1, as a
     /// hand in its window would. A process started again has the settings saved
     /// last ([`save`](Self::save)), without it.
@@ -384,6 +395,10 @@ impl Watch {
             Command::Knobs(slot, answer) => {
                 let knobs = |watch: &mut Self| watch.chain.knobs(slot);
                 let _ = answer.send(self.running().and_then(knobs));
+            }
+            Command::Words(slot, id, at, answer) => {
+                let words = |watch: &mut Self| watch.chain.words(slot, id, at);
+                let _ = answer.send(self.running().and_then(words));
             }
             Command::Turn(slot, id, at, answer) => {
                 let turn = |watch: &mut Self| watch.chain.set(slot, id, at);

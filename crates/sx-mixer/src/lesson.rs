@@ -64,6 +64,17 @@ impl Lesson {
         is_off || (self.last != before && self.still >= STILL)
     }
 
+    /// What it has set anew, its settings being these now: each setting as it
+    /// was and as it is. Its switch says nothing.
+    pub fn changes<'a>(&self, now: &'a [Knob]) -> Vec<(&'a Knob, f64)> {
+        let others = now.iter().filter(|knob| knob.id != self.switch);
+        let changed = others.filter_map(|now| {
+            let before = self.before.iter().find(|knob| knob.id == now.id)?;
+            (before.at != now.at).then_some((now, before.at))
+        });
+        changed.collect()
+    }
+
     /// What has to be turned once it has learned, and to where: its settings are
     /// these now.
     pub fn after(&self, now: &[Knob]) -> Vec<(u64, f64)> {
@@ -153,6 +164,14 @@ mod tests {
         assert_eq!(looks(&moves), Some(4 + still));
         // It is off by itself, whatever it has changed.
         assert_eq!(looks(&[begins, knobs(0.0, 0.2, 0.5)]), Some(2));
+    }
+
+    #[test]
+    fn what_it_has_set_anew_is_known() {
+        let lesson = Lesson::of(knobs(0.0, 0.2, 0.5)).unwrap();
+        let now = knobs(1.0, 0.2, 0.7);
+        assert_eq!(lesson.changes(&now), [(&now[2], 0.5)]);
+        assert_eq!(lesson.changes(&knobs(1.0, 0.2, 0.5)), []);
     }
 
     #[test]

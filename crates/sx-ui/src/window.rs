@@ -136,6 +136,7 @@ fn view_window(opened: &Opened) -> impl IntoView + use<> {
     let first = ToWindow::Show {
         insert: opened.insert.clone(),
         plugin: opened.plugin,
+        small: false,
     };
     spawn_local(shown.follow(first, asked));
     // With the last sender the connection ends too.
