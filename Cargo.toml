@@ -36,10 +36,10 @@ wstack-look = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.9.2" }
 wstack-tray = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.9.2" }
 assert_no_alloc = { version = "1.1.2", default-features = false, features = ["warn_debug", "warn_release"] }
 
-# plughost 0.6.2 with one condition changed, so that the window of a plug-in is
-# whole on a scaled screen: vendor/README.md.
+# plughost 0.6.2 with one constant changed, so that a plug-in and its window are
+# told of the same screen when it is scaled: vendor/README.md.
 [patch.crates-io]
-plughost-formats = { path = "vendor/plughost-formats" }
+plughost-helper = { path = "vendor/plughost-helper" }
 
 # Sound is computed in time also while it is tried here, and the tests, which
 # take this over, compute minutes of it.

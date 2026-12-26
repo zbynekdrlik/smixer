@@ -3385,6 +3385,8 @@ dependencies = [
 [[package]]
 name = "plughost-formats"
 version = "0.6.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d489142d8b1cd6d6c57fedb60dfa5caffbb806cedb338ed594b6e2c12e5ff8bf"
 dependencies = [
  "block2",
  "clack-extensions",
@@ -3409,8 +3411,6 @@ dependencies = [
 [[package]]
 name = "plughost-helper"
 version = "0.6.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0c8acfff216e46cf68d21c4473ae5a60d522cbe5f06fc2d30f4b7c66d86e070c"
 dependencies = [
  "block2",
  "interprocess",

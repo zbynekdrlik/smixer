@@ -19,7 +19,6 @@ mod keeper;
 mod live;
 mod retries;
 mod room;
-mod screen;
 mod state;
 mod steady;
 
@@ -41,9 +40,6 @@ pub fn run_if_helper() -> Option<std::process::ExitCode> {
             && let Err(problem) = Room::from_variable(&room).and_then(|room| room.enter())
         {
             eprintln!("the plug-ins run where they were started: {problem}");
-        }
-        if let Err(problem) = screen::know_it() {
-            eprintln!("the plug-ins' windows may be cut on a scaled screen: {problem}");
         }
         plughost_helper::run()
     })
