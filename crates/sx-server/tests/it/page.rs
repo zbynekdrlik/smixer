@@ -523,6 +523,16 @@ fn a_command_that_hangs_does_not_keep_the_engine_away() {
 }
 
 #[test]
+fn what_a_browser_fetches_comes_packed() {
+    let server = Server::start(free_port(), "");
+    let schema = |headers: &[&str]| ask(server.address, "GET /api/schema", headers, "");
+    assert_eq!(schema(&[]).header("content-encoding"), None);
+    let packed = schema(&["Accept-Encoding: gzip, deflate"]);
+    assert_eq!(packed.code, 200);
+    assert_eq!(packed.header("content-encoding"), Some("gzip"));
+}
+
+#[test]
 fn what_is_no_file_of_the_page_is_not_found() {
     let server = Server::start(free_port(), "");
     for path in ["/nothing", "/../Cargo.toml", "/api/nothing"] {

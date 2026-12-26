@@ -47,8 +47,10 @@ pub fn ask(to: SocketAddr, what: &str, headers: &[&str], body: &str) -> Answer {
     stream
         .write_all(format!("{head}\r\n{body}").as_bytes())
         .unwrap();
-    let mut answer = String::new();
-    stream.read_to_string(&mut answer).unwrap();
+    let mut answer = Vec::new();
+    stream.read_to_end(&mut answer).unwrap();
+    // What comes packed is no text; its head is.
+    let answer = String::from_utf8_lossy(&answer);
     let (head, body) = answer.split_once("\r\n\r\n").unwrap();
     let code = head.split(' ').nth(1).unwrap().parse().unwrap();
     Answer {
