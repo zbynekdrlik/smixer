@@ -13,7 +13,7 @@ exclude_globs = [
   "crates/sx-ui/src/{app,card,compare,control,engine,gauge,link,listen,login,main,map,source,window}.rs",
   # What only the taskbar of Windows shows; no other system builds it. What the
   # icon says is in view.rs.
-  "crates/sx-tray/src/{main,windows_tray}.rs",
+  "crates/sx-tray/src/{main,icon}.rs",
   # What only a window of Windows shows; tests/window.rs looks at one there.
   # What the other systems say is no more than that.
   "crates/sx-window/src/{windows/**,elsewhere.rs}",

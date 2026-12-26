@@ -290,7 +290,8 @@ fn chain() -> InsertId {
 fn heard(page: &mut Page) -> Result<usize, String> {
     until("something heard", || match page.socket.read().unwrap() {
         Message::Binary(packet) => Some(Ok(packet.len())),
-        Message::Text(why) => Some(Err(why.to_string())),
+        // An empty one says only that the server is there.
+        Message::Text(why) if !why.is_empty() => Some(Err(why.to_string())),
         _ => None,
     })
 }

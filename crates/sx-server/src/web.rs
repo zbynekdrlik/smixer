@@ -25,6 +25,7 @@ use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 use tokio::time::Interval;
 use tower::ServiceExt as _;
+use wstack_listen::send::{Beat, Line, newest, within};
 use wstack_login::{Door, Login};
 
 use crate::engine::Engine;
@@ -274,37 +275,46 @@ async fn listen_socket(
         })
 }
 
-/// Sends a page the headphones until it goes: every packet, and why there is
-/// none.
+/// Sends a page the headphones until it goes: every packet, unless the page is
+/// behind, and why there is none.
 async fn let_hear(socket: &mut WebSocket, shared: &Shared) -> Result<(), axum::Error> {
     let mut heard = shared.phones.listen().map_err(axum::Error::new)?;
-    let mut pulse = Pulse::new();
+    let mut line = Line::new();
     loop {
-        let heard = tokio::select! {
-            heard = heard.recv() => heard,
-            said = socket.recv() => match said.transpose()? {
-                Some(Message::Close(_)) | None => return Ok(()),
-                Some(_) => {
-                    pulse.heard();
-                    continue;
+        let message = tokio::select! {
+            heard = newest(&mut heard) => match heard {
+                Ok(Heard::Packet(packet)) => {
+                    line.silent(None);
+                    if !line.takes() {
+                        continue;
+                    }
+                    Message::Binary(packet)
                 }
+                Ok(Heard::Nothing(why)) => {
+                    let why = json(&why);
+                    line.silent(Some(why.clone()));
+                    Message::Text(why.into())
+                }
+                Err(RecvError::Lagged(_)) => continue,
+                Err(RecvError::Closed) => return Ok(()),
             },
-            there = pulse.beat() => {
-                if !there {
-                    return Ok(());
+            beat = line.beat() => match beat {
+                Beat::Ping(number) => Message::Ping(number.into()),
+                Beat::Say(why) => Message::Text(why.into()),
+                Beat::Gone => return Ok(()),
+            },
+            said = socket.recv() => {
+                match said.transpose()? {
+                    Some(Message::Pong(number)) => line.pong(&number),
+                    Some(Message::Close(_)) | None => return Ok(()),
+                    Some(_) => line.heard(),
                 }
-                send(socket, ping()).await?;
                 continue;
             }
         };
-        let message = match heard {
-            Ok(Heard::Packet(packet)) => Message::Binary(packet),
-            Ok(Heard::Nothing(why)) => text(&why),
-            // The page was too slow for them.
-            Err(RecvError::Lagged(_)) => continue,
-            Err(RecvError::Closed) => return Ok(()),
-        };
-        send(socket, message).await?;
+        if !within(socket.send(message)).await {
+            return Ok(());
+        }
     }
 }
 
@@ -402,8 +412,12 @@ async fn open_window(
 }
 
 fn text(message: &impl Serialize) -> Message {
+    Message::Text(json(message).into())
+}
+
+fn json(message: &impl Serialize) -> String {
     // Simple kinds, which can always be written.
-    Message::Text(serde_json::to_string(message).unwrap_or_default().into())
+    serde_json::to_string(message).unwrap_or_default()
 }
 
 /// A browser answers it by itself.
