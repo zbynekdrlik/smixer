@@ -18,7 +18,7 @@ The stream mixer that takes the place of Ableton Live on the MBC computer. Assig
 - Browser tests with `@windows` in their name need a real plug-in window and run only in the job `windows`; the others run on Linux.
 - `installer/`: Windows PowerShell 5.1, ASCII only. `installer/tests/Test-Install.ps1` runs in CI on a computer that is thrown away, never here or on the mixing computer.
 - fohmixer: the tag of `fohmixer-proto` in `Cargo.toml` is also the hub that `crates/sx-conformance/run.sh` builds and runs against smixer; `cargo test` leaves these tests out. The tag goes up when the hub on the MBC computer does.
-- plughost stays inside `sx-host`: none of its types leave the crate. `plughost` and `plughost-helper` are pinned to the same exact version.
+- plughost stays inside `sx-host`: none of its types leave the crate. `plughost` and `plughost-helper` are pinned to the same exact version. `plughost-formats` lies in `vendor/` with one condition changed (`vendor/README.md`): a new version of plughost goes together with it.
 - The tests in `sx-host` run `sx-testplug`, a plug-in of ours that crashes, hangs and stalls on demand. A new test of a live chain judges the sound by what the chain reports, not by the clock: CI computers miss quanta.
 
 ## Tests on the MBC computer
