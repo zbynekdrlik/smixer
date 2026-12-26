@@ -5,7 +5,8 @@ use std::io::{self, ErrorKind, Write};
 use std::path::Path;
 use std::time::SystemTime;
 
-use wstack_login::{PinError, Pins};
+use sx_proto::PIN_DIGITS;
+use wstack_login::Pins;
 
 /// Whoever knows the PIN may do everything, so it is nobody's in particular.
 pub const WHOSE: &str = "everybody";
@@ -13,6 +14,17 @@ pub const WHOSE: &str = "everybody";
 const NOW: &str = "pins.json";
 /// Where the PIN's hash was until 0.11, alone in a file.
 const BEFORE: &str = "pin";
+
+/// Why a PIN cannot be set.
+#[derive(Debug, thiserror::Error)]
+pub enum PinError {
+    #[error("the PIN has {PIN_DIGITS} digits")]
+    Digits,
+    #[error(transparent)]
+    Login(#[from] wstack_login::PinError),
+    #[error(transparent)]
+    File(#[from] io::Error),
+}
 
 /// Makes the PIN in `line` the one that opens the page and ends every login.
 /// `data` is the server's folder.
@@ -24,6 +36,9 @@ pub fn set_pin(data: &Path, line: &str) -> Result<(), PinError> {
     // Windows PowerShell puts a byte order mark before what it hands over, when
     // its console is set to UTF-8.
     let pin = line.trim_start_matches('\u{feff}').trim();
+    if pin.len() != PIN_DIGITS || !pin.bytes().all(|digit| digit.is_ascii_digit()) {
+        return Err(PinError::Digits);
+    }
     put_aside(data)?;
     Pins::new(data, None).set(WHOSE, pin)?;
     match std::fs::remove_file(data.join(BEFORE)) {

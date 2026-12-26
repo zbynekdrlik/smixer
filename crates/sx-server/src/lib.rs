@@ -19,10 +19,9 @@ mod window;
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-pub use pin::set_pin;
+pub use pin::{PinError, set_pin};
 pub use site::{Section, SectionError, Site};
 pub use web::{Server, StartError};
-pub use wstack_login::PinError;
 
 /// What is behind the lock, also after somebody broke off while holding it:
 /// every change made under a lock here is whole at any moment.

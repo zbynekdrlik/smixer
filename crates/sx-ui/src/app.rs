@@ -2,7 +2,8 @@
 //! it.
 
 use leptos::prelude::*;
-use sx_proto::{Command, InsertId, Listen};
+use sx_proto::{Command, InsertId, Listen, PIN_DIGITS};
+use wstack_look::page::PinPage;
 
 use crate::compare::{CompareKeys, SavedLine};
 use crate::engine::Engine;
@@ -10,10 +11,11 @@ use crate::link::{Entry, Link};
 use crate::listen::{Hearing, ListenKey, ListenLine};
 use crate::logic::input::told;
 use crate::logic::{headline, heard};
-use crate::login::Login;
 use crate::map::Map;
 use crate::source::Source;
 use crate::window::{Opened, PluginWindow};
+
+const VERSION: &str = concat!("v", env!("CARGO_PKG_VERSION"));
 
 /// What is shown.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -64,7 +66,16 @@ pub fn App() -> impl IntoView {
     });
     move || match link.entry.get() {
         Entry::Unknown => ().into_any(),
-        Entry::Out => view! { <Login /> }.into_any(),
+        // The page that all our mixers have.
+        Entry::Out => view! {
+            <PinPage
+                name="smixer"
+                version=VERSION
+                digits=PIN_DIGITS
+                enter=move |pin| async move { link.enter(pin).await.refused() }
+            />
+        }
+        .into_any(),
         Entry::In => view! { <Desk /> }.into_any(),
     }
 }
@@ -132,18 +143,16 @@ fn Top() -> impl IntoView {
             </button>
         }
     };
-    let left = move || {
-        match place.view.get() {
+    let left = move || match place.view.get() {
         View::Source(id) => view! { <Name id=id /> }.into_any(),
         _ => view! {
             <span class="brand">
-                "SMIXER"<small data-testid="version">{concat!("v", env!("CARGO_PKG_VERSION"))}</small>
+                "SMIXER"<small data-testid="version">{VERSION}</small>
             </span>
             {key(View::Map, "MAP")}
             {key(View::Engine, "ENGINE")}
         }
         .into_any(),
-    }
     };
     let ears = move || {
         link.state

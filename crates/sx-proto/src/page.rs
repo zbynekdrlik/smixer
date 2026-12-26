@@ -69,6 +69,10 @@ pub struct Heard {
     pub submasters: Vec<Option<f32>>,
 }
 
+/// How long the PIN is. The page tries it with its last digit, as the one of
+/// fohmixer does.
+pub const PIN_DIGITS: usize = 4;
+
 /// From one value of a history to the next, in seconds.
 pub const HEARD_S: u32 = 2;
 /// How long a history goes back, in seconds.

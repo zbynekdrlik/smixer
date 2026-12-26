@@ -28,7 +28,9 @@ pub use command::Command;
 pub use desk::{Desk, Fader, InsertId, InsertView, Place, SourceView, StripView, SubmasterView};
 pub use device::DeviceSettings;
 pub use message::{FromEngine, PROTO, ToEngine};
-pub use page::{Ask, EngineView, HEARD_S, HISTORY_S, Heard, History, ServerView, ToPage};
+pub use page::{
+    Ask, EngineView, HEARD_S, HISTORY_S, Heard, History, PIN_DIGITS, ServerView, ToPage,
+};
 pub use state::{
     AUTO_DB, DeviceSet, FADER_MAX_DB, FADER_MIN_DB, LATE_MS, Listen, POINT_LUFS, SPILL_LU,
     SourceState, State, StripState, SubmasterState, TRIM_DB,
