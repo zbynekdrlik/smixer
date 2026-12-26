@@ -56,7 +56,7 @@ The stream's sound depends on Ableton Live, which none of our projects can test,
 | EQ kernels, ramps, pan, meters | iemmixer `iem-dsp` | git dependency |
 | Strips, protocol types, loudness display | fohmixer `fohmixer-proto` | git dependency; its hub is the test partner |
 | A plug-in's window on a web page | fohmixer `plugwin` | the way it is done there for the equaliser of the FOH |
-| Listening in a browser | fohmixer's player and iemmixer's | one crate from both, `web-listen`, without a type of smixer: the first piece of the shared library (zbynekdrlik/airuleset#1568) |
+| Listening in a browser | fohmixer's player and iemmixer's | `wstack-listen` of zbynekdrlik/wstack, made from both (zbynekdrlik/airuleset#1568) |
 | Plug-in host | `plughost` 0.6.2 (MIT/Apache) | see 5.3 |
 | Loudness | `ebur128` 0.1.11 (MIT) | dependency |
 

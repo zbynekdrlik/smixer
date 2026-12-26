@@ -1,5 +1,5 @@
 //! The headphones in this browser: the key, the volume, and what is said about
-//! it. When to play and to connect is decided in `web_listen::rules`.
+//! it. When to play and to connect is decided in `wstack_listen::rules`.
 
 use std::time::Duration;
 
@@ -10,15 +10,12 @@ use gloo_net::websocket::{Message, futures::WebSocket};
 use gloo_timers::future::sleep;
 use leptos::prelude::*;
 use wasm_bindgen_futures::spawn_local;
-use web_listen::play;
-use web_listen::rules::{AGAIN_MS, Act, Listen, VOLUME, gain};
+use wstack_listen::play;
+use wstack_listen::rules::{AGAIN_MS, Act, Listen, VOLUME, gain};
 
 use crate::control::Headphones;
 use crate::link::{address, next};
 use crate::logic::words;
-
-/// Where the server has the player's limiter.
-const LIMITER: &str = "/limiter.js";
 
 /// Whether this browser sounds, and how loud.
 #[derive(Clone, Copy)]
@@ -56,7 +53,7 @@ impl Hearing {
     fn act(self, acts: Option<Vec<Act>>) {
         for act in acts.into_iter().flatten() {
             match act {
-                Act::Play => play::start(LIMITER),
+                Act::Play => play::start(),
                 Act::Silence => play::stop(),
                 Act::Open => self.connect(),
                 Act::OpenAgain(turn) => spawn_local(async move {

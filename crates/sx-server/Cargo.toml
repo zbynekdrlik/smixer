@@ -16,7 +16,6 @@ path = "src/main.rs"
 workspace = true
 
 [dependencies]
-argon2 = { version = "0.5", features = ["std"] }
 axum = { version = "0.8", features = ["ws"] }
 clap = { version = "4.5", features = ["derive"] }
 dstack.workspace = true
@@ -29,7 +28,6 @@ mime_guess = "2"
 rust-embed = "8"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
-sha2 = "0.10"
 sx-log = { path = "../sx-log" }
 sx-proto = { path = "../sx-proto" }
 sx-window = { path = "../sx-window" }
@@ -39,7 +37,8 @@ tokio-tungstenite = { version = "0.29", default-features = false, features = ["h
 toml = "1"
 tower = { version = "0.5", features = ["util"] }
 tracing = "0.1"
-web-listen = { path = "../web-listen", default-features = false, features = ["encode"] }
+wstack-listen = { workspace = true, features = ["encode"] }
+wstack-login = { workspace = true, features = ["serve"] }
 
 [dev-dependencies]
 socket2 = "0.6"

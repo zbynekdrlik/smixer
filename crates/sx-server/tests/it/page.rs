@@ -84,13 +84,13 @@ fn only_who_knows_the_pin_gets_in_and_stays_in_over_a_restart() {
     let to = server.address;
     let session = |cookie: &str| {
         let cookie = format!("Cookie: {cookie}");
-        ask(to, "GET /api/session", &[&cookie], "").json() == true
+        ask(to, "GET /api/session", &[&cookie], "").json() == "everybody"
     };
-    assert_eq!(get(to, "/api/session").json(), false);
+    assert!(get(to, "/api/session").json().is_null());
     assert_eq!(log_in(to, "000000").code, 401);
     assert_eq!(Page::open(to, &[]).err(), Some(401));
     let entered = log_in(to, PIN);
-    assert_eq!(entered.code, 204);
+    assert_eq!(entered.code, 200);
     let set = entered.header("set-cookie").unwrap();
     assert!(
         set.contains("HttpOnly") && set.contains("SameSite=Strict"),
@@ -122,7 +122,21 @@ fn only_who_knows_the_pin_gets_in_and_stays_in_over_a_restart() {
     assert!(set_pin(&server.data(), "1357"));
     assert!(!session(&old));
     other.is_left();
-    assert_eq!(log_in(to, "1357").code, 204);
+    assert_eq!(log_in(to, "1357").code, 200);
+}
+
+#[test]
+fn the_pin_of_the_version_before_opens_the_page_also_after_a_power_cut() {
+    // "2468", as smixer 0.11 kept it.
+    const OLD: &str = "$argon2id$v=19$m=19456,t=2,p=1$cIbgD81mgMbhR7NQR6t4/g$XK7WAepmSdgNdquNSFXMgizWu5lE4esyA1vxJTCbezU";
+    let mut server = Server::start(free_port(), "");
+    std::fs::remove_file(server.data().join("pins.json")).unwrap();
+    std::fs::write(server.data().join("pin"), OLD).unwrap();
+    server.again();
+    assert_eq!(log_in(server.address, "2468").code, 200);
+    std::fs::write(server.data().join("pins.json"), [0; 97]).unwrap();
+    server.again();
+    assert_eq!(log_in(server.address, "2468").code, 200);
 }
 
 #[test]

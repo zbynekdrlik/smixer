@@ -1,8 +1,7 @@
 //! Stereo of any rate as frames of 20 ms at 48 kHz.
 
 use dstack_resample::{ConvertError, Converter, Fixed};
-
-use crate::{FRAME, RATE, SIDES};
+use wstack_listen::{FRAME, RATE, SIDES};
 
 /// Cuts a sound into frames.
 pub struct Framer {

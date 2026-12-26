@@ -76,7 +76,7 @@ fn faults(sender: &Device) -> u64 {
     blocks.lost + blocks.restarts
 }
 
-fn recorder(folder: &Path, sources: &[String], latency: &str) -> Recorder {
+pub fn recorder(folder: &Path, sources: &[String], latency: &str) -> Recorder {
     let text = site(&unique("recorder"), latency, sources, &[]);
     let plan = Plan {
         folder: folder.join("one"),

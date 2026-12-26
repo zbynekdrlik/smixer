@@ -232,6 +232,9 @@ impl Section {
         let mut config = dlink::Config::new(&self.name, &self.state)
             .product("smixer", "sx-dante")
             .sample_rate(self.rate)
+            // Its threads keep their priority where Windows' service for sound
+            // is off. Without it they woke up to 12 ms late there (#9).
+            .main_audio(true)
             .rx(self.receive.iter().map(|channel| &channel.label))
             .tx(self.transmit.iter().map(|channel| &channel.label));
         if let Some(ns) = self.latency.network_ns {
@@ -324,6 +327,7 @@ label = "Mix L"
         let device = section.config().device().unwrap();
         assert_eq!(device.name, "mixer-a");
         assert_eq!(device.sample_rate, 96_000);
+        assert!(device.main_audio);
         assert_eq!(device.latency_ns, 10_000_000);
         assert_eq!(device.rx, ["Speech 1", "Speech 2"]);
         assert_eq!(device.tx, ["Mix L"]);
