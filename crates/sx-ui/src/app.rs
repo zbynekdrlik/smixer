@@ -12,6 +12,7 @@ use crate::listen::{Hearing, ListenKey, ListenLine};
 use crate::logic::input::told;
 use crate::logic::{headline, heard};
 use crate::map::Map;
+use crate::master::Master;
 use crate::source::Source;
 use crate::window::{Opened, PluginWindow};
 
@@ -25,6 +26,8 @@ pub enum View {
     Map,
     /// The way of the strip with this id.
     Source(String),
+    /// The mastering of a group.
+    Master,
     /// The program itself, and what is wrong.
     Engine,
 }
@@ -43,6 +46,8 @@ pub enum Step {
 pub struct Place {
     pub view: RwSignal<View>,
     pub step: RwSignal<Step>,
+    /// The group whose mastering was looked at last.
+    pub group: RwSignal<Option<String>>,
     /// The window of a plug-in that is open over it.
     pub window: RwSignal<Option<Opened>>,
 }
@@ -62,6 +67,7 @@ pub fn App() -> impl IntoView {
     provide_context(Place {
         view: RwSignal::default(),
         step: RwSignal::default(),
+        group: RwSignal::default(),
         window: RwSignal::default(),
     });
     move || match link.entry.get() {
@@ -115,6 +121,7 @@ fn Desk() -> impl IntoView {
             {move || match place.view.get() {
                 View::Map => view! { <Map /> }.into_any(),
                 View::Source(id) => view! { <Source id=id /> }.into_any(),
+                View::Master => view! { <Master /> }.into_any(),
                 View::Engine => view! { <Engine /> }.into_any(),
             }}
             {window}
@@ -150,6 +157,7 @@ fn Top() -> impl IntoView {
                 "SMIXER"<small data-testid="version">{VERSION}</small>
             </span>
             {key(View::Map, "MAP")}
+            {key(View::Master, "MASTERING")}
             {key(View::Engine, "ENGINE")}
         }
         .into_any(),

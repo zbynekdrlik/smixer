@@ -1,0 +1,587 @@
+//! The mastering of a group on one page: how its sounds come, what its plug-ins
+//! do to them, what they learned from, and how loud it leaves.
+
+use leptos::prelude::*;
+use leptos::web_sys;
+use sx_proto::{
+    ChainState, Change, Command, Desk, LessonState, Listen, Place as At, PluginStatus, StripView,
+    SubmasterView,
+};
+
+use crate::app::{Place, Step, stream_loud};
+use crate::compare::{at_time, learning, tuning};
+use crate::control::{Headphones, listening};
+use crate::gauge::{Mend, Spring, auto_of, group_input, is_fine, strip_input, strip_lately};
+use crate::link::Link;
+use crate::logic::input::{
+    Input, TARGET_LUFS, now as strength_now, number, on_target, signed, told,
+};
+use crate::logic::master::{Card, Kind, Lately, cards, group, groups, height, lesson, progress};
+use crate::logic::{arrives, chain, late_ms_of, words};
+use crate::source::Power;
+use crate::window::{Opened, SmallWindow};
+
+/// The loudness is noted so often, in milliseconds.
+const NOTED_MS: f64 = 250.0;
+
+#[component]
+pub fn Master() -> impl IntoView {
+    let link = expect_context::<Link>();
+    let place = expect_context::<Place>();
+    // Everything is made anew only when the mixer has another shape, or another
+    // group is chosen.
+    move || {
+        let asked = place.group.get();
+        link.desk.with(|desk| {
+            // Before the engine has told it there is nothing to say.
+            if desk.submasters.is_empty() {
+                return None;
+            }
+            Some(match group(desk, asked.as_deref()) {
+                Some((nth, group)) => view_group(desk, nth, group).into_any(),
+                None => view! { <p class="pan">{words::NO_PLUGINS}</p> }.into_any(),
+            })
+        })
+    }
+}
+
+fn view_group(desk: &Desk, nth: usize, group: &SubmasterView) -> impl IntoView + use<> {
+    let link = expect_context::<Link>();
+    let place = expect_context::<Place>();
+    let tabs = groups(desk).into_iter().map(|other| {
+        let (id, name) = {
+            let group = &desk.submasters[other];
+            (group.id.clone(), group.name.clone())
+        };
+        view! {
+            <button
+                class=format!("tab c{}", other % 6)
+                class:on=other == nth
+                aria-pressed=(other == nth).to_string()
+                on:click=move |_| place.group.set(Some(id.clone()))
+            >
+                {name}
+            </button>
+        }
+    });
+    let cards = cards(desk, nth);
+    let learners = StoredValue::new(cards.clone());
+    let busy = busy(link);
+    let ready = Memo::new(move |_| learners.with_value(|cards| can_learn(link, cards).is_empty()));
+    let learn_all = move |_| {
+        let plugins = learners.with_value(|cards| can_learn(link, cards));
+        link.ask(Command::Learn { plugins });
+    };
+    let compared = (!group.inserts.is_empty()).then(|| {
+        let at = At::Submaster(group.id.clone());
+        view! { <Alike at=at name=group.name.clone() long=true /> }
+    });
+    let strips = desk.strips.iter().enumerate();
+    let strips = strips.filter(|(_, strip)| strip.submaster == group.id);
+    let strips = strips.map(|(nth, strip)| view_input(nth, strip));
+    let rows = view! {
+        {strips.collect_view()}
+        {view_all(nth, group)}
+    };
+    let is_seen = seen();
+    let cards = cards.into_iter().map(|card| view_card(card, is_seen));
+    view! {
+        <section class=format!("master c{}", nth % 6) aria-label=format!("Mastering of {}", group.name)>
+            <div class="bar">
+                <nav class="tabs" aria-label="Groups">{tabs.collect_view()}</nav>
+                {compared}
+                <button
+                    class="ws-key go"
+                    title=words::LEARN_ALL
+                    disabled=move || busy.get() || ready.get()
+                    on:click=learn_all
+                >
+                    "LEARN ALL"
+                </button>
+            </div>
+            <Lessons />
+            <div class="pan inputs">
+                <h3>"Vstupy"</h3>
+                {rows}
+            </div>
+            <Loudness nth=nth />
+            <div class="cards">{cards.collect_view()}</div>
+            <p class="about-cards">{words::MASTER}</p>
+        </section>
+    }
+}
+
+/// Those of `cards` that can learn right now.
+fn can_learn(link: Link, cards: &[Card]) -> Vec<sx_proto::PluginId> {
+    let can = |card: &&Card| {
+        plugin(link, card).is_some_and(|(state, it)| state != ChainState::Failed && it.can_learn)
+    };
+    let cards = cards.iter().filter(can);
+    cards.map(|card| card.plugin.clone()).collect()
+}
+
+/// Whether plug-ins learn or the saved tuning is heard: then nobody begins to
+/// learn.
+fn busy(link: Link) -> Memo<bool> {
+    let (learning, tuning) = (learning(link), tuning(link));
+    Memo::new(move |_| learning.get() || tuning.with(|it| it.is_saved || it.is_coming))
+}
+
+/// How the chain of a plug-in is, and what is known of the plug-in.
+fn plugin(link: Link, card: &Card) -> Option<(ChainState, PluginStatus)> {
+    link.status.with(|status| {
+        let chain = chain(status.as_ref()?, &card.plugin.insert)?;
+        let known = chain.plugins.get(card.plugin.plugin)?;
+        Some((chain.state, known.clone()))
+    })
+}
+
+/// Whether somebody can see the page at all: small pictures for nobody would
+/// cost the mixing computer something all day.
+fn seen() -> Memo<bool> {
+    let is_seen = || !document().hidden();
+    let now = RwSignal::new(is_seen());
+    let told = window_event_listener_untyped("visibilitychange", move |_: web_sys::Event| {
+        now.set(is_seen());
+    });
+    on_cleanup(move || told.remove());
+    Memo::new(move |_| now.get())
+}
+
+/// Has the headphones hear a sound before its devices or behind them, equally
+/// loud.
+#[component]
+fn Alike(at: At, name: String, #[prop(optional)] long: bool) -> impl IntoView {
+    let key = |behind: bool, short: &'static str, words: &'static str| {
+        let (on, press) = listening(Listen::Alike {
+            at: at.clone(),
+            behind,
+        });
+        let link = expect_context::<Link>();
+        view! {
+            <button
+                class="ws-key"
+                class:ws-on=on
+                aria-pressed=move || on.get().to_string()
+                aria-label=format!("Listen to {name} {}", words.to_lowercase())
+                title=words::ALIKE
+                disabled=move || link.is_older()
+                on:click=press
+            >
+                {if long { words } else { short }}
+            </button>
+        }
+    };
+    let keys = view! {
+        {key(false, "BEFORE", "WITHOUT DEVICES, AS LOUD")}
+        {key(true, "BEHIND", "WITH DEVICES")}
+    };
+    view! { <span class="alike"><Headphones />{keys}</span> }
+}
+
+/// A source of the group: when it comes and how strong, each with the key that
+/// mends it.
+fn view_input(nth: usize, strip: &StripView) -> impl IntoView + use<> {
+    let link = expect_context::<Link>();
+    let place = expect_context::<Place>();
+    let input = strip_input(link, nth, strip);
+    let kept = StoredValue::new(strip.clone());
+    let late = move || {
+        let ms = kept.with_value(|strip| {
+            link.state
+                .with(|state| late_ms_of(state, strip, state.chosen(strip)))
+        });
+        format!("{} ms", number(ms))
+    };
+    let silent = Memo::new(move |_| {
+        kept.with_value(|strip| {
+            let chosen = link.state.with(|state| state.chosen(strip));
+            let source = strip.sources.get(chosen);
+            let there = link
+                .status
+                .with(|status| arrives(status.as_ref()?, source?));
+            there == Some(false)
+        })
+    });
+    let muted = Memo::new(move |_| {
+        kept.with_value(|strip| {
+            link.state
+                .with(|state| state.strips.get(&strip.id).is_some_and(|set| set.muted))
+        })
+    });
+    let auto = move || kept.with_value(|strip| auto_of(link, nth, strip));
+    let open = |step: Step| {
+        let id = strip.id.clone();
+        move |_| place.open(&id, step.clone())
+    };
+    let has_devices = {
+        let mut sources = strip.sources.iter();
+        !strip.inserts.is_empty() || sources.any(|source| !source.inserts.is_empty())
+    };
+    let alike = has_devices.then(|| {
+        let at = At::Strip(strip.id.clone());
+        view! { <Alike at=at name=strip.name.clone() /> }
+    });
+    view! {
+        <div class="in" data-testid="input" class:mut=muted>
+            <button class="nm" on:click=open(Step::Input) aria-label=format!("Input of {}", strip.name)>
+                {strip.name.clone()}
+                {move || silent.get().then(|| view! { <small class="no">"NO SIGNAL"</small> })}
+                {move || (muted.get() && !silent.get()).then(|| view! { <small>"MUTED"</small> })}
+            </button>
+            <button class="late-by" title="Koľko zdroj mešká, ako je to nastavené" on:click=open(Step::Sync)>
+                "mešká "<b>{late}</b>
+            </button>
+            <Strength input=input />
+            <span class="mend">
+                {move || auto().map(|db| view! { <small class="auto">{format!("AUTO {}", signed(db))}</small> })}
+                <Mend strip=strip.clone() input=input long=true />
+            </span>
+            {alike}
+        </div>
+    }
+}
+
+/// All of them together, as they come to the group's own devices.
+fn view_all(nth: usize, group: &SubmasterView) -> impl IntoView + use<> {
+    let link = expect_context::<Link>();
+    let input = group_input(link, nth, group.id.clone());
+    (!group.inserts.is_empty()).then(|| {
+        view! {
+            <div class="in all" data-testid="input">
+                <strong>"SPOLU"</strong>
+                <span class="late-by">"do efektov skupiny"</span>
+                <Strength input=input />
+            </div>
+        }
+    })
+}
+
+#[component]
+fn Strength(input: Signal<Input>) -> impl IntoView {
+    view! {
+        <span class="strength">
+            <b class:fine=move || input.with(is_fine)>{move || input.with(strength_now)}</b>
+            <Spring input=input />
+            {move || input.with(|input| input.point.is_none()).then(|| view! { <small>{words::NO_POINT}</small> })}
+        </span>
+    }
+}
+
+/// How loud the group leaves its devices, and how loud it came to them, in the
+/// last half minute.
+#[component]
+fn Loudness(nth: usize) -> impl IntoView {
+    let link = expect_context::<Link>();
+    let lately = RwSignal::new(Lately::default());
+    let last = StoredValue::new(0.0);
+    Effect::new(move |_| {
+        link.values.with(|values| {
+            let Some(sound) = values.submasters.get(nth) else {
+                return;
+            };
+            let at = window().performance().map_or(0.0, |clock| clock.now());
+            if at - last.get_value() < NOTED_MS {
+                return;
+            }
+            last.set_value(at);
+            let loud = [sound.input.short_term, sound.loud.short_term].map(told);
+            let [left, right] = sound.before.unwrap_or(sound.peak);
+            lately.update(|lately| lately.add(at / 1_000.0, loud, f64::from(left.max(right))));
+        });
+    });
+    let now = Memo::new(move |_| {
+        link.values
+            .with(|values| told(values.submasters.get(nth)?.loud.short_term))
+    });
+    let words = |value: Option<f64>| value.map_or("\u{2013}".into(), number);
+    let stream = Memo::new(move |_| stream_loud(link));
+    let is_on_target = move || stream.get().is_some_and(on_target);
+    let labels = [-10.0, -20.0, -30.0, -40.0, -50.0].map(|lufs| {
+        let at = format!("{:.2}", height(lufs));
+        view! { <i style:top=format!("{at}%")>{number(lufs).trim_end_matches(".0").to_owned()}</i> }
+    });
+    let grid = [-10.0, -20.0, -30.0, -40.0, -50.0].map(|lufs| {
+        let y = format!("{:.2}", height(lufs));
+        view! { <line class="grid" x1="0" x2="100" y1=y.clone() y2=y></line> }
+    });
+    view! {
+        <div class="pan loud">
+            <h3>
+                "Hlasitosť, posledných 30 sekúnd"
+                <span class="legend"><i class="before"></i>"pred" <i class="behind"></i>"po"</span>
+            </h3>
+            <div class="scr">
+                <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+                    {grid.collect_view()}
+                    <path class="before" data-testid="before" d=move || lately.with(|it| it.line(0))></path>
+                    <path class="behind" data-testid="behind" d=move || lately.with(|it| it.line(1))></path>
+                </svg>
+                <span class="levels" aria-hidden="true">{labels.collect_view()}</span>
+            </div>
+            <dl class="four">
+                <div><dt>"Skupina von"</dt><dd data-testid="out">{move || words(now.get())} <small>"LUFS"</small></dd></div>
+                <div><dt>"Zmena spolu"</dt><dd>{move || lately.with(Lately::added).map_or("\u{2013}".into(), signed)} <small>"dB"</small></dd></div>
+                <div><dt>"Najvyššia špička"</dt><dd>{move || words(lately.with(Lately::peak))} <small>"dB"</small></dd></div>
+                <div>
+                    <dt>{format!("Stream, cieľ {}", number(TARGET_LUFS).trim_end_matches(".0"))}</dt>
+                    <dd class:fine=is_on_target>{move || words(stream.get())} <small>"LUFS"</small></dd>
+                </div>
+            </dl>
+        </div>
+    }
+}
+
+/// How it goes with those who learn, and what is to be done with what they
+/// learned.
+#[component]
+fn Lessons() -> impl IntoView {
+    let link = expect_context::<Link>();
+    let lessons = Memo::new(move |_| {
+        link.status.with(|status| {
+            let status = status.as_ref();
+            status.map(|it| it.lessons.clone()).unwrap_or_default()
+        })
+    });
+    let learning = learning(link);
+    let tuning = tuning(link);
+    let is_any = Memo::new(move |_| {
+        let is_learned = |state| state == LessonState::Learned;
+        lessons.with(|all| all.iter().any(|it| is_learned(it.state)))
+    });
+    let is_heard = move || tuning.with(|now| now.is_saved || now.is_coming);
+    let end = move |keep| move |_| link.ask(Command::EndLearning { keep });
+    let keys = move || {
+        if learning.get() {
+            view! {
+                <Show when=move || is_any.get()>
+                    <button class="ws-key" on:click=end(true)>"ENOUGH, KEEP THESE"</button>
+                </Show>
+                <button class="ws-key" on:click=end(false)>"CANCEL"</button>
+            }
+            .into_any()
+        } else {
+            view! {
+                <Show when=move || is_any.get() && tuning.with(|now| now.is_learned)>
+                    <button
+                        class="ws-key go"
+                        on:click=move |_| link.ask(Command::Compare { saved: true })
+                    >
+                        "HEAR IT IN THE STREAM"
+                    </button>
+                </Show>
+                <button class="ws-key" on:click=end(false)>"LEAVE IT AS IT WAS"</button>
+            }
+            .into_any()
+        }
+    };
+    view! {
+        <Show when=move || lessons.with(|all| !all.is_empty()) && !is_heard()>
+            <div class="lessons" data-testid="lessons">
+                <p role="status">{move || lessons.with(|all| words::lessons(all))}</p>
+                <Show when=move || learning.get()>
+                    <progress max="100" value=move || format!("{:.0}", lessons.with(|all| progress(all)))></progress>
+                </Show>
+                {keys}
+            </div>
+        </Show>
+    }
+}
+
+/// A plug-in: its switch, its window, what it does now, and what it learned
+/// from.
+fn view_card(card: Card, is_seen: Memo<bool>) -> impl IntoView {
+    let link = expect_context::<Link>();
+    let place = expect_context::<Place>();
+    let kind = card.kind;
+    let card = StoredValue::new(card);
+    let known = Memo::new(move |_| card.with_value(|card| plugin(link, card)));
+    let state = Memo::new(move |_| {
+        link.status.with(|status| {
+            card.with_value(|card| Some(chain(status.as_ref()?, &card.plugin.insert)?.state))
+        })
+    });
+    let opened = card.with_value(|card| Opened {
+        insert: card.plugin.insert.clone(),
+        plugin: card.plugin.plugin,
+        name: card.name.clone(),
+    });
+    let is_on = Memo::new(move |_| state.get().is_some_and(|state| state != ChainState::Off));
+    let switch = move || {
+        link.ask(Command::Plugins {
+            insert: card.with_value(|card| card.plugin.insert.clone()),
+            on: !is_on.get_untracked(),
+        });
+    };
+    let usable =
+        Memo::new(move |_| matches!(state.get(), Some(ChainState::Running | ChainState::Off)));
+    let picture = {
+        let opened = opened.clone();
+        let has_picture = card.with_value(crate::logic::master::has_picture);
+        move || {
+            if !has_picture {
+                view! { <span>{words::NO_PICTURE}</span> }.into_any()
+            } else if usable.get() && is_seen.get() {
+                view! { <SmallWindow opened=opened.clone() /> }.into_any()
+            } else {
+                view! { <span>{words::PICTURE_COMES}</span> }.into_any()
+            }
+        }
+    };
+    let (name, whose, shares) =
+        card.with_value(|card| (card.name.clone(), card.whose.clone(), card.shares));
+    let title = format!("{name} of {whose}");
+    let have_learn = format!("Have {title} learn");
+    let lowers = if shares > 1 {
+        "Stišujú spolu"
+    } else {
+        "Stišuje"
+    };
+    let input = of_lesson(link, card);
+    let busy = busy(link);
+    let can_learn =
+        Memo::new(move |_| known.with(|it| it.as_ref().is_some_and(|it| it.1.can_learn)));
+    let learn = move |_| {
+        link.ask(Command::Learn {
+            plugins: vec![card.with_value(|card| card.plugin.clone())],
+        });
+    };
+    let large = {
+        let opened = opened.clone();
+        move |_| place.window.set(Some(opened.clone()))
+    };
+    let said = move || {
+        known.with(|known| {
+            let known = known.as_ref().map(|(_, known)| known);
+            let at = known.and_then(|it| Some(at_time(it.learned.as_ref()?.at)));
+            words::learned(kind, known, at.as_deref(), input.with(|input| input.lately))
+        })
+    };
+    let said = Memo::new(move |_| said());
+    view! {
+        <article class="card" aria-label=title.clone() class:off=move || !is_on.get()>
+            <header>
+                <h3>{words::kind(kind)}<small>{name.clone()} " · " {whose}</small></h3>
+                <Power on=is_on name=title.clone() dead=Signal::derive(move || state.get().is_none()) press=switch />
+            </header>
+            <button
+                class="shot"
+                disabled=move || !usable.get()
+                aria-label=format!("Open the window of {title}")
+                on:click=large
+            >
+                {picture}
+            </button>
+            {(kind != Kind::Equaliser).then(|| view_lowers(card, known, lowers))}
+            <p class="learned" class:warns=move || !said.get().0 data-testid="learned">{move || said.get().1}</p>
+            <Show when=move || input.with(|input| input.point.is_some())>
+                <Spring input=input />
+            </Show>
+            {view_lesson(card)}
+            <Show
+                when=move || known.with(Option::is_none) || can_learn.get()
+                fallback=|| view! { <p class="hint">{words::LEARNS_INSIDE}</p> }
+            >
+                <button
+                    class="ws-key"
+                    title=words::LEARN
+                    aria-label=have_learn.clone()
+                    disabled=move || busy.get() || !can_learn.get() || !usable.get()
+                    on:click=learn
+                >
+                    "LEARN"
+                </button>
+            </Show>
+        </article>
+    }
+}
+
+/// What the sound of a plug-in is against what it learned from.
+fn of_lesson(link: Link, card: StoredValue<Card>) -> Signal<Input> {
+    let (strip, plugin_) = card.with_value(|card| (card.strip, card.plugin.clone()));
+    let shown = link.desk.with_untracked(|desk| {
+        let strip = strip.and_then(|nth| Some((nth, desk.strips.get(nth)?.clone())));
+        strip.ok_or_else(|| {
+            let is_it =
+                |group: &SubmasterView| plugin_.insert.at == At::Submaster(group.id.clone());
+            desk.submasters.iter().position(is_it).unwrap_or_default()
+        })
+    });
+    let input = match shown {
+        Ok((nth, strip)) => {
+            let now = strip_input(link, nth, &strip);
+            Signal::derive(move || Input {
+                lately: strip_lately(link, nth, &strip).lately,
+                ..now.get()
+            })
+        }
+        Err(nth) => {
+            let id = link
+                .desk
+                .with_untracked(|desk| desk.submasters.get(nth).map(|it| it.id.clone()));
+            group_input(link, nth, id.unwrap_or_default())
+        }
+    };
+    Signal::derive(move || Input {
+        point: card.with_value(|card| plugin(link, card)?.1.learned?.lufs),
+        ..input.get()
+    })
+}
+
+/// By how much it turns the sound down right now.
+fn view_lowers(
+    card: StoredValue<Card>,
+    known: Memo<Option<(ChainState, PluginStatus)>>,
+    label: &'static str,
+) -> impl IntoView {
+    let link = expect_context::<Link>();
+    let nth = card.with_value(|card| card.nth);
+    let db = Memo::new(move |_| {
+        // An engine that knows nothing of it tells nothing here either.
+        let runs = known.with(|it| matches!(it, Some((ChainState::Running, _))));
+        let told = link
+            .values
+            .with(|values| values.inserts.get(nth).map(|it| it.lowers_db));
+        told.filter(|_| runs).map(|db| f64::from(db).abs())
+    });
+    let wide = move || {
+        format!(
+            "scaleX({:.3})",
+            (db.get().unwrap_or(0.0) / 24.0).clamp(0.0, 1.0)
+        )
+    };
+    view! {
+        <div class="line lowers" data-testid="lowers">
+            {label}
+            <span class="meter"><span style:transform=wide></span></span>
+            <strong>{move || db.get().map_or("\u{2013}".into(), |db| format!("{db:.1} dB"))}</strong>
+        </div>
+    }
+}
+
+/// How its lesson goes, and what it has set anew.
+fn view_lesson(card: StoredValue<Card>) -> impl IntoView {
+    let link = expect_context::<Link>();
+    let mine = Memo::new(move |_| {
+        link.status.with(|status| {
+            let lessons = &status.as_ref()?.lessons;
+            card.with_value(|card| lesson(lessons, &card.plugin).cloned())
+        })
+    });
+    let row = |change: &Change| {
+        view! {
+            <li><span>{change.title.clone()}</span> {change.from.clone()} " → " <b>{change.to.clone()}</b></li>
+        }
+    };
+    move || {
+        mine.get().map(|mine| {
+            let changes: Vec<_> = mine.changes.iter().map(row).collect();
+            view! {
+                <div class="lesson" class:bad=mine.state == LessonState::Failed data-testid="lesson">
+                    <p>{words::lesson(&mine)}</p>
+                    <ul>{changes}</ul>
+                </div>
+            }
+        })
+    }
+}

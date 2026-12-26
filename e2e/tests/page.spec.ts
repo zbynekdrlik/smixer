@@ -476,7 +476,6 @@ test("a plug-in's own window is worked in the page @windows", async ({ page }) =
   const opens = page.getByRole('button', { name: /^Open the window/ }).first();
   await expect(opens).toBeDisabled();
   await page.getByRole('button', { name: 'USE THE SAVED ONE' }).click();
-  await page.getByRole('button', { name: 'NOW IS FORGOTTEN: SURE?' }).click();
   await opens.click();
   await expect(picture).toBeVisible();
   await expect.poll(filled).toBeCloseTo(0.9, 1);
@@ -511,16 +510,87 @@ test('what was saved is heard beside what is set now @phone', async ({ page }) =
   await key('BACK TO NOW').click();
   await expect(late).toHaveValue('200.0 ms');
   await expect(line).toBeHidden();
-  // The saved one for good, which no UNDO crosses.
+  // The saved one for good, which no UNDO crosses. It changes places with the
+  // one of now, so that the same two keys bring that back.
   await expect(key('UNDO')).toBeEnabled();
-  await key('COMPARE: NOW').click();
-  await key('USE THE SAVED ONE').click();
-  await expect(line).toBeVisible();
-  await key('NOW IS FORGOTTEN: SURE?').click();
-  await expect(line).toBeHidden();
+  const change = async () => {
+    await key('COMPARE: NOW').click();
+    await key('USE THE SAVED ONE').click();
+    await expect(line).toBeHidden();
+  };
+  await change();
   await expect(late).toHaveValue(before);
   await expect(key('UNDO')).toBeDisabled();
+  await change();
+  await expect(late).toHaveValue('200.0 ms');
+  await change();
+  await expect(late).toHaveValue(before);
+  await save(page);
   await expect(key('COMPARE: NOW')).toBeDisabled();
+});
+
+test('the mastering of a group is on one page, and its plug-ins learn beside the sound @phone', async ({ page }) => {
+  await enter(page);
+  await save(page);
+  const key = (name: string | RegExp) => page.getByRole('button', { name, exact: true });
+  await key('MASTERING').click();
+  const master = page.getByRole('region', { name: 'Mastering of HAND MICS' });
+  await expect(master.getByTestId('input')).toHaveCount(4);
+  await expect(master.getByTestId('input').nth(2)).toContainText('mešká 30.0 ms');
+  // The plug-in of the one voice comes before the two of the group, and those
+  // share a chain, so that one of them has no picture.
+  const cards = master.getByRole('article');
+  await expect(cards).toHaveCount(3);
+  await expect(cards.nth(0)).toContainText('HAND 1');
+  await expect(cards.nth(1)).toContainText('Stišujú spolu');
+  await expect(cards.nth(2)).toContainText('Ťuknutím otvoríš jeho okno');
+  const wide = () => page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+  expect(await wide()).toBeLessThanOrEqual(0);
+  // How loud it came and left is a line that grows.
+  await expect(master.getByTestId('out')).toContainText(/\d+\.\d LUFS|\d+\.\dLUFS/);
+  await expect(master.getByTestId('behind')).toHaveAttribute('d', /^M[\d.,]+ L/);
+
+  // The headphones hear it without what the plug-ins do.
+  const ears = page.getByTitle('Back to the stream');
+  await key('Listen to HAND MICS without devices, as loud').click();
+  await expect(ears).toContainText('HAND MICS, without its devices, as loud');
+  await key('Listen to HAND MICS with devices').click();
+  await expect(ears).toContainText('HAND MICS');
+  await key('Listen to HAND MICS with devices').click();
+  await expect(ears).toContainText('the stream');
+
+  // All of them learn; the stream has the sound of before until somebody has
+  // heard the other one.
+  const lessons = master.getByTestId('lessons');
+  await key('LEARN ALL').click();
+  await expect(lessons).toContainText('Pluginy sa učia');
+  await expect(key('SAVE')).toBeDisabled();
+  await lessons.getByRole('button', { name: 'CANCEL' }).click();
+  await expect(lessons).toBeHidden();
+  await key('LEARN ALL').click();
+  await expect(lessons).toContainText('Naučené.', { timeout: 40_000 });
+  const lesson = cards.nth(0).getByTestId('lesson');
+  await expect(lesson).toContainText('Nanovo naučený pri');
+  await expect(lesson).toContainText('times 0.500');
+  // By how much the first one turns down now, in dB.
+  const lowers = async () =>
+    Number.parseFloat(await cards.nth(0).getByTestId('lowers').locator('strong').innerText());
+  expect(await lowers()).toBeLessThan(2);
+  const line = page.getByTestId('saved');
+  await key('HEAR IT IN THE STREAM').click();
+  await expect(line).toContainText('čo sa pluginy naučili');
+  await expect.poll(lowers).toBeGreaterThan(5);
+  await key('BACK TO NOW').click();
+  await expect.poll(lowers).toBeLessThan(2);
+  await key('COMPARE: NOW').click();
+  await key('USE WHAT THEY LEARNED').click();
+  await expect(line).toBeHidden();
+  await expect(cards.nth(0).getByTestId('learned')).toContainText(/Učil sa .* LUFS\. Vstup sedí\./);
+  await expect.poll(lowers).toBeGreaterThan(5);
+  // What was before took its place, and comes back in the same way.
+  await key('COMPARE: NOW').click();
+  await key('USE THE SAVED ONE').click();
+  await expect.poll(lowers).toBeLessThan(2);
 });
 
 test('switching off wants a second press, and on again is on', async ({ page }) => {

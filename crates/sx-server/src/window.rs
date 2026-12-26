@@ -256,6 +256,12 @@ impl<S> Table<S> {
         self.0.iter().filter(is_beside).map(|it| &*it.shown)
     }
 
+    /// Whether somebody who only wants a small picture has to do without: the
+    /// window of another plug-in of the chain would be closed for it.
+    fn is_taken(&self, of: &Of, is_good: impl Fn(&S) -> bool) -> bool {
+        self.beside(of).any(is_good)
+    }
+
     /// The first one looks at it.
     fn begin(&mut self, of: &Of, shown: &Arc<S>, by: Viewer) {
         self.0.push(Open {
@@ -352,6 +358,9 @@ impl Windows {
         if let Some(there) = open.join(of, by, good) {
             there.shown.pace(there.is_small());
             return Ok(view(Arc::clone(&there.shown)));
+        }
+        if is_small && open.is_taken(of, good) {
+            return Err(Ended::Other);
         }
         // The engine closes them.
         for shown in open.beside(of) {
@@ -565,6 +574,7 @@ mod tests {
         assert!(table.join(&of(1), by(2), good).is_none(), "another plug-in");
         assert_eq!(table.beside(&of(1)).count(), 1);
         assert_eq!(table.beside(&of(0)).count(), 0);
+        assert!(table.is_taken(&of(1), good) && !table.is_taken(&of(0), good));
         let elsewhere = Of {
             insert: InsertId {
                 nth: 1,
@@ -580,6 +590,7 @@ mod tests {
 
         // Its pictures end, and the next one who looks opens it again.
         first.store(1, Ordering::Relaxed);
+        assert!(!table.is_taken(&of(1), good));
         assert!(table.join(&of(0), by(3), good).is_none());
         let second = Arc::new(AtomicU64::new(0));
         table.begin(&of(0), &second, by(3));
