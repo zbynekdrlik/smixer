@@ -100,7 +100,7 @@ impl Server {
     /// Fails when a port is taken and when a file cannot be read.
     pub async fn open(site: Site, data: &Path) -> Result<Self, StartError> {
         let section = site.server;
-        let login = pin::take_over(data).and_then(|()| Login::open(data, None));
+        let login = pin::make_ready(data).and_then(|()| Login::open(data, None));
         let login = login.map_err(StartError::Logins)?;
         if login.pins().names().map_err(StartError::Logins)?.is_empty() {
             tracing::warn!("there is no PIN: nobody can log in until `smixer-server pin` sets one");
