@@ -4,7 +4,7 @@ use std::net::{Ipv4Addr, UdpSocket};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::http::{Socket, ask};
 use crate::{free_port, until};
@@ -105,6 +105,12 @@ impl Page {
         self.socket.wait("the answer to the page", |message| {
             let done = message["type"] == "done" && message["id"] == id;
             done.then(|| assert_eq!(message["error"], json!(null), "{command:?}"))
+        });
+    }
+    /// Waits for a state of the mixer that is as `is` says.
+    pub fn shows(&mut self, what: &str, mut is: impl FnMut(&Value) -> bool) {
+        self.socket.wait(what, |message| {
+            (message["type"] == "state" && is(message)).then_some(())
         });
     }
 }

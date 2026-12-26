@@ -6,7 +6,9 @@ use std::path::Path;
 use std::process::{Child, Command, Stdio};
 
 use fohmixer_proto::stream_proof::{BUS, HAND1_SYNC, STREAM_TRACK};
+use fohmixer_proto::volume::value2db;
 use serde_json::{Value, json};
+use sx_proto::FADER_MIN_DB;
 
 use crate::http::Socket;
 use crate::smixer::Smixer;
@@ -358,7 +360,7 @@ fn smixer_answers_as_the_script_in_live() {
 }
 
 #[test]
-fn the_faders_go_with_those_of_live() {
+fn both_have_the_same_faders_whoever_has_the_hub() {
     let folder = tempfile::tempdir().unwrap();
     let simulator = Simulator::start(folder.path());
     let mut live = Script::open(simulator.port);
@@ -375,6 +377,40 @@ fn the_faders_go_with_those_of_live() {
         set_to(ambience, "value", 0.3.into()),
     ]);
     let smixer = Smixer::beside(simulator.port);
+
+    // Without a hub Live leads. What smixer has is seen on its page.
+    let mut page = smixer.page();
+    let mut stands = |volume: f64, hands: f64, pan: f64, muted: bool| {
+        page.shows("the faders of Live", |state| {
+            let hand = &state["strips"]["hand-2"];
+            let is = |of: &Value, volume| {
+                let db = of["fader_db"].as_f64().unwrap();
+                // Live keeps fewer digits.
+                (db - value2db(volume).max(FADER_MIN_DB)).abs() < 1e-4
+            };
+            is(hand, volume)
+                && is(&state["submasters"]["hands"], hands)
+                && (hand["pan"].as_f64().unwrap() - pan).abs() < 1e-6
+                && hand["muted"] == muted
+                && state["submasters"]["ambience"]["fader_db"] == 0.0
+        });
+    };
+    stands(0.42, 0.85, 0.0, true);
+    for (write, is) in [
+        (
+            set_to(volume, "value", 0.61.into()),
+            (0.61, 0.85, 0.0, true),
+        ),
+        (set_to(pan, "value", json!(-0.5)), (0.61, 0.85, -0.5, true)),
+        (set_to(hands, "value", 0.0.into()), (0.61, 0.0, -0.5, true)),
+        (set_to(hands, "value", 0.2.into()), (0.61, 0.2, -0.5, true)),
+        (set_to(hand, "mute", false.into()), (0.61, 0.2, -0.5, false)),
+    ] {
+        live.ask(std::slice::from_ref(&write));
+        stands(is.0, is.1, is.2, is.3);
+    }
+
+    // With a hub smixer leads.
     let mut ours = Script::open(smixer.live);
     let looks = [
         shown(volume, "get_prop"),
@@ -382,8 +418,7 @@ fn the_faders_go_with_those_of_live() {
         shown(hands, "get_prop"),
         get(hand, "mute"),
     ];
-    // The text is what an operator reads. The number is worked out of the dB
-    // again and may differ in its last digits.
+    // The text is what an operator reads.
     let read = |script: &mut Script| {
         let answers = script.ask(&looks).into_iter();
         let said = answers.map(|answer| match &answer["data"]["display"] {
@@ -392,23 +427,36 @@ fn the_faders_go_with_those_of_live() {
         });
         said.collect::<Vec<_>>()
     };
-    let mut same = |live: &mut Script, what: &str| {
-        let expected = read(live);
-        until(what, || (read(&mut ours) == expected).then_some(()));
-        expected
-    };
-    let before = same(&mut live, "it stands as in Live");
-    assert_eq!(before[0], "-17.2 dB");
-    for write in [
-        set_to(volume, "value", 0.61.into()),
-        set_to(pan, "value", json!(-0.5)),
-        set_to(hands, "value", 0.0.into()),
-        set_to(hands, "value", 0.2.into()),
-        set_to(hand, "mute", false.into()),
+    assert_eq!(read(&mut ours), read(&mut live));
+    for (write, nth, says) in [
+        (set_to(volume, "value", 0.42.into()), 0, json!("-17.2 dB")),
+        (set_to(volume, "value", 1.0.into()), 0, json!("6.00 dB")),
+        (set_to(pan, "value", 0.5.into()), 1, json!("25R")),
+        (set_to(hands, "value", 0.0.into()), 2, json!("-inf dB")),
+        (set_to(hands, "value", 0.7.into()), 2, json!("-6.00 dB")),
+        (set_to(hand, "mute", true.into()), 3, json!(true)),
     ] {
-        live.ask(std::slice::from_ref(&write));
-        same(&mut live, &write.to_string());
+        ours.ask(std::slice::from_ref(&write));
+        let expected = read(&mut ours);
+        assert_eq!(expected[nth], says);
+        until("Live goes with it", || {
+            (read(&mut live) == expected).then_some(())
+        });
     }
-    let not_followed = &ours.ask(&[shown(ambience, "get_prop")])[0]["data"]["display"];
-    assert_eq!(not_followed, "0.00 dB");
+    // Nobody asked for the fader that is not followed.
+    let not_followed = &live.ask(&[get(ambience, "value")])[0]["data"];
+    assert!((not_followed.as_f64().unwrap() - 0.3).abs() < 1e-6);
+
+    // What is moved at Live once the hub has gone counts again.
+    drop(ours);
+    until("Live leads", || {
+        live.ask(&[set_to(pan, "value", 0.0.into())]);
+        live.ask(&[set_to(pan, "value", json!(-1.0))]);
+        let mut now = None;
+        smixer.page().shows("a state", |state| {
+            now = state["strips"]["hand-2"]["pan"].as_f64();
+            true
+        });
+        now.filter(|pan| *pan == -1.0)
+    });
 }
