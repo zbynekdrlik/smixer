@@ -126,6 +126,20 @@ fn only_who_knows_the_pin_gets_in_and_stays_in_over_a_restart() {
 }
 
 #[test]
+fn the_pin_of_the_version_before_opens_the_page_also_after_a_power_cut() {
+    // "2468", as smixer 0.11 kept it.
+    const OLD: &str = "$argon2id$v=19$m=19456,t=2,p=1$cIbgD81mgMbhR7NQR6t4/g$XK7WAepmSdgNdquNSFXMgizWu5lE4esyA1vxJTCbezU";
+    let mut server = Server::start(free_port(), "");
+    std::fs::remove_file(server.data().join("pins.json")).unwrap();
+    std::fs::write(server.data().join("pin"), OLD).unwrap();
+    server.again();
+    assert_eq!(log_in(server.address, "2468").code, 200);
+    std::fs::write(server.data().join("pins.json"), [0; 97]).unwrap();
+    server.again();
+    assert_eq!(log_in(server.address, "2468").code, 200);
+}
+
+#[test]
 fn guessing_is_slowed_down() {
     let server = Server::start(free_port(), "");
     for _ in 0..3 {
