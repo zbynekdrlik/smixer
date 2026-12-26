@@ -7,7 +7,7 @@ use sx_proto::{Command, Desk, Fader, InsertView, Listen, Place as At, SILENCE_DB
 
 use crate::app::{Place, Step, stream_loud};
 use crate::control::{Upright, listening};
-use crate::gauge::{Mend, Spring, is_fine, strip_input};
+use crate::gauge::{Arriving, Mend, Spring, is_fine, strip_input};
 use crate::link::Link;
 use crate::logic::input::{now, number};
 use crate::logic::map::{Block, Group, Row, line, map, times};
@@ -34,7 +34,7 @@ pub fn Map() -> impl IntoView {
         <section class="map" aria-label="Map">
             <div class="hd who">"SOURCE"<small>"meno = MUTE"</small></div>
             <div class="hd strong">
-                "INPUT STRENGTH"<small>"čiara = bod, na ktorý sú vyladené efekty"</small>
+                "INPUT STRENGTH"<small>"pásik = čo príde, čiara = bod efektov"</small>
             </div>
             <div class="hd through">
                 "THE WAY OF THE SOUND"
@@ -195,7 +195,6 @@ fn view_row(desk: &Desk, row: &Row) -> impl IntoView + use<> {
                 on:click=move |_| link.ask(mute.clone())
             >
                 {strip.name.clone()}
-                {muted.then(|| view! { <small>"MUTED"</small> })}
                 <Show when=move || silent.get() && !muted>
                     <small class="no">"NO SIGNAL"</small>
                 </Show>
@@ -208,9 +207,13 @@ fn view_row(desk: &Desk, row: &Row) -> impl IntoView + use<> {
                 <span class="num" class:fine=move || input.with(is_fine) data-testid="now">
                     {move || input.with(now)}
                 </span>
-                {(!muted).then(|| view! { <Spring input=input /> })}
+                <span class="lane">
+                    {(!muted).then(|| view! { <Spring input=input /> })}
+                    <Arriving strip=row.strip source=row.source />
+                </span>
             </button>
             {mend}
+            {muted.then(|| view! { <small class="off">"MUTED"</small> })}
         </div>
     }
 }
