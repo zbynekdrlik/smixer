@@ -152,18 +152,18 @@ checksum = "55ca83137a482d61d916ceb1eba52a684f98004f18e0cafea230fe5579c178a3"
 
 [[package]]
 name = "astack-core"
-version = "0.6.0"
-source = "git+https://github.com/zbynekdrlik/astack?tag=v0.6.0#3b7cef3bd0cc7464fc68e7b55f3255e9b3278f7f"
+version = "0.8.0"
+source = "git+https://github.com/zbynekdrlik/astack?tag=v0.8.0#2287e049379b6d3ca814f83b2a8815d4d8664e25"
 
 [[package]]
 name = "astack-delay"
-version = "0.6.0"
-source = "git+https://github.com/zbynekdrlik/astack?tag=v0.6.0#3b7cef3bd0cc7464fc68e7b55f3255e9b3278f7f"
+version = "0.8.0"
+source = "git+https://github.com/zbynekdrlik/astack?tag=v0.8.0#2287e049379b6d3ca814f83b2a8815d4d8664e25"
 
 [[package]]
 name = "astack-dynamics"
-version = "0.6.0"
-source = "git+https://github.com/zbynekdrlik/astack?tag=v0.6.0#3b7cef3bd0cc7464fc68e7b55f3255e9b3278f7f"
+version = "0.8.0"
+source = "git+https://github.com/zbynekdrlik/astack?tag=v0.8.0#2287e049379b6d3ca814f83b2a8815d4d8664e25"
 dependencies = [
  "astack-core",
  "serde",
@@ -171,8 +171,8 @@ dependencies = [
 
 [[package]]
 name = "astack-eq"
-version = "0.6.0"
-source = "git+https://github.com/zbynekdrlik/astack?tag=v0.6.0#3b7cef3bd0cc7464fc68e7b55f3255e9b3278f7f"
+version = "0.8.0"
+source = "git+https://github.com/zbynekdrlik/astack?tag=v0.8.0#2287e049379b6d3ca814f83b2a8815d4d8664e25"
 dependencies = [
  "astack-core",
  "serde",
@@ -180,16 +180,16 @@ dependencies = [
 
 [[package]]
 name = "astack-loudness"
-version = "0.6.0"
-source = "git+https://github.com/zbynekdrlik/astack?tag=v0.6.0#3b7cef3bd0cc7464fc68e7b55f3255e9b3278f7f"
+version = "0.8.0"
+source = "git+https://github.com/zbynekdrlik/astack?tag=v0.8.0#2287e049379b6d3ca814f83b2a8815d4d8664e25"
 dependencies = [
  "astack-core",
 ]
 
 [[package]]
 name = "astack-pan"
-version = "0.6.0"
-source = "git+https://github.com/zbynekdrlik/astack?tag=v0.6.0#3b7cef3bd0cc7464fc68e7b55f3255e9b3278f7f"
+version = "0.8.0"
+source = "git+https://github.com/zbynekdrlik/astack?tag=v0.8.0#2287e049379b6d3ca814f83b2a8815d4d8664e25"
 dependencies = [
  "astack-core",
 ]
@@ -1160,8 +1160,8 @@ dependencies = [
 
 [[package]]
 name = "dlink"
-version = "1.1.1"
-source = "git+https://github.com/zbynekdrlik/dstack?tag=v1.1.1#7ba61ea90c19e3a92bad304bdac74375e9bed606"
+version = "1.1.2"
+source = "git+https://github.com/zbynekdrlik/dstack?tag=v1.1.2#5a1e0b122a8e4abd6367103f9aafe6b903395d29"
 dependencies = [
  "dstack",
  "dstack-audio-io",
@@ -1199,8 +1199,8 @@ checksum = "669a445ee724c5c69b1b06fe0b63e70a1c84bc9bb7d9696cd4f4e3ec45050408"
 
 [[package]]
 name = "dstack"
-version = "1.1.1"
-source = "git+https://github.com/zbynekdrlik/dstack?tag=v1.1.1#7ba61ea90c19e3a92bad304bdac74375e9bed606"
+version = "1.1.2"
+source = "git+https://github.com/zbynekdrlik/dstack?tag=v1.1.2#5a1e0b122a8e4abd6367103f9aafe6b903395d29"
 dependencies = [
  "dstack-audio-io",
  "dsync-ptp",
@@ -1223,13 +1223,13 @@ dependencies = [
 
 [[package]]
 name = "dstack-audio-io"
-version = "1.1.1"
-source = "git+https://github.com/zbynekdrlik/dstack?tag=v1.1.1#7ba61ea90c19e3a92bad304bdac74375e9bed606"
+version = "1.1.2"
+source = "git+https://github.com/zbynekdrlik/dstack?tag=v1.1.2#5a1e0b122a8e4abd6367103f9aafe6b903395d29"
 
 [[package]]
 name = "dstack-endpoint"
-version = "1.1.1"
-source = "git+https://github.com/zbynekdrlik/dstack?tag=v1.1.1#7ba61ea90c19e3a92bad304bdac74375e9bed606"
+version = "1.1.2"
+source = "git+https://github.com/zbynekdrlik/dstack?tag=v1.1.2#5a1e0b122a8e4abd6367103f9aafe6b903395d29"
 dependencies = [
  "alsa-sys",
  "axum",
@@ -1247,8 +1247,8 @@ dependencies = [
 
 [[package]]
 name = "dstack-resample"
-version = "1.1.1"
-source = "git+https://github.com/zbynekdrlik/dstack?tag=v1.1.1#7ba61ea90c19e3a92bad304bdac74375e9bed606"
+version = "1.1.2"
+source = "git+https://github.com/zbynekdrlik/dstack?tag=v1.1.2#5a1e0b122a8e4abd6367103f9aafe6b903395d29"
 dependencies = [
  "rubato",
 ]
@@ -1421,8 +1421,8 @@ checksum = "3f9eec918d3f24069decb9af1554cad7c880e2da24a9afd88aca000531ab82c1"
 
 [[package]]
 name = "fohmixer-proto"
-version = "2.2.0"
-source = "git+https://github.com/zbynekdrlik/fohmixer?tag=v2.2.0#2ace1758e310256c437a491746aabe38d2c8394d"
+version = "2.3.0"
+source = "git+https://github.com/zbynekdrlik/fohmixer?tag=v2.3.0#416cc148dff3fbcdd2aecfce93ecdb6dbf74aaee"
 dependencies = [
  "serde",
  "serde_json",
@@ -2725,7 +2725,7 @@ checksum = "47e1ffaa40ddd1f3ed91f717a33c8c0ee23fff369e3aa8772b9605cc1d22f4c3"
 [[package]]
 name = "mdns-sd"
 version = "0.21.6"
-source = "git+https://github.com/zbynekdrlik/dstack?tag=v1.1.1#7ba61ea90c19e3a92bad304bdac74375e9bed606"
+source = "git+https://github.com/zbynekdrlik/dstack?tag=v1.1.2#5a1e0b122a8e4abd6367103f9aafe6b903395d29"
 dependencies = [
  "fastrand",
  "flume",
@@ -4302,7 +4302,7 @@ checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 
 [[package]]
 name = "sx-conformance"
-version = "0.13.2"
+version = "0.13.3"
 dependencies = [
  "fohmixer-proto",
  "serde_json",
@@ -4314,7 +4314,7 @@ dependencies = [
 
 [[package]]
 name = "sx-dante"
-version = "0.13.2"
+version = "0.13.3"
 dependencies = [
  "assert_no_alloc",
  "chrono",
@@ -4339,7 +4339,7 @@ dependencies = [
 
 [[package]]
 name = "sx-engine"
-version = "0.13.2"
+version = "0.13.3"
 dependencies = [
  "assert_no_alloc",
  "astack-core",
@@ -4361,7 +4361,7 @@ dependencies = [
 
 [[package]]
 name = "sx-host"
-version = "0.13.2"
+version = "0.13.3"
 dependencies = [
  "assert_no_alloc",
  "astack-core",
@@ -4378,7 +4378,7 @@ dependencies = [
 
 [[package]]
 name = "sx-log"
-version = "0.13.2"
+version = "0.13.3"
 dependencies = [
  "tempfile",
  "tracing",
@@ -4388,9 +4388,10 @@ dependencies = [
 
 [[package]]
 name = "sx-mixer"
-version = "0.13.2"
+version = "0.13.3"
 dependencies = [
  "astack-core",
+ "astack-dynamics",
  "clap",
  "ctrlc",
  "dstack-audio-io",
@@ -4420,7 +4421,7 @@ dependencies = [
 
 [[package]]
 name = "sx-proto"
-version = "0.13.2"
+version = "0.13.3"
 dependencies = [
  "astack-core",
  "astack-dynamics",
@@ -4431,7 +4432,7 @@ dependencies = [
 
 [[package]]
 name = "sx-server"
-version = "0.13.2"
+version = "0.13.3"
 dependencies = [
  "axum",
  "clap",
@@ -4462,7 +4463,7 @@ dependencies = [
 
 [[package]]
 name = "sx-testplug"
-version = "0.13.2"
+version = "0.13.3"
 dependencies = [
  "vst3",
  "windows 0.62.2",
@@ -4470,7 +4471,7 @@ dependencies = [
 
 [[package]]
 name = "sx-tray"
-version = "0.13.2"
+version = "0.13.3"
 dependencies = [
  "clap",
  "serde",
@@ -4483,7 +4484,7 @@ dependencies = [
 
 [[package]]
 name = "sx-ui"
-version = "0.13.2"
+version = "0.13.3"
 dependencies = [
  "console_error_panic_hook",
  "futures-channel",
@@ -4502,7 +4503,7 @@ dependencies = [
 
 [[package]]
 name = "sx-window"
-version = "0.13.2"
+version = "0.13.3"
 dependencies = [
  "jpeg-decoder",
  "jpeg-encoder",

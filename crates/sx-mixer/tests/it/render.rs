@@ -178,6 +178,73 @@ fn its_plug_ins_are_heard_as_they_were_set_and_not_when_they_are_off() {
     assert_later(&stage.stream()[0], &sound, 1.0);
 }
 
+/// The submaster's plug-ins `settings`, one after the other.
+fn with_plugins(stage: &Stage, settings: &[&str]) {
+    let plugin = |name: &&str| {
+        format!(
+            "[[mixer.submaster.insert.plugin]]\nfile = \"sx-testplug.vst3\"\n\
+             settings = \"{name}\"\n"
+        )
+    };
+    let plugins: String = settings.iter().map(plugin).collect();
+    let insert = format!("[[mixer.submaster.insert]]\nkind = \"plugins\"\n{plugins}");
+    let text = std::fs::read_to_string(&stage.site).unwrap();
+    let text = text.replacen("[[mixer.strip]]", &format!("{insert}[[mixer.strip]]"), 1);
+    std::fs::write(&stage.site, text).unwrap();
+}
+
+#[test]
+fn our_limiter_takes_the_place_of_a_submasters_last_plug_in() {
+    let sound = sound();
+    // Twice as loud, to the last bit of a sample.
+    let twice = 20.0 * 2.0_f64.log10();
+    for (plugins, gain) in [(&["half", "silent"][..], 1.0), (&["silent"], 2.0)] {
+        let stage = Stage::new("", &sound, RATE);
+        for (name, gain) in [("half", 0.5), ("silent", 0.0)] {
+            let settings = sx_testplug::Settings { gain, delay: 6_144 };
+            std::fs::write(stage.at(name), settings.to_state()).unwrap();
+        }
+        with_plugins(&stage, plugins);
+        let limited = |ceiling: f64| {
+            let own = format!("speech:{twice}:{ceiling}");
+            let (done, said) = stage.render_with(&["--limiter".as_ref(), own.as_ref()]);
+            assert!(done, "{said}");
+            stage.stream()
+        };
+        // Under the ceiling it comes out as it went in, at the same moment.
+        for side in limited(-1.0) {
+            assert_later(&side, &sound, gain);
+        }
+        let ceiling = 8_388_608.0 * 10_f64.powf(-30.0 / 20.0);
+        for side in limited(-30.0) {
+            let highest = side.iter().map(|x| x.abs()).max().unwrap();
+            let highest = f64::from(highest) / ceiling;
+            // Noise is higher between its samples than at them, by some dB.
+            assert!((0.5..1.03).contains(&highest), "{highest} of the ceiling");
+        }
+    }
+}
+
+#[test]
+fn a_limiter_without_a_place_is_refused_before_anything_is_computed() {
+    let stage = Stage::new(&plugin(""), &sound(), RATE);
+    let not = "not <submaster>:<gain in dB>:<ceiling in dB>";
+    for (own, why) in [
+        // Its plug-ins are the strip's.
+        ("speech:0:-1", "the submaster \"speech\" has no plug-ins"),
+        ("voice:0:-1", "the submaster \"voice\" has no plug-ins"),
+        ("speech:0", not),
+        ("speech:0:-1:0", not),
+        ("speech:loud:-1", not),
+        ("speech:0:inf", not),
+    ] {
+        let (done, said) = stage.render_with(&["--limiter".as_ref(), own.as_ref()]);
+        assert!(!done, "{own}: {said}");
+        assert!(said.contains(why), "{own}: {said}");
+        assert!(!stage.at("out/Stream L.wav").exists(), "{own}");
+    }
+}
+
 #[test]
 fn a_plug_in_that_fails_on_the_way_ends_it() {
     let mut sound = sound();
