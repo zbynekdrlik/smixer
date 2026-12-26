@@ -160,6 +160,17 @@ mod tests {
         assert_eq!(names(), [WHOSE]);
     }
 
+    /// The page tries a PIN with its fourth digit: nobody could type a longer one.
+    #[test]
+    fn a_pin_has_as_many_digits_as_the_page_takes() {
+        let folder = tempfile::tempdir().unwrap();
+        for wrong in ["135", "13579", "13a7", ""] {
+            assert!(set_pin(folder.path(), wrong).is_err(), "{wrong}");
+        }
+        assert_eq!(Pins::new(folder.path(), None).names().unwrap().len(), 0);
+        set_pin(folder.path(), "1357").unwrap();
+    }
+
     #[test]
     fn what_cannot_be_read_or_removed_is_told() {
         let folder = tempfile::tempdir().unwrap();
