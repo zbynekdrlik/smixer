@@ -9,7 +9,7 @@ use crate::app::{Place, Step, stream_loud};
 use crate::control::{Upright, listening};
 use crate::gauge::{Arriving, Mend, Spring, is_fine, strip_input};
 use crate::link::Link;
-use crate::logic::input::{now, number};
+use crate::logic::input::{TARGET_LUFS, now, number, on_target};
 use crate::logic::map::{Block, Group, Row, line, map, times};
 use crate::logic::{Doing, arrives, ms, told, words};
 
@@ -373,10 +373,16 @@ fn Stream() -> impl IntoView {
     view! {
         <aside class="stream" aria-label="Stream">
             <b>"STREAM"</b>
-            <span class="lufs" data-testid="stream">
+            <span
+                class="lufs"
+                class:fine=move || stream_loud(link).is_some_and(on_target)
+                data-testid="stream"
+            >
                 {move || stream_loud(link).map_or("\u{2212}\u{221e}".into(), number)}
             </span>
-            <small>"LUFS za 3 s"</small>
+            <small title=words::TARGET>
+                "LUFS za 3 s" <br /> {format!("cieľ \u{2212}{}", TARGET_LUFS.abs())}
+            </small>
             <span class="tall">
                 <Upright peak=side(0) />
                 <Upright peak=side(1) />
@@ -387,7 +393,7 @@ fn Stream() -> impl IntoView {
             <div class="pair" title="Najvyššia špička od začiatku merania, dBTP">
                 "Peak" <b>{move || of(|s| s.true_peak)}</b>
             </div>
-            <div class="pair" title=crate::logic::words::LIMITER>
+            <div class="pair" title=words::LIMITER>
                 "Limiter" <b>{move || number(f64::from(link.values.with(|v| v.stream.limiter_db)))}</b>
             </div>
             <button

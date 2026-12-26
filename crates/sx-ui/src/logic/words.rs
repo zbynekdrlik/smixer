@@ -93,6 +93,9 @@ const LISTENS: &str = "Počuješ to isté, čo hrá v slúchadlách pri mixéri,
     sekundy neskôr. Iné miesto vyberieš tak, že otvoríš zvuk a ťukneš na slúchadlá medzi jeho \
     krokmi. Zmení sa to všetkým, ktorí počúvajú.";
 
+/// What the stream's number and its bars say.
+pub const TARGET: &str = "Pri programe má byť hlasitosť pri cieli, vtedy je číslo zelené. \
+    Stĺpce ukazujú špičky: tie smú ísť až k vrchu.";
 /// What the safety limiter is for.
 pub const LIMITER: &str = "Zachytí to, čo by bolo priveľmi hlasné. V bežnej prevádzke nerobí nič.";
 

@@ -105,7 +105,7 @@ p { color: var(--soft); }
 
 .stream { grid-column: 4; grid-row: 1 / 4; display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 9px 8px; background: var(--section); border-left: 2px solid var(--green); }
 .stream > b { font: 700 18px/1 var(--display); letter-spacing: .5px; }
-.lufs { font: 700 36px/1 var(--display); color: var(--fine); font-variant-numeric: tabular-nums; }
+.lufs { font: 700 36px/1 var(--display); font-variant-numeric: tabular-nums; } .lufs.fine { color: var(--fine); }
 .stream small { font: 600 12.5px/1.2 var(--ui); color: var(--muted); text-align: center; }
 .stream .ws-key { width: 100%; padding: 0 4px; }
 .pair { display: flex; justify-content: space-between; width: 100%; font-size: 13px; color: var(--muted); }
@@ -186,12 +186,6 @@ p { color: var(--soft); }
 .problems { display: grid; gap: 6px; }
 .problems li { padding: 10px 12px; border-radius: 8px; background: var(--section); font-size: 15px; overflow-wrap: anywhere; }
 
-.login { min-height: 100dvh; display: grid; place-content: center; padding: 16px; }
-.login form { width: min(320px, 90vw); display: grid; gap: 12px; }
-.login h1 { margin: 0; font: 700 40px/1 var(--display); }
-.login input { min-height: 54px; border: 1px solid var(--line); border-radius: 8px; background: var(--track); padding: 0 14px; font: 600 24px var(--mono); letter-spacing: 4px; }
-.login .ws-key { min-height: 54px; font-size: 18px; }
-.login p { min-height: 1.4em; color: var(--yellow); }
 .toast { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); width: max-content; max-width: 92vw; z-index: 2; padding: 12px 16px; border: 1px solid var(--red); border-radius: 10px; background: #2a1015; overflow-wrap: anywhere; }
 
 /* An iPad upright: the explanation goes below. */

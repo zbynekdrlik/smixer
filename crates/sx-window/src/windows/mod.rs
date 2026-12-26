@@ -1,8 +1,10 @@
 //! Windows' side: where the windows are, and the messages to them.
 //!
-//! All places are real pixels. Windows gives a program that does not know of
-//! scaled screens places of its own making, so every thread that comes here says
-//! that it does.
+//! All places are the ones that the window's own program is told. On a scaled
+//! screen Windows gives a program that does not know of the scaling places of
+//! its own making, as if the screen were not scaled, and so it does the plug-ins'
+//! process (`vendor/README.md`). Whoever asks for a window's place, or posts it
+//! one, has to count as the window does.
 #![allow(unsafe_code)] // Windows' own functions.
 
 mod answers;
@@ -14,7 +16,8 @@ use std::ffi::c_void;
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{ClientToScreen, ScreenToClient};
 use windows::Win32::UI::HiDpi::{
-    DPI_AWARENESS_CONTEXT, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext,
+    DPI_AWARENESS_CONTEXT, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+    GetWindowDpiAwarenessContext, SetThreadDpiAwarenessContext,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CWP_SKIPDISABLED, CWP_SKIPINVISIBLE, CWP_SKIPTRANSPARENT, ChildWindowFromPointEx,
@@ -32,8 +35,9 @@ use crate::input::{Desktop, Post, packed};
 use crate::{Area, Spot, Window, WindowError};
 
 pub(crate) fn area(window: Window) -> Result<Area, WindowError> {
-    let _scaling = Scaling::real();
-    shown(window).and_then(|(window, _)| client(window).ok_or(WindowError::Gone))
+    let (window, _) = shown(window)?;
+    let _scaling = Scaling::of(window);
+    client(window).ok_or(WindowError::Gone)
 }
 
 pub(crate) fn to_the_back(window: Window) -> Result<(), WindowError> {
@@ -44,16 +48,24 @@ pub(crate) fn to_the_back(window: Window) -> Result<(), WindowError> {
 }
 
 pub(crate) fn menus(window: Window) -> Result<Vec<Area>, WindowError> {
-    let _scaling = Scaling::real();
     let (window, thread) = found(window)?;
+    let _scaling = Scaling::of(window);
     let menus = menus_of(window, thread);
     Ok(menus.into_iter().map(|(_, area)| area).collect())
 }
 
-/// Real places on this thread for as long as it lives.
+/// How places are counted on this thread for as long as it lives.
 struct Scaling(DPI_AWARENESS_CONTEXT);
 
 impl Scaling {
+    /// As the program of `window` counts them.
+    fn of(window: HWND) -> Self {
+        // SAFETY: plain calls; Windows itself checks the handle, and the second
+        // one is about this thread alone.
+        Self(unsafe { SetThreadDpiAwarenessContext(GetWindowDpiAwarenessContext(window)) })
+    }
+
+    /// In the screen's own pixels.
     fn real() -> Self {
         // SAFETY: a plain call; it is about this thread alone.
         Self(unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) })
@@ -224,8 +236,8 @@ impl Desktop for Desk {
     }
 
     fn under(&self, spot: Spot) -> Option<u64> {
-        let _scaling = Scaling::real();
         let (window, thread) = found(self.0).ok()?;
+        let _scaling = Scaling::of(window);
         let menus = menus_of(window, thread);
         let menu = menus.into_iter().find(|(_, area)| area.has(spot));
         let outer = match menu {
@@ -238,12 +250,12 @@ impl Desktop for Desk {
     }
 
     fn corner_of(&self, window: u64) -> Option<Spot> {
-        let _scaling = Scaling::real();
         let window = Window {
             handle: window,
             process: self.0.process,
         };
         let (window, _) = found(window).ok()?;
+        let _scaling = Scaling::of(window);
         // SAFETY: a plain question about the window.
         let visible = unsafe { IsWindowVisible(window) }.as_bool();
         visible.then(|| corner(window))?

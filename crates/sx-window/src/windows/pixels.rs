@@ -31,6 +31,7 @@ use windows::Win32::System::WinRT::Direct3D11::{
     CreateDirect3D11DeviceFromDXGIDevice, IDirect3DDxgiInterfaceAccess,
 };
 use windows::Win32::System::WinRT::Graphics::Capture::IGraphicsCaptureItemInterop;
+use windows::Win32::UI::WindowsAndMessaging::GetWindowRect;
 use windows::core::Interface;
 
 use super::{Scaling, area_of, client, menu, menus_of, shown};
@@ -65,9 +66,9 @@ pub(crate) struct Pixels {
 impl Pixels {
     /// For the thread that takes the pictures. The bell rings with each frame.
     pub(crate) fn open(window: Window, bell: &Arc<Bell>) -> Result<Self, WindowError> {
-        let scaling = Scaling::real();
         hold_the_runtime()?;
         let (found, _) = shown(window)?;
+        let scaling = Scaling::of(found);
         Ok(Self {
             window,
             bell: Arc::clone(bell),
@@ -323,18 +324,31 @@ fn lock<T>(value: &Mutex<T>) -> MutexGuard<'_, T> {
 
 /// The visible part of the window with its frame: what Windows captures.
 fn bounds(window: HWND) -> Result<Area, WindowError> {
-    let mut bounds = RECT::default();
+    let whole = || {
+        let mut whole = RECT::default();
+        // SAFETY: Windows itself checks the handle, and fills the rectangle.
+        unsafe { GetWindowRect(window, &raw mut whole) }
+            .map_err(no_picture("the window has no place"))?;
+        Ok(area_of(whole))
+    };
+    let mut visible = RECT::default();
     // SAFETY: Windows fills the rectangle, whose size is given.
     unsafe {
         DwmGetWindowAttribute(
             window,
             DWMWA_EXTENDED_FRAME_BOUNDS,
-            (&raw mut bounds).cast(),
+            (&raw mut visible).cast(),
             size_of::<RECT>() as u32,
         )
     }
     .map_err(no_picture("the window has no place"))?;
-    Ok(area_of(bounds))
+    let told = whole()?;
+    let real = {
+        let _scaling = Scaling::real();
+        whole()?
+    };
+    // This one is in the screen's pixels, whoever asks.
+    Ok(area_of(visible).as_in(&real, &told))
 }
 
 /// The graphics card, or Windows' own stand-in on a computer without one; and

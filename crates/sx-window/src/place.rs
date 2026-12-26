@@ -59,6 +59,28 @@ impl Area {
             height,
         })
     }
+
+    /// This one, which was counted as `one` was, counted as `other` is: the same
+    /// thing on the desktop, for one who is told of other pixels.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub(crate) fn as_in(&self, one: &Self, other: &Self) -> Self {
+        let scale = |length: i64, from: u32, to: u32| {
+            let from = f64::from(from.max(1));
+            (length as f64 * f64::from(to) / from).round() as i64
+        };
+        let place = |place: i32, from: i32, sides: (u32, u32), to: i32| {
+            let moved = scale(i64::from(place) - i64::from(from), sides.0, sides.1);
+            (moved + i64::from(to)) as i32
+        };
+        let across = (one.width, other.width);
+        let down = (one.height, other.height);
+        Self {
+            left: place(self.left, one.left, across, other.left),
+            top: place(self.top, one.top, down, other.top),
+            width: scale(i64::from(self.width), across.0, across.1) as u32,
+            height: scale(i64::from(self.height), down.0, down.1) as u32,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -119,5 +141,21 @@ mod tests {
         ] {
             assert_eq!(outside.in_picture_of(&window), None, "{outside:?}");
         }
+    }
+
+    #[test]
+    fn a_place_is_the_same_thing_in_other_pixels() {
+        let real = area(125, 250, 1250, 750);
+        let told = area(100, 200, 1000, 600);
+        assert_eq!(real.as_in(&real, &told), told);
+        assert_eq!(told.as_in(&told, &real), real);
+        // A frame that cannot be seen, seven pixels at the sides and below.
+        let visible = area(134, 250, 1232, 741);
+        assert_eq!(visible.as_in(&real, &told), area(107, 200, 986, 593));
+        assert_eq!(visible.as_in(&real, &real), visible);
+        // Left of the first screen, and an empty one.
+        let left = area(-1250, -125, 0, 125);
+        assert_eq!(left.as_in(&real, &told), area(-1000, -100, 0, 100));
+        assert_eq!(visible.as_in(&area(0, 0, 0, 0), &told).width, 1_232_000);
     }
 }
