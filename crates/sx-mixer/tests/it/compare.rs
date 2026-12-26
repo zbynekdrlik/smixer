@@ -451,6 +451,34 @@ fn a_plug_in_without_settings_in_the_site_file_is_saved_too() {
     set.stage.stop();
 }
 
+/// Beside the sound, saying its settings is much work for a plug-in: done by all
+/// at once, one of them missed the sound at every tenth SAVE.
+#[test]
+fn the_plug_ins_say_their_settings_one_after_the_other() {
+    let _one = hold();
+    let mut set = Set::start("turns", &NOTHING_SET.repeat(4));
+    set.client.ask(Command::SaveTuning).unwrap();
+    tuning(&mut set.client, false, false);
+    let kept = std::fs::read_dir(set.folder.path().join("data/plugins")).unwrap();
+    let kept = kept.map(|file| file.unwrap().path());
+    let kept = kept.filter(|file| file.extension().unwrap() == "saved");
+    let mut said: Vec<_> = kept
+        .map(|file| {
+            // The last of a state are the moments its saying began and ended.
+            let state = std::fs::read(file).unwrap();
+            let (rest, ended) = state.split_last_chunk().unwrap();
+            let (_, began) = rest.split_last_chunk().unwrap();
+            (u128::from_le_bytes(*began), u128::from_le_bytes(*ended))
+        })
+        .collect();
+    said.sort_unstable();
+    assert_eq!(said.len(), 4);
+    for two in said.windows(2) {
+        assert!(two[0].1 <= two[1].0, "two at once: {said:?}");
+    }
+    set.stop();
+}
+
 /// Loading takes its time, in which somebody opens the window of another chain.
 #[cfg(windows)]
 #[test]

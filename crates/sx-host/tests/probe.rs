@@ -73,10 +73,10 @@ fn a_plug_in_that_saves_other_bytes_each_time_is_told() {
     let plugin = sx_testplug::install(folder.path()).expect("the test plug-in was built");
     let said = success(&["same", text(&plugin)]);
     assert!(
-        said.contains("saved again OTHERS: 32 bytes and 32"),
+        said.contains("saved again OTHERS: 48 bytes and 48"),
         "{said}"
     );
-    assert!(said.contains("from a new one OTHERS: 32 bytes"), "{said}");
+    assert!(said.contains("from a new one OTHERS: 48 bytes"), "{said}");
 }
 
 /// Checks the level of chain `number` in the last report of `sx-probe live`: as
