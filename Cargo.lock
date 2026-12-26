@@ -5580,8 +5580,8 @@ checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 
 [[package]]
 name = "wstack-listen"
-version = "0.6.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.6.0#85e4476f0177cad36ddc947f0ca6a5e2c4061f1f"
+version = "0.6.1"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.6.1#7ead1acde98edc2469ec76481a99daece72ff557"
 dependencies = [
  "js-sys",
  "opus",
@@ -5592,8 +5592,8 @@ dependencies = [
 
 [[package]]
 name = "wstack-login"
-version = "0.6.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.6.0#85e4476f0177cad36ddc947f0ca6a5e2c4061f1f"
+version = "0.6.1"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.6.1#7ead1acde98edc2469ec76481a99daece72ff557"
 dependencies = [
  "argon2",
  "axum",
@@ -5610,8 +5610,8 @@ dependencies = [
 
 [[package]]
 name = "wstack-look"
-version = "0.6.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.6.0#85e4476f0177cad36ddc947f0ca6a5e2c4061f1f"
+version = "0.6.1"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.6.1#7ead1acde98edc2469ec76481a99daece72ff557"
 dependencies = [
  "js-sys",
  "leptos",
@@ -5621,8 +5621,8 @@ dependencies = [
 
 [[package]]
 name = "wstack-tray"
-version = "0.6.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.6.0#85e4476f0177cad36ddc947f0ca6a5e2c4061f1f"
+version = "0.6.1"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.6.1#7ead1acde98edc2469ec76481a99daece72ff557"
 dependencies = [
  "arboard",
  "gtk",

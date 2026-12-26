@@ -28,10 +28,10 @@ astack-pan = { git = "https://github.com/zbynekdrlik/astack", tag = "v0.4.0" }
 # What fohmixer's hub and Live's control script say to each other.
 fohmixer-proto = { git = "https://github.com/zbynekdrlik/fohmixer", tag = "v2.1.0" }
 # The shared parts around a page, all of wstack from one tag.
-wstack-listen = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.6.0" }
-wstack-login = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.6.0" }
-wstack-look = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.6.0" }
-wstack-tray = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.6.0" }
+wstack-listen = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.6.1" }
+wstack-login = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.6.1" }
+wstack-look = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.6.1" }
+wstack-tray = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.6.1" }
 assert_no_alloc = { version = "1.1.2", default-features = false, features = ["warn_debug", "warn_release"] }
 
 # Sound is computed in time also while it is tried here, and the tests, which

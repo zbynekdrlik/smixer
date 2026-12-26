@@ -113,7 +113,7 @@ test('a later source waits less, and that outlives a reload', async ({ page }) =
   const late = page.getByLabel('Arrives late by', { exact: true });
   await expect(late).toHaveValue('235.0 ms');
   const before = await waits(page);
-  await page.getByRole('button', { name: 'Arrives late by +' }).click();
+  await page.getByRole('button', { name: 'Arrives late by: more' }).click();
   await expect(late).toHaveValue('236.0 ms');
   await expect.poll(() => waits(page)).toBeCloseTo(before - 1, 1);
   await late.fill('135,5');
