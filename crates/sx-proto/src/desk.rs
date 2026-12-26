@@ -23,8 +23,8 @@ pub struct SubmasterView {
     /// In what state its sounds come, and what is done for them here, in a
     /// sentence for whoever does not know the mixer.
     pub about: String,
-    /// The submaster whose sound steers this one's inserts.
-    pub key: Option<String>,
+    /// The ids of the submasters whose sound steers this one's inserts.
+    pub key: Vec<String>,
     pub inserts: Vec<InsertView>,
 }
 

@@ -19,7 +19,10 @@ fn site() -> Site {
         id: format!("group {place}"),
         name: String::new(),
         about: String::new(),
-        key: (place == 0).then(|| "group 1".to_owned()),
+        key: match place {
+            0 => (1..5).map(|other| format!("group {other}")).collect(),
+            _ => Vec::new(),
+        },
         inserts: Vec::new(),
     };
     let source = |strip: usize, place: usize| SourceSite {

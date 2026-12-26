@@ -195,9 +195,10 @@ pub fn sync(way: &Way) -> String {
     }
 }
 
-/// What an insert does and why it is there.
+/// What an insert does and why it is there. `key` are the names of the groups
+/// that steer it.
 #[must_use]
-pub fn purpose(insert: &InsertView, key: Option<&str>) -> Vec<String> {
+pub fn purpose(insert: &InsertView, key: &[&str]) -> Vec<String> {
     match insert {
         InsertView::Plugins { names } => {
             let mut said: Vec<_> = names.iter().map(|name| plugin(&short(name)).into()).collect();
@@ -210,9 +211,13 @@ pub fn purpose(insert: &InsertView, key: Option<&str>) -> Vec<String> {
                 .into(),
         ],
         InsertView::Gate { keyed: true, .. } => {
-            let key = key.unwrap_or("iná skupina");
+            let (plays, stops) = match key {
+                [] => ("iná skupina".to_owned(), "iná skupina"),
+                [one] => ((*one).to_owned(), *one),
+                [first @ .., last] => (format!("{} alebo {last}", first.join(", ")), "všetko"),
+            };
             vec![format!(
-                "Keď hrá {key}, táto skupina ustúpi, aby bolo rozumieť. Keď {key} stíchne, vráti sa."
+                "Keď hrá {plays}, táto skupina ustúpi, aby bolo rozumieť. Keď {stops} stíchne, vráti sa."
             )]
         }
         InsertView::Compressor { .. } => vec![

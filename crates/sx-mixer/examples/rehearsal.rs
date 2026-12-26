@@ -50,7 +50,7 @@ const MASTERING: &str = r#"
     settings = "fifty"
 "#;
 const DUCKING: &str = r#"
-    key = "hands"
+    key = ["hands", "band", "ready"]
     [[mixer.submaster.insert]]
     kind = "gate"
     threshold_db = -40.0
@@ -88,7 +88,7 @@ const GROUPS: [Group; 4] = [
     (
         "room",
         "AMBIENCE",
-        "Priestor: sála; pri reči ustúpi, aby bolo rozumieť.",
+        "Priestor: sála; keď hrá niečo iné, ustúpi, aby bolo rozumieť.",
         DUCKING,
     ),
     (

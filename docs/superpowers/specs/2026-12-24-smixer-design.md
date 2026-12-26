@@ -93,7 +93,7 @@ Rejected: an ASIO application through dasio (not needed, `dlink` does it, and AS
 
 ### 5.4 What cannot be loaded, because it is a part of Ableton
 
-Live's own devices do not exist outside Live. smixer needs its own, with today's values: the gate on three presenters, the equaliser on the third presenter's input, the brick wall on four ambience inputs, the compressor on the ambience group and its ducking by the hand mics. They are simple and are compared with Live one by one.
+Live's own devices do not exist outside Live. smixer needs its own, with today's values: the gate on three presenters, the equaliser on the third presenter's input, the brick wall on four ambience inputs, the compressor on the ambience group and its ducking by all the other groups together. They are simple and are compared with Live one by one.
 
 true:level (39 instances) only measures. smixer measures loudness itself, so it is proposed to leave it out.
 

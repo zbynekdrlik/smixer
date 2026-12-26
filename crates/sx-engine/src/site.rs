@@ -44,10 +44,10 @@ pub struct SubmasterSite {
     /// sentence for whoever does not know the mixer. The page shows it.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub about: String,
-    /// The submaster whose sound steers this one's inserts (a ducking gate). It
-    /// is heard as that one leaves its inserts, before its fader.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub key: Option<String>,
+    /// The submasters whose sound steers this one's inserts (a ducking gate):
+    /// the sum of them as they go to the stream, behind their faders.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub key: Vec<String>,
     #[serde(default, rename = "insert", skip_serializing_if = "Vec::is_empty")]
     pub inserts: Vec<InsertSite>,
 }
@@ -283,7 +283,7 @@ impl Site {
         self.order()?;
         for submaster in &self.submasters {
             let who = || format!("the submaster {:?}", submaster.id);
-            check_inserts(who, &submaster.inserts, submaster.key.is_some())?;
+            check_inserts(who, &submaster.inserts, !submaster.key.is_empty())?;
         }
         for strip in &self.strips {
             check_inserts(
@@ -400,22 +400,24 @@ impl Site {
             })
     }
 
-    /// The submasters in an order in which each comes after the one that
-    /// steers it.
+    /// The places of the submasters that steer each submaster.
+    pub(crate) fn keys(&self) -> Result<Vec<Vec<usize>>, SiteError> {
+        let of = |submaster: &SubmasterSite| {
+            let who = || format!("the key of {:?}", submaster.id);
+            let keys = submaster.key.iter();
+            keys.map(|key| self.submaster(key, who)).collect()
+        };
+        self.submasters.iter().map(of).collect()
+    }
+
+    /// The submasters in an order in which each comes after those that steer
+    /// it.
     pub(crate) fn order(&self) -> Result<Vec<usize>, SiteError> {
-        let mut keys = Vec::with_capacity(self.submasters.len());
-        for submaster in &self.submasters {
-            keys.push(match &submaster.key {
-                Some(key) => {
-                    Some(self.submaster(key, || format!("the key of {:?}", submaster.id))?)
-                }
-                None => None,
-            });
-        }
+        let keys = self.keys()?;
         let mut order: Vec<usize> = Vec::with_capacity(keys.len());
         while order.len() < keys.len() {
-            let next = keys.iter().enumerate().position(|(place, key)| {
-                !order.contains(&place) && key.is_none_or(|key| order.contains(&key))
+            let next = keys.iter().enumerate().position(|(place, keys)| {
+                !order.contains(&place) && keys.iter().all(|key| order.contains(key))
             });
             let Some(next) = next else {
                 let left = self.submasters.iter().enumerate();

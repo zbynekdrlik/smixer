@@ -45,7 +45,7 @@ pub use sx_proto::{
 };
 
 use control::Network;
-use engine::{Source, Stereo, Strip, Submaster, change_ramp, gain_ramp, latency, phones_ramp};
+use engine::{Key, Source, Stereo, Strip, Submaster, change_ramp, gain_ramp, latency, phones_ramp};
 use played::DeviceHand;
 use shared::{InsertShared, Shared, SourceShared, StripShared, SubmasterShared};
 
@@ -193,10 +193,6 @@ pub fn build(
     let mut submasters = Vec::with_capacity(site.submasters.len());
     let mut groups = Vec::with_capacity(site.submasters.len());
     for (submaster, gain) in site.submasters.iter().zip(&settings.submasters) {
-        let key = match &submaster.key {
-            Some(key) => Some(site.submaster(key, String::new)?),
-            None => None,
-        };
         let place = Place::Submaster(submaster.id.clone());
         let (inserts, told) = workshop.make(place, &submaster.inserts)?;
         groups.push(SubmasterShared {
@@ -205,7 +201,6 @@ pub fn build(
             ..SubmasterShared::default()
         });
         submasters.push(Submaster {
-            key,
             line: Delay::new(rate, longest, block),
             inserts,
             gain: gain_ramp(rate, *gain),
@@ -281,6 +276,10 @@ pub fn build(
     let (input, output) = triple_buffer::triple_buffer(&settings);
     let (ears, sound) = ears::ring(rate);
     let listener = Ears::new(rate, sound, Arc::clone(&shared));
+    let keys = site.keys()?.into_iter().map(|of| Key {
+        of,
+        sound: Stereo::new(block),
+    });
     let engine = Engine {
         block,
         plan: settings.plan,
@@ -289,6 +288,7 @@ pub fn build(
         strips,
         submasters,
         order: site.order()?,
+        keys: keys.collect(),
         limiter,
         stream: Stereo::new(block),
         headphones: Stereo::new(block),
