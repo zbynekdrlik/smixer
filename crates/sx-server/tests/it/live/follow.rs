@@ -105,7 +105,8 @@ impl Listener {
         given.collect()
     }
 
-    /// Takes what it was given, and tells it as every change.
+    /// Takes what it was given, and tells it as every change: the real script
+    /// answers first, and tells at the end of its tick.
     fn take(&mut self, given: &[(String, String, Value)]) {
         let items = given.iter().map(|(target, property, value)| {
             // It keeps fewer digits.
@@ -113,8 +114,9 @@ impl Listener {
             json!({ "key": format!("{target}.{property}"), "value": value })
         });
         let done = vec![json!({ "ok": true, "data": null }); given.len()];
-        self.tell(&items.collect());
+        let items = items.collect();
         self.say(&json!({ "event": "result", "uuid": self.1, "data": done }));
+        self.tell(&items);
     }
 
     /// The same, when it has to be exactly this.
