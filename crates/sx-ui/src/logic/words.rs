@@ -330,9 +330,9 @@ pub const NO_POINT: &str = "bod ešte nemá";
 /// While nothing is on the way of any group.
 pub const NO_PLUGINS: &str = "Tento mixér nemá v ceste zvuku žiadny plugin.";
 
-/// What comes of a sound that is `off` LU from what the plug-in learned from.
-fn aside(kind: Kind, off: f64) -> &'static str {
-    let is_weak = off < 0.0;
+/// What comes of a sound that is weaker, or stronger, than the one the plug-in
+/// learned from.
+fn aside(kind: Kind, is_weak: bool) -> &'static str {
     match kind {
         Kind::Equaliser => "tvar ostáva, na silu reaguje málo",
         Kind::Sibilants => "môže zasahovať inak, než má",
@@ -377,8 +377,9 @@ pub fn learned(
         None => (true, format!("{from} Teraz sem nič nejde.")),
         Some(off) if off.abs() <= NEAR => (true, format!("{from} Vstup sedí.")),
         Some(off) => {
-            let how = if off < 0.0 { "slabší" } else { "silnejší" };
-            let (by, aside) = (number(off.abs()), aside(kind, off));
+            let is_weak = off.is_sign_negative();
+            let how = if is_weak { "slabší" } else { "silnejší" };
+            let (by, aside) = (number(off.abs()), aside(kind, is_weak));
             (
                 false,
                 format!("{from} Vstup je teraz o {by} dB {how}: {aside}."),
@@ -769,12 +770,14 @@ mod tests {
         // Each kind has its own word for a sound that is too weak or too strong.
         let mut said: Vec<_> = [Kind::Compressor, Kind::Limiter]
             .into_iter()
-            .flat_map(|kind| [aside(kind, -3.0), aside(kind, 3.0)])
+            .flat_map(|kind| [aside(kind, true), aside(kind, false)])
             .collect();
-        said.extend([Kind::Equaliser, Kind::Sibilants, Kind::Other].map(|it| aside(it, 3.0)));
+        said.extend([Kind::Equaliser, Kind::Sibilants, Kind::Other].map(|it| aside(it, false)));
         said.sort_unstable();
         said.dedup();
         assert_eq!(said.len(), 7);
+        assert_eq!(super::kind(Kind::Compressor), "Kompresor");
+        assert_eq!(super::kind(Kind::Sibilants), "Sykavky");
     }
 
     #[test]

@@ -5,9 +5,9 @@ use sx_host::Knob;
 
 /// It is looked at so many times a second.
 pub const LOOKS: u32 = 2;
-/// Its settings are others and have not moved for so many looks: it is done.
-/// They all change at once.
-const STILL: u32 = 2 * LOOKS;
+/// Its settings are others and have not moved for so many looks, two seconds: it
+/// is done. They all change at once.
+const STILL: u32 = 4;
 
 /// One plug-in that learns.
 pub struct Lesson {
@@ -164,6 +164,8 @@ mod tests {
         assert_eq!(looks(&moves), Some(4 + still));
         // It is off by itself, whatever it has changed.
         assert_eq!(looks(&[begins, knobs(0.0, 0.2, 0.5)]), Some(2));
+        // From the middle on a switch is on.
+        assert_eq!(looks(&[knobs(0.5, 0.2, 0.5)]), None);
     }
 
     #[test]
