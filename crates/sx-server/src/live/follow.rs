@@ -375,7 +375,7 @@ async fn listen(live: &Live, port: u16) -> Result<std::convert::Infallible, Ende
             Some(given) = given.recv() => faders.give(&mut script, given).await?,
             _ = pace.tick() => {
                 let leads = !live.is_asked();
-                live.engine.tell_live(Some(LiveView { leads }));
+                live.engine.tell_live(Some(LiveView { leads, gone: false }));
                 faders.stand_in();
                 if faders.asked.front().is_some_and(|(since, _)| since.elapsed() >= SILENT) {
                     return Err(Ended::Silent);
