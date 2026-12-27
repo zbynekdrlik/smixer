@@ -276,6 +276,7 @@ async fn listen(live: &Live, port: u16) -> Result<std::convert::Infallible, Ende
         followed,
         theirs,
         given: None,
+        taken: None,
     };
     let (give, mut given) = mpsc::unbounded_channel::<Given>();
     let has = faders.theirs.iter().map(|value| !value.is_null()).collect();
@@ -292,7 +293,7 @@ async fn listen(live: &Live, port: u16) -> Result<std::convert::Infallible, Ende
     // Since when Live owes an answer to what it was given.
     let mut owes: Option<Instant> = None;
     // The same for what pages asked, the oldest first.
-    let mut asked = VecDeque::<(Instant, Answer)>::new();
+    let mut asked = VecDeque::<(Instant, Given)>::new();
     loop {
         tokio::select! {
             // Before anything is written, what was heard counts.
@@ -306,9 +307,13 @@ async fn listen(live: &Live, port: u16) -> Result<std::convert::Infallible, Ende
                     }
                     if message["uuid"] != PAGE {
                         owes = None;
-                    } else if let Some((_, answer)) = asked.pop_front() {
+                    } else if let Some((_, given)) = asked.pop_front() {
+                        let done = refused.first().map_or(Ok(()), |why| Err((*why).to_owned()));
+                        if done.is_ok() {
+                            faders.take(given.nth, given.value).await;
+                        }
                         // The page may be gone.
-                        let _ = answer.send(refused.first().map_or(Ok(()), |why| Err((*why).into())));
+                        let _ = given.answer.send(done);
                     }
                 }
                 if message["event"] != "values" {
@@ -332,16 +337,16 @@ async fn listen(live: &Live, port: u16) -> Result<std::convert::Infallible, Ende
                     faders.tell_all().await;
                 }
             }
-            Some(Given { by, nth, value, answer }) = given.recv() => {
+            Some(given) = given.recv() => {
                 if live.is_asked() {
                     // Since it was asked the hub came here, and Live goes with us.
-                    let _ = answer.send(Err("smixer leads again just now: once more".into()));
+                    let _ = given.answer.send(Err("smixer leads again just now: once more".into()));
                     continue;
                 }
-                let it = &followed[nth];
+                let (it, by, value) = (&followed[given.nth], &given.by, &given.value);
                 tracing::info!(by, target = it.target, %value, "a page moves a fader of Live");
-                let ask = json!({ "uuid": PAGE, "commands": [it.set(&value)] }).to_string();
-                asked.push_back((Instant::now(), answer));
+                let ask = json!({ "uuid": PAGE, "commands": [it.set(value)] }).to_string();
+                asked.push_back((Instant::now(), given));
                 let sent = timeout(SILENT, script.send(Message::text(ask))).await;
                 sent.map_err(|_| Ended::Silent)??;
             }
@@ -388,16 +393,33 @@ struct Faders<'a> {
     theirs: Vec<Value>,
     /// What Live was given last, while smixer leads.
     given: Option<Vec<Value>>,
+    /// What Live took from a page last, and has not told yet.
+    taken: Option<(usize, Value)>,
 }
 
 impl Faders<'_> {
     /// Live says a value.
     async fn hear(&mut self, nth: usize, value: &Value) {
         self.theirs[nth] = value.clone();
+        // Live tells what it took from a page too, with fewer digits.
+        let taken = self.taken.take_if(|(of, _)| *of == nth);
+        if taken.is_some_and(|(_, taken)| !is_another(&taken, value)) {
+            return;
+        }
         let given = self.given.as_ref().map(|given| &given[nth]);
         if counts_here(given, self.live.is_asked(), value) {
             self.tell(nth).await;
         }
+    }
+
+    /// Live took a value from a page: the page hears of it when it is so here too.
+    async fn take(&mut self, nth: usize, value: Value) {
+        // It may have been told already.
+        if is_another(&self.theirs[nth], &value) {
+            self.hear(nth, &value).await;
+            self.taken = Some((nth, value));
+        }
+        self.live.engine.stand_in(|state| self.show(state));
     }
 
     /// Has `state` say what Live says: what the faders are as long as nobody

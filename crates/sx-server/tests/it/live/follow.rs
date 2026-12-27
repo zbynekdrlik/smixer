@@ -498,9 +498,18 @@ fn a_page_moves_the_faders_of_live_while_live_leads() {
     asked(&engine, &done);
     page.hears_of(LEADS);
 
+    // The page has its answer once the engine has done it too, also before Live
+    // tells it as every change; that is nothing new then.
     page.ask(1, fader(-10.0));
-    live.takes(&[(HAND_VOLUME, "value", json!(0.6))]);
+    let given = live.given();
+    assert_eq!(given, [(HAND_VOLUME.into(), "value".into(), json!(0.6))]);
+    live.say(&json!({ "event": "result", "uuid": live.1, "data": [{ "ok": true }] }));
+    page.sees(|state| state.strips["hand-1"].fader_db == -10.0);
     assert_eq!(page.answer(1), None);
+    live.tell(&json!([{ "key": format!("{HAND_VOLUME}.value"), "value": 0.6_f32 }]));
+    live.settled();
+    done.push(fader(-10.0));
+    asked(&engine, &done);
     page.ask(2, pan(0.5));
     page.ask(3, mute(true));
     live.takes(&[(HAND_PAN, "value", json!(0.5))]);
@@ -508,15 +517,7 @@ fn a_page_moves_the_faders_of_live_while_live_leads() {
     assert_eq!((page.answer(2), page.answer(3)), (None, None));
     // The engine went with it, and heard nothing of the page itself.
     done.extend([pan(0.5), mute(true)]);
-    until("the engine is asked", || {
-        (asked_by_live(&engine).len() > done.len()).then_some(())
-    });
-    let mut by_live = asked_by_live(&engine);
-    let Command::Fader { db, .. } = by_live.remove(3) else {
-        panic!("no fader: {by_live:?}");
-    };
-    assert!((db + 10.0).abs() < 0.01, "{db}");
-    assert_eq!(by_live, done);
+    asked(&engine, &done);
     assert!(engine.asked().iter().all(|(by, _)| by == "Live"));
 
     // What it does not take, the page is told.
