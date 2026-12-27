@@ -301,6 +301,9 @@ mod tests {
         assert_eq!(left(&state), [true; 4]);
         set(&mut state, -3.2, false, "radio");
         assert_eq!(left(&state), [false, false, false, true]);
+        // As much as is shown as another number.
+        set(&mut state, SAME_DB, false, "cable");
+        assert!(!is_left(&desk, &state, &fader(&strip(), 0.0)));
         // The strip is gone: the mixer says so.
         assert!(is_left(&desk, &State::default(), &ours[0]));
     }
