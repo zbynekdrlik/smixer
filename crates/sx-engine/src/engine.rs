@@ -456,7 +456,6 @@ impl Engine {
             insert.restart();
         }
         self.limiter.restart();
-        self.couple.restart();
     }
 
     /// Goes to the time `start` of the next block. `given` says whether that

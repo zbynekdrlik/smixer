@@ -1135,21 +1135,30 @@ fn two_sources_are_handed_over_as_they_come_in() {
         .map(|(number, it)| (*number, it.last().unwrap()[1]));
     assert_eq!(ends.collect::<Vec<_>>(), [(0, 0.375), (next, 0.125)]);
 
-    // Nobody takes it for longer than it holds: it says that something is
-    // missing, once there is room again, and the stream goes on.
+    // Nobody takes it for longer than it holds: the same is missing in both, and
+    // the stream goes on.
     rig.run(rig.at + 2 * u64::from(RATE) + 9_600, &sound);
     let held = compared(&mut pair);
     assert_eq!(held.len(), 1);
     let (last, _) = *rig.sounds().last().unwrap();
     assert!(last + 1_000 > rig.at, "the stream goes on");
+    // So it is when the time jumps.
+    for jump in [0, 10 * u64::from(RATE)] {
+        rig.at += jump;
+        let from = rig.at;
+        rig.run(from + 128, &sound);
+        let after = (from..rig.at).map(|at| [step(at) as f32, 0.125]).collect();
+        assert_eq!(compared(&mut pair), [(0, after)]);
+    }
+    // One that begins while there is no room is told of once there is.
+    rig.run(rig.at + 2 * u64::from(RATE) + 9_600, &sound);
+    let last = rig.control.compare(Some([&voice, &radio])).unwrap();
     rig.run(rig.at + 128, &sound);
-    let after = compared(&mut pair);
-    assert_eq!((after.len(), after[0].0), (1, next));
-    // So it does when the time jumps.
-    rig.at += 10 * u64::from(RATE);
-    rig.run(rig.at + 128, &sound);
-    let after = compared(&mut pair);
-    assert_eq!((after.len(), after[0].0), (1, next));
+    assert_eq!(compared(&mut pair).len(), 1);
+    let from = rig.at;
+    rig.run(from + 128, &sound);
+    let after = (from..rig.at).map(|at| [0.125, step(at) as f32]).collect();
+    assert_eq!(compared(&mut pair), [(last, after)]);
 
     rig.control.compare(None).unwrap();
     rig.run(rig.at + 128, &sound);

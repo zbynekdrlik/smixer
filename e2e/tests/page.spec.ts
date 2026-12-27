@@ -660,14 +660,14 @@ test('how late a source arrives is measured against another one that hears the s
 
   await against.click();
   await expect(said).toContainText(
-    'o 169.0 ms skôr než do MODERATOR: wi-fi. Meškanie 30.0 ms je teda nastavené správne.',
+    'o 169.0 ms skôr než do MODERATOR: wi-fi, a tak sú aj nastavené (MODERATOR: wi-fi 199.0 ms, tento zdroj 30.0 ms).',
     { timeout: 60_000 },
   );
   const take = page.getByRole('button', { name: /^TAKE/ });
   await expect(take).toBeHidden();
   await late.fill('100');
   await late.press('Enter');
-  await expect(said).toContainText('Meškanie má teda byť 30.0 ms, nastavené je 100.0 ms.');
+  await expect(said).toContainText('tento zdroj má mať 30.0 ms; nastavené je 100.0 ms.');
   const wide = () => page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
   expect(await wide()).toBeLessThanOrEqual(0);
   await take.click();

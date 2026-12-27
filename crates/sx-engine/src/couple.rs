@@ -18,8 +18,8 @@ pub(crate) struct Compared {
 /// The sound thread's side.
 pub(crate) struct Couple {
     of: Option<Compared>,
-    /// Whether the next frame follows the last one that was handed over.
-    follows: bool,
+    /// The other thread has not been told of it yet.
+    begins: bool,
     /// The two sources of this block, each as one side.
     sides: [Vec<f32>; 2],
     sound: Producer<f32>,
@@ -30,7 +30,7 @@ impl Couple {
         let (to, sound) = RingBuffer::new(rate as usize * RING_MS / 1000 * 2);
         let couple = Self {
             of: None,
-            follows: false,
+            begins: false,
             sides: [vec![0.0; block], vec![0.0; block]],
             sound: to,
         };
@@ -39,14 +39,8 @@ impl Couple {
 
     pub fn turn(&mut self, of: Option<Compared>) {
         if self.of != of {
-            self.of = of;
-            self.restart();
+            (self.of, self.begins) = (of, true);
         }
-    }
-
-    /// The next frame has nothing to do with the last one.
-    pub fn restart(&mut self) {
-        self.follows = false;
     }
 
     /// The sound of the source `place` in this block, as it came.
@@ -62,21 +56,21 @@ impl Couple {
         }
     }
 
-    /// Hands both over to the other thread. When that one is behind it begins
-    /// anew with what comes after the gap, and nobody else hears of it.
+    /// Hands both over to the other thread. What does not fit because that one is
+    /// behind is missing in both, as is what the time jumps over: what comes
+    /// after it lies as far apart as before.
     pub fn give(&mut self, frames: usize) {
         let Some(of) = self.of else {
             return;
         };
-        let begins = (!self.follows).then_some([f32::NAN, of.number as f32]);
+        let begins = self.begins.then_some([f32::NAN, of.number as f32]);
         let wanted = 2 * (frames + begins.iter().len());
-        self.follows = false;
         if let Ok(room) = self.sound.write_chunk_uninit(wanted) {
             let [first, second] = &self.sides;
             let both = first.iter().zip(second).take(frames);
             let both = both.map(|(first, second)| [*first, *second]);
             room.fill_from_iter(begins.into_iter().chain(both).flatten());
-            self.follows = true;
+            self.begins = false;
         }
     }
 }
@@ -84,8 +78,7 @@ impl Couple {
 /// What [`Pair::take`] gives.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Heard {
-    /// What comes now belongs to the comparison with this number, and does not
-    /// follow what was before.
+    /// What comes now belongs to the comparison with this number.
     Begins(u32),
     /// A sample of the first source and the one the second had just then.
     Frame([f32; 2]),

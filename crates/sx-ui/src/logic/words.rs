@@ -293,13 +293,22 @@ pub fn lag(told: &Compared) -> String {
         };
         format!("To isté sem prichádza o {by} ms {how} než do {name}")
     };
-    let right = number(found.right_ms);
-    if found.is_set() {
-        format!("{comes}. Meškanie {right} ms je teda nastavené správne.")
-    } else {
-        let set = number(found.set_ms);
-        format!("{comes}. Meškanie má teda byť {right} ms, nastavené je {set} ms.")
+    if found.agree == 0 {
+        return format!("{comes}, ale potom sa to prestalo zhodovať. Zmeraj to ešte raz.");
     }
+    let [after, right, set] = [found.after_ms, found.right_ms, found.set_ms].map(number);
+    let mut said = if found.is_set() {
+        format!("{comes}, a tak sú aj nastavené ({name} {after} ms, tento zdroj {right} ms).")
+    } else {
+        format!(
+            "{comes}. Ak je {after} ms pre {name} správne, tento zdroj má mať {right} ms; \
+             nastavené je {set} ms."
+        )
+    };
+    if !told.is_over {
+        said += &format!(" Ešte to overujem: zhodli sa {} z 5 úsekov.", found.agree);
+    }
+    said
 }
 
 /// What an insert does and why it is there. `key` are the names of the groups
@@ -722,7 +731,7 @@ mod tests {
 
     #[test]
     fn what_was_measured_is_said_beside_what_is_set() {
-        let told = |found: Option<(f64, f64, f64)>, is_over| {
+        let told = |found: Option<(f64, f64, f64)>, agree, is_over| {
             lag(&Compared {
                 after: SourceId {
                     strip: "voice".into(),
@@ -733,28 +742,35 @@ mod tests {
                 is_over,
                 found: found.map(|(later_ms, right_ms, set_ms)| Found {
                     later_ms,
+                    after_ms: right_ms - later_ms,
                     right_ms,
                     set_ms,
+                    agree,
                 }),
             })
         };
-        assert!(told(None, false).starts_with("Počúvam tento zdroj aj VOICE, 9 s."));
-        assert!(told(None, true).starts_with("Za dve minúty sa nenašlo nič"));
-        for is_over in [false, true] {
-            assert_eq!(
-                told(Some((5.4, 205.4, 0.0)), is_over),
-                "To isté sem prichádza o 5.4 ms neskôr než do VOICE. Meškanie má teda byť \
-                 205.4 ms, nastavené je 0.0 ms."
-            );
-        }
+        assert!(told(None, 0, false).starts_with("Počúvam tento zdroj aj VOICE, 9 s."));
+        assert!(told(None, 0, true).starts_with("Za dve minúty sa nenašlo nič"));
+        let right = "To isté sem prichádza o 5.4 ms neskôr než do VOICE. Ak je 200.0 ms pre VOICE \
+                     správne, tento zdroj má mať 205.4 ms; nastavené je 0.0 ms.";
+        let found = Some((5.4, 205.4, 0.0));
+        assert_eq!(told(found, 5, true), right);
         assert_eq!(
-            told(Some((-5.4, 24.6, 24.6)), true),
-            "To isté sem prichádza o 5.4 ms skôr než do VOICE. Meškanie 24.6 ms je teda nastavené \
-             správne."
+            told(found, 3, false),
+            format!("{right} Ešte to overujem: zhodli sa 3 z 5 úsekov.")
         );
-        assert!(
-            told(Some((-0.04, 0.0, 1.0)), true).starts_with("To isté sem prichádza naraz s VOICE.")
+        assert_eq!(
+            told(found, 0, true),
+            "To isté sem prichádza o 5.4 ms neskôr než do VOICE, ale potom sa to prestalo \
+             zhodovať. Zmeraj to ešte raz."
         );
+        assert_eq!(
+            told(Some((-5.4, 24.6, 24.6)), 5, true),
+            "To isté sem prichádza o 5.4 ms skôr než do VOICE, a tak sú aj nastavené (VOICE 30.0 \
+             ms, tento zdroj 24.6 ms)."
+        );
+        let same = told(Some((-0.04, 0.0, 1.0)), 5, true);
+        assert!(same.starts_with("To isté sem prichádza naraz s VOICE."));
     }
 
     #[test]

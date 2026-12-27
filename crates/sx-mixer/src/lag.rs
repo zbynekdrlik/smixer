@@ -23,42 +23,55 @@ const LOOK: Duration = Duration::from_millis(100);
 /// So long two sources are compared: long enough for a song's beginning or a few
 /// sentences.
 const COMPARES: Duration = Duration::from_secs(120);
+/// When all of the last opinions agree nothing more has to be heard.
+const SURE: u32 = 5;
 
 /// Two sources that are compared, or were.
 pub(crate) struct Lag {
     /// Of the comparison ([`Heard::Begins`]).
     pub number: u32,
+    /// What the network adds to the way of `of` more than to that of `after`, in
+    /// milliseconds, as it was when the comparison began.
+    pub longer_ms: f64,
     until: Instant,
     pub told: LagStatus,
 }
 
 impl Lag {
-    pub fn new(number: u32, of: SourceId, after: SourceId, now: Instant) -> Self {
-        tracing::info!(?of, ?after, "two sources are compared");
+    pub fn new(number: u32, of: SourceId, after: SourceId, longer_ms: f64, now: Instant) -> Self {
+        tracing::info!(?of, ?after, longer_ms, "two sources are compared");
         Self {
             number,
+            longer_ms,
             until: now + COMPARES,
             told: LagStatus {
                 of,
                 after,
                 seconds: 0,
                 later_ms: None,
+                agree: 0,
                 is_over: false,
             },
         }
     }
 
-    /// Takes what was found until now, and is over after its time.
+    /// Takes what was found until now, and is over once that is sure or its time
+    /// is. What was found last stays, also when it does not hold any more.
     pub fn hear(&mut self, found: Found, now: Instant) {
         let told = &mut self.told;
-        told.is_over = now >= self.until;
-        if let Some(ms) = found.later_ms
-            && (told.later_ms.is_none() || told.is_over)
-        {
-            let (of, after) = (&told.of, &told.after);
-            tracing::info!(?of, ?after, ms, "it hears the same so much later");
+        (told.seconds, told.agree) = (found.seconds, found.agree);
+        told.is_over = now >= self.until || found.agree >= SURE;
+        let is_first = told.later_ms.is_none();
+        if let Some(ms) = found.later_ms {
+            // What the network adds is not later where it comes from.
+            told.later_ms = Some(ms - self.longer_ms);
         }
-        (told.seconds, told.later_ms) = (found.seconds, found.later_ms);
+        if let Some(ms) = told.later_ms
+            && (is_first || told.is_over)
+        {
+            let (of, after, agree) = (&told.of, &told.after, told.agree);
+            tracing::info!(?of, ?after, ms, agree, "it hears the same so much later");
+        }
     }
 }
 
@@ -67,8 +80,11 @@ impl Lag {
 pub(crate) struct Found {
     /// So long both were listened to.
     pub seconds: u32,
-    /// So much later the second source hears it; nothing until that is known.
+    /// So much later the second source hears it, as it comes in; nothing while
+    /// that is not known.
     pub later_ms: Option<f64>,
+    /// So many of the last opinions agree on it.
+    pub agree: u32,
 }
 
 /// The thread that compares. Dropped, it ends.
@@ -98,6 +114,10 @@ impl Compares {
         })
     }
 
+    pub fn goes_on(&self) -> bool {
+        self.thread.as_ref().is_some_and(|it| !it.is_finished())
+    }
+
     /// What the comparison with this number has found until now.
     pub fn found(&self, number: u32) -> Found {
         let (of, found) = *lock(&self.found);
@@ -125,7 +145,7 @@ fn lock(found: &Mutex<(u32, Found)>) -> MutexGuard<'_, (u32, Found)> {
 fn run(mut pair: Pair, found: &Mutex<(u32, Found)>, end: &AtomicBool) {
     let mut comparison = None;
     while !end.load(Ordering::Relaxed) {
-        // It begins anew with each number, and after a gap.
+        // It begins anew with each number.
         let mut pieces = vec![(None, Vec::new())];
         pair.take(|heard| match heard {
             Heard::Begins(number) => pieces.push((Some(number), Vec::new())),
@@ -187,6 +207,7 @@ impl Comparison {
         Ok(Found {
             seconds: (self.frames / u64::from(RATE)) as u32,
             later_ms: offset.map(|it| it.frames as f64 * 1_000.0 / f64::from(RATE)),
+            agree: offset.map_or(0, |it| it.agree as u32),
         })
     }
 }
@@ -224,6 +245,7 @@ mod tests {
             assert_eq!(listen(&mut comparison, 10, second).later_ms, None);
             let found = listen(&mut Comparison::new(96_000).unwrap(), 22, second);
             assert_eq!(found.seconds, 21, "the converter keeps a little");
+            assert_eq!(found.agree, 3);
             let later = found.later_ms.unwrap();
             let wanted = frames as f64 / 96.0;
             assert!((later - wanted).abs() < 0.03, "{later}, not {wanted}");
@@ -231,29 +253,52 @@ mod tests {
     }
 
     #[test]
-    fn a_comparison_tells_what_it_has_found_and_ends_after_two_minutes() {
+    fn a_comparison_tells_what_it_has_found_and_ends_when_that_is_sure() {
         let source = |strip: &str| SourceId {
             strip: strip.into(),
             source: "cable".into(),
         };
         let now = Instant::now();
-        let mut lag = Lag::new(3, source("hall"), source("voice"), now);
-        let mut hear = |seconds: u32, later_ms| {
+        // The network keeps the hall's sound a quarter of a millisecond longer.
+        let begin = || Lag::new(3, source("hall"), source("voice"), 0.25, now);
+        let hear = |lag: &mut Lag, seconds: u32, later_ms, agree| {
             let at = now + Duration::from_secs(seconds.into());
-            lag.hear(Found { seconds, later_ms }, at);
-            let told = &lag.told;
-            assert_eq!((told.seconds, told.later_ms), (seconds, later_ms));
-            told.is_over
+            let found = Found {
+                seconds,
+                later_ms,
+                agree,
+            };
+            lag.hear(found, at);
+            assert_eq!((lag.told.seconds, lag.told.agree), (seconds, agree));
+            (lag.told.later_ms, lag.told.is_over)
         };
-        assert!(!hear(5, None));
-        assert!(!hear(20, Some(5.4)));
-        // What was found may turn out to be nothing.
-        assert!(!hear(119, None));
-        assert!(hear(120, Some(5.5)));
+        let mut lag = begin();
+        assert_eq!(hear(&mut lag, 5, None, 0), (None, false));
+        assert_eq!(hear(&mut lag, 20, Some(5.5), 3), (Some(5.25), false));
+        // It may not hold any more, and is told all the same.
+        assert_eq!(hear(&mut lag, 119, None, 0), (Some(5.25), false));
+        assert_eq!(hear(&mut lag, 120, None, 0), (Some(5.25), true));
+        let mut lag = begin();
+        assert_eq!(hear(&mut lag, 30, Some(5.5), 4), (Some(5.25), false));
+        assert_eq!(hear(&mut lag, 31, Some(5.75), 5), (Some(5.5), true));
         assert_eq!(
             (lag.told.of, lag.told.after),
             (source("hall"), source("voice"))
         );
+    }
+
+    #[test]
+    fn what_is_missing_in_both_changes_nothing() {
+        let mut comparison = Comparison::new(96_000).unwrap();
+        let mut found = Found::default();
+        for tenth in 0..300_i64 {
+            // After each second a tenth of one is missing.
+            let at = tenth * 9_600 + tenth / 10 * 9_600;
+            let both = (at..at + 9_600).flat_map(|at| [noise(at), noise(at - 518)]);
+            found = comparison.take(&both.collect::<Vec<_>>()).unwrap();
+        }
+        assert!((found.later_ms.unwrap() - 518.0 / 96.0).abs() < 0.03);
+        assert_eq!(found.agree, 5);
     }
 
     #[test]

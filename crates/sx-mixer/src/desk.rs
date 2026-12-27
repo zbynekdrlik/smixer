@@ -13,8 +13,8 @@ use sx_dante::device;
 use sx_engine::{Auto, Loud, state_for};
 use sx_proto::{
     Change, Command, DanteStatus, Desk, DeviceState, Fader, FromEngine, InsertId, InsertValues,
-    Learned, LessonState, Listen, Place, PluginId, Receiving, Sending, SoundValues, SpectrumValues,
-    State, Status, StreamValues, StripValues, Tuning, TuningStatus, Values, level,
+    Learned, LessonState, Listen, Place, PluginId, Receiving, Sending, SoundValues, SourceId,
+    SpectrumValues, State, Status, StreamValues, StripValues, Tuning, TuningStatus, Values, level,
 };
 
 use crate::hand::{Hand, Wanted};
@@ -538,11 +538,7 @@ impl Mixer {
                 return Ok(true);
             }
             Command::FindLag { of, after } => {
-                let number = running
-                    .control
-                    .compare(Some([&after, &of]))
-                    .map_err(|error| error.to_string())?;
-                self.lag = Some(Lag::new(number, of, after, Instant::now()));
+                self.lag = Some(compare(running, of, after)?);
                 self.tell_status(Instant::now());
                 return Ok(true);
             }
@@ -1250,8 +1246,24 @@ impl Mixer {
         let Some(lag) = self.lag.as_mut().filter(|lag| !lag.told.is_over) else {
             return;
         };
-        let found = running.found(lag.number, &lag.told.of, &lag.told.after);
-        lag.hear(found, now);
+        let (of, after) = (&lag.told.of, &lag.told.after);
+        let longer = running.control.longer_ms([after, of]);
+        if longer.is_ok_and(|ms| ms.total_cmp(&lag.longer_ms).is_ne()) {
+            // Half of what was heard came the one way and half the other.
+            match compare(running, of.clone(), after.clone()) {
+                Ok(again) => *lag = again,
+                Err(error) => tracing::error!(error, "the comparison does not begin anew"),
+            }
+            return;
+        }
+        match running.found(lag.number) {
+            Ok(found) => lag.hear(found, now),
+            Err(error) => {
+                tracing::error!(error, "two sources cannot be compared any more");
+                self.lag = None;
+                return;
+            }
+        }
         if lag.told.is_over
             && let Err(error) = running.control.compare(None)
         {
@@ -1494,6 +1506,18 @@ fn spectra(running: &Running) -> Vec<SpectrumValues> {
         SpectrumValues { of, before, behind }
     });
     spectra.collect()
+}
+
+/// Begins to compare two sources.
+fn compare(running: &mut Running, of: SourceId, after: SourceId) -> Result<Lag, String> {
+    let sources = [&after, &of];
+    let number = running.control.compare(Some(sources));
+    let number = number.map_err(|error| error.to_string())?;
+    let longer_ms = running.control.longer_ms(sources);
+    let longer_ms = longer_ms.map_err(|error| error.to_string())?;
+    // Without a thread that compares nobody has to wait for it.
+    running.found(number)?;
+    Ok(Lag::new(number, of, after, longer_ms, Instant::now()))
 }
 
 fn dante(status: device::Status) -> DanteStatus {

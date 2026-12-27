@@ -3,9 +3,9 @@
 
 use sx_proto::{Command, Desk, LATE_MS, SourceId, State, Status, StripView};
 
-/// Later or earlier by less than this, in milliseconds, is the same: it is what
-/// the lateness is set in.
-const STEP_MS: f64 = 0.1;
+/// The lateness is set in so many steps a millisecond. Later or earlier by less
+/// is the same.
+const STEPS: f64 = 10.0;
 
 /// Another source that may hear the same.
 #[derive(Clone, Debug, PartialEq)]
@@ -71,23 +71,30 @@ pub struct Compared {
 pub struct Found {
     /// It hears the same so much later than the other one.
     pub later_ms: f64,
-    /// So late it arrives, if the other one is as late as is set.
+    /// So late the other one is set.
+    pub after_ms: f64,
+    /// So late this one arrives, if the other one is set right.
     pub right_ms: f64,
     /// As it is set.
     pub set_ms: f64,
+    /// So many of the last five pieces agree on it; none when it does not hold
+    /// any more.
+    pub agree: u32,
 }
 
 impl Found {
     /// Whether it is set as it was found.
     #[must_use]
     pub fn is_set(&self) -> bool {
-        (self.right_ms - self.set_ms).abs() < STEP_MS / 2.0
+        (self.right_ms - self.set_ms).abs() < 0.5 / STEPS
     }
 
-    /// What sets it so; nothing when it is so already, or cannot be.
+    /// What sets it so; nothing when it is so already, cannot be, or does not
+    /// hold.
     #[must_use]
     pub fn take(&self, of: &SourceId) -> Option<Command> {
-        let can = (LATE_MS.0..=LATE_MS.1).contains(&self.right_ms) && !self.is_set();
+        let can = (LATE_MS.0..=LATE_MS.1).contains(&self.right_ms);
+        let can = can && self.agree > 0 && !self.is_set();
         can.then(|| Command::Late {
             strip: of.strip.clone(),
             source: of.source.clone(),
@@ -109,8 +116,10 @@ pub fn compared(desk: &Desk, state: &State, status: &Status, of: &SourceId) -> O
         is_over: lag.is_over,
         found: lag.later_ms.map(|later_ms| Found {
             later_ms,
-            right_ms: ((after_ms + later_ms) / STEP_MS).round() * STEP_MS,
+            after_ms,
+            right_ms: ((after_ms + later_ms) * STEPS).round() / STEPS,
             set_ms,
+            agree: lag.agree,
         }),
     })
 }
@@ -198,6 +207,7 @@ mod tests {
             after,
             seconds: 18,
             later_ms,
+            agree: 4,
             is_over: true,
         };
         Status {
@@ -218,8 +228,12 @@ mod tests {
         assert_eq!((&told.after, &*told.name), (&radio, "VOICE: RADIO"));
         assert_eq!((told.seconds, told.is_over), (18, true));
         let found = told.found.unwrap();
-        assert!((found.right_ms - 205.4).abs() < 1e-9, "{found:?}");
-        assert_eq!((found.later_ms, found.set_ms), (5.44, 0.0));
+        // Just as somebody would type it.
+        assert_eq!((found.right_ms, found.set_ms), (205.4, 0.0));
+        assert_eq!(
+            (found.later_ms, found.after_ms, found.agree),
+            (5.44, 200.0, 4)
+        );
         assert_eq!(of(&state, None).found, None);
         // Of a source that was not compared nothing is told.
         let status = status(hall.clone(), radio.clone(), Some(1.0));
@@ -234,17 +248,24 @@ mod tests {
         };
         sources.insert("radio".into(), late);
         let found = of(&other, Some(-20.0)).found.unwrap();
-        assert!((found.right_ms - 80.0).abs() < 1e-9, "{found:?}");
+        assert_eq!((found.after_ms, found.right_ms), (100.0, 80.0));
     }
 
     #[test]
     fn what_was_found_can_be_taken_unless_it_is_set_already() {
         let hall = id("hall", "mic");
+        let found = Found {
+            later_ms: 1.0,
+            after_ms: 0.0,
+            right_ms: 205.4,
+            set_ms: 0.0,
+            agree: 3,
+        };
         let take = |right_ms, set_ms| {
             let found = Found {
-                later_ms: 1.0,
                 right_ms,
                 set_ms,
+                ..found
             };
             found.take(&hall)
         };
@@ -261,5 +282,7 @@ mod tests {
         assert_eq!(take(LATE_MS.1, 0.0), late(LATE_MS.1));
         assert_eq!(take(LATE_MS.1 + 0.1, 0.0), None);
         assert_eq!(take(LATE_MS.0 - 0.1, 0.0), None);
+        let gone = Found { agree: 0, ..found };
+        assert_eq!(gone.take(&hall), None, "it does not hold any more");
     }
 }

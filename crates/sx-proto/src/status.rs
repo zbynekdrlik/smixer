@@ -70,6 +70,10 @@ pub struct LagStatus {
     /// Nothing until it is known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub later_ms: Option<f64>,
+    /// So many of the last five pieces that told anything agree on it; none when
+    /// it was found before and does not hold any more.
+    #[serde(default)]
+    pub agree: u32,
     /// Nobody listens any more.
     #[serde(default)]
     pub is_over: bool,

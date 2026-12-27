@@ -181,17 +181,11 @@ impl Running {
         }
     }
 
-    /// What the comparison `number` found: how much later `of` hears what
-    /// `after` does, where they come from. What the network adds to the way of
-    /// one of them is not in it.
-    pub fn found(&self, number: u32, of: &SourceId, after: &SourceId) -> Found {
-        let compares = self.compares.as_ref();
-        let found = compares.map(|it| it.found(number)).unwrap_or_default();
-        let longer_ms = self.control.longer_ms([after, of]).unwrap_or_default();
-        Found {
-            later_ms: found.later_ms.map(|ms| ms - longer_ms),
-            ..found
-        }
+    /// What the comparison `number` found; an error when nothing compares here.
+    pub fn found(&self, number: u32) -> Result<Found, String> {
+        let compares = self.compares.as_ref().filter(|it| it.goes_on());
+        let found = compares.map(|it| it.found(number));
+        found.ok_or_else(|| "the thread that compares sources does not run".into())
     }
 
     /// Writes down what was lost since the last `status`, and tells the network.

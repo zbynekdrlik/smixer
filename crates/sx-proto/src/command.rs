@@ -99,7 +99,7 @@ pub enum Command {
     },
     /// Finds out how much later the source `of` hears what `after` does
     /// ([`crate::LagStatus`]). There is one such comparison at a time, and it ends
-    /// after two minutes by itself.
+    /// by itself: once the answer is sure, or after two minutes.
     FindLag {
         of: SourceId,
         after: SourceId,
