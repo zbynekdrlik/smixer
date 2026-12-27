@@ -27,6 +27,8 @@ use crate::regular::Regular;
 const AGAIN: Duration = Duration::from_millis(500);
 /// The engine tells values 15 times a second: after this it is not there.
 const SILENT: Duration = Duration::from_secs(5);
+/// From this loudness on something is heard, in LUFS, as fohmixer has it.
+const SOUNDS: f32 = -45.0;
 /// How long an engine that was started may take before it is started again.
 const STARTING: Duration = Duration::from_secs(20);
 /// How long an answer may take: a plug-in's window takes seconds to open.
@@ -160,6 +162,20 @@ impl Engine {
         let (when, values) = told.values.as_ref()?;
         let loud = values.stream.sound.loud.short_term;
         loud.filter(|_| now.saturating_duration_since(*when) < SILENT)
+    }
+
+    /// Whether something is heard now in one of these strips, muted or not, or
+    /// may be: of what is not told nobody knows.
+    pub fn sounds(&self, strips: &[String], now: Instant) -> bool {
+        let told = lock(&self.told);
+        let (Some(desk), Some((when, values))) = (&told.desk, &told.values) else {
+            return !strips.is_empty();
+        };
+        let is_old = now.saturating_duration_since(*when) >= SILENT;
+        let there = desk.strips.iter().zip(&values.strips);
+        let mut asked = there.filter(|(strip, _)| strips.contains(&strip.id));
+        (is_old && !strips.is_empty())
+            || asked.any(|(_, it)| it.sound.input.momentary.is_some_and(|loud| loud >= SOUNDS))
     }
 
     /// The mixer as it is, or was last.
@@ -555,6 +571,43 @@ mod tests {
             (at(0), at(4_999), at(5_000)),
             (Some(-26.0), Some(-26.0), None)
         );
+    }
+
+    #[test]
+    fn a_strip_sounds_until_it_is_known_that_it_does_not() {
+        let engine = Engine::new(Vec::new(), None);
+        let now = Instant::now();
+        let asked = |ids: &[&str], ms| {
+            let ids: Vec<_> = ids.iter().map(|id| (*id).to_owned()).collect();
+            engine.sounds(&ids, now + Duration::from_millis(ms))
+        };
+        // Nothing is asked for, and nothing is told.
+        assert_eq!((asked(&[], 0), asked(&["film"], 0)), (false, true));
+        let strip = |id: &str| sx_proto::StripView {
+            id: id.into(),
+            ..Default::default()
+        };
+        let louds = [Some(-45.1), Some(-45.0), None];
+        let strips = louds.map(|loud| {
+            let mut strip = sx_proto::StripValues::default();
+            strip.sound.input.momentary = loud;
+            strip
+        });
+        {
+            let mut told = lock(&engine.told);
+            told.desk = Some(Desk {
+                strips: ["soft", "film", "still"].map(strip).into(),
+                ..Desk::default()
+            });
+            let values = Values {
+                strips: strips.into(),
+                ..Values::default()
+            };
+            told.values = Some((now, values));
+        }
+        assert!(asked(&["film"], 0) && asked(&["still", "film"], 0));
+        assert!(!asked(&["soft", "still"], 4_999) && !asked(&[], 5_000));
+        assert!(asked(&["soft"], 5_000));
     }
 
     #[test]

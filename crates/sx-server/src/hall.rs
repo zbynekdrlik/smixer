@@ -17,7 +17,7 @@ use hyper::client::conn::http1;
 use hyper::{Request, StatusCode, header};
 use hyper_util::rt::TokioIo;
 use serde::Deserialize;
-use sx_proto::SourceId;
+use sx_proto::{Desk, SourceId, StripView};
 use tokio::net::TcpStream;
 use tokio::sync::watch;
 use tokio::time::{MissedTickBehavior, interval, timeout};
@@ -46,6 +46,11 @@ pub struct Section {
     /// The microphones that both know.
     #[serde(default, rename = "microphone")]
     pub microphones: Vec<Microphone>,
+    /// The strips here whose sound the hall's loudspeakers play too, and the hub
+    /// says nothing of: films, songs from a computer. Every open microphone
+    /// hears them.
+    #[serde(default)]
+    pub played: Vec<String>,
 }
 
 /// A microphone of the hall, and a source here that it comes to. One that comes
@@ -111,52 +116,124 @@ impl Hall {
     }
 }
 
+/// Why no microphone is the only one that somebody speaks into.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+enum Nobody {
+    #[error("the hall does not say anything")]
+    Unknown,
+    #[error("nobody speaks")]
+    Speaks,
+    #[error("several are open, or may be: {0}")]
+    Several(String),
+    #[error("something is played, and every open one hears it")]
+    Played,
+    #[error("{0:?} does not come here")]
+    Elsewhere(String),
+}
+
 /// The sources here of the one microphone that somebody speaks into. None while
-/// a second one is open, which may only hear the first, and while the band
-/// plays, which every open microphone hears.
-fn alone(said: &Happening, microphones: &[Microphone]) -> Vec<SourceId> {
+/// a second one is open, which may only hear the first, and while something is
+/// played, here (`plays`) or by the band.
+fn alone(
+    said: &Happening,
+    microphones: &[Microphone],
+    plays: bool,
+) -> Result<Vec<SourceId>, Nobody> {
     // Of one whose mixer is away nobody knows.
-    let mut open = said.speech.iter().filter(|one| one.open != Some(false));
-    let (Some(one), None) = (open.next(), open.next()) else {
-        return Vec::new();
+    let open = said.speech.iter().filter(|one| one.open != Some(false));
+    let open: Vec<_> = open.collect();
+    if plays || said.kind == HappeningKind::Music || said.music.iter().any(|it| it.sounds) {
+        return Err(Nobody::Played);
+    }
+    let one = match open.as_slice() {
+        [] => return Err(Nobody::Speaks),
+        [one] => one,
+        several => {
+            let names: Vec<_> = several.iter().map(|one| one.label.as_str()).collect();
+            return Err(Nobody::Several(names.join(", ")));
+        }
     };
-    let is_plain = said.kind == HappeningKind::Speech && one.sounds;
-    if !is_plain || said.music.iter().any(|it| it.sounds) {
-        return Vec::new();
+    if said.kind != HappeningKind::Speech || !one.sounds {
+        return Err(Nobody::Speaks);
     }
     let here = microphones
         .iter()
         .filter(|it| (&it.instance, &it.label) == (&one.instance, &one.label));
-    here.map(|it| SourceId {
+    let here = here.map(|it| SourceId {
         strip: it.strip.clone(),
         source: it.source.clone(),
-    })
-    .collect()
+    });
+    let here: Vec<_> = here.collect();
+    if here.is_empty() {
+        return Err(Nobody::Elsewhere(one.label.clone()));
+    }
+    Ok(here)
 }
 
 /// Tells the engine once a second which microphone somebody speaks into alone,
 /// for ever.
-pub async fn tell(engine: Arc<Engine>, hall: watch::Receiver<Hall>, microphones: Vec<Microphone>) {
+pub async fn tell(
+    engine: Arc<Engine>,
+    hall: watch::Receiver<Hall>,
+    microphones: Vec<Microphone>,
+    played: Vec<String>,
+) {
     let mut second = interval(Duration::from_secs(1));
     second.set_missed_tick_behavior(MissedTickBehavior::Delay);
-    let mut is_told = false;
+    let mut before = Err(Nobody::Unknown);
     let mut unknown = Vec::new();
+    let mut desk = None;
     loop {
         second.tick().await;
-        let sources = {
+        let now = Instant::now();
+        let is = {
             let hall = hall.borrow();
-            let said = hall.at(Instant::now());
+            let said = hall.at(now);
             if let Some(said) = said {
                 name_unknown(said, &microphones, &mut unknown);
             }
-            said.map_or_else(Vec::new, |said| alone(said, &microphones))
+            let plays = engine.sounds(&played, now);
+            said.map_or(Err(Nobody::Unknown), |said| {
+                alone(said, &microphones, plays)
+            })
         };
+        if is != before {
+            match &is {
+                Ok(sources) => tracing::info!(?sources, "one microphone is spoken into alone"),
+                Err(why) => tracing::info!(%why, "no microphone is spoken into alone"),
+            }
+        }
         // That there is none is said once: it is nothing that must be kept up.
-        if is_told || !sources.is_empty() {
-            is_told = !sources.is_empty();
-            engine.tell_alone(sources);
+        if is.is_ok() || before.is_ok() {
+            engine.tell_alone(is.clone().unwrap_or_default());
+        }
+        before = is;
+        // The names stand in the site file, and the mixer may be another one now.
+        let there = engine.last().map(|last| last.desk);
+        if there != desk {
+            for what in there
+                .iter()
+                .flat_map(|desk| missing(desk, &microphones, &played))
+            {
+                tracing::error!(what, "the site file names what the mixer does not have");
+            }
+            desk = there;
         }
     }
+}
+
+/// What the site file names for the hall and `desk` does not have.
+fn missing(desk: &Desk, microphones: &[Microphone], played: &[String]) -> Vec<String> {
+    let strip = |id: &String| desk.strips.iter().find(|strip| strip.id == *id);
+    let microphones = microphones.iter().filter(|it| {
+        let has = |strip: &StripView| strip.sources.iter().any(|one| one.id == it.source);
+        !strip(&it.strip).is_some_and(has)
+    });
+    let microphones =
+        microphones.map(|it| format!("the source {:?} of the strip {:?}", it.source, it.strip));
+    let played = played.iter().filter(|id| strip(id).is_none());
+    let played = played.map(|id| format!("the strip {id:?}"));
+    microphones.chain(played).collect()
 }
 
 /// Writes down, once each, the microphones the hub says nothing of.
@@ -315,36 +392,79 @@ mod tests {
         };
         // The first one comes to two strips.
         let ours = [here("H1", "one"), here("H2", "two"), here("H1", "sync")];
-        let speaks = |label: &str, others: &[HappeningSource], change: fn(&mut Happening)| {
+        let speaks = |label: &str,
+                      others: &[HappeningSource],
+                      change: fn(&mut Happening)|
+         -> Result<Vec<String>, Nobody> {
             let mut said = said(HappeningKind::Speech);
             said.speech.push(source(label, Some(true), true));
             said.speech.extend_from_slice(others);
             said.music.push(source("Band", Some(true), false));
             change(&mut said);
-            let strips = alone(&said, &ours).into_iter();
-            strips.map(|it| it.strip).collect::<Vec<_>>()
+            let strips = alone(&said, &ours, false)?.into_iter();
+            Ok(strips.map(|it| it.strip).collect::<Vec<_>>())
         };
         let closed = source("H3", Some(false), false);
         let closed = [closed.clone(), closed];
-        assert_eq!(speaks("H1", &closed[..1], |_| ()), ["one", "sync"]);
-        assert_eq!(speaks("H2", &closed, |_| ()), ["two"]);
-        let nobody = Vec::<String>::new();
-        // One that is not here speaks.
-        assert_eq!(speaks("H3", &[], |_| ()), nobody);
+        let strips = |all: &[&str]| Ok(all.iter().map(|it| (*it).to_owned()).collect::<Vec<_>>());
+        assert_eq!(speaks("H1", &closed[..1], |_| ()), strips(&["one", "sync"]));
+        assert_eq!(speaks("H2", &closed, |_| ()), strips(&["two"]));
+        let elsewhere = Err(Nobody::Elsewhere("H3".into()));
+        assert_eq!(speaks("H3", &[], |_| ()), elsewhere);
         // A second one is open, or may be.
         for open in [Some(true), None] {
-            assert_eq!(speaks("H1", &[source("H3", open, false)], |_| ()), nobody);
+            let several = Err(Nobody::Several("H1, H3".into()));
+            assert_eq!(speaks("H1", &[source("H3", open, false)], |_| ()), several);
         }
-        let others: [fn(&mut Happening); 5] = [
-            |said| said.kind = HappeningKind::Music,
-            |said| said.kind = HappeningKind::None,
-            |said| said.music[0].sounds = true,
-            |said| said.speech[0].sounds = false,
-            |said| said.speech.clear(),
+        let others: [(fn(&mut Happening), _); 5] = [
+            (|said| said.kind = HappeningKind::Music, Nobody::Played),
+            (|said| said.kind = HappeningKind::None, Nobody::Speaks),
+            (|said| said.music[0].sounds = true, Nobody::Played),
+            (|said| said.speech[0].sounds = false, Nobody::Speaks),
+            (|said| said.speech.clear(), Nobody::Speaks),
         ];
-        for change in others {
-            assert_eq!(speaks("H1", &[], change), nobody);
+        for (change, why) in others {
+            assert_eq!(speaks("H1", &[], change), Err(why));
         }
+        // A film is played here.
+        let mut one = said(HappeningKind::Speech);
+        one.speech.push(source("H1", Some(true), true));
+        assert!(alone(&one, &ours, false).is_ok());
+        assert_eq!(alone(&one, &ours, true), Err(Nobody::Played));
+    }
+
+    #[test]
+    fn what_the_mixer_does_not_have_is_named() {
+        let desk = Desk {
+            strips: vec![StripView {
+                id: "one".into(),
+                sources: vec![sx_proto::SourceView {
+                    id: "cable".into(),
+                    ..Default::default()
+                }],
+                ..StripView::default()
+            }],
+            ..Desk::default()
+        };
+        let here = |strip: &str, source: &str| Microphone {
+            instance: "pa".into(),
+            label: "H1".into(),
+            strip: strip.into(),
+            source: source.into(),
+        };
+        let ours = [
+            here("one", "cable"),
+            here("one", "air"),
+            here("two", "cable"),
+        ];
+        assert_eq!(
+            missing(&desk, &ours, &["one".into(), "film".into()]),
+            [
+                r#"the source "air" of the strip "one""#,
+                r#"the source "cable" of the strip "two""#,
+                r#"the strip "film""#,
+            ]
+        );
     }
 
     #[test]

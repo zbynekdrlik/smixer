@@ -250,7 +250,7 @@ fn inputs(
             say(
                 Health::Warn,
                 format!(
-                    "AUTO adds {added:+.1} dB to {name}: look at the microphone, it was changed"
+                    "AUTO adds {added:+.1} dB to {name}: look at the microphone, it seems to be another one"
                 ),
             );
         }
@@ -549,7 +549,7 @@ mod tests {
             problems,
             [
                 "Voice (Cable) comes too loud and is cut off: turn it down at its source",
-                "AUTO adds -6.1 dB to Voice (Cable): look at the microphone, it was changed",
+                "AUTO adds -6.1 dB to Voice (Cable): look at the microphone, it seems to be another one",
             ]
         );
         assert_eq!(said(&state, false, 12.0).1.len(), 1);

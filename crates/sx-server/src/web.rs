@@ -212,7 +212,8 @@ impl Server {
             hall.spawn(ride::along(engine, heard.subscribe(), rider, would));
             let microphones = section.microphones.clone();
             let engine = Arc::clone(&self.engine);
-            hall.spawn(hall::tell(engine, heard.subscribe(), microphones));
+            let played = section.played.clone();
+            hall.spawn(hall::tell(engine, heard.subscribe(), microphones, played));
             hall.spawn(hall::listen(section, heard));
         }
         let engine = tokio::spawn(self.engine.keep(engine_port, start_engine));

@@ -4,7 +4,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 
 use serde_json::{Value, json};
-use sx_proto::SourceId;
+use sx_proto::{SourceId, StripValues};
 
 use crate::engine::Engine;
 use crate::http::get;
@@ -115,6 +115,7 @@ fn the_engine_is_told_who_speaks_alone() {
         engine.port,
         &format!(
             "[hall]\nhub = \"127.0.0.1:{port}\"\ntoken_file = \"token\"\n\
+             played = [\"voice\"]\n\
              [[hall.microphone]]\ninstance = \"pa\"\nlabel = \"H1\"\n\
              strip = \"voice\"\nsource = \"cable\""
         ),
@@ -146,7 +147,27 @@ fn the_engine_is_told_who_speaks_alone() {
         let gain = status["hall"]["rider_db"].as_f64().unwrap();
         (gain > 0.5).then_some(())
     });
-    // A second one is open: that nobody is alone is said once.
+    // A film is played, and then no more; a second one is open: that nobody is
+    // alone is said once.
+    let loud = |loud| {
+        engine.change(|now| {
+            let mut strip = StripValues::default();
+            strip.sound.input.momentary = loud;
+            now.values.strips = vec![strip];
+        });
+    };
+    loud(Some(-30.0));
+    let mut is_over = |over: bool| {
+        until("the engine is told of it", || {
+            speaks(&mut stream, false);
+            let mut is_over = false;
+            engine.change(|now| is_over = now.alone.last().is_some_and(Vec::is_empty));
+            (is_over == over).then_some(())
+        });
+    };
+    is_over(true);
+    loud(None);
+    is_over(false);
     speaks(&mut stream, true);
     until("nobody is alone", || {
         let mut is_over = false;
