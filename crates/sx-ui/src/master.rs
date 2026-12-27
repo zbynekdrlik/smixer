@@ -72,7 +72,7 @@ fn view_group(desk: &Desk, nth: usize, group: &SubmasterView) -> impl IntoView +
     let ready = Memo::new(move |_| learners.with_value(|cards| can_learn(link, cards).is_empty()));
     let learn_all = move |_| {
         let plugins = learners.with_value(|cards| can_learn(link, cards));
-        link.ask(Command::Learn { plugins });
+        link.ask_for_all(Command::Learn { plugins });
     };
     let compared = (!group.inserts.is_empty()).then(|| {
         let at = At::Submaster(group.id.clone());
@@ -495,7 +495,7 @@ fn Lessons() -> impl IntoView {
                 <Show when=move || is_any.get() && tuning.with(|now| now.is_learned)>
                     <button
                         class="ws-key go"
-                        on:click=move |_| link.ask(Command::Compare { saved: true })
+                        on:click=move |_| link.ask_for_all(Command::Compare { saved: true })
                     >
                         "HEAR IT IN THE STREAM"
                     </button>
@@ -584,7 +584,7 @@ fn view_card(card: Card, is_seen: Memo<bool>) -> impl IntoView {
     let can_learn =
         Memo::new(move |_| known.with(|it| it.as_ref().is_some_and(|it| it.1.can_learn)));
     let learn = move |_| {
-        link.ask(Command::Learn {
+        link.ask_for_all(Command::Learn {
             plugins: vec![card.with_value(|card| card.plugin.clone())],
         });
     };

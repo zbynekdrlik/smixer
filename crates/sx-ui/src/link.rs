@@ -13,6 +13,7 @@ use sx_proto::{Ask, Command, Desk, History, ServerView, State, Status, ToPage, V
 use wasm_bindgen_futures::spawn_local;
 use wstack_login::{Tried, page};
 
+use crate::logic::moves::Moves;
 use crate::logic::undo::{Undo, back};
 
 /// How long the page waits before it looks for a lost server again.
@@ -29,6 +30,7 @@ pub enum Entry {
 }
 
 type Then = Box<dyn FnOnce(bool)>;
+type Next = Box<dyn FnOnce()>;
 
 /// What was asked and is not answered yet.
 #[derive(Default)]
@@ -56,6 +58,7 @@ pub struct Link {
     /// Why the last change was refused.
     pub refused: RwSignal<Option<String>>,
     open: StoredValue<Open, LocalStorage>,
+    moves: StoredValue<Moves<Next>, LocalStorage>,
 }
 
 impl Link {
@@ -74,6 +77,7 @@ impl Link {
             undo: RwSignal::default(),
             refused: RwSignal::default(),
             open: StoredValue::new_local(Open::default()),
+            moves: StoredValue::new_local(Moves::default()),
         };
         spawn_local(link.keep());
         link
@@ -197,12 +201,37 @@ impl Link {
 
     /// Asks for a change.
     pub fn ask(self, command: Command) {
-        self.ask_then(command, |_| {});
+        self.ask_then(command, || {});
     }
 
-    /// Asks for a change; `then` hears whether it was made. What came of it is
-    /// in [`state`](Self::state) by then.
-    pub fn ask_then(self, command: Command, then: impl FnOnce(bool) + 'static) {
+    /// Asks for a change that concerns all that is set, once every value that is
+    /// being set here has arrived.
+    pub fn ask_for_all(self, command: Command) {
+        self.after_moves(move || self.ask(command));
+    }
+
+    /// Asks for the next value of a move; `then` hears that it was answered, and
+    /// may ask for the one after it.
+    pub fn ask_in_move(self, command: Command, then: impl FnOnce() + 'static) {
+        self.moves.update_value(Moves::begin);
+        self.ask_then(command, move || {
+            then();
+            self.go_on(self.moves.try_update_value(Moves::end));
+        });
+    }
+
+    fn after_moves(self, next: impl FnOnce() + 'static) {
+        let next: Next = Box::new(next);
+        self.go_on(self.moves.try_update_value(|moves| moves.after(next)));
+    }
+
+    fn go_on(self, ready: Option<Vec<Next>>) {
+        ready.into_iter().flatten().for_each(|next| next());
+    }
+
+    /// Asks for a change; `then` hears that it was made, or refused. What came of
+    /// it is in [`state`](Self::state) by then.
+    fn ask_then(self, command: Command, then: impl FnOnce() + 'static) {
         let back = self.desk.with_untracked(|desk| {
             self.state.with_untracked(|state| {
                 self.status
@@ -213,21 +242,23 @@ impl Link {
             if let Some(back) = back.filter(|_| done) {
                 self.undo.update(|undo| undo.did(back, now()));
             }
-            then(done);
+            then();
         });
     }
 
     /// Takes the last change of this page back.
     pub fn take_back(self) {
-        let back = self.undo.try_update(Undo::take).flatten();
-        if let Some(back) = back {
-            let again = back.clone();
-            self.send(back, move |done| {
-                if !done {
-                    self.undo.update(|undo| undo.keep(again));
-                }
-            });
-        }
+        self.after_moves(move || {
+            let back = self.undo.try_update(Undo::take).flatten();
+            if let Some(back) = back {
+                let again = back.clone();
+                self.send(back, move |done| {
+                    if !done {
+                        self.undo.update(|undo| undo.keep(again));
+                    }
+                });
+            }
+        });
     }
 
     fn send(self, command: Command, then: impl FnOnce(bool) + 'static) {

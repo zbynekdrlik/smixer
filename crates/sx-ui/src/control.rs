@@ -15,7 +15,7 @@ pub fn asked<T: Clone + PartialEq + Send + Sync>(
     command: impl Fn(T) -> Command + 'static,
 ) -> Asked<T> {
     Asked::new(told, move |value, answer| {
-        link.ask_then(command(value), move |_| drop(answer));
+        link.ask_in_move(command(value), move || drop(answer));
     })
 }
 
