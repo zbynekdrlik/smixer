@@ -108,6 +108,14 @@ exchanged, or whose gain was changed, as long as its sound is not under -40 LUFS
 where a pause begins. The page and the log then say so. When it turns out to be far
 too much, it is taken back by three decibels in a second.
 
+How late a source arrives is set at its SYNC, and measured there too: a press on
+another source that hears the same, such as the other microphone of the same
+person, compares the two as they come in, before gain and mute, and what is heard
+in the stream is not changed by it. After 17 seconds in which both hear the same
+the page says how late the source is, if the other one is as late as is set, and a
+key sets it so. Whether that is right is for ears to judge: a microphone in the
+hall hears a voice from the loudspeakers, and may be wanted later than that.
+
 SAVE remembers how the sound is tuned: the gains and points at the inputs, how
 late the sources are, our own devices and what is set in the plug-ins. COMPARE
 lets the stream sound as it was saved, and back, without a gap: plug-ins whose
