@@ -8,9 +8,7 @@ use windows::Win32::Graphics::Gdi::{
     PAINTSTRUCT, ScreenToClient,
 };
 use windows::Win32::System::Threading::GetCurrentProcessId;
-use windows::Win32::UI::HiDpi::{
-    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext,
-};
+use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_UNAWARE, SetThreadDpiAwarenessContext};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent,
 };
@@ -54,7 +52,8 @@ pub fn run(asks: bool) -> Result<()> {
     // SAFETY: the classes and the windows are ones of this thread, the texts are
     // constants, and the window functions below have the form Windows wants.
     unsafe {
-        SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        // As the window around a plug-in (`vendor/README.md`).
+        SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_UNAWARE);
         class(w!("sample"), Some(window));
         class(w!("sample.slider"), Some(slider));
         class(w!("sample.button"), Some(button));

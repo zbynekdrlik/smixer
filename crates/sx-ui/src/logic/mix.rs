@@ -2,11 +2,14 @@
 //! whoever runs it knows them, and what each of them says.
 
 use fohmixer_proto::volume::{value2db, volume_of};
-use sx_proto::{Desk, FADER_MAX_DB, FADER_MIN_DB, Fader, State, Values};
+use sx_proto::{
+    Desk, FADER_MAX_DB, FADER_MIN_DB, Fader, LiveView, ServerView, State, StripView, Values,
+};
 use wstack_look::{Scale, Setting, Unit};
 
 use super::input::{FINE, number, tenth, told};
 use super::master::{Times, from_above, line};
+use super::words;
 
 /// A fader, on the way it has in Live and on fohmixer's page.
 pub const FADER: Setting = Setting::new(LAW, Unit::Db);
@@ -17,6 +20,8 @@ pub const MARKS: &[f64] = &[6.0, 0.0, -6.0, -12.0, -18.0, -24.0, -30.0, -40.0, -
 /// A muted sound that is louder than this, in LUFS, is one somebody may have
 /// forgotten.
 const CALLS_LUFS: f32 = -50.0;
+/// Faders that are closer to each other, in dB, stand in the same place.
+pub const SAME_DB: f64 = 0.05;
 /// How far back the line of the stream goes, in seconds.
 pub const SHOWN_S: f64 = 60.0;
 /// What its picture shows, in LUFS.
@@ -46,6 +51,9 @@ pub struct Bay {
     /// The submaster's place.
     pub nth: usize,
     pub strips: Vec<Strip>,
+    /// The submaster's own fader, when it is none of those a service is run
+    /// with. It is there to be seen when the whole group is muted or lowered.
+    pub whole: Option<Strip>,
 }
 
 /// The desk: the faders `mix` in their order, by the submasters they belong to.
@@ -63,14 +71,21 @@ pub fn bays(desk: &Desk, mix: &[Fader]) -> Vec<Bay> {
     } else {
         mix
     };
-    let strips: Vec<_> = mix.iter().filter_map(|of| strip(desk, of)).collect();
-    let bays = (0..desk.submasters.len()).map(|nth| Bay {
-        nth,
-        strips: strips
-            .iter()
-            .filter(|(group, _)| *group == nth)
-            .map(|(_, strip)| strip.clone())
-            .collect(),
+    let all: Vec<_> = mix.iter().filter_map(|of| strip(desk, of)).collect();
+    let bays = desk.submasters.iter().enumerate().map(|(nth, group)| {
+        let strips = all.iter().filter(|(group, _)| *group == nth);
+        let strips: Vec<_> = strips.map(|(_, strip)| strip.clone()).collect();
+        let sound = Sound::Submaster(nth);
+        let whole = strips.iter().all(|strip| strip.sound != sound);
+        Bay {
+            nth,
+            strips,
+            whole: whole.then(|| Strip {
+                of: Fader::Submaster(group.id.clone()),
+                sound,
+                name: format!("ALL {}", group.name),
+            }),
+        }
     });
     bays.filter(|bay| !bay.strips.is_empty()).collect()
 }
@@ -101,14 +116,17 @@ fn strip(desk: &Desk, of: &Fader) -> Option<(usize, Strip)> {
 /// Where a fader stands, in dB, and whether it is muted.
 #[must_use]
 pub fn stands(state: &State, of: &Fader) -> (f64, bool) {
-    let stands = match of {
+    known(state, of).unwrap_or((FADER_MIN_DB, true))
+}
+
+fn known(state: &State, of: &Fader) -> Option<(f64, bool)> {
+    match of {
         Fader::Strip(id) => state.strips.get(id).map(|set| (set.fader_db, set.muted)),
         Fader::Submaster(id) => {
             let set = state.submasters.get(id);
             set.map(|set| (set.fader_db, set.muted))
         }
-    };
-    stands.unwrap_or((FADER_MIN_DB, true))
+    }
 }
 
 /// Whether it is of no use now: muted, and its fader closed.
@@ -116,6 +134,39 @@ pub fn stands(state: &State, of: &Fader) -> (f64, bool) {
 pub fn is_away(state: &State, of: &Fader) -> bool {
     let (db, muted) = stands(state, of);
     muted && db <= FADER_MIN_DB
+}
+
+/// Whether a submaster lets everything through as it comes, as far as is known.
+#[must_use]
+pub fn is_plain(state: &State, of: &Fader) -> bool {
+    known(state, of).is_none_or(|(db, muted)| !muted && db.abs() < SAME_DB)
+}
+
+/// What whoever moves a fader has to know about Ableton Live beside smixer.
+#[must_use]
+pub fn beside(server: &ServerView) -> Option<&'static str> {
+    let LiveView { leads, gone } = server.live?;
+    Some(match (server.engine.is_some(), gone) {
+        (true, true) => words::LIVE_GONE,
+        (false, true) => words::BOTH_GONE,
+        (true, false) if leads => words::LIVE_LEADS,
+        (false, false) if leads => words::LIVE_ALONE,
+        _ => return None,
+    })
+}
+
+/// Whether a word of the name wants smaller letters to fit on a narrow strip.
+#[must_use]
+pub fn is_long(name: &str) -> bool {
+    name.split(' ').any(|word| word.chars().count() > 8)
+}
+
+/// Whether nobody hears a strip, because it or its submaster is muted.
+#[must_use]
+pub fn is_silent(state: &State, strip: &StripView) -> bool {
+    let group = state.submasters.get(&strip.submaster);
+    let own = state.strips.get(&strip.id);
+    own.is_none_or(|set| set.muted) || group.is_some_and(|set| set.muted)
 }
 
 /// A fader's place in words; closed it lets nothing through.
@@ -259,6 +310,14 @@ mod tests {
         assert_eq!(bays[0].strips[0].sound, Sound::Strip(1));
         assert_eq!(bays[1].strips[0].sound, Sound::Submaster(2));
         assert_eq!(bays[1].strips[0].of, mix[0]);
+        // The one of a whole group is there beside the others, but only once.
+        let whole = bays[0].whole.as_ref().unwrap();
+        assert_eq!(whole.of, Fader::Submaster("hands".into()));
+        assert_eq!(
+            (whole.sound, &*whole.name),
+            (Sound::Submaster(0), "ALL HANDS")
+        );
+        assert_eq!(bays[1].whole, None);
     }
 
     #[test]
@@ -315,6 +374,79 @@ mod tests {
         }
         // Nobody hears what the engine does not tell.
         assert!(is_away(&State::default(), &Fader::Strip("one".into())));
+    }
+
+    #[test]
+    fn a_group_is_plain_when_it_lets_all_through() {
+        let hall = Fader::Submaster("hall".into());
+        for (db, muted, is_plain_then) in [
+            (0.0, false, true),
+            (-0.04, false, true),
+            (0.05, false, false),
+            (-3.0, false, false),
+            (0.0, true, false),
+        ] {
+            assert_eq!(
+                is_plain(&state(db, muted), &hall),
+                is_plain_then,
+                "{db} {muted}"
+            );
+        }
+        // Before the state is there nobody is told that something is missing.
+        assert!(is_plain(&State::default(), &hall));
+    }
+
+    #[test]
+    fn whoever_moves_a_fader_hears_what_it_does() {
+        let engine = Some(sx_proto::EngineView::default());
+        for (engine, leads, gone, says) in [
+            (engine.clone(), false, false, None),
+            (engine.clone(), true, false, Some(words::LIVE_LEADS)),
+            (engine.clone(), false, true, Some(words::LIVE_GONE)),
+            (None, false, false, None),
+            (None, true, false, Some(words::LIVE_ALONE)),
+            (None, false, true, Some(words::BOTH_GONE)),
+        ] {
+            let server = ServerView {
+                engine,
+                live: Some(LiveView { leads, gone }),
+                ..ServerView::default()
+            };
+            assert_eq!(beside(&server), says);
+        }
+        assert_eq!(beside(&ServerView::default()), None);
+    }
+
+    #[test]
+    fn a_name_is_long_by_its_longest_word() {
+        for (name, is) in [
+            ("BAND", false),
+            ("ALL HAND MICS", false),
+            ("NEARLY12", false),
+        ] {
+            assert_eq!(is_long(name), is, "{name}");
+        }
+        assert!(is_long("MODERATOR"));
+        assert!(is_long("ALL MODERATOR"));
+    }
+
+    #[test]
+    fn a_strip_is_silent_by_itself_or_with_its_group() {
+        let strip = |id: &str, group: &str| StripView {
+            id: id.into(),
+            submaster: group.into(),
+            ..StripView::default()
+        };
+        let (open, muted) = (state(0.0, false), state(0.0, true));
+        assert!(!is_silent(&open, &strip("one", "hall")));
+        assert!(is_silent(&muted, &strip("one", "other")));
+        let mut group = open.clone();
+        group
+            .submasters
+            .insert("hall".into(), muted.submasters["hall"].clone());
+        assert!(is_silent(&group, &strip("one", "hall")));
+        assert!(!is_silent(&group, &strip("one", "other")));
+        assert!(is_silent(&open, &strip("gone", "hall")));
     }
 
     #[test]

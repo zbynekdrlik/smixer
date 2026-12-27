@@ -209,6 +209,8 @@ With `follow` whoever has the hub leads. While the hub is at Live, smixer does
 what is done there. While it is connected to smixer, Live is given what is done
 here, on whatever page, so that it stays a way back. A Live that is started
 meanwhile gets smixer's faders; a mixer that is switched on gets those of Live.
+When the hub leaves smixer, Live is handed the mix as it is here, never the other
+way round. What smixer's page moves while Live is away, Live gets when it is back.
 
 A strip without such an entry is there under its own name, for what camera-box
 asks through the hub: which tracks can be heard in the stream. That is answered

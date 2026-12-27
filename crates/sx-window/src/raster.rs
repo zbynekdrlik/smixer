@@ -17,6 +17,63 @@ pub(crate) struct Raster {
     pub(crate) pixels: Vec<u8>,
 }
 
+impl Raster {
+    /// The same picture, `width` x `height` large: each pixel is the mean of
+    /// what it covers.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub(crate) fn sized(self, width: u32, height: u32) -> Self {
+        if (self.width, self.height) == (width, height) || self.pixels.is_empty() {
+            return self;
+        }
+        let across = covered(self.width, width);
+        let rows: Vec<Vec<u64>> = self
+            .pixels
+            .chunks_exact(self.width as usize * PIXEL)
+            .map(|row| {
+                let mut sums = Vec::with_capacity(across.len() * PIXEL);
+                for from in &across {
+                    sums.extend((0..PIXEL).map(|part| {
+                        let of =
+                            |(at, much): &(usize, u64)| u64::from(row[at * PIXEL + part]) * much;
+                        from.iter().map(of).sum::<u64>()
+                    }));
+                }
+                sums
+            })
+            .collect();
+        let all = u64::from(self.width) * u64::from(self.height);
+        let mut pixels = Vec::with_capacity(width as usize * height as usize * PIXEL);
+        for from in covered(self.height, height) {
+            pixels.extend((0..across.len() * PIXEL).map(|at| {
+                let sum: u64 = from.iter().map(|(row, much)| rows[*row][at] * much).sum();
+                ((sum + all / 2) / all) as u8
+            }));
+        }
+        Self {
+            width,
+            height,
+            pixels,
+        }
+    }
+}
+
+/// Which of `from` pixels lie under each of `to` in the same length, and how
+/// much of them does. All of them together are `from`.
+fn covered(from: u32, to: u32) -> Vec<Vec<(usize, u64)>> {
+    let (from, to) = (u64::from(from), u64::from(to));
+    (0..to)
+        .map(|nth| {
+            let (left, right) = (nth * from, (nth + 1) * from);
+            (left / to..right.div_ceil(to))
+                .map(|at| {
+                    let much = right.min((at + 1) * to) - left.max(at * to);
+                    (at as usize, much)
+                })
+                .collect()
+        })
+        .collect()
+}
+
 /// Lays the parts on each other, each at its place on the desktop, the last one
 /// on top. The area is the one the picture shows.
 pub(crate) fn lay(parts: &[(Area, Raster)]) -> Option<(Area, Raster)> {
@@ -96,6 +153,41 @@ mod tests {
             .chunks_exact(raster.width as usize * PIXEL)
             .map(|row| row.as_chunks::<PIXEL>().0.iter().map(letter).collect())
             .collect()
+    }
+
+    #[test]
+    fn each_pixel_of_a_smaller_picture_is_the_mean_of_what_it_covers() {
+        assert_eq!(
+            covered(5, 4),
+            [
+                vec![(0, 4), (1, 1)],
+                vec![(1, 3), (2, 2)],
+                vec![(2, 2), (3, 3)],
+                vec![(3, 1), (4, 4)],
+            ]
+        );
+        let grey = |parts: &[u8]| parts.iter().flat_map(|part| [*part; PIXEL]).collect();
+        let row = |parts: &[u8]| Raster {
+            width: parts.len() as u32,
+            height: 1,
+            pixels: grey(parts),
+        };
+        let column = |parts: &[u8]| Raster {
+            width: 1,
+            height: parts.len() as u32,
+            pixels: grey(parts),
+        };
+        let (large, small) = ([0, 100, 200, 200, 50], [20, 140, 200, 80]);
+        assert_eq!(row(&large).sized(4, 1), row(&small));
+        assert_eq!(column(&large).sized(1, 4), column(&small));
+        // Halves go up.
+        assert_eq!(row(&[1, 2]).sized(1, 1), row(&[2]));
+
+        let same = plain(3, 2, RED);
+        assert_eq!(same.clone().sized(3, 2), same);
+        assert_eq!(plain(5, 5, BLUE).sized(4, 3), plain(4, 3, BLUE));
+        let nothing = plain(0, 0, BLUE);
+        assert_eq!(nothing.clone().sized(4, 3), nothing);
     }
 
     #[test]

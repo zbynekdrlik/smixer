@@ -51,6 +51,10 @@ impl Source for Pixels {
     fn parts(&mut self) -> Result<Vec<(Area, Raster)>, WindowError> {
         Err(WindowError::System)
     }
+
+    fn account(&self) -> String {
+        WindowError::System.to_string()
+    }
 }
 
 /// There is none.

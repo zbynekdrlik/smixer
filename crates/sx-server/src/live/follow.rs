@@ -8,11 +8,15 @@
 //! there, and in Live nothing is changed but what a page of smixer asks of a
 //! fader: it goes to Live, and from there to the engine, so that the page is of
 //! use also when the engine is gone and the stream comes from Live. While the
-//! hub is here, Live is given what is done here.
+//! hub is here, Live is given what is done here, and when it goes, Live is
+//! handed the mix as people worked with it here until then. What Live has does
+//! not count before that: a hub that is only started anew must open no
+//! microphone. What pages move while Live is away, Live is handed when it is
+//! back, too.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::net::Ipv4Addr;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use fohmixer_proto::path::escape_name;
@@ -21,12 +25,13 @@ use serde_json::{Value, json};
 use sx_proto::{Command, Fader, LiveView, State};
 use tokio::net::TcpStream;
 use tokio::sync::{mpsc, oneshot};
+use tokio::task::JoinHandle;
 use tokio::time::{Instant, MissedTickBehavior, interval, timeout, timeout_at};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::{WebSocketStream, client_async};
 
 use super::Live;
-use super::moment::{change, place};
+use super::moment::{change, place, stands};
 use super::set::Is;
 use super::site::{Section, Track};
 use crate::engine::{Answer, Pending};
@@ -42,6 +47,15 @@ const PAGE: &str = "page";
 const SILENT: Duration = Duration::from_secs(5);
 /// How often Live is given what is new, at most.
 const PACE: Duration = Duration::from_millis(100);
+/// A page whose move Live has taken hears of it once it is done here too, and
+/// after so long in any case: its next value is for Live as well, and an engine
+/// that hangs must not hold it up.
+const HERE_TOO: Duration = Duration::from_secs(1);
+/// The site file names Live, and it is not there.
+const GONE: LiveView = LiveView {
+    leads: false,
+    gone: true,
+};
 /// A volume that is no further away is the same: 0.02 dB. The place of a fader
 /// that somebody moved on smixer's page is worked out of its dB.
 const HAIR: f64 = 0.0005;
@@ -148,7 +162,10 @@ struct Given {
     by: String,
     nth: usize,
     value: Value,
-    answer: Answer,
+    /// What it was here when Live was given it.
+    was: Value,
+    /// Nobody waits for what Live is handed.
+    answer: Option<Answer>,
 }
 
 /// The connection to Live, for whoever has something for it.
@@ -158,33 +175,66 @@ struct There {
     has: Vec<bool>,
 }
 
-/// What is followed, and Live while it is there.
+/// Between Live and everyone else, now.
+#[derive(Default)]
+struct Now {
+    /// Live, while it is there.
+    there: Option<There>,
+    /// Whether a hub has led here, and Live has not been handed the mix since.
+    led: bool,
+    /// What pages moved last while Live was away and no hub here.
+    missed: BTreeMap<usize, Value>,
+}
+
+/// What is followed, and how it stands.
 pub(super) struct Follows {
     all: Vec<Followed>,
-    there: Mutex<Option<There>>,
+    now: Mutex<Now>,
 }
 
 impl Follows {
     pub fn of(section: &Section) -> Self {
         Self {
             all: followed(&section.tracks),
-            there: Mutex::default(),
+            now: Mutex::default(),
         }
     }
 
+    /// From now on what is here counts, until Live is handed it.
+    pub fn hub_comes(&self) {
+        let mut now = lock(&self.now);
+        now.led = true;
+        // It moves them on.
+        now.missed.clear();
+    }
+
+    fn is_led(&self) -> bool {
+        lock(&self.now).led
+    }
+
     /// Gives Live what is asked; nothing when it is not there, or not the one
-    /// whom it concerns.
-    pub fn give(&self, by: &str, command: &Command) -> Option<Pending> {
+    /// whom it concerns. When it is not there, and the engine `mixes` and will do
+    /// it, Live is given it later.
+    pub fn give(&self, by: &str, command: &Command, mixes: bool) -> Option<Pending> {
         let (is, value) = wanted(command)?;
         let nth = self.all.iter().position(|it| it.is == is)?;
-        let there = lock(&self.there);
-        let there = there.as_ref().filter(|there| there.has[nth])?;
+        let mut now = lock(&self.now);
+        let Some(there) = &now.there else {
+            if mixes {
+                now.missed.insert(nth, value);
+            }
+            return None;
+        };
+        if !there.has[nth] {
+            return None;
+        }
         let (answer, answered) = oneshot::channel();
         let given = Given {
             by: by.to_owned(),
             nth,
             value,
-            answer,
+            was: Value::Null,
+            answer: Some(answer),
         };
         there.give.send(given).ok()?;
         Some(Pending::of_live(answered))
@@ -197,14 +247,15 @@ pub(super) async fn follow(live: &Live) {
     let Some(port) = live.section.follow else {
         return std::future::pending().await;
     };
+    live.engine.tell_live(Some(GONE));
     let mut last = String::new();
     loop {
         let ended = match listen(live, port).await {
             Ok(never) => match never {},
             Err(ended) => ended.to_string(),
         };
-        *lock(&live.follows.there) = None;
-        live.engine.tell_live(None);
+        lock(&live.follows.now).there = None;
+        live.engine.tell_live(Some(GONE));
         if ended != last {
             tracing::warn!(port, why = ended, "Live is not followed");
             last = ended;
@@ -275,29 +326,38 @@ async fn listen(live: &Live, port: u16) -> Result<std::convert::Infallible, Ende
         live,
         followed,
         theirs,
+        asked: VecDeque::new(),
         given: None,
-        taken: None,
+        taken: HashMap::new(),
+        telling: Arc::default(),
     };
     let (give, mut given) = mpsc::unbounded_channel::<Given>();
     let has = faders.theirs.iter().map(|value| !value.is_null()).collect();
-    *lock(&live.follows.there) = Some(There { give, has });
+    // Whatever a page asks from now on comes after what Live missed.
+    let missed = {
+        let mut now = lock(&live.follows.now);
+        now.there = Some(There { give, has });
+        std::mem::take(&mut now.missed)
+    };
     let mut mixes = live.engine.mixes();
     // Only once the engine has done what Live said.
     let mut mixing = *mixes.borrow_and_update();
     // A Live that comes back while smixer leads has the faders of its file.
-    if mixing && !live.is_asked() {
-        faders.tell_all().await;
+    if !live.is_asked() {
+        faders.agree(&mut script, missed).await?;
     }
     let mut pace = interval(PACE);
     pace.set_missed_tick_behavior(MissedTickBehavior::Delay);
     // Since when Live owes an answer to what it was given.
     let mut owes: Option<Instant> = None;
-    // The same for what pages asked, the oldest first.
-    let mut asked = VecDeque::<(Instant, Given)>::new();
     loop {
         tokio::select! {
-            // Before anything is written, what was heard counts.
             biased;
+            () = live.end.closed(), if live.follows.is_led() => {
+                tracing::info!("smixer goes with Live");
+                faders.agree(&mut script, BTreeMap::new()).await?;
+            }
+            // Before anything is written, what was heard counts.
             message = next(&mut script, &mut heard) => {
                 let message = message?;
                 if message["event"] == "result" {
@@ -307,13 +367,12 @@ async fn listen(live: &Live, port: u16) -> Result<std::convert::Infallible, Ende
                     }
                     if message["uuid"] != PAGE {
                         owes = None;
-                    } else if let Some((_, given)) = asked.pop_front() {
-                        let done = refused.first().map_or(Ok(()), |why| Err((*why).to_owned()));
-                        if done.is_ok() {
-                            faders.take(given.nth, given.value).await;
+                    } else if let Some((_, given)) = faders.asked.pop_front() {
+                        if let Some(why) = refused.first() {
+                            answer(given.answer, Err((*why).to_owned()));
+                        } else {
+                            faders.take(given).await;
                         }
-                        // The page may be gone.
-                        let _ = given.answer.send(done);
                     }
                 }
                 if message["event"] != "values" {
@@ -337,24 +396,14 @@ async fn listen(live: &Live, port: u16) -> Result<std::convert::Infallible, Ende
                     faders.tell_all().await;
                 }
             }
-            Some(given) = given.recv() => {
-                if live.is_asked() {
-                    // Since it was asked the hub came here, and Live goes with us.
-                    let _ = given.answer.send(Err("smixer leads again just now: once more".into()));
-                    continue;
-                }
-                let (it, by, value) = (&followed[given.nth], &given.by, &given.value);
-                tracing::info!(by, target = it.target, %value, "a page moves a fader of Live");
-                let ask = json!({ "uuid": PAGE, "commands": [it.set(value)] }).to_string();
-                asked.push_back((Instant::now(), given));
-                let sent = timeout(SILENT, script.send(Message::text(ask))).await;
-                sent.map_err(|_| Ended::Silent)??;
-            }
+            // Also when a hub has come here since it was asked: that is seen when
+            // Live has taken it.
+            Some(given) = given.recv() => faders.give(&mut script, given).await?,
             _ = pace.tick() => {
                 let leads = !live.is_asked();
-                live.engine.tell_live(Some(LiveView { leads }));
-                live.engine.stand_in(|state| faders.show(state));
-                if asked.front().is_some_and(|(since, _)| since.elapsed() >= SILENT) {
+                live.engine.tell_live(Some(LiveView { leads, gone: false }));
+                faders.stand_in();
+                if faders.asked.front().is_some_and(|(since, _)| since.elapsed() >= SILENT) {
                     return Err(Ended::Silent);
                 }
                 if let Some(since) = owes {
@@ -363,7 +412,10 @@ async fn listen(live: &Live, port: u16) -> Result<std::convert::Infallible, Ende
                     }
                     continue;
                 }
-                let news = faders.news(mixing && live.is_asked());
+                if leads || !mixing || !faders.is_told() {
+                    continue;
+                }
+                let news = faders.news();
                 if !news.is_empty() {
                     let news = json!({ "uuid": "lead", "commands": news }).to_string();
                     let sent = timeout(SILENT, script.send(Message::text(news))).await;
@@ -372,6 +424,13 @@ async fn listen(live: &Live, port: u16) -> Result<std::convert::Infallible, Ende
                 }
             }
         }
+    }
+}
+
+/// The page may be gone.
+fn answer(to: Option<Answer>, done: Result<(), String>) {
+    if let Some(to) = to {
+        let _ = to.send(done);
     }
 }
 
@@ -391,10 +450,15 @@ struct Faders<'a> {
     followed: &'a [Followed],
     /// What Live said last; nothing for what it does not have.
     theirs: Vec<Value>,
+    /// What Live was asked to take and has not answered yet, and since when; the
+    /// oldest first.
+    asked: VecDeque<(Instant, Given)>,
     /// What Live was given last, while smixer leads.
     given: Option<Vec<Value>>,
-    /// What Live took from a page last, and has not told yet.
-    taken: Option<(usize, Value)>,
+    /// What Live took last of what it was asked, and has not told yet.
+    taken: HashMap<usize, Value>,
+    /// Held by everything that the engine was told and has not answered yet.
+    telling: Arc<()>,
 }
 
 impl Faders<'_> {
@@ -402,90 +466,196 @@ impl Faders<'_> {
     async fn hear(&mut self, nth: usize, value: &Value) {
         self.theirs[nth] = value.clone();
         // Live tells what it took from a page too, with fewer digits.
-        let taken = self.taken.take_if(|(of, _)| *of == nth);
-        if taken.is_some_and(|(_, taken)| !is_another(&taken, value)) {
+        let taken = self.taken.remove(&nth);
+        if taken.is_some_and(|taken| !is_another(&taken, value)) {
             return;
         }
-        let given = self.given.as_ref().map(|given| &given[nth]);
-        if counts_here(given, self.live.is_asked(), value) {
-            self.tell(nth).await;
+        // While smixer leads, Live is not listened to; and what it is asked to
+        // take is newer than what it tells before it has answered.
+        if !self.live.follows.is_led() && self.on_its_way(nth).is_none() {
+            self.tell(nth, value).await;
         }
+    }
+
+    /// What Live is asked to take there, and has not answered yet.
+    fn on_its_way(&self, nth: usize) -> Option<&Value> {
+        let mut asked = self.asked.iter().rev().map(|(_, given)| given);
+        Some(&asked.find(|given| given.nth == nth)?.value)
+    }
+
+    /// Asks Live to take something.
+    async fn give(&mut self, script: &mut Script, mut given: Given) -> Result<(), Ended> {
+        given.was = self.here(given.nth);
+        let (it, by, value) = (&self.followed[given.nth], &given.by, &given.value);
+        tracing::info!(by, target = it.target, %value, "a fader of Live is moved");
+        let ask = json!({ "uuid": PAGE, "commands": [it.set(value)] }).to_string();
+        self.asked.push_back((Instant::now(), given));
+        let sent = timeout(SILENT, script.send(Message::text(ask))).await;
+        Ok(sent.map_err(|_| Ended::Silent)??)
+    }
+
+    /// Live leads from now on. Live is handed what it `missed`, and where a hub
+    /// was here since it was told last, everything that is here; the rest is done
+    /// as Live has it.
+    async fn agree(
+        &mut self,
+        script: &mut Script,
+        mut missed: BTreeMap<usize, Value>,
+    ) -> Result<(), Ended> {
+        self.given = None;
+        // Looked at under the lock: a hub that comes just now is seen here, or
+        // says so afterwards.
+        let led = {
+            let mut now = lock(&self.live.follows.now);
+            std::mem::replace(&mut now.led, self.live.is_asked())
+        };
+        for nth in 0..self.followed.len() {
+            let theirs = self.theirs[nth].clone();
+            let ours = missed.remove(&nth).or_else(|| led.then(|| self.here(nth)));
+            let Some(value) = ours else {
+                self.tell(nth, &theirs).await;
+                continue;
+            };
+            if is_another(&theirs, &value) {
+                let given = Given {
+                    by: "smixer".into(),
+                    nth,
+                    value,
+                    was: Value::Null,
+                    answer: None,
+                };
+                self.give(script, given).await?;
+            }
+        }
+        Ok(())
     }
 
     /// Live took a value from a page: the page hears of it when it is so here too.
-    async fn take(&mut self, nth: usize, value: Value) {
-        // It may have been told already.
-        if is_another(&self.theirs[nth], &value) {
-            self.hear(nth, &value).await;
-            self.taken = Some((nth, value));
+    async fn take(&mut self, given: Given) {
+        let Given {
+            nth,
+            value,
+            was,
+            answer: to,
+            ..
+        } = given;
+        self.theirs[nth] = value.clone();
+        if let Some(given) = &mut self.given {
+            given[nth] = value.clone();
         }
-        self.live.engine.stand_in(|state| self.show(state));
-    }
-
-    /// Has `state` say what Live says: what the faders are as long as nobody
-    /// else can tell.
-    fn show(&self, state: &mut State) {
-        for (it, value) in self.followed.iter().zip(&self.theirs) {
-            if let Ok(change) = change(it.property, &it.is, value) {
-                set(state, &change.command);
+        // A hub that has come here meanwhile may have moved it on. That is newer,
+        // and Live is given it.
+        let moved_on = self.live.is_asked() && is_another(&was, &self.here(nth));
+        let told = if moved_on {
+            None
+        } else {
+            self.tell(nth, &value).await
+        };
+        self.taken.insert(nth, value);
+        self.stand_in();
+        tokio::spawn(async move {
+            if let Some(told) = told {
+                // What came of it, it has said itself.
+                let _ = timeout(HERE_TOO, told).await;
             }
-        }
+            answer(to, Ok(()));
+        });
     }
 
-    /// Has the engine do everything that Live says.
-    async fn tell_all(&mut self) {
-        // Then both are compared anew.
-        self.given = None;
+    /// What it is here; nothing when the engine has no such thing.
+    fn here(&self, nth: usize) -> Value {
+        let state = self.live.engine.told().state.unwrap_or_default();
+        let written = lock(&self.live.written);
+        stands(&state, &written, &self.followed[nth].is).unwrap_or_default()
+    }
+
+    /// What counts: what Live is asked to take just now, or what it was given
+    /// last while smixer leads, or what it says.
+    fn counts(&self, nth: usize) -> &Value {
+        let given = self.given.as_ref().map(|given| &given[nth]);
+        let newer = self.on_its_way(nth).or(given);
+        newer.unwrap_or(&self.theirs[nth])
+    }
+
+    /// Has the state of an engine that does not mix say what Live says: nobody
+    /// else can tell what the faders are. Before that Live is handed what a hub
+    /// did here last.
+    fn stand_in(&self) {
+        if self.live.follows.is_led() {
+            return;
+        }
+        self.live.engine.stand_in(|state| {
+            for (nth, it) in self.followed.iter().enumerate() {
+                if let Ok(change) = change(it.property, &it.is, self.counts(nth)) {
+                    set(state, &change.command);
+                }
+            }
+        });
+    }
+
+    /// Has the engine do everything that counts.
+    async fn tell_all(&self) {
         for nth in 0..self.followed.len() {
-            if !self.theirs[nth].is_null() {
-                self.tell(nth).await;
-            }
+            self.tell(nth, self.counts(nth)).await;
         }
     }
 
     /// Has the engine do what was done in Live. While it does not mix it would
-    /// refuse it; it is told when it does.
-    async fn tell(&self, nth: usize) {
-        let (it, value) = (&self.followed[nth], &self.theirs[nth]);
+    /// refuse it; it is told when it does. What it is told one after the other
+    /// it does one after the other; its answers are waited for elsewhere.
+    async fn tell(&self, nth: usize, value: &Value) -> Option<JoinHandle<()>> {
+        if value.is_null() {
+            // Live has no such thing.
+            return None;
+        }
+        let it = &self.followed[nth];
         let change = match change(it.property, &it.is, value) {
             Ok(change) => change,
             Err(why) => {
                 tracing::error!(target = it.target, %value, %why, "Live says something unknown");
-                return;
+                return None;
             }
         };
         let engine = &self.live.engine;
         if !*engine.mixes().borrow() {
-            return;
+            return None;
         }
         if let Some((fader, volume, db)) = change.volume {
             // So that the fader has the very place it has in Live.
             lock(&self.live.written).remember(fader, volume, db);
         }
-        if let Err(why) = engine.ask(WHO, change.command).await {
-            tracing::error!(target = it.target, %value, why, "the engine does not follow Live");
-        }
+        let pending = engine.begin(WHO, change.command).await;
+        let (target, value) = (it.target.clone(), value.clone());
+        let telling = Arc::clone(&self.telling);
+        Some(tokio::spawn(async move {
+            let done = match pending {
+                Ok(pending) => pending.wait().await,
+                Err(why) => Err(why),
+            };
+            if let Err(why) = done {
+                tracing::error!(target, %value, why, "the engine does not follow Live");
+            }
+            drop(telling);
+        }))
     }
 
-    /// The commands that give Live what is new here; none while Live leads.
-    /// Only what changes here is given: a fader that somebody moves in Live, or
-    /// that Live rounds, is not fought over.
-    fn news(&mut self, leads: bool) -> Vec<Value> {
-        if !leads {
-            if self.given.take().is_some() {
-                tracing::info!("smixer goes with Live");
-            }
-            return Vec::new();
-        }
-        let Some((set, moment)) = self.live.now() else {
-            return Vec::new();
-        };
+    /// Whether the engine has done all that it was told: only then it says what
+    /// counts here.
+    fn is_told(&self) -> bool {
+        Arc::strong_count(&self.telling) == 1
+    }
+
+    /// The commands that give Live what is new here, while smixer leads. Only
+    /// what changes here is given: a fader that somebody moves in Live, or that
+    /// Live rounds, is not fought over.
+    fn news(&mut self) -> Vec<Value> {
+        let state = self.live.engine.told().state.unwrap_or_default();
         let begins = self.given.is_none();
         let given = self.given.get_or_insert_with(|| self.theirs.clone());
         let written = lock(&self.live.written);
         let mut news = Vec::new();
         for (it, given) in self.followed.iter().zip(given) {
-            let ours = moment.read(&set, &written, &it.is);
+            let ours = stands(&state, &written, &it.is).unwrap_or_default();
             if is_another(given, &ours) {
                 news.push(it.set(&ours));
                 *given = ours;
@@ -496,13 +666,6 @@ impl Faders<'_> {
         }
         news
     }
-}
-
-/// Whether the engine is to do what Live `said`. While smixer leads, Live was
-/// `given` a value and is not listened to; a hub that has just gone may be at
-/// Live already, but what Live says then may still be what it was given.
-fn counts_here(given: Option<&Value>, is_asked: bool, said: &Value) -> bool {
-    given.is_none_or(|given| !is_asked && is_another(given, said))
 }
 
 /// Whether two values are more than a hair apart. What Live does not have is
@@ -530,18 +693,6 @@ mod tests {
         assert!(!is(json!(1), json!(true)));
         assert!(!is(Value::Null, json!(0.6)));
         assert!(!is(Value::Null, json!(true)));
-    }
-
-    #[test]
-    fn live_counts_again_once_the_hub_has_gone() {
-        let counts = |given: Option<f64>, is_asked, said: f64| {
-            counts_here(given.map(Value::from).as_ref(), is_asked, &json!(said))
-        };
-        assert!(counts(None, false, 0.6));
-        assert!(!counts(Some(0.6), true, 0.8));
-        assert!(counts(Some(0.6), false, 0.8));
-        // Its own value, as Live gives it back.
-        assert!(!counts(Some(0.6), false, 0.6));
     }
 
     #[test]

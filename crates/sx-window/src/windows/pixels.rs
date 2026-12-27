@@ -23,7 +23,9 @@ use windows::Win32::Graphics::Direct3D11::{
     D3D11_MAPPED_SUBRESOURCE, D3D11_SDK_VERSION, D3D11_TEXTURE2D_DESC, D3D11_USAGE_STAGING,
     D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11Multithread, ID3D11Texture2D,
 };
-use windows::Win32::Graphics::Dwm::{DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute};
+use windows::Win32::Graphics::Dwm::{
+    DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute,
+};
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC};
 use windows::Win32::Graphics::Dxgi::IDXGIDevice;
 use windows::Win32::System::Com::CoIncrementMTAUsage;
@@ -31,7 +33,7 @@ use windows::Win32::System::WinRT::Direct3D11::{
     CreateDirect3D11DeviceFromDXGIDevice, IDirect3DDxgiInterfaceAccess,
 };
 use windows::Win32::System::WinRT::Graphics::Capture::IGraphicsCaptureItemInterop;
-use windows::Win32::UI::WindowsAndMessaging::GetWindowRect;
+use windows::Win32::UI::WindowsAndMessaging::{GetWindowRect, IsWindowVisible};
 use windows::core::Interface;
 
 use super::{Scaling, area_of, client, menu, menus_of, shown};
@@ -42,9 +44,6 @@ use crate::{Area, Window, WindowError};
 /// The frames Windows has room for: the newest one that waits for its picture,
 /// the one being read, and the one Windows writes.
 const FRAMES: i32 = 3;
-
-/// By so many pixels a frame may be larger than Windows says the window is.
-const SLACK: u32 = 2;
 
 fn no_picture(what: &str) -> impl Fn(windows::core::Error) -> WindowError {
     move |error| WindowError::NoPicture(format!("{what}: {error}"))
@@ -60,6 +59,9 @@ pub(crate) struct Pixels {
     menus: Vec<(HWND, Area)>,
     /// The menus that opened, closed or moved since the last picture.
     new_menus: bool,
+    /// So many frames were looked at, and why the last one was left out.
+    frames: u32,
+    left_out: Option<String>,
     _scaling: Scaling,
 }
 
@@ -76,6 +78,8 @@ impl Pixels {
             inside: None,
             menus: Vec::new(),
             new_menus: false,
+            frames: 0,
+            left_out: None,
             _scaling: scaling,
         })
     }
@@ -98,7 +102,16 @@ impl Source for Pixels {
             // Only a new capture begins with a frame at once. One with more room
             // would wait until the window changes again.
             Newest::OtherSize(size) => {
+                self.frames += 1;
+                self.left_out = Some(format!(
+                    "it was {} x {} and there was room for {} x {}",
+                    size.Width, size.Height, self.capture.size.Width, self.capture.size.Height
+                ));
                 self.capture = Capture::start(window, &self.bell, Some(size))?;
+            }
+            Newest::LeftOut(why) => {
+                self.frames += 1;
+                self.left_out = Some(why);
             }
             Newest::None => {}
         }
@@ -124,12 +137,68 @@ impl Source for Pixels {
         self.new_menus = false;
         Ok(parts)
     }
+
+    fn account(&self) -> String {
+        let window = format!(
+            "the capture has room for {} x {}, the window {}",
+            self.capture.size.Width,
+            self.capture.size.Height,
+            standing(self.window)
+        );
+        match &self.left_out {
+            Some(why) => format!(
+                "{} frames came and the last one was left out: {why}; {window}",
+                self.frames
+            ),
+            None => format!("Windows handed over no frame; {window}"),
+        }
+    }
+}
+
+/// How the window stands on the desktop, for the log.
+fn standing(window: Window) -> String {
+    let (window, _) = match shown(window) {
+        Ok(window) => window,
+        Err(error) => return error.to_string(),
+    };
+    let place = |area: Area| {
+        format!(
+            "{} x {} at {}, {}",
+            area.width, area.height, area.left, area.top
+        )
+    };
+    let whole = match bounds(window) {
+        Ok((told, really)) => format!("{} and on the screen {}", place(told), place(really)),
+        Err(error) => error.to_string(),
+    };
+    let mut cloaked = 0_u32;
+    // SAFETY: plain questions about the window; Windows fills the number, whose
+    // size is given.
+    let (is_visible, asked) = unsafe {
+        (
+            IsWindowVisible(window).as_bool(),
+            DwmGetWindowAttribute(
+                window,
+                DWMWA_CLOAKED,
+                (&raw mut cloaked).cast(),
+                size_of::<u32>() as u32,
+            ),
+        )
+    };
+    let inside = client(window).map_or_else(|| WindowError::Gone.to_string(), place);
+    format!(
+        "is {whole}, its inside {inside}, visible: {is_visible}, cloaked: {}",
+        asked.map_or_else(|error| error.to_string(), |()| cloaked.to_string())
+    )
 }
 
 /// What the newest frame gave.
 enum Newest {
+    /// There was none.
     None,
     Raster(Raster),
+    /// It does not show the window as it is now, and this is why.
+    LeftOut(String),
     /// The window has another size than the capture has room for: this one.
     OtherSize(SizeInt32),
 }
@@ -210,7 +279,8 @@ impl Capture {
         Ok(capture)
     }
 
-    /// The part of the newest frame that shows `inside` of the window.
+    /// The part of the newest frame that shows `inside` of the window, as large
+    /// as its program counts it.
     fn newest(&self, window: HWND, inside: &Area) -> Result<Newest, WindowError> {
         let Some(frame) = lock(&self.waits).take() else {
             return Ok(Newest::None);
@@ -221,26 +291,22 @@ impl Capture {
             if size != self.size {
                 return Ok(Newest::OtherSize(size));
             }
-            let whole = bounds(window)?;
+            let (told, really) = bounds(window)?;
             let side = |length: i32| u32::try_from(length).unwrap_or(0);
             let (width, height) = (side(size.Width), side(size.Height));
-            if width.abs_diff(whole.width) > SLACK || height.abs_diff(whole.height) > SLACK {
+            let Some(part) = inside.in_frame(&told, &really, width, height) else {
                 // From before the window got its size; the next one is on its way.
-                return Ok(Newest::None);
-            }
-            let frame_area = Area {
-                width,
-                height,
-                ..whole
-            };
-            let Some(part) = inside.in_picture_of(&frame_area) else {
-                return Ok(Newest::None);
+                return Ok(Newest::LeftOut(format!(
+                    "it was {width} x {height} of a window of {} x {}, on the screen {} x {}",
+                    told.width, told.height, really.width, really.height
+                )));
             };
             let surface = frame.Surface().map_err(&failed)?;
             let access: IDirect3DDxgiInterfaceAccess = surface.cast().map_err(&failed)?;
             // SAFETY: the surface of a frame of Direct3D 11 is such a texture.
             let texture: ID3D11Texture2D = unsafe { access.GetInterface() }.map_err(&failed)?;
-            self.read(&texture, &part).map(Newest::Raster)
+            let raster = self.read(&texture, &part)?;
+            Ok(Newest::Raster(raster.sized(inside.width, inside.height)))
         })();
         // Windows gets the room back in any case.
         let _ = frame.Close();
@@ -322,8 +388,9 @@ fn lock<T>(value: &Mutex<T>) -> MutexGuard<'_, T> {
     value.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// The visible part of the window with its frame: what Windows captures.
-fn bounds(window: HWND) -> Result<Area, WindowError> {
+/// The visible part of the window with its frame, which is what Windows captures:
+/// as the window's program is told, and as it really is on the screen.
+fn bounds(window: HWND) -> Result<(Area, Area), WindowError> {
     let whole = || {
         let mut whole = RECT::default();
         // SAFETY: Windows itself checks the handle, and fills the rectangle.
@@ -348,7 +415,8 @@ fn bounds(window: HWND) -> Result<Area, WindowError> {
         whole()?
     };
     // This one is in the screen's pixels, whoever asks.
-    Ok(area_of(visible).as_in(&real, &told))
+    let visible = area_of(visible);
+    Ok((visible.as_in(&real, &told), visible))
 }
 
 /// The graphics card, or Windows' own stand-in on a computer without one; and

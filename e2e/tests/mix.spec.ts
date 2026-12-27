@@ -135,9 +135,14 @@ test('a sound that comes too strong is mended from its strip', async ({ page }) 
   await page.waitForTimeout(1_600);
   await page.getByRole('button', { name: 'BACK TO MIX' }).click();
   await expect(input).toHaveText(/^INPUT\u2212[4-8]\.\d dB$/);
+  // Muted it is nobody's voice, and a press changes nothing of it.
+  await mute(page, 'HAND 2').click();
+  await expect(input).not.toContainText('dB');
+  await mute(page, 'HAND 2').click();
+  await expect(input).toHaveText(/^INPUT\u2212[4-8]\.\d dB$/);
   await input.click();
   await expect(input).toHaveText('INPUTOK');
-  for (let nth = 0; nth < 3; nth++) await undo(page).click();
+  for (let nth = 0; nth < 5; nth++) await undo(page).click();
   await expect(input).toHaveText('INPUT\u2013');
   await expect(undo(page)).toBeDisabled();
 });
@@ -165,7 +170,7 @@ test('the stream is held to speech or to music @phone', async ({ page }) => {
 });
 
 test('the page says when its faders move Live', async ({ page }) => {
-  let live: { leads: boolean } | null = { leads: false };
+  let live = { leads: false, gone: false };
   let gone = false;
   await hear(page, (said) => {
     if (said.type !== 'server') return;
@@ -175,7 +180,7 @@ test('the page says when its faders move Live', async ({ page }) => {
   await enter(page);
   const line = page.getByTestId('live');
   await expect(line).toBeHidden();
-  live = { leads: true };
+  live = { leads: true, gone: false };
   await page.reload();
   await expect(line).toContainText('riadia Ableton');
   await expect(fader(page, 'HAND 1')).toBeVisible();
@@ -186,4 +191,136 @@ test('the page says when its faders move Live', async ({ page }) => {
   await expect(line).toContainText('Smixer nehrá');
   await expect(page.getByTestId('state')).toHaveText('ENGINE DOES NOT RUN');
   await expect(fader(page, 'HAND 1')).toBeVisible();
+  live = { leads: false, gone: true };
+  await page.reload();
+  await expect(line).toContainText('smixer ani Ableton');
+  gone = false;
+  await page.reload();
+  await expect(line).toContainText('Ableton neodpovedá');
 });
+
+/// The mixer changes, as when somebody works on another page of it.
+async function elsewhere(page: Page, work: (other: Page) => Promise<void>) {
+  const other = await page.context().newPage();
+  await other.goto('/');
+  await work(other);
+  await other.close();
+}
+
+test('the desk stays as it is while the server is gone for a moment', async ({ page }) => {
+  let frozen = false;
+  await page.routeWebSocket('**/ws', (socket) => {
+    const server = socket.connectToServer();
+    server.onMessage((message) => {
+      if (!frozen) socket.send(message);
+    });
+  });
+  await enter(page);
+  const names = page.getByTestId('strip').getByRole('button', { name: /^Mute / });
+  const before = await names.allTextContents();
+  await page.getByRole('button', { name: 'Select HAND 2' }).click();
+  const sheet = page.getByRole('region', { name: 'The way of HAND 2' });
+  await expect(sheet).toBeVisible();
+  frozen = true;
+  await expect(page.getByRole('alert').filter({ hasText: 'does not answer' })).toBeVisible();
+  await expect(names).toHaveText(before);
+  await expect(sheet).toBeVisible();
+  frozen = false;
+  await expect(page.getByRole('alert')).toBeHidden();
+  await expect(names).toHaveText(before);
+});
+
+test('a group that is muted or lowered elsewhere shows its own fader', async ({ page }) => {
+  await enter(page);
+  // The one of the hand mics is there for good, as its fader is one of those a
+  // service is run with.
+  await expect(strip(page, 'HAND MICS')).toBeVisible();
+  await expect(strip(page, 'ALL HAND MICS')).toHaveCount(0);
+  const group = page.getByRole('region', { name: 'ALREADY MASTERED', exact: true });
+  const all = strip(page, 'ALL ALREADY MASTERED');
+  await expect(all).toBeHidden();
+  await elsewhere(page, async (other) => {
+    await other.getByRole('button', { name: 'MAP', exact: true }).click();
+    await other.getByRole('button', { name: 'Mute ALREADY MASTERED', exact: true }).click();
+    await expect(all).toBeVisible();
+  });
+  await expect(all).toContainText('MUTED');
+  await expect(group).toHaveClass(/\bmut\b/);
+  // It is mended right there, and is out of the way again a little later.
+  await mute(page, 'ALL ALREADY MASTERED').click();
+  await expect(all).not.toContainText('MUTED');
+  await expect(group).not.toHaveClass(/\bmut\b/);
+  await expect(all).toBeVisible();
+  await expect(all).toBeHidden();
+});
+
+test('what somebody else changed since is not undone', async ({ page }) => {
+  await enter(page);
+  await mute(page, 'HAND 2').click();
+  await expect(mute(page, 'HAND 2')).toHaveAttribute('aria-pressed', 'true');
+  await elsewhere(page, async (other) => {
+    await mute(other, 'HAND 2').click();
+    await expect(mute(page, 'HAND 2')).toHaveAttribute('aria-pressed', 'false');
+    await mute(other, 'HAND 2').click();
+    await expect(mute(page, 'HAND 2')).toHaveAttribute('aria-pressed', 'true');
+    // The same as this page had set: it can be taken back.
+    await undo(page).click();
+    await expect(mute(page, 'HAND 2')).toHaveAttribute('aria-pressed', 'false');
+    await pull(page, 'HAND 1', 0.85, 0.6);
+    await pull(other, 'HAND 1', 0.6, 0.2);
+  });
+  const way = fader(page, 'HAND 1');
+  await expect(way).toHaveAttribute('aria-valuetext', /^-[2-5]\d\.\d dB$/);
+  const there = (await way.getAttribute('aria-valuetext'))!;
+  await undo(page).click();
+  await expect(page.getByRole('alert')).toContainText('medzitým');
+  await expect(way).toHaveAttribute('aria-valuetext', there);
+  await expect(undo(page)).toBeDisabled();
+  // Two taps, 50 to 250 ms apart, bring it to 0 dB.
+  await expect(async () => {
+    await way.click();
+    await page.waitForTimeout(80);
+    await way.click();
+    await expect(way).toHaveAttribute('aria-valuetext', '0.0 dB', { timeout: 2000 });
+  }).toPass();
+});
+
+test('what is pressed twice does nothing else the second time', async ({ page }) => {
+  await enter(page);
+  const select = page.getByRole('button', { name: 'Select HAND 2' });
+  const box = (await select.boundingBox())!;
+  const at = [box.x + box.width / 2, box.y + box.height / 2] as const;
+  await page.mouse.click(...at);
+  await page.mouse.click(...at);
+  // Where it was is the way of the strip now, and none of it was pressed.
+  const sheet = page.getByRole('region', { name: 'The way of HAND 2' });
+  await expect(sheet).toBeVisible();
+  await expect(page.getByTitle('Back to the stream')).toContainText('the stream');
+  // Nor does the key of the view that is there begin it anew.
+  const line = page.getByRole('img', { name: /poslednú minútu/ }).locator('path');
+  const points = async () => (await line.getAttribute('d'))?.split('L').length ?? 0;
+  await expect.poll(points).toBeGreaterThan(6);
+  await page.getByRole('button', { name: 'MIX', exact: true }).click();
+  await page.keyboard.press('Escape');
+  expect(await points()).toBeGreaterThan(6);
+  await expect(sheet).toBeVisible();
+});
+
+for (const [width, height] of [[820, 1180], [1024, 768], [1180, 820], [839, 412]]) {
+  test(`the strips can be told apart on a screen of ${width} x ${height}`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await enter(page);
+    expect(await wide(page)).toBeLessThanOrEqual(0);
+    for (const one of await page.getByTestId('strip').all()) {
+      if (!(await one.isVisible())) continue;
+      expect((await one.boundingBox())!.width).toBeGreaterThanOrEqual(70);
+      const name = one.getByRole('button', { name: /^Mute / });
+      const cut = await name.evaluate((name) => [
+        name.scrollWidth - name.clientWidth,
+        name.scrollHeight - name.clientHeight,
+      ]);
+      expect(cut, (await name.textContent())!).toEqual([0, 0]);
+      expect((await one.locator('.ws-fader').boundingBox())!.height).toBeGreaterThan(130);
+    }
+  });
+}

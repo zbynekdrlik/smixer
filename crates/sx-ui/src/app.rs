@@ -10,6 +10,7 @@ use crate::engine::Engine;
 use crate::link::{Entry, Link};
 use crate::listen::{Hearing, ListenKey, ListenLine};
 use crate::logic::input::{Aim, told};
+use crate::logic::mix::is_silent;
 use crate::logic::{headline, heard};
 use crate::map::Map;
 use crate::master::{LearnsLine, Master};
@@ -111,6 +112,8 @@ fn Desk() -> impl IntoView {
     let link = expect_context::<Link>();
     let place = expect_context::<Place>();
     provide_context(Hearing::new());
+    // Whoever goes to where they are finds everything as it was.
+    let view = Memo::new(move |_| place.view.get());
     let refused = move || {
         let why = link.refused.get()?;
         let close = move |_| link.refused.set(None);
@@ -139,7 +142,7 @@ fn Desk() -> impl IntoView {
             <Show when=move || !link.there.get()>
                 <div class="gone" role="alert">"The server does not answer. Looking for it."</div>
             </Show>
-            {move || match place.view.get() {
+            {move || match view.get() {
                 View::Mix => view! { <Mix /> }.into_any(),
                 View::Map => view! { <Map /> }.into_any(),
                 View::Source(id) => view! { <Source id=id /> }.into_any(),
@@ -291,12 +294,8 @@ fn inputs_off(link: Link) -> Memo<usize> {
         link.desk.with(|desk| {
             let strips = desk.strips.iter().enumerate();
             let off = strips.filter(|(nth, strip)| {
-                let muted = link.state.with(|state| {
-                    let group = state.submasters.get(&strip.submaster);
-                    state.strips.get(&strip.id).is_none_or(|set| set.muted)
-                        || group.is_some_and(|set| set.muted)
-                });
-                !muted && crate::gauge::strip_lately(link, *nth, strip).is_off()
+                let is_silent = link.state.with(|state| is_silent(state, strip));
+                !is_silent && crate::gauge::strip_lately(link, *nth, strip).is_off()
             });
             off.count()
         })
