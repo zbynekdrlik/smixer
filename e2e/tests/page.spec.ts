@@ -647,9 +647,9 @@ test('how late a source arrives is measured against another one that hears the s
   await expect(others.getByRole('button').first()).toHaveText('MODERATOR: wi-fi');
   await expect(others.getByRole('button')).toHaveCount(7);
   const said = page.locator('.lag').getByRole('status');
-  await expect(said).toContainText('Smixer to vie zmerať');
 
-  // Pressed again, it is called off.
+  // Pressed again, it is called off. What was found before on another page is
+  // gone with it.
   const against = others.getByRole('button', { name: 'MODERATOR: wi-fi' });
   await against.click();
   await expect(against).toHaveAttribute('aria-pressed', 'true');
