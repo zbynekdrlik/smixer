@@ -5,16 +5,13 @@
 //! that script does, with the engine behind it, so that nobody who works with
 //! fohmixer notices the change: a set with a track for every fader ([`set`]),
 //! what it says at a moment ([`moment`]), the commands ([`commands`]), the
-//! connection ([`talk`]), and the loudness ([`loudness`]). As long as Live mixes
-//! too, both have the same faders ([`follow`]), and while Live is the one the
-//! stream comes from, a page of smixer moves those of Live.
+//! connection ([`talk`]), and the loudness ([`loudness`]).
 //!
 //! It is there only while the mixer plays. A hub that comes earlier is turned
 //! away, as it is while Live does not run, and tries again.
 
 mod build;
 mod commands;
-mod follow;
 mod loudness;
 mod moment;
 mod set;
@@ -35,7 +32,7 @@ use axum::serve::ListenerExt as _;
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 
-use crate::engine::{Engine, Pending};
+use crate::engine::Engine;
 use crate::lock;
 use moment::{Moment, Written};
 use set::Set;
@@ -54,7 +51,6 @@ struct Live {
     /// The set, and the desk of the engine it was made for.
     set: Mutex<Option<(sx_proto::Desk, Arc<Set>)>>,
     written: Mutex<Written>,
-    follows: follow::Follows,
     /// Says when it ends, to every connection.
     end: watch::Sender<()>,
 }
@@ -83,30 +79,9 @@ impl Live {
         self.now().filter(|(_, moment)| !moment.hangs())
     }
 
-    /// Whether a hub is connected. A hub that talks to Live is not.
+    /// Whether a hub is connected.
     fn is_asked(&self) -> bool {
         self.end.receiver_count() > 0
-    }
-}
-
-/// The faders for the page: Live's, as long as those are the ones that count.
-#[derive(Clone)]
-pub(crate) struct Faders(Arc<Live>);
-
-impl Faders {
-    /// Hands a change that a page asks for to whom it concerns, in the order in
-    /// which they come.
-    pub async fn begin(&self, by: &str, command: sx_proto::Command) -> Result<Pending, String> {
-        let live = &self.0;
-        // The engine goes with Live then, as with whatever is done there.
-        if !live.is_asked()
-            && let Some(given) = live
-                .follows
-                .give(by, &command, *live.engine.mixes().borrow())
-        {
-            return Ok(given);
-        }
-        live.engine.begin(by, command).await
     }
 }
 
@@ -123,7 +98,6 @@ impl Service {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, section.port)).await?;
         tracing::info!(port = section.port, "listening for fohmixer");
         let live = Live {
-            follows: follow::Follows::of(&section),
             engine,
             section,
             set: Mutex::default(),
@@ -134,11 +108,6 @@ impl Service {
             listener,
             live: Arc::new(live),
         })
-    }
-
-    /// The faders as a page moves them.
-    pub fn faders(&self) -> Faders {
-        Faders(Arc::clone(&self.live))
     }
 
     /// Serves until `end` is done.
@@ -154,7 +123,6 @@ impl Service {
         let served = tokio::select! {
             served = async { axum::serve(listener, router).await } => served,
             failed = loudness::send(&live, live.section.loudness) => failed,
-            () = follow::follow(&live) => Ok(()),
             () = end => Ok(()),
         };
         live.end.send_replace(());
@@ -178,7 +146,6 @@ async fn greet(
         return (StatusCode::SERVICE_UNAVAILABLE, "the mixer does not play").into_response();
     };
     let end = live.end.subscribe();
-    live.follows.hub_comes();
     upgrade
         .max_message_size(LONGEST)
         .on_upgrade(async move |socket| talk::talk(socket, &live, &set, end).await)

@@ -38,21 +38,26 @@ pub struct ServerView {
     /// The faders a service is run with, in the order in which whoever runs it
     /// knows them. Without any it is every strip.
     pub mix: Vec<Fader>,
-    /// Nothing when no Ableton Live is meant to have the same faders.
-    pub live: Option<LiveView>,
+    /// Nothing when nobody tells what goes on in the hall.
+    pub hall: Option<HallView>,
 }
 
-/// Ableton Live beside smixer, with the same faders.
+/// What goes on in the hall, and how the stream is to that.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct LiveView {
-    /// Whether its faders are the ones that count: the stream comes from it, and
-    /// what is asked of a fader here is done there.
-    pub leads: bool,
-    /// Whether it does not answer: it ended, hangs, or was not started. A fader
-    /// that a page moves meanwhile moves in smixer alone, and Live is given it
-    /// when it is back.
-    pub gone: bool,
+pub struct HallView {
+    /// Kept in a short pause; nothing in a long one, and while nobody knows.
+    pub kind: Option<HallKind>,
+    /// So many dB louder the stream should be, or softer: only when it has been
+    /// far from where such a sound belongs for long.
+    pub off_db: Option<i32>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum HallKind {
+    Speech,
+    Music,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -63,6 +68,19 @@ pub struct EngineView {
     pub version: String,
     /// Another one after every start.
     pub run: String,
+}
+
+impl EngineView {
+    /// Whether it is of this version, its first two numbers, or a later one, and
+    /// understands what came with it.
+    #[must_use]
+    pub fn is_from(&self, since: (u32, u32)) -> bool {
+        let mut parts = self.version.split('.').map(str::parse::<u32>);
+        let (Some(Ok(major)), Some(Ok(minor))) = (parts.next(), parts.next()) else {
+            return false;
+        };
+        (major, minor) >= since
+    }
 }
 
 /// How loud the strips' and the submasters' sounds came to their inserts in the
@@ -143,6 +161,25 @@ mod tests {
         assert_eq!(ends(&history.strips[0]), (Some(1.0), Some(300.0)));
         assert_eq!(ends(&history.submasters[0]), (Some(-1.0), Some(-300.0)));
         assert!(history.strips[1].iter().all(Option::is_none));
+    }
+
+    #[test]
+    fn an_engine_understands_what_came_with_it_or_before() {
+        for (version, wanted) in [
+            ("0.17.9", false),
+            ("0.18.0", true),
+            ("0.20.1", true),
+            ("1.0.0", true),
+            ("", false),
+            ("x.18", false),
+            ("0", false),
+        ] {
+            let engine = EngineView {
+                version: version.into(),
+                run: String::new(),
+            };
+            assert_eq!(engine.is_from((0, 18)), wanted, "{version}");
+        }
     }
 
     /// The server hands the engine's messages on without looking into them.

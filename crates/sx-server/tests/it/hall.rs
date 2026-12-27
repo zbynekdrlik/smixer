@@ -70,8 +70,8 @@ fn the_rig_is_told_what_goes_on_in_the_hall() {
     let hall = told(|hall| !hall["why_unknown"].is_null());
     assert_eq!(hall["why_unknown"], "it does not know the token");
     assert_eq!(
-        (&hall["kind"], &hall["rider_db"]),
-        (&Value::Null, &json!(0.0))
+        (&hall["kind"], &hall["rider_db"], &hall["off_db"]),
+        (&Value::Null, &json!(0.0), &Value::Null)
     );
 
     let (mut stream, _) = come(&hub);

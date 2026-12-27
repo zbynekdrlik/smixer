@@ -9,6 +9,7 @@ use astack_core::is_due;
 use astack_pan::constant_power::gains;
 
 use crate::auto::Hold;
+use crate::couple::{Compared, Pair};
 use crate::ears::Ears;
 use crate::engine::{Path, Plan, Settings, SourceSettings, StripSettings, Tap, Turn};
 use crate::loudness::Loud;
@@ -163,6 +164,10 @@ pub struct Control {
     settings: triple_buffer::Input<Settings>,
     devices: Vec<DeviceHand>,
     ears: Option<Ears>,
+    pair: Option<Pair>,
+    /// The two sources that are compared, and how many comparisons there were.
+    compared: Option<Compared>,
+    comparisons: u32,
     /// See [`level_ears`](Self::level_ears).
     ears_db: f64,
     shared: Arc<Shared>,
@@ -265,6 +270,7 @@ pub(crate) fn settings(
         listen_gain: 1.0,
         plan: network.plan(site),
         turn: None,
+        compared: None,
     }
 }
 
@@ -275,7 +281,7 @@ impl Control {
         network: Network,
         settings: triple_buffer::Input<Settings>,
         devices: Vec<DeviceHand>,
-        ears: Ears,
+        (ears, pair): (Ears, Pair),
         shared: Arc<Shared>,
     ) -> Self {
         let holds = site.strips.iter();
@@ -289,6 +295,9 @@ impl Control {
             settings,
             devices,
             ears: Some(ears),
+            pair: Some(pair),
+            compared: None,
+            comparisons: 0,
             ears_db: 0.0,
             shared,
             turn: None,
@@ -299,6 +308,53 @@ impl Control {
     /// whoever asks first has it.
     pub fn take_ears(&mut self) -> Option<Ears> {
         self.ears.take()
+    }
+
+    /// The sound of two sources for a thread of its own that compares them.
+    /// There is one here too.
+    pub fn take_pair(&mut self) -> Option<Pair> {
+        self.pair.take()
+    }
+
+    /// Has the sound of these two sources come to whoever has the
+    /// [`Pair`], as they come in, or no sound any more. What belongs to this
+    /// comparison begins with the number that is told here.
+    ///
+    /// # Errors
+    ///
+    /// Fails when there is no such source.
+    pub fn compare(&mut self, sources: Option<[&SourceId; 2]>) -> Result<u32, ChangeError> {
+        let sources = sources.map(|two| self.places(two)).transpose()?;
+        if sources.is_some() {
+            self.comparisons += 1;
+        }
+        self.compared = sources.map(|sources| Compared {
+            number: self.comparisons,
+            sources,
+        });
+        self.tell();
+        Ok(self.comparisons)
+    }
+
+    /// So many milliseconds the second source needs longer through the network
+    /// than the first one: it comes in later by that, and is not later where it
+    /// comes from.
+    ///
+    /// # Errors
+    ///
+    /// Fails when there is no such source.
+    pub fn longer_ms(&self, sources: [&SourceId; 2]) -> Result<f64, ChangeError> {
+        let receive = |(strip, nth)| self.network.receive(strip, nth);
+        let [first, second] = self.places(sources)?.map(receive);
+        Ok((second - first) as f64 * 1000.0 / f64::from(self.site.rate))
+    }
+
+    fn places(&self, [first, second]: [&SourceId; 2]) -> Result<[(usize, usize); 2], ChangeError> {
+        let place = |of: &SourceId| {
+            let found = self.source(&of.strip, &of.source);
+            found.map(|(strip, nth, _)| (strip, nth))
+        };
+        Ok([place(first)?, place(second)?])
     }
 
     /// The site, as the mixer was built from it.
@@ -316,6 +372,7 @@ impl Control {
     fn settings(&self) -> Settings {
         Settings {
             listen_gain: 10_f64.powf(self.ears_db / 20.0),
+            compared: self.compared,
             ..settings(&self.site, &self.state, &self.network, &self.holds)
         }
     }

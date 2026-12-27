@@ -59,28 +59,6 @@ pub(super) struct Change {
     pub volume: Option<(Fader, f64, f64)>,
 }
 
-/// A fader's level in `state`, and whether it is muted.
-fn fader_in(state: &State, fader: &Fader) -> Option<(f64, bool)> {
-    match fader {
-        Fader::Strip(id) => state.strips.get(id).map(|s| (s.fader_db, s.muted)),
-        Fader::Submaster(id) => state.submasters.get(id).map(|s| (s.fader_db, s.muted)),
-    }
-}
-
-/// What a volume, a pan or a mute says in `state`; nothing for what is not
-/// there.
-pub(super) fn stands(state: &State, written: &Written, is: &Is) -> Option<Value> {
-    Some(match is {
-        Is::Volume(Some(fader)) => {
-            let (db, _) = fader_in(state, fader)?;
-            written.volume(fader, db).into()
-        }
-        Is::Mute(fader) => fader_in(state, fader)?.1.into(),
-        Is::Pan(Some(strip)) => state.strips.get(strip)?.pan.into(),
-        _ => return None,
-    })
-}
-
 impl Moment {
     /// What the engine told, and its desk; nothing while it does not play.
     pub fn of(told: Told) -> Option<(Desk, Self)> {
@@ -103,8 +81,14 @@ impl Moment {
 
     /// A fader's level, and whether it is muted.
     fn fader(&self, fader: &Fader) -> (f64, bool) {
+        let is = match fader {
+            Fader::Strip(id) => (self.state.strips.get(id)).map(|it| (it.fader_db, it.muted)),
+            Fader::Submaster(id) => {
+                (self.state.submasters.get(id)).map(|it| (it.fader_db, it.muted))
+            }
+        };
         // Without a word of the engine nothing is taken for silent.
-        fader_in(&self.state, fader).unwrap_or((0.0, false))
+        is.unwrap_or((0.0, false))
     }
 
     fn pan(&self, strip: Option<&String>) -> f64 {
@@ -203,7 +187,7 @@ const NOT_LOUD: sx_proto::Loud = sx_proto::Loud {
 /// Where a fader stands at `db`. From -18 dB up its way is a straight one, so
 /// there the place is exact and 0 dB is where Live has it; below, fohmixer
 /// looks for the place in steps.
-pub(super) fn place(db: f64) -> f64 {
+fn place(db: f64) -> f64 {
     if db >= -18.0 {
         ((db + 34.0) / 40.0).min(1.0)
     } else {

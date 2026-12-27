@@ -31,7 +31,6 @@ exclude_re = [
   # What is written into the log, and whether once or each time.
   "crates/sx-server/src/phones.rs.* replace != with == in Phones::run",
   "crates/sx-server/src/live/loudness.rs.* (with \\|\\||delete !) in send",
-  "crates/sx-server/src/live/follow.rs.* != with == in follow\\b",
   "crates/sx-server/src/engine.rs.* (!= with == in Engine::keep|guard status.success\\(\\)|(in|replace) Engine::heard)",
   "crates/sx-server/src/web.rs.* delete ! in Server::open",
   "crates/sx-server/src/hall.rs.* replace \\|\\| with && in hear\\b",
@@ -53,4 +52,4 @@ exclude_re = [
   # The render's steps; its tests run the program on files.
   "crates/sx-mixer/src/bin/sx-render.rs.* (in|replace) (main|run)\\b",
 ]
-additional_cargo_test_args = ["-E", "not ((package(sx-dante) and (binary(it) or test(sound_thread))) or (package(sx-mixer) and binary(it) and test(/^(mixer|compare|learn|program)::/)))"]
+additional_cargo_test_args = ["-E", "not ((package(sx-dante) and (binary(it) or test(sound_thread))) or (package(sx-mixer) and binary(it) and test(/^(mixer|compare|lag|learn|program)::/)))"]

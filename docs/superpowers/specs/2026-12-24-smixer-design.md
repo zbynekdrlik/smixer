@@ -2,6 +2,8 @@
 
 Status: draft 2, approved by the owner on 24.12.2026 to start with; the page is complete before the change-over (owner, 25.12.2026). Mockup: `docs/mockups/smixer-page-v4.html`, approved on 25.12.2026. This repository is public: tracks are described, not named; no hosts, addresses or channel numbers.
 
+**Since 27.12.2026 the change-over is done** (#9): the service of that day came from smixer, and Ableton Live was closed for good the same evening. What is written here about running beside Live, comparing with it and going back to it (goals 1 and 6, 5.5) is how it was done, not how it is. What comes now is #48: nothing of Live in the design; then the whole of it on Linux, as iemmixer runs, with the plug-ins of today, each chain a process of its own under Wine (#50); and models that take work off whoever mixes, step by step (owner, 27.12.2026). The bought plug-ins are not replaced: we build around them (owner, 26.12.2026, zbynekdrlik/astack#8).
+
 Draft 1 put smixer on Linux with its own processing. The owner ruled on 24.12.2026: first on Windows with the plug-ins in use today; the dependencies are broken one by one after the change-over.
 
 ## 0. Zhrnutie pre vlastníka
@@ -12,7 +14,7 @@ Draft 1 put smixer on Linux with its own processing. The owner ruled on 24.12.20
 - **Fadre má aj smixer:** bohoslužba sa dá riadiť celá z jeho prvej stránky (rozhodnutie z 27.12.2026, #41). Dotyková obrazovka a FOH stránka vo fohmixeri fungujú ďalej a ukazujú to isté.
 - **Oneskorenia sa počítajú samy** na jednu sekundu. Nastavuje sa len to, ako neskoro zdroj príde.
 - **Prechod:** smixer beží potichu vedľa Abletonu a porovnáva sa s ním. Prepnutie je zmena jedného prepojenia v Dante sieti, návrat tiež.
-- **Potom, po jednom:** náhrada jednotlivých pluginov a odchod z Windowsu, každé ako samostatné rozhodnutie.
+- **Potom:** odchod z Windowsu na Linux s tými istými pluginmi Sonible (rozhodnutia z 26. a 27.12.2026, #50).
 
 ## 1. Intent
 
@@ -25,7 +27,7 @@ The stream's sound depends on Ableton Live, which none of our projects can test,
 - G1. Runs on the Windows computer that carries the mix today, beside Ableton until the change-over.
 - G2. The same mix with the same plug-ins and their present settings.
 - G3. The same delay as today, one second, because the picture of the stream is lined up to it.
-- G4. A service is run from smixer's page alone: its first view is the desk with the strips of a service in the order the operators know (owner, 27.12.2026, #41; until then the faders were fohmixer's alone). fohmixer's strips go on working: smixer answers its protocol as Live did, names and labels included. While the stream comes from Live, the faders of the page move Live.
+- G4. A service is run from smixer's page alone: its first view is the desk with the strips of a service in the order the operators know (owner, 27.12.2026, #41; until then the faders were fohmixer's alone). fohmixer's strips go on working: smixer answers its protocol as Live did, names and labels included.
 - G5. Loudness inside: per strip, per submaster and for the stream (target -14 LUFS), and true peak.
 - G6. A change-over that is proven beforehand and undone in one step.
 - G7. Nothing outside the plug-in host and the start-up knows about Windows or VST3, so that both can be replaced later without a rebuild.
@@ -120,20 +122,16 @@ Each source needs one more free Dante flow while both run. Checked before the sh
 
 - [x] The owner approves this design and the page (24.12.2026)
 - [x] **Do the plug-ins work outside Live:** all four load with today's settings, their latency and load are measured (24.12.2026, #1 Findings 4); the equaliser's settings are still to be read back (#4)
-- [ ] The same recording through Live and through the host sounds the same
-- [ ] A recorded service: sources and Ableton's outputs, as the reference for the sound
-- [ ] The engine with the graph and the delays, proven against the recording
-- [ ] The plug-in chains and the devices of 5.4, proven against the recording
-- [ ] Dante, the page and fohmixer's protocol
-- [ ] Shadow, comparison, change-over
+- [x] A recorded service, the engine, the plug-in chains and the devices of 5.4, proven against it (#5, #6)
+- [x] Dante, the page and fohmixer's protocol (#7, #8)
+- [x] Shadow, comparison, change-over (#9): the stream from smixer since the service of 27.12.2026, Live closed the same day
 
 ## 7. After the change-over, each on its own
 
 Not planned here; every line is a decision of its own when its time comes.
 
-- A plug-in replaced by our own processing or by one that runs on Linux, decided by a blind comparison (what is available: #1, Findings 3)
-- Leaving Windows, possible once the last Windows-only plug-in is gone
-- Lateness of a source measured by smixer itself instead of by hand
+- Leaving Windows with the plug-ins of today, which run under Wine (#50)
+- Lateness of a source measured by smixer itself instead of by hand (#36)
 
 ## 8. Open
 

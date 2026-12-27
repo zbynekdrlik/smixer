@@ -16,7 +16,7 @@ use crate::link::Link;
 use crate::logic::input::{Aim, FINE, Input, now, number, on_target, signed, told};
 use crate::logic::map::{Block, Group, map};
 use crate::logic::mix::{
-    Bay, FADER, LAW, MARKS, Sound, Strip, Trail, bays, beside, fader_words, height, hint, is_away,
+    Bay, FADER, LAW, MARKS, Sound, Strip, Trail, bays, fader_words, far_off, height, hint, is_away,
     is_long, is_plain, is_silent, shown, stands,
 };
 use crate::logic::{Doing, words};
@@ -38,7 +38,7 @@ pub fn Mix() -> impl IntoView {
     });
     let chosen = RwSignal::new(None::<Strip>);
     let mix = Memo::new(move |_| link.server.with(|server| server.mix.clone()));
-    let live = Memo::new(move |_| link.server.with(beside));
+    let far = Memo::new(move |_| link.server.with(far_off));
     // Everything is made anew only when the mixer has another shape.
     let bays = Memo::new(move |_| link.desk.with(|desk| bays(desk, &mix.get())));
     let desk = move || {
@@ -55,10 +55,9 @@ pub fn Mix() -> impl IntoView {
     };
     view! {
         {move || {
-            live
-                .get()
+            far.get()
                 .map(|words| {
-                    view! { <div class="live" role="status" data-testid="live">{words}</div> }
+                    view! { <div class="notice" role="status" data-testid="far">{words}</div> }
                 })
         }}
         <section class="desk" aria-label="Mix">{desk}</section>

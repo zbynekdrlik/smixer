@@ -108,6 +108,14 @@ exchanged, or whose gain was changed, as long as its sound is not under -40 LUFS
 where a pause begins. The page and the log then say so. When it turns out to be far
 too much, it is taken back by three decibels in a second.
 
+How late a source arrives is set at its SYNC, and measured there too: a press on
+another source that hears the same, such as the other microphone of the same
+person, compares the two as they come in, before gain and mute, and what is heard
+in the stream is not changed by it. After 17 seconds in which both hear the same
+the page says how late the source is, if the other one is as late as is set, and a
+key sets it so. It ends by itself when five pieces of the sound agree. Whether that is right is for ears to judge: a microphone in the
+hall hears a voice from the loudspeakers, and may be wanted later than that.
+
 SAVE remembers how the sound is tuned: the gains and points at the inputs, how
 late the sources are, our own devices and what is set in the plug-ins. COMPARE
 lets the stream sound as it was saved, and back, without a gap: plug-ins whose
@@ -216,8 +224,10 @@ With the microphones AUTO knows which one speaks alone (above). None does while 
 band plays or one of the strips under `played` sounds: every open microphone hears
 the loudspeakers. The log says why there is none. Besides, astack's
 rider is asked once a second where it would bring the stream, and that is only
-written into the log and told in `/api/status`: it moves nothing. `[hall.rider]`
-sets where speech and music belong for it. After five seconds without a word of
+written into the log and told in `/api/status`: it moves nothing. When it would add
+or take 4 dB or more for a minute of speech or music, the page says so over the
+faders, with how much (`off_db` in the status). `[hall.rider]` sets where speech and
+music belong for it. The page's aim, SPEECH or MUSIC, goes with the hall too. After five seconds without a word of
 the hub nobody knows what goes on, and nothing is guessed.
 
 ## In the place of Ableton Live, for fohmixer
@@ -231,21 +241,12 @@ the site file turns it on:
 [fohmixer]
 port = 39121                   # where the hub on this computer finds it
 # loudness = "127.0.0.1:39110" # where that hub takes loudness, while it is connected
-# follow = 39103               # Live's control script, as long as both mix: both
-                               # have the same faders, mutes and pans
 
 [[fohmixer.track]]
 strip = "hand-1"               # or: submaster = "hands"
 name = "Hand 1 st"             # the track's name in the set
 marker = '"HAND 1" +G:MBC:1 +LUFS:-18'  # what makes a fader of it in fohmixer
 ```
-
-With `follow` whoever has the hub leads. While the hub is at Live, smixer does
-what is done there. While it is connected to smixer, Live is given what is done
-here, on whatever page, so that it stays a way back. A Live that is started
-meanwhile gets smixer's faders; a mixer that is switched on gets those of Live.
-When the hub leaves smixer, Live is handed the mix as it is here, never the other
-way round. What smixer's page moves while Live is away, Live gets when it is back.
 
 A strip without such an entry is there under its own name, for what camera-box
 asks through the hub: which tracks can be heard in the stream. That is answered
@@ -279,7 +280,3 @@ begins with how the faders were:
 A list that does not fit the site or the recording is refused before anything is
 computed; only a source later than its plug-ins and the place of the faders
 (`faders_ahead_ms` in the site) leave room for is found on the way.
-
-`--limiter hands:4.5:-1` puts astack's limiter in the place of the last plug-in of
-the submaster `hands`, 4.5 dB louder in front of it and with its ceiling at -1 dB.
-So it can be heard beside the plug-in; the live mixer does not have it.

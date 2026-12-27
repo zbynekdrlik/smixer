@@ -8,9 +8,8 @@
 //! ```
 //!
 //! The ports are, in this order: the page's, the engine's, the one for
-//! fohmixer, the one where fohmixer's hub takes loudness, and the one of the
-//! control script of Live whose faders are followed. Without the third and the
-//! fourth nothing is there for fohmixer.
+//! fohmixer, and the one where fohmixer's hub takes loudness. Without the last
+//! two nothing is there for fohmixer.
 //!
 //! A program that was built and is started by itself wants
 //! `DSTACK_TEST_LOOPBACK=1`, which `cargo run` sets: the devices of a rehearsal
@@ -166,12 +165,9 @@ const TRACKS: [(&str, &str, &str, &str); 7] = [
 ];
 
 /// The part of the site file for a hub that comes to `port` and takes loudness
-/// on `loudness`. The faders go with those of the Live at `follow`.
-fn fohmixer(port: u16, loudness: u16, follow: Option<u16>) -> Result<String, std::fmt::Error> {
+/// on `loudness`.
+fn fohmixer(port: u16, loudness: u16) -> Result<String, std::fmt::Error> {
     let mut text = format!("[fohmixer]\nport = {port}\nloudness = \"127.0.0.1:{loudness}\"\n");
-    if let Some(follow) = follow {
-        writeln!(text, "follow = {follow}")?;
-    }
     for (what, id, name, marker) in TRACKS {
         writeln!(
             text,
@@ -230,10 +226,43 @@ fn stage_section(stage: &str) -> Result<String, std::fmt::Error> {
     Ok(text)
 }
 
+/// The same person is heard by both microphones of the moderator, as soft as the
+/// hiss of a room, on the second one later by what it is set to.
+const HEARD_TWICE: &str = "moderator";
+const HISS: f64 = 0.001;
+
 /// A tone on every channel, each another one, that comes and goes about once a
 /// second: over three seconds each is as strong as ever.
 struct Tones {
     frame: u64,
+    /// For each channel: so many frames after the first one it has the hiss that
+    /// it shares with others.
+    hiss: Vec<Option<u64>>,
+}
+
+impl Tones {
+    fn new() -> Self {
+        let channels = STRIPS.iter().flat_map(|(id, _, _, sources)| {
+            let first = sources.first().map_or(0.0, |(_, _, late, _)| *late);
+            sources.iter().map(move |(_, _, late, _)| {
+                (*id == HEARD_TWICE).then(|| ((late - first) * 96.0).round() as u64)
+            })
+        });
+        Self {
+            // Nothing is asked for from before the beginning.
+            frame: 96_000,
+            hiss: channels.collect(),
+        }
+    }
+}
+
+/// Noise from -1 to 1, for each frame always the same.
+fn noise(frame: u64) -> f64 {
+    let mut x = frame.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    x ^= x >> 30;
+    x = x.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    x ^= x >> 27;
+    f64::from(x as i32) / f64::from(i32::MAX)
 }
 
 impl Process for Tones {
@@ -241,6 +270,7 @@ impl Process for Tones {
         let mut frames = 0;
         for channel in 0..block.outputs() {
             let nth = channel as f64;
+            let hiss = self.hiss.get(channel).copied().flatten();
             let output = block.output(channel);
             frames = output.len() as u64;
             for (i, y) in (0..).zip(output) {
@@ -248,6 +278,9 @@ impl Process for Tones {
                 let turn = std::f64::consts::TAU * seconds;
                 let loud = 0.55 + 0.45 * (turn * (0.9 + 0.07 * nth)).sin();
                 *y = 0.12 * loud * (turn * 180.0 * (nth + 1.0)).sin();
+                if let Some(later) = hiss {
+                    *y += HISS * noise(self.frame + i - later);
+                }
             }
         }
         self.frame += frames;
@@ -302,7 +335,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let port = ports.next().unwrap_or(Ok(8490))?;
     let engine_port = ports.next().unwrap_or(Ok(39301))?;
     let fohmixer = match (ports.next().transpose()?, ports.next().transpose()?) {
-        (Some(port), Some(loudness)) => fohmixer(port, loudness, ports.next().transpose()?)?,
+        (Some(port), Some(loudness)) => fohmixer(port, loudness)?,
         _ => String::new(),
     };
     let folder = tempfile::tempdir()?;
@@ -346,7 +379,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
 
     let section = Section::parse(&stage_section(&stage)?, at)?;
-    let _stage = start(&section, Tones { frame: 0 })?;
+    let _stage = start(&section, Tones::new())?;
     let engine = program("smixer-engine")?;
     let run_engine = || {
         let mut engine = Command::new(&engine);

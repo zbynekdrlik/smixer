@@ -32,7 +32,7 @@ p { color: var(--soft); }
 .gone { background: rgba(255, 107, 120, .18); color: var(--red); border-radius: 10px; padding: 10px 14px; }
 
 /* The desk that a service is run from */
-.live { padding: 10px 14px; border-radius: 10px; background: #3a2a0c; color: #ffd98a; box-shadow: inset 4px 0 0 var(--yellow); }
+.notice { padding: 10px 14px; border-radius: 10px; background: #3a2a0c; color: #ffd98a; box-shadow: inset 4px 0 0 var(--yellow); }
 .desk { flex: 1; min-height: 0; display: flex; gap: 8px; overflow: auto hidden; }
 .bay { flex: var(--n) 1 0; min-width: calc(var(--n) * 78px + 6px); max-width: calc(var(--n) * 220px); display: flex; flex-direction: column; background: var(--bar); border-radius: 12px; overflow: hidden; }
 .bay:has(.more) { min-width: calc(var(--n) * 78px + 44px); } .bay.none { flex: 0 0 60px; min-width: 0; max-width: none; } .bay.mut .strip { opacity: .55; } .bay.mut .strip:last-of-type { opacity: 1; }
@@ -189,6 +189,7 @@ p { color: var(--soft); }
 .ws-fader .ws-level { width: 12px; }
 .ws-key.from { width: 100%; min-height: 44px; display: flex; align-items: center; justify-content: space-between; gap: 6px; text-align: left; white-space: normal; }
 .from .ws-level { flex: 0 0 6px; width: 6px; height: 30px; }
+.others { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
 
 .says { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; font-size: 15px; color: var(--soft); }
 .says strong { min-width: 82px; font: 600 26px/1 var(--mono); color: var(--text); } .says strong.fine { color: var(--fine); }

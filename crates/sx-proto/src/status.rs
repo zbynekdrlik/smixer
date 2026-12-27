@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::desk::{InsertId, PluginId};
+use crate::desk::{InsertId, PluginId, SourceId};
 use crate::state::Learned;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -52,6 +52,31 @@ pub struct Status {
     /// last.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub lessons: Vec<LessonStatus>,
+    /// The two sources that are compared, or were last.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lag: Option<Box<LagStatus>>,
+}
+
+/// How much later one source hears what another one does
+/// ([`crate::Command::FindLag`]).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LagStatus {
+    pub of: SourceId,
+    pub after: SourceId,
+    /// So long both were listened to; an answer needs 17 seconds in which both
+    /// hear the same.
+    pub seconds: u32,
+    /// So many milliseconds `of` hears it later; less than nothing: earlier.
+    /// Nothing until it is known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub later_ms: Option<f64>,
+    /// So many of the last five pieces that told anything agree on it; none when
+    /// it was found before and does not hold any more.
+    #[serde(default)]
+    pub agree: u32,
+    /// Nobody listens any more.
+    #[serde(default)]
+    pub is_over: bool,
 }
 
 /// How it goes with a plug-in that learns.

@@ -1,7 +1,7 @@
 //! The page over HTTP, its login and its WebSocket.
 
 use std::net::SocketAddr;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -33,8 +33,7 @@ use wstack_login::{Door, Login};
 
 use crate::engine::Engine;
 use crate::hall::{self, Hall};
-use crate::last::{self, Last};
-use crate::live::{self, Faders, Service};
+use crate::live::{self, Service};
 use crate::phones::{Heard, Phones};
 use crate::pin::{self, WHOSE};
 use crate::ride::{self, Would};
@@ -84,8 +83,6 @@ pub enum StartError {
 #[derive(Clone)]
 struct Shared {
     engine: Arc<Engine>,
-    /// Without them every change is the engine's.
-    faders: Option<Faders>,
     windows: Arc<Windows>,
     phones: Arc<Phones>,
     door: Door,
@@ -98,16 +95,13 @@ pub struct Server {
     address: SocketAddr,
     router: Router,
     engine: Arc<Engine>,
-    /// Where the mix is kept, and what is there.
-    keeps: (PathBuf, Option<Last>),
     section: Section,
     fohmixer: Option<Service>,
     hall: Option<(hall::Section, watch::Sender<Hall>, watch::Sender<Would>)>,
 }
 
 impl Server {
-    /// Takes the ports and reads the logins and the last mix from the folder
-    /// `data`.
+    /// Takes the ports and reads the logins from the folder `data`.
     ///
     /// # Errors
     ///
@@ -120,8 +114,7 @@ impl Server {
             tracing::warn!("there is no PIN: nobody can log in until `smixer-server pin` sets one");
         }
         let mix = site.fohmixer.as_ref().map(live::Section::mix);
-        let last = last::read(data);
-        let engine = Engine::new(mix.unwrap_or_default(), last.clone());
+        let engine = Engine::new(mix.unwrap_or_default());
         // Without a name the rig's map goes by the address.
         let machine = machine::this_machine(section.machine.as_deref()).unwrap_or_else(|error| {
             tracing::warn!(error, "the rig is not told which computer this is");
@@ -156,7 +149,6 @@ impl Server {
         };
         let shared = Shared {
             engine: Arc::clone(&engine),
-            faders: fohmixer.as_ref().map(Service::faders),
             windows: Arc::new(Windows::new(Arc::clone(&engine))),
             phones: Phones::new(Arc::clone(&engine), section.engine_port),
             door: door.clone(),
@@ -181,7 +173,6 @@ impl Server {
             address,
             router,
             engine,
-            keeps: (data.to_owned(), last),
             section,
             fohmixer,
             hall,
@@ -204,8 +195,6 @@ impl Server {
             start_engine,
             ..
         } = self.section;
-        let (data, last) = self.keeps;
-        let keeps = tokio::spawn(last::keep(Arc::clone(&self.engine), data, last));
         let mut hall = JoinSet::new();
         if let Some((section, heard, would)) = self.hall {
             let rider = Rider::new(&section.rider).map_err(std::io::Error::other)?;
@@ -243,7 +232,6 @@ impl Server {
             // It says goodbye, which takes a moment at most.
             let _ = fohmixer.await;
         }
-        keeps.abort();
         engine.abort();
         served
     }
@@ -724,10 +712,7 @@ async fn talk(socket: WebSocket, shared: Shared, headers: HeaderMap, who: String
                 }
             };
             // In the order in which they came; the answers when they are there.
-            let begun = match &shared.faders {
-                Some(faders) => faders.begin(&who, ask.command).await,
-                None => engine.begin(&who, ask.command).await,
-            };
+            let begun = engine.begin(&who, ask.command).await;
             let answers = answers.clone();
             tokio::spawn(async move {
                 let result = match begun {

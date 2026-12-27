@@ -180,34 +180,40 @@ test('the stream is held to speech or to music @phone', async ({ page }) => {
   await expect(page.getByRole('complementary', { name: 'Stream' })).toContainText('cieľ \u221214');
 });
 
-test('the page says when its faders move Live', async ({ page }) => {
-  let live = { leads: false, gone: false };
+test('the faders stay where they are when the engine is gone', async ({ page }) => {
   let gone = false;
   await hear(page, (said) => {
-    if (said.type !== 'server') return;
-    said.live = live;
-    if (gone) said.engine = null;
+    if (said.type === 'server' && gone) said.engine = null;
   });
   await enter(page);
-  const line = page.getByTestId('live');
-  await expect(line).toBeHidden();
-  live = { leads: true, gone: false };
-  await page.reload();
-  await expect(line).toContainText('riadia Ableton');
   await expect(fader(page, 'HAND 1')).toBeVisible();
-  // Also when the engine is gone the faders stay, and the page does not leave
-  // the desk.
   gone = true;
   await page.reload();
-  await expect(line).toContainText('Smixer nehrá');
   await expect(page.getByTestId('state')).toHaveText('ENGINE DOES NOT RUN');
   await expect(fader(page, 'HAND 1')).toBeVisible();
-  live = { leads: false, gone: true };
+});
+
+test('a stream far from its aim is told, and the aim goes with the hall @phone', async ({ page }) => {
+  let hall: object | null = null;
+  await hear(page, (said) => {
+    if (said.type === 'server') said.hall = hall;
+  });
+  await enter(page);
+  const far = page.getByTestId('far');
+  const aim = (name: string) => page.getByRole('group', { name: 'Aim' }).getByRole('button', { name });
+  await expect(aim('SPEECH')).toHaveAttribute('aria-pressed', 'true');
+  hall = { kind: 'music', off_db: null };
   await page.reload();
-  await expect(line).toContainText('smixer ani Ableton');
-  gone = false;
+  await expect(aim('MUSIC')).toHaveAttribute('aria-pressed', 'true');
+  await expect(far).toBeHidden();
+  // Whoever knows better chooses the other one.
+  await aim('SPEECH').click();
+  await expect(aim('SPEECH')).toHaveAttribute('aria-pressed', 'true');
+  hall = { kind: 'speech', off_db: 9 };
   await page.reload();
-  await expect(line).toContainText('Ableton neodpovedá');
+  await expect(far).toHaveText('Reč je v streame už dlhšie príliš tichá: pridaj asi 9 dB tomu, kto hovorí.');
+  await expect(aim('SPEECH')).toHaveAttribute('aria-pressed', 'true');
+  expect(await wide(page)).toBeLessThanOrEqual(0);
 });
 
 /// The mixer changes, as when somebody works on another page of it.

@@ -77,8 +77,6 @@ pub struct Now {
     pub deaf: bool,
     /// Whether its device is still there when it is switched off already.
     pub ending: bool,
-    /// Whether it does not run any more.
-    gone: bool,
     /// The version it speaks.
     pub proto: u16,
     pub power: bool,
@@ -190,7 +188,6 @@ impl Engine {
                 silent: false,
                 deaf: false,
                 ending: false,
-                gone: false,
                 proto: PROTO,
                 power: true,
                 hears: 1,
@@ -251,12 +248,6 @@ impl Engine {
         }
     }
 
-    /// It ends, and is not started again.
-    pub fn end(&self) {
-        self.lock().gone = true;
-        self.cut();
-    }
-
     /// Whoever hears gets a tone while it is switched on, faster than it would
     /// sound.
     fn let_hear(&self, mut stream: TcpStream) {
@@ -308,9 +299,6 @@ impl Engine {
     }
 
     fn serve(&self, stream: TcpStream) {
-        if self.lock().gone {
-            return;
-        }
         let mut reader = BufReader::new(stream.try_clone().unwrap());
         let mut body = Vec::new();
         read_frame(&mut reader, &mut body).unwrap();

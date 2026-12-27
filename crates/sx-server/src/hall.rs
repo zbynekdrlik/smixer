@@ -209,7 +209,7 @@ pub async fn tell(
         }
         before = is;
         // The names stand in the site file, and the mixer may be another one now.
-        let there = engine.last().map(|last| last.desk);
+        let there = engine.look(|told| told.desk.clone());
         if there != desk {
             for what in there
                 .iter()

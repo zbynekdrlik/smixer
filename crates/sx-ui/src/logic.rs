@@ -3,6 +3,7 @@
 
 pub mod input;
 pub mod knobs;
+pub mod lag;
 pub mod map;
 pub mod master;
 pub mod mix;
