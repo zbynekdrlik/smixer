@@ -5,7 +5,7 @@ exclude = ["vendor"]
 resolver = "2"
 
 [workspace.package]
-version = "0.20.0"
+version = "0.21.0"
 edition = "2024"
 authors = ["smixer contributors"]
 license = "MIT OR Apache-2.0"
@@ -39,9 +39,11 @@ wstack-look = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.10.0" }
 wstack-tray = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.10.0" }
 assert_no_alloc = { version = "1.1.2", default-features = false, features = ["warn_debug", "warn_release"] }
 
-# plughost 0.6.2 with one constant changed, so that a plug-in and its window are
-# told of the same screen when it is scaled: vendor/README.md.
+# plughost 0.6.2 with a quantum that can be waited for, and one constant changed,
+# so that a plug-in and its window are told of the same screen when it is scaled:
+# vendor/README.md.
 [patch.crates-io]
+plughost = { path = "vendor/plughost" }
 plughost-helper = { path = "vendor/plughost-helper" }
 
 # Sound is computed in time also while it is tried here, and the tests, which
