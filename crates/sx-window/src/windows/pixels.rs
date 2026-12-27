@@ -23,7 +23,9 @@ use windows::Win32::Graphics::Direct3D11::{
     D3D11_MAPPED_SUBRESOURCE, D3D11_SDK_VERSION, D3D11_TEXTURE2D_DESC, D3D11_USAGE_STAGING,
     D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11Multithread, ID3D11Texture2D,
 };
-use windows::Win32::Graphics::Dwm::{DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute};
+use windows::Win32::Graphics::Dwm::{
+    DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute,
+};
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC};
 use windows::Win32::Graphics::Dxgi::IDXGIDevice;
 use windows::Win32::System::Com::CoIncrementMTAUsage;
@@ -31,7 +33,7 @@ use windows::Win32::System::WinRT::Direct3D11::{
     CreateDirect3D11DeviceFromDXGIDevice, IDirect3DDxgiInterfaceAccess,
 };
 use windows::Win32::System::WinRT::Graphics::Capture::IGraphicsCaptureItemInterop;
-use windows::Win32::UI::WindowsAndMessaging::GetWindowRect;
+use windows::Win32::UI::WindowsAndMessaging::{GetWindowRect, IsWindowVisible};
 use windows::core::Interface;
 
 use super::{Scaling, area_of, client, menu, menus_of, shown};
@@ -60,6 +62,9 @@ pub(crate) struct Pixels {
     menus: Vec<(HWND, Area)>,
     /// The menus that opened, closed or moved since the last picture.
     new_menus: bool,
+    /// So many frames were looked at, and why the last one was left out.
+    frames: u32,
+    left_out: Option<String>,
     _scaling: Scaling,
 }
 
@@ -76,6 +81,8 @@ impl Pixels {
             inside: None,
             menus: Vec::new(),
             new_menus: false,
+            frames: 0,
+            left_out: None,
             _scaling: scaling,
         })
     }
@@ -98,7 +105,16 @@ impl Source for Pixels {
             // Only a new capture begins with a frame at once. One with more room
             // would wait until the window changes again.
             Newest::OtherSize(size) => {
+                self.frames += 1;
+                self.left_out = Some(format!(
+                    "it was {} x {} and there was room for {} x {}",
+                    size.Width, size.Height, self.capture.size.Width, self.capture.size.Height
+                ));
                 self.capture = Capture::start(window, &self.bell, Some(size))?;
+            }
+            Newest::LeftOut(why) => {
+                self.frames += 1;
+                self.left_out = Some(why);
             }
             Newest::None => {}
         }
@@ -124,12 +140,67 @@ impl Source for Pixels {
         self.new_menus = false;
         Ok(parts)
     }
+
+    fn account(&self) -> String {
+        let window = format!(
+            "the capture has room for {} x {}, the window {}",
+            self.capture.size.Width,
+            self.capture.size.Height,
+            standing(self.window)
+        );
+        match &self.left_out {
+            Some(why) => format!(
+                "{} frames came and the last one was left out: {why}; {window}",
+                self.frames
+            ),
+            None => format!("Windows handed over no frame; {window}"),
+        }
+    }
+}
+
+/// How the window stands on the desktop, for the log.
+fn standing(window: Window) -> String {
+    let (window, _) = match shown(window) {
+        Ok(window) => window,
+        Err(error) => return error.to_string(),
+    };
+    let place = |area: Result<Area, WindowError>| match area {
+        Ok(area) => format!(
+            "{} x {} at {}, {}",
+            area.width, area.height, area.left, area.top
+        ),
+        Err(error) => error.to_string(),
+    };
+    let mut cloaked = 0_u32;
+    // SAFETY: plain questions about the window; Windows fills the number, whose
+    // size is given.
+    let (is_visible, asked) = unsafe {
+        (
+            IsWindowVisible(window).as_bool(),
+            DwmGetWindowAttribute(
+                window,
+                DWMWA_CLOAKED,
+                (&raw mut cloaked).cast(),
+                size_of::<u32>() as u32,
+            ),
+        )
+    };
+    let inside = client(window).ok_or(WindowError::Gone);
+    format!(
+        "is {}, its inside {}, visible: {is_visible}, cloaked: {}",
+        place(bounds(window)),
+        place(inside),
+        asked.map_or_else(|error| error.to_string(), |()| cloaked.to_string())
+    )
 }
 
 /// What the newest frame gave.
 enum Newest {
+    /// There was none.
     None,
     Raster(Raster),
+    /// It does not show the window as it is now, and this is why.
+    LeftOut(String),
     /// The window has another size than the capture has room for: this one.
     OtherSize(SizeInt32),
 }
@@ -226,7 +297,10 @@ impl Capture {
             let (width, height) = (side(size.Width), side(size.Height));
             if width.abs_diff(whole.width) > SLACK || height.abs_diff(whole.height) > SLACK {
                 // From before the window got its size; the next one is on its way.
-                return Ok(Newest::None);
+                return Ok(Newest::LeftOut(format!(
+                    "it was {width} x {height} of a window of {} x {}",
+                    whole.width, whole.height
+                )));
             }
             let frame_area = Area {
                 width,
@@ -234,7 +308,9 @@ impl Capture {
                 ..whole
             };
             let Some(part) = inside.in_picture_of(&frame_area) else {
-                return Ok(Newest::None);
+                return Ok(Newest::LeftOut(format!(
+                    "the inside {inside:?} is not in {frame_area:?}"
+                )));
             };
             let surface = frame.Surface().map_err(&failed)?;
             let access: IDirect3DDxgiInterfaceAccess = surface.cast().map_err(&failed)?;

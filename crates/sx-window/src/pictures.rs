@@ -124,6 +124,9 @@ pub(crate) trait Source {
     /// The plug-in's part of the window as it is now, and the menus on it, the
     /// last one in front. Nothing while Windows has not given a frame yet.
     fn parts(&mut self) -> Result<Vec<(Area, Raster)>, WindowError>;
+
+    /// What Windows gave so far, for the log when it made no picture.
+    fn account(&self) -> String;
 }
 
 /// Takes pictures until the bell says stop.
@@ -172,8 +175,9 @@ fn take(
         }
         if number == 0 && start.elapsed() >= first {
             return Err(WindowError::NoPicture(format!(
-                "none came within {} s",
-                first.as_secs_f32()
+                "none came within {} s, {}",
+                first.as_secs_f32(),
+                source.account()
             )));
         }
     }
@@ -310,6 +314,10 @@ mod tests {
             }
             parts
         }
+
+        fn account(&self) -> String {
+            "a script of nothing".into()
+        }
     }
 
     const FAST: Settings = Settings {
@@ -423,7 +431,10 @@ mod tests {
         let (pictures, end) = all(&mut script, FAST, ms(30));
         assert!(pictures.is_empty());
         let error = end.unwrap_err().to_string();
-        assert!(error.contains("none came within 0.03 s"), "{error}");
+        assert!(
+            error.contains("none came within 0.03 s, a script of nothing"),
+            "{error}"
+        );
     }
 
     #[test]
