@@ -18,6 +18,7 @@ use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
+use crate::last::Last;
 use crate::lately::Lately;
 use crate::lock;
 use crate::regular::Regular;
@@ -88,14 +89,18 @@ pub struct Engine {
 }
 
 impl Engine {
-    /// `mix`: the faders a service is run with.
-    pub fn new(mix: Vec<Fader>) -> Arc<Self> {
+    /// `mix`: the faders a service is run with. `last`: how the mixer was, for
+    /// as long as no engine tells how it is.
+    pub fn new(mix: Vec<Fader>, last: Option<Last>) -> Arc<Self> {
+        let (desk, state) = last.map(|last| (last.desk, last.state)).unzip();
         let told = Told {
             server: ServerView {
                 version: env!("CARGO_PKG_VERSION").into(),
                 mix,
                 ..ServerView::default()
             },
+            desk,
+            state,
             ..Told::default()
         };
         Arc::new(Self {
@@ -116,6 +121,15 @@ impl Engine {
 
     pub fn told(&self) -> Told {
         lock(&self.told).clone()
+    }
+
+    /// The mixer as it is, or was last.
+    pub fn last(&self) -> Option<Last> {
+        let told = lock(&self.told);
+        Some(Last {
+            desk: told.desk.clone()?,
+            state: told.state.clone()?,
+        })
     }
 
     /// Everything as it is now, and whatever is new from now on.
