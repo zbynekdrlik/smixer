@@ -251,6 +251,7 @@ impl Link {
     /// Takes the last change of this page back, unless somebody else has
     /// changed the same since: that one is theirs.
     pub fn take_back(self) {
+        self.undo.update(Undo::ask);
         self.after_moves(move || {
             let Some(change) = self.undo.try_update(Undo::take).flatten() else {
                 return;
