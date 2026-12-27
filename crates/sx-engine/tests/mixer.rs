@@ -12,7 +12,7 @@ use common::{
     inserts, open, rig, site, try_rig,
 };
 use sx_engine::{ChangeError, DeviceSet, Fader, InsertId, Listen, Loud, Place, State, StripState};
-use sx_proto::{CompressorSettings, DeviceSettings, Learned, PluginId, SourceState};
+use sx_proto::{CompressorSettings, DeviceSettings, Learned, PluginId, SourceId, SourceState};
 
 /// The media time at which a moment is heard: the block it leaves in carries
 /// the time of its inputs.
@@ -1418,6 +1418,72 @@ fn auto_holds_a_voice_on_its_point_and_leaves_the_trim_alone() {
         let error = refused.unwrap_err().to_string();
         assert!(error.contains("there is no strip"), "{error}");
     }
+}
+
+#[test]
+fn a_microphone_that_speaks_alone_is_brought_back_from_far_away() {
+    let mut rig = rig(&site(), &[]);
+    let point = Fader::Strip("voice".into());
+    rig.control.set_point(&point, Some(-23.0)).unwrap();
+    rig.control.set_auto("voice", true).unwrap();
+    let of = |source: &str| SourceId {
+        strip: "voice".into(),
+        source: source.into(),
+    };
+    // Another source than the one that is heard, and one that is nowhere.
+    let others = [of("radio"), of("wire")];
+    assert_eq!(rig.control.set_alone(&others), [&others[1]]);
+    assert_eq!(rig.control.alone(), [false; 3]);
+    tell_auto(&mut rig.control, -38.0, 0.0, 4);
+    close(&rig.control.auto_db(), [0.0; 3]);
+
+    let voice = [of("cable")];
+    for _ in 0..60 {
+        assert_eq!(rig.control.set_alone(&voice), Vec::<&SourceId>::new());
+        assert_eq!(rig.control.alone(), [true, false, false]);
+        tell_auto(&mut rig.control, -38.0, 0.0, 1);
+    }
+    close(&rig.control.auto_db(), [15.0, 0.0, 0.0]);
+    // Nobody says it any more, or that it is over: it stays where it is.
+    tell_auto(&mut rig.control, -38.0, 0.0, 3);
+    assert_eq!(rig.control.alone(), [true, false, false]);
+    tell_auto(&mut rig.control, -38.0, 0.0, 3);
+    assert_eq!(rig.control.alone(), [false; 3]);
+    rig.control.set_alone(&voice);
+    rig.control.set_alone(&[]);
+    assert_eq!(rig.control.alone(), [false; 3]);
+    tell_auto(&mut rig.control, -38.0, 0.0, 60);
+    close(&rig.control.auto_db(), [15.0, 0.0, 0.0]);
+}
+
+#[test]
+fn a_sound_that_was_cut_off_is_told_once() {
+    let mut rig = rig(&site(), &[]);
+    // A trim does not hide it, and does not make it.
+    rig.control.set_trim("voice", "cable", -20.0).unwrap();
+    rig.control.set_trim("voice", "radio", 20.0).unwrap();
+    let cut = |rig: &common::Rig| rig.control.take_peaks().cut;
+    // Two samples may just fit, and one in each channel are not three.
+    let fits = |input: &str, at: u64| match input {
+        "Voice" if at % 64 < 2 => -1.0,
+        "Band L" if at.is_multiple_of(3) => 1.0,
+        "Band R" if !at.is_multiple_of(3) => 1.0,
+        "Hall L" => 0.9998,
+        _ => 0.5,
+    };
+    rig.run(20_000, &fits);
+    assert_eq!(cut(&rig), [vec![false, false], vec![false], vec![false]]);
+    let over = |input: &str, at: u64| match input {
+        "Voice" if at % 64 < 3 => -1.0,
+        "Hall R" => 0.9999,
+        _ => 0.5,
+    };
+    rig.run(40_000, &over);
+    assert_eq!(cut(&rig), [vec![true, false], vec![false], vec![true]]);
+    rig.run(41_000, &fits);
+    let _ = cut(&rig);
+    rig.run(60_000, &fits);
+    assert_eq!(cut(&rig), [vec![false, false], vec![false], vec![false]]);
 }
 
 #[test]

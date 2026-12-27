@@ -40,6 +40,9 @@ pub struct Status {
     /// milliseconds. Less than nothing: its way there needs that much more time
     /// than there is, and it is heard late.
     pub waits_ms: Vec<Vec<f64>>,
+    /// Which sources of every strip came in the last minute with more than fits:
+    /// their highest places were cut off before they were here.
+    pub cut: Vec<Vec<bool>>,
     /// What the sound of every strip waits behind its fader, in milliseconds.
     pub held_ms: Vec<f64>,
     /// Nothing from an engine that cannot save a tuning.
@@ -187,6 +190,10 @@ pub struct ChainStatus {
     /// Blocks it was late for; the sound without it was heard then.
     #[serde(default)]
     pub missed: u64,
+    /// Blocks in which the sound without it was heard although it is wanted, for
+    /// whatever reason: late, broken down, or not started again yet.
+    #[serde(default)]
+    pub dry: u64,
     /// The one of its plug-ins whose window is open on the computer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub window: Option<WindowView>,

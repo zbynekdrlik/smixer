@@ -1,14 +1,25 @@
 //! AUTO: an input is held on its point, as somebody would do it who looks at
 //! its strength all the time and is in no hurry.
+//!
+//! By the level alone nobody can tell a microphone that was changed from one that
+//! only hears the others, so it does little. When it is said that somebody speaks
+//! into this one and into no other, it goes as far as another microphone needs.
 
 use std::collections::VecDeque;
 
-use sx_proto::{AUTO_DB, SPILL_LU};
+use sx_proto::{ALONE_DB, AUTO_DB, SPILL_LU};
 
 /// So near to its point a sound is as it should be, in LU, as on the page.
 const FINE: f64 = 1.0;
 /// How fast it goes to where it should be, in dB a second.
 const SPEED: f64 = 0.25;
+/// The same for a microphone that speaks alone, while it is far off.
+const FAST: f64 = 1.0;
+/// The same for taking back what was added and is far too much now, whoever
+/// speaks.
+const BACK: f64 = 3.0;
+/// So long it holds that it speaks alone, in seconds.
+const ALONE: f64 = 5.0;
 /// What is judged: the middle of so many values, so that a shout does nothing.
 const JUDGED: usize = 10;
 /// Fewer say nothing.
@@ -30,11 +41,37 @@ pub(crate) struct Hold {
     /// What is added to the trim.
     offset_db: f64,
     is_moving: bool,
+    /// For so many seconds more it is known that somebody speaks into this one
+    /// and into no other.
+    alone: f64,
 }
 
 impl Hold {
     pub fn offset_db(&self) -> f64 {
         self.offset_db
+    }
+
+    /// Whether somebody speaks into this one and into no other, as said now.
+    pub fn say_alone(&mut self, alone: bool) {
+        self.alone = if alone { ALONE } else { 0.0 };
+    }
+
+    pub fn is_alone(&self) -> bool {
+        self.alone > 0.0
+    }
+
+    /// Time goes on, whether something is heard or not.
+    pub fn pass(&mut self, seconds: f64) {
+        self.alone = (self.alone - seconds).max(0.0);
+    }
+
+    /// Is again as it was `then`, but for who speaks now.
+    pub fn go_back(&mut self, then: Self) {
+        *self = Self {
+            alone: self.alone,
+            ..then
+        };
+        self.changed();
     }
 
     /// The gain was changed by hand.
@@ -63,13 +100,23 @@ impl Hold {
         [trim_db, added]: [f64; 2],
         point: f64,
     ) -> bool {
-        let sound = voice.map(|voice| voice - trim_db - added);
-        let Some(sound) = sound.filter(|sound| sound + trim_db >= point - SPILL_LU) else {
+        // What was added beyond that belongs to a microphone that was changed.
+        let usual = added.clamp(-AUTO_DB, AUTO_DB);
+        let is_own = |voice: &f64| self.is_alone() || voice - usual >= point - SPILL_LU;
+        let Some(voice) = voice.filter(is_own) else {
             return false;
         };
+        let sound = voice - trim_db - added;
         self.wait -= seconds;
         if self.wait <= 0.0 {
             self.wait = EVERY;
+            if added > AUTO_DB && voice > point + AUTO_DB {
+                // So much was added for something softer than what comes now:
+                // that does not count any more.
+                self.heard.retain(|before| before + AUTO_DB > sound);
+                let missing = LEAST.saturating_sub(self.heard.len() + 1);
+                self.heard.extend(std::iter::repeat_n(sound, missing));
+            }
             self.heard.push_back(sound);
             if self.heard.len() > JUDGED {
                 self.heard.pop_front();
@@ -88,7 +135,14 @@ impl Hold {
         if !self.is_moving {
             return false;
         }
-        let step = SPEED * seconds;
+        let speed = if off < -AUTO_DB && self.offset_db > AUTO_DB {
+            BACK
+        } else if off.abs() > AUTO_DB && self.is_alone() {
+            FAST
+        } else {
+            SPEED
+        };
+        let step = speed * seconds;
         self.offset_db += off.clamp(-step, step);
         self.is_moving = off.abs() > step;
         true
@@ -103,7 +157,12 @@ impl Hold {
     /// How far it is from where it should be; nothing while nobody knows.
     fn off(&self, trim_db: f64, point: f64) -> Option<f64> {
         let aim = point - self.middle()? - trim_db;
-        Some(aim.clamp(-AUTO_DB, AUTO_DB) - self.offset_db)
+        let most = if self.is_alone() { ALONE_DB } else { AUTO_DB };
+        // What a changed microphone was given stays when nobody says any more
+        // who speaks: nothing says that it is another one again.
+        let from = self.offset_db.min(-most);
+        let to = self.offset_db.max(most);
+        Some(aim.clamp(from, to) - self.offset_db)
     }
 
     fn middle(&self) -> Option<f64> {
@@ -135,9 +194,10 @@ mod tests {
             let there = hold.hear(TICK, voice, [trim, before], POINT);
             let is_other = there && hold.go(TICK, trim, POINT);
             let step = (hold.offset_db() - before).abs();
-            assert!(step <= SPEED * TICK + 1e-12, "{step} dB at once");
+            let most = if before > AUTO_DB { BACK } else { SPEED };
+            assert!(step <= most * TICK + 1e-12, "{step} dB at once");
             assert_eq!(is_other, step > 0.0);
-            assert!(hold.offset_db().abs() <= AUTO_DB);
+            assert!(hold.offset_db().abs() <= AUTO_DB.max(before.abs()));
             if is_other {
                 first.get_or_insert(tick as f64 * TICK);
             }
@@ -224,6 +284,204 @@ mod tests {
         let mut other = Hold::default();
         hold(&mut other, Some(-32.9), 0.0, 60.0);
         is(&other, AUTO_DB);
+    }
+
+    /// The same with a microphone somebody speaks into alone. The word comes
+    /// once a second.
+    fn hold_alone(auto: &mut Hold, sound: f64, seconds: usize) {
+        for _ in 0..seconds {
+            auto.say_alone(true);
+            for _ in 0..10 {
+                auto.pass(0.1);
+                let before = auto.offset_db();
+                if auto.hear(0.1, Some(sound + before), [0.0, before], POINT) {
+                    auto.go(0.1, 0.0, POINT);
+                }
+                let step = (auto.offset_db() - before).abs();
+                assert!(step <= FAST * 0.1 + 1e-12, "{step} dB at once");
+            }
+        }
+    }
+
+    #[test]
+    fn a_microphone_that_was_changed_is_brought_back_when_it_speaks_alone() {
+        // The numbers of astack's measurement: 15 dB softer, 12 dB louder.
+        for by in [-15.0, 12.0] {
+            let mut auto = Hold::default();
+            hold_alone(&mut auto, POINT, 30);
+            is(&auto, 0.0);
+            let mut guard = auto.clone();
+            hold_alone(&mut auto, POINT + by, 45);
+            assert!((auto.offset_db() + by).abs() < 3.0, "{}", auto.offset_db());
+            hold_alone(&mut auto, POINT + by, 20);
+            is(&auto, -by);
+            // Nobody says who speaks: it is as it was.
+            guard.say_alone(false);
+            hold(&mut guard, Some(POINT + by), 0.0, 65.0);
+            assert!(guard.offset_db().abs() <= AUTO_DB);
+            // Nor any more: what it was given stays, as long as it is needed.
+            for seconds in [1.0, 5.0, 60.0] {
+                auto.pass(seconds);
+                hold(&mut auto, Some(POINT + by), 0.0, seconds);
+                is(&auto, -by);
+            }
+            assert!(!auto.is_alone());
+            // The old one is back, and nobody says so.
+            hold(&mut auto, Some(POINT), 0.0, 120.0);
+            is(&auto, 0.0);
+        }
+    }
+
+    /// A microphone that only heard the loudspeakers was lifted, and then
+    /// somebody speaks into it.
+    #[test]
+    fn what_is_far_too_much_is_taken_back_at_once() {
+        for alone in [true, false] {
+            let mut auto = Hold::default();
+            hold_alone(&mut auto, POINT - 15.0, 60);
+            is(&auto, 15.0);
+            let mut seconds = 0.0;
+            while auto.offset_db() > AUTO_DB {
+                auto.say_alone(alone);
+                let before = auto.offset_db();
+                if auto.hear(0.1, Some(POINT + before), [0.0, before], POINT) {
+                    auto.go(0.1, 0.0, POINT);
+                }
+                let step = before - auto.offset_db();
+                assert!(step <= BACK * 0.1 + 1e-12, "{step} dB at once");
+                seconds += 0.1;
+                // Two until it is heard, and three on the way.
+                assert!(seconds < 5.2, "{seconds}");
+            }
+        }
+        // Little more than there should be is no such thing.
+        let mut auto = Hold::default();
+        hold_alone(&mut auto, POINT - 15.0, 60);
+        let heard = auto.heard.clone();
+        let mut after = auto.clone();
+        for _ in 0..3 {
+            after.hear(EVERY, Some(POINT + AUTO_DB), [0.0, 15.0], POINT);
+        }
+        assert_eq!(after.heard.len(), JUDGED);
+        assert_eq!(after.heard.front(), heard.get(3));
+        // Nor is it one when AUTO added no more than it may for everybody.
+        let mut auto = Hold::default();
+        hold(&mut auto, Some(POINT - 5.0), 0.0, 60.0);
+        is(&auto, 5.0);
+        assert_eq!(hold(&mut auto, Some(POINT + 5.0), 0.0, 3.0), None);
+    }
+
+    /// One that adds `offset_db` and has heard this.
+    fn after<const N: usize>(offset_db: f64, heard: [f64; N]) -> Hold {
+        Hold {
+            offset_db,
+            heard: heard.into(),
+            ..Hold::default()
+        }
+    }
+
+    #[test]
+    fn only_what_was_added_for_something_softer_is_far_too_much() {
+        // What is more than 6 dB softer than what comes now does not count any
+        // more, and there are three values at once.
+        let mut auto = after(15.0, [POINT - 7.0, POINT - 6.0, POINT - 5.5]);
+        assert!(auto.hear(EVERY, Some(POINT + 15.0), [0.0, 15.0], POINT));
+        assert_eq!(auto.heard, [POINT - 5.5, POINT, POINT]);
+        // As much as it may add for everybody is not beyond that.
+        let mut auto = after(AUTO_DB, [POINT - 9.0; 3]);
+        assert!(auto.hear(EVERY, Some(POINT + 9.0), [0.0, AUTO_DB], POINT));
+        assert_eq!(auto.heard.len(), 4);
+        for (offset, aim, speed) in [
+            (AUTO_DB, -0.5, SPEED),
+            (AUTO_DB + 0.5, 0.5, SPEED),
+            (AUTO_DB + 0.5, 0.0, BACK),
+        ] {
+            let mut auto = after(offset, [POINT - aim; 3]);
+            assert!(auto.go(1.0, 0.0, POINT));
+            is(&auto, offset - speed);
+        }
+    }
+
+    #[test]
+    fn a_changed_microphone_is_held_on_when_nobody_says_who_speaks() {
+        let mut auto = Hold::default();
+        hold_alone(&mut auto, POINT - 15.0, 60);
+        auto.say_alone(false);
+        // Its speaker gets louder. Softer again, it is not lifted any more than
+        // it is: for that somebody has to say who speaks.
+        for sound in [-11.0, -15.0] {
+            hold(&mut auto, Some(POINT + sound), 0.0, 60.0);
+            is(&auto, 11.0);
+        }
+        hold_alone(&mut auto, POINT - 15.0, 60);
+        is(&auto, 15.0);
+        // What it hears of others is as much softer as with any microphone.
+        auto.say_alone(false);
+        let spill = POINT - 9.0 - SPILL_LU;
+        assert_eq!(hold(&mut auto, Some(spill - 0.1), 0.0, 60.0), None);
+        is(&auto, 15.0);
+    }
+
+    #[test]
+    fn who_speaks_now_is_not_forgotten_by_going_back() {
+        let mut auto = Hold::default();
+        hold_alone(&mut auto, POINT - 15.0, 60);
+        let then = auto.clone();
+        assert!(then.is_alone());
+        auto.say_alone(false);
+        auto.begin();
+        auto.go_back(then.clone());
+        assert!(!auto.is_alone());
+        is(&auto, 15.0);
+        assert_eq!((auto.heard, auto.wait), (then.heard, MIXED));
+    }
+
+    #[test]
+    fn it_is_fast_only_while_it_is_far_off() {
+        let mut auto = Hold::default();
+        hold_alone(&mut auto, POINT - 10.0, 5);
+        let began = auto.offset_db();
+        assert!(began > 0.0);
+        hold_alone(&mut auto, POINT - 10.0, 2);
+        assert!((auto.offset_db() - began - 2.0 * FAST).abs() < 1e-9);
+        hold_alone(&mut auto, POINT - 10.0, 2);
+        let slow = auto.offset_db();
+        assert!((4.0..5.5).contains(&slow), "{slow}");
+        hold_alone(&mut auto, POINT - 10.0, 2);
+        assert!((auto.offset_db() - slow - 2.0 * SPEED).abs() < 1e-9);
+        // As far as it may go for everybody it is in no hurry.
+        for (off, step) in [(AUTO_DB, SPEED), (AUTO_DB + 0.5, FAST)] {
+            let mut auto = Hold::default();
+            auto.say_alone(true);
+            for _ in 0..LEAST {
+                assert!(auto.hear(EVERY, Some(POINT - off), [0.0, 0.0], POINT));
+            }
+            assert!(auto.go(1.0, 0.0, POINT));
+            is(&auto, step);
+        }
+    }
+
+    #[test]
+    fn also_alone_it_goes_no_farther_than_it_may() {
+        for (sound, wanted) in [(POINT - 30.0, ALONE_DB), (POINT + 22.0, -ALONE_DB)] {
+            let mut auto = Hold::default();
+            hold_alone(&mut auto, sound, 120);
+            is(&auto, wanted);
+        }
+    }
+
+    #[test]
+    fn that_it_speaks_alone_is_forgotten_after_five_seconds() {
+        let mut auto = Hold::default();
+        assert!(!auto.is_alone());
+        auto.say_alone(true);
+        auto.pass(4.9);
+        assert!(auto.is_alone());
+        auto.pass(0.2);
+        assert!(!auto.is_alone());
+        auto.say_alone(true);
+        auto.say_alone(false);
+        assert!(!auto.is_alone());
     }
 
     #[test]

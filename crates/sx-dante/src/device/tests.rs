@@ -41,6 +41,17 @@ fn an_arrival_is_told_per_channel() {
     assert_eq!(told(1), (256, 100, 0));
 }
 
+#[test]
+fn each_loss_has_its_own_name_on_the_network() {
+    let lost = Lost {
+        begins: 1,
+        missed: 2,
+        late: 3,
+    };
+    let told = AppLosses::from(lost);
+    assert_eq!((told.startup_missed, told.missed, told.late), (1, 2, 3));
+}
+
 fn live(received: Vec<Received>, flows: Vec<Vec<usize>>) -> Live {
     Live {
         clock: Clock {

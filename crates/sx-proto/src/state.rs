@@ -16,6 +16,10 @@ pub const FADER_MIN_DB: f64 = -90.0;
 pub const TRIM_DB: (f64, f64) = (-60.0, 40.0);
 /// AUTO adds at most so much to a trim, in dB, or takes it away.
 pub const AUTO_DB: f64 = 6.0;
+/// The same as long as it is known that somebody speaks into this microphone and
+/// into no other one: enough for another microphone, or for one whose gain was
+/// changed.
+pub const ALONE_DB: f64 = 20.0;
 /// What is so far under the point, in LU, AUTO leaves alone: it is what others
 /// spill into an open microphone.
 pub const SPILL_LU: f64 = 10.0;

@@ -6,14 +6,17 @@
 //! belong to whoever mixes.
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use dstack_endpoint::contract::Service;
 use serde_json::{Map, Value, json};
 use sx_proto::{ChainState, Command, Desk, InsertId, LATE_MS, Place, State, Status, TRIM_DB};
 use tokio::runtime::Handle;
+use tokio::sync::watch;
 
 use crate::engine::{Engine, Told};
+use crate::hall::Hall;
+use crate::ride::Would;
 
 /// The shape of the config. Raised when a field changes its meaning.
 const SHAPE: u64 = 1;
@@ -25,6 +28,9 @@ pub struct Rig {
     pub engine: Arc<Engine>,
     /// Where the engine's answers are waited for.
     pub runtime: Handle,
+    /// What goes on in the hall, when the site says where that is heard.
+    pub hall: Option<watch::Receiver<Hall>>,
+    pub would: watch::Receiver<Would>,
 }
 
 /// Makes the command that sets a value; `None` when it is of another kind.
@@ -267,6 +273,16 @@ fn status_of(told: &Told) -> Map<String, Value> {
     map
 }
 
+/// What goes on in the hall, and what a rider would do now that knows it.
+fn hall_of(hall: &Hall, now: Instant, would: Would) -> Value {
+    let said = hall.at(now);
+    json!({
+        "kind": said.map(|said| said.kind),
+        "why_unknown": hall.fault.as_ref().filter(|_| said.is_none()),
+        "rider_db": (would.gain_db * 10.0).round() / 10.0,
+    })
+}
+
 impl Rig {
     fn ask(&self, by: &str, command: Command) -> Result<(), String> {
         self.runtime.block_on(self.engine.ask(by, command))
@@ -275,7 +291,12 @@ impl Rig {
 
 impl Service for Rig {
     fn status(&self) -> Map<String, Value> {
-        status_of(&self.engine.told())
+        let mut status = status_of(&self.engine.told());
+        if let Some(hall) = &self.hall {
+            let told = hall_of(&hall.borrow(), Instant::now(), *self.would.borrow());
+            status.insert("hall".into(), told);
+        }
+        status
     }
 
     fn config(&self) -> Value {
@@ -376,6 +397,7 @@ mod tests {
             problem: None,
             restarts: 0,
             missed: 0,
+            dry: 0,
             window: None,
             plugins: Vec::new(),
         };

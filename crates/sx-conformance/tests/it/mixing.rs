@@ -6,8 +6,8 @@ use fohmixer_proto::stream_proof::HAND1_SYNC;
 use serde_json::json;
 use sx_proto::{Command, Fader};
 
-use crate::hub::Hub;
-use crate::smixer::Smixer;
+use crate::hub::{HALL_TOKEN, Hub};
+use crate::smixer::{Ear, Smixer};
 use crate::{free_port, until};
 
 /// The strips of the rehearsal, as fohmixer names them.
@@ -151,6 +151,36 @@ fn the_loudness_reaches_the_hall() {
         }),
         _ => None,
     });
+}
+
+#[test]
+fn smixer_hears_what_goes_on_in_the_hall() {
+    let (_smixer, _beside, hall) = begin();
+    let stranger = Ear::at(hall.port, "another-token");
+    let ear = Ear::at(hall.port, HALL_TOKEN);
+    let hears = |kind: &str| {
+        until(kind, || {
+            let heard = ear.hears()?;
+            (heard["kind"] == kind).then_some(())
+        });
+    };
+    let mut page = hall.page();
+    let mut only = |open: Option<&str>| {
+        for name in [HAND1_SYNC, "Hand 2 st", "Band st"] {
+            page.set(&track(name), "mute", &json!(open != Some(name)));
+        }
+    };
+    only(Some("Hand 2 st"));
+    hears("speech");
+    only(Some("Band st"));
+    hears("music");
+    only(None);
+    hears("none");
+    let why = until("the refusal", || {
+        let heard = stranger.hears()?;
+        heard["why_unknown"].as_str().map(str::to_owned)
+    });
+    assert_eq!(why, "it does not know the token");
 }
 
 #[test]

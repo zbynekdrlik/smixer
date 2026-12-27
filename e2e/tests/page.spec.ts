@@ -295,6 +295,44 @@ test('a move is taken back as a whole, also when its end has not arrived yet', a
   await expect(page.getByRole('alert')).toBeHidden();
 });
 
+test('a changed microphone and one that comes too loud are to be looked at', async ({ page }) => {
+  // Neither can be had from the tones of the rehearsal, so the words of the
+  // engine are changed on their way here. That it says them is tested there.
+  let adds = 0;
+  let alone = false;
+  let cut = false;
+  await page.routeWebSocket('**/ws', (socket) => {
+    const server = socket.connectToServer();
+    server.onMessage((message) => {
+      const told = JSON.parse(String(message));
+      if (told.type === 'values') Object.assign(told.strips[0], { alone, auto_db: adds });
+      if (told.type === 'status') told.cut = told.waits_ms.map((all: number[]) => all.map(() => false));
+      if (told.type === 'status' && cut) told.cut[0][0] = true;
+      if (told.type === 'state') Object.assign(told.strips['hand-1'], { auto: true, point_lufs: -23 });
+      socket.send(JSON.stringify(told));
+    });
+  });
+  await enter(page);
+  await open(page, 'HAND 1');
+  const strength = page.getByTestId('strength');
+  const auto = page.getByRole('button', { name: /^AUTO:/ });
+  await expect(auto).toHaveText('AUTO: HOLDS IT, ±6 dB');
+  await expect(strength).not.toContainText('mikrofón je zrejme iný');
+  await expect(strength).not.toContainText('orezaný');
+  alone = true;
+  await expect(auto).toHaveText('AUTO: HOLDS IT, ±20 dB');
+  // It goes on holding what it gave when nobody says any more who speaks.
+  adds = 14.6;
+  alone = false;
+  await expect(auto).toHaveText('AUTO: HOLDS IT, ±15 dB');
+  await expect(strength).toContainText('AUTO pridáva +14.6 dB: mikrofón je zrejme iný');
+  cut = true;
+  await expect(strength).toContainText('prebudený a orezaný: stíš ho pri zdroji');
+  cut = false;
+  adds = 0;
+  await expect(strength).not.toContainText('mikrofón');
+});
+
 /** Remembers the tuning; another test may have done it before. */
 async function save(page: Page) {
   const key = page.getByRole('button', { name: 'SAVE', exact: true });

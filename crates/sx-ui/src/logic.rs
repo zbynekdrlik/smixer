@@ -379,6 +379,7 @@ pub(crate) mod tests {
             problem: None,
             restarts: 0,
             missed: 0,
+            dry: 0,
             window: None,
             plugins: Vec::new(),
         }
@@ -695,9 +696,9 @@ pub(crate) mod tests {
         };
         let values = Values {
             strips: vec![StripValues {
-                auto_db: 0.0,
                 sound: sound(-20.0),
                 sources: vec![[-30.0, -31.0], [-40.0, -41.0]],
+                ..StripValues::default()
             }],
             submasters: vec![sound(-50.0)],
             inserts: vec![InsertValues {

@@ -6,7 +6,8 @@ use iem_engine_proto::write_frame;
 use sx_mixer::SiteFile;
 use sx_mixer::desk::{End, Mixer, Options};
 use sx_proto::{
-    ChainState, Command, DeviceState, Fader, FromEngine, Health, InsertId, PROTO, Place, ToEngine,
+    ChainState, Command, DeviceState, Fader, FromEngine, Health, InsertId, PROTO, Place, SourceId,
+    StripValues, ToEngine,
 };
 
 use crate::client::Client;
@@ -193,6 +194,97 @@ fn a_voice_is_heard_in_the_stream_when_and_as_loud_as_it_was_set() {
 }
 
 #[test]
+fn a_changed_microphone_is_brought_back_and_somebody_is_told_to_look_at_it() {
+    let _one = hold();
+    let folder = tempfile::tempdir().unwrap();
+    let (mixer, stage) = (unique("mixer"), unique("stage"));
+    let site = write_site(folder.path(), &mixer, &stage, "");
+    let stage = Stage::start(folder.path(), &stage, &mixer);
+    let engine = Engine::start(&site, &folder.path().join("data"));
+    let mut client = Client::listening(engine.address);
+    client.status(|status| {
+        let dante = status.dante.as_ref();
+        dante.is_some_and(|d| d.receive[0].receiving)
+    });
+    // Some 14 dB softer than its devices want it: too soft to be taken for its
+    // own sound.
+    stage.hum(0.02);
+    for command in [
+        open(voice()),
+        open(Fader::Submaster("speech".into())),
+        Command::Point {
+            of: voice(),
+            lufs: Some(-20.0),
+        },
+        Command::Auto {
+            strip: "voice".into(),
+            on: true,
+        },
+    ] {
+        client.ask(command).unwrap();
+    }
+    let voice = |client: &mut Client, good: fn(&StripValues) -> bool| {
+        client.wait(|message| match message {
+            FromEngine::Values(values) => {
+                let strip = values.strips.into_iter().next().unwrap();
+                good(&strip).then_some(strip)
+            }
+            _ => None,
+        })
+    };
+    let strip = voice(&mut client, |strip| strip.sound.input.voice.is_some());
+    assert_eq!((strip.auto_db, strip.alone), (0.0, false));
+    // A source that is nowhere does no harm.
+    let source = |id: &str| SourceId {
+        strip: "voice".into(),
+        source: id.into(),
+    };
+    let alone = ToEngine::Alone {
+        sources: vec![source("cable"), source("wire")],
+    };
+    let status = until_told(&mut client, &alone, |status| {
+        status.problems.iter().any(|it| it.starts_with("AUTO adds"))
+    });
+    assert_eq!(status.health, Health::Warn);
+    assert_eq!(status.cut, [[false]]);
+    let strip = voice(&mut client, |strip| strip.alone);
+    assert!((6.0..=15.0).contains(&strip.auto_db), "{}", strip.auto_db);
+    // Nobody speaks into it alone any more: what it was given stays.
+    let nobody = ToEngine::Alone {
+        sources: Vec::new(),
+    };
+    write_frame(&mut client.stream, &nobody).unwrap();
+    let strip = voice(&mut client, |strip| !strip.alone);
+    assert!(strip.auto_db > 6.0, "{}", strip.auto_db);
+
+    // The sound is cut off at its source.
+    stage.hum(2.0);
+    let status = client.status(|status| status.cut == [[true]]);
+    let said = "Voice (Cable) comes too loud and is cut off";
+    assert!(status.problems.iter().any(|it| it.starts_with(said)));
+    engine.stop();
+    stage.stop();
+}
+
+/// Says `word` once a second, as the server does, until a status is `good`.
+fn until_told(
+    client: &mut Client,
+    word: &ToEngine,
+    good: impl Fn(&sx_proto::Status) -> bool,
+) -> sx_proto::Status {
+    let started = std::time::Instant::now();
+    loop {
+        assert!(started.elapsed() < crate::BOUND, "it never came");
+        write_frame(&mut client.stream, word).unwrap();
+        // The status comes once a second.
+        let status = client.status(|_| true);
+        if good(&status) {
+            return status;
+        }
+    }
+}
+
+#[test]
 fn plug_ins_that_do_not_start_are_told_and_the_sound_goes_past_them() {
     let _one = hold();
     let folder = tempfile::tempdir().unwrap();
@@ -332,6 +424,47 @@ fn the_plug_ins_run_where_the_site_says() {
         matches!(&processes[..], [(_, at)] if at == "1 BelowNormal"),
         "{processes:?}"
     );
+    engine.stop();
+}
+
+/// Whoever watches over the devices asks the engine's own what the stream
+/// lacked: here the plug-ins, whose process dies.
+#[cfg(unix)]
+#[test]
+fn what_the_stream_lacks_can_be_asked_for_on_the_network() {
+    use std::net::Ipv4Addr;
+
+    use dstack::info::client::{loss_figures, unicast_socket};
+
+    let _one = hold();
+    let folder = tempfile::tempdir().unwrap();
+    sx_testplug::install(folder.path()).unwrap();
+    let insert = "[[mixer.strip.insert]]\nkind = \"plugins\"\n\
+                  [[mixer.strip.insert.plugin]]\nfile = \"sx-testplug.vst3\"";
+    let names = (unique("lacks-mixer"), unique("lacks-stage"));
+    // The stage stays away: its device would answer too.
+    let site = write_site(folder.path(), &names.0, &names.1, insert);
+    let engine = Engine::start(&site, &folder.path().join("data"));
+    let mut client = Client::listening(engine.address);
+    client.status(|status| (status.chains.iter()).any(|c| c.state == ChainState::Running));
+    let socket = unicast_socket(Ipv4Addr::LOCALHOST).unwrap();
+    let told = || {
+        let figures = loss_figures(&socket, Ipv4Addr::LOCALHOST, None, crate::BOUND);
+        let app = figures.unwrap().app;
+        app.map(|app| app.startup_missed + app.missed + app.late)
+    };
+    client.ask(open(voice())).unwrap();
+    client.ask(open(Fader::Submaster("speech".into()))).unwrap();
+    until("it says something", || told().is_some());
+    let (before, dry) = (told().unwrap(), client.status(|_| true).chains[0].dry);
+    let killed = std::process::Command::new("kill")
+        .arg("-9")
+        .args(crate::compare::processes())
+        .status();
+    assert!(killed.unwrap().success());
+    let status = client.status(|now| now.chains[0].restarts == 1 && now.chains[0].dry > dry);
+    let lacked = status.chains[0].dry - dry;
+    until("it is told", || told().unwrap() >= before + lacked);
     engine.stop();
 }
 

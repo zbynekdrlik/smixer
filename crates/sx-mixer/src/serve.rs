@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use iem_engine_proto::{FrameError, negotiate, read_frame, write_frame};
 use serde::Deserialize;
-use sx_proto::{Command, FromEngine, PROTO, ToEngine};
+use sx_proto::{Command, FromEngine, PROTO, SourceId, ToEngine};
 
 use crate::phones::Phones;
 
@@ -47,6 +47,8 @@ pub enum Event {
         id: u64,
         why: String,
     },
+    /// Somebody speaks into these sources and into no other.
+    Alone(Vec<SourceId>),
     Gone(u64),
 }
 
@@ -272,6 +274,7 @@ impl Hello {
                     by,
                     command,
                 },
+                Ok(ToEngine::Alone { sources }) => Event::Alone(sources),
                 Ok(ToEngine::Hello { .. } | ToEngine::Hear { .. }) => continue,
                 Err(error) => match serde_json::from_slice(&body) {
                     Ok(Asked { id: ask }) => Event::Unknown {

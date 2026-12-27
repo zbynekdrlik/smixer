@@ -14,6 +14,7 @@ mod status;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use dlink::{Block, HostError, Kept, Link, Map, Media, Process, Stopped, slots};
+use dstack::info::AppLosses;
 
 pub(crate) use arrivals::Arrivals;
 use status::Live;
@@ -142,12 +143,40 @@ impl Device {
             .with(|link| link.media().engine_stats()?.stream_stats().fault)?
     }
 
+    /// Has the network hear what the program lost itself, beside what the device
+    /// counts: whoever watches over the devices asks for both.
+    pub fn tell_lost(&self, lost: Lost) {
+        // One that starts just now hears it the next time.
+        let _ = (self.kept).with(|link| link.media().loss_figures().set_app(lost.into()));
+    }
+
     /// Stops the device and says its goodbyes on the network.
     pub fn stop(self) -> Result<(), String> {
         match self.kept.stop() {
             None | Some(Stopped::Done) => Ok(()),
             Some(Stopped::Failed(why)) => Err(why),
             Some(Stopped::StillRunning) => Err("the device did not end in time".to_string()),
+        }
+    }
+}
+
+/// What the program lost since the device's start, in its own blocks.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Lost {
+    /// Before it had settled, which is no fault.
+    pub begins: u64,
+    /// Never made, or never sent.
+    pub missed: u64,
+    /// Made without something that was not done in time.
+    pub late: u64,
+}
+
+impl From<Lost> for AppLosses {
+    fn from(lost: Lost) -> Self {
+        Self {
+            missed: lost.missed,
+            late: lost.late,
+            startup_missed: lost.begins,
         }
     }
 }
