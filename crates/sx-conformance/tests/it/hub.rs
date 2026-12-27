@@ -16,11 +16,13 @@ const PIN: &str = "1357";
 /// What both hubs know of each other: 32 bytes, of no meaning.
 const LINK: &str = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=";
 const TOKEN: &str = "an-invented-token-for-the-proof-0123456789";
+/// With it a hub says what goes on.
+pub const HALL_TOKEN: &str = "an-invented-token-for-the-hall-0123456789";
 
 pub struct Hub {
     process: Child,
     _data: tempfile::TempDir,
-    port: u16,
+    pub port: u16,
     /// The login of its engineer.
     cookie: String,
 }
@@ -59,8 +61,13 @@ impl Hub {
     /// The one in the hall.
     pub fn in_the_hall(link: u16) -> Self {
         let rest = format!(
-            "[lufs]\nport = 0\n[[instances]]\nname = \"{MBC_INSTANCE}\"\n\
-             link = \"ws://127.0.0.1:{link}\"\n"
+            "[lufs]\nport = {}\n[[instances]]\nname = \"{MBC_INSTANCE}\"\n\
+             link = \"ws://127.0.0.1:{link}\"\n\
+             [happening]\nsongs = \"{MBC_INSTANCE}\"\n\
+             speech = [{{ instance = \"{MBC_INSTANCE}\", label = \"HAND 1\" }}, \
+             {{ instance = \"{MBC_INSTANCE}\", label = \"HAND 2\" }}]\n\
+             music = [{{ instance = \"{MBC_INSTANCE}\", label = \"BAND\" }}]\n",
+            free_port()
         );
         Self::start(&rest)
     }
@@ -80,6 +87,7 @@ impl Hub {
         tell(at, ["pin", "set-engineer"], PIN);
         tell(at, ["link", "set-secret"], LINK);
         tell(at, ["automation", "set-token"], TOKEN);
+        tell(at, ["happening", "set-token"], HALL_TOKEN);
         let process = Command::new(fohmixer().join("fohmixer-hub"))
             .env("FOHMIXER_DATA", at)
             .stdin(Stdio::null())

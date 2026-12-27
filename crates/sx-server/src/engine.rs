@@ -123,6 +123,15 @@ impl Engine {
         lock(&self.told).clone()
     }
 
+    /// How loud the stream was in the last three seconds, in LUFS; nothing while
+    /// it is silent, or no engine says it.
+    pub fn stream_loud(&self) -> Option<f32> {
+        let told = lock(&self.told);
+        let (when, values) = told.values.as_ref()?;
+        let loud = values.stream.sound.loud.short_term;
+        loud.filter(|_| when.elapsed() < SILENT)
+    }
+
     /// The mixer as it is, or was last.
     pub fn last(&self) -> Option<Last> {
         let told = lock(&self.told);

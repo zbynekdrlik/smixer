@@ -27,6 +27,7 @@ astack-dynamics = { git = "https://github.com/zbynekdrlik/astack", tag = "v0.13.
 astack-eq = { git = "https://github.com/zbynekdrlik/astack", tag = "v0.13.0" }
 astack-loudness = { git = "https://github.com/zbynekdrlik/astack", tag = "v0.13.0" }
 astack-pan = { git = "https://github.com/zbynekdrlik/astack", tag = "v0.13.0" }
+astack-rider = { git = "https://github.com/zbynekdrlik/astack", tag = "v0.13.0" }
 astack-spectrum = { git = "https://github.com/zbynekdrlik/astack", tag = "v0.13.0" }
 # What fohmixer's hub and Live's control script say to each other.
 fohmixer-proto = { git = "https://github.com/zbynekdrlik/fohmixer", tag = "v2.8.1" }

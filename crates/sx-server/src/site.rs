@@ -1,11 +1,12 @@
-//! What the server reads of the site file: the sections `[server]` and
-//! `[fohmixer]`.
+//! What the server reads of the site file: the sections `[server]`,
+//! `[fohmixer]` and `[hall]`.
 
 use std::path::{Path, PathBuf};
 
+use astack_rider::Rider;
 use serde::Deserialize;
 
-use crate::live;
+use crate::{hall, live};
 
 /// What the server is told by the site file.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -54,20 +55,25 @@ pub enum SectionError {
     Syntax(#[from] toml::de::Error),
     #[error("[fohmixer]: {0}")]
     Fohmixer(#[from] live::SiteError),
+    #[error("[hall.rider]: {0}")]
+    Rider(#[from] astack_core::SettingError),
 }
 
-/// Both sections.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// All the sections.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Site {
     pub server: Section,
     /// Without it nothing is there for fohmixer.
     pub fohmixer: Option<live::Section>,
+    /// Without it nobody knows what goes on in the hall.
+    pub hall: Option<hall::Section>,
 }
 
 #[derive(Deserialize)]
 struct File {
     server: Option<Section>,
     fohmixer: Option<live::Section>,
+    hall: Option<hall::Section>,
 }
 
 impl Site {
@@ -82,18 +88,31 @@ impl Site {
             path: path.to_path_buf(),
             source,
         })?;
-        let File { server, fohmixer } = toml::from_str(&text)?;
+        let File {
+            server,
+            fohmixer,
+            mut hall,
+        } = toml::from_str(&text)?;
         let mut server = match server {
             Some(section) => section,
             None => toml::from_str("")?,
         };
-        if let (Some(file), Some(folder)) = (&mut server.token_file, path.parent()) {
+        let folder = path.parent().unwrap_or(Path::new(""));
+        let hall_token = hall.as_mut().map(|hall| &mut hall.token_file);
+        for file in server.token_file.iter_mut().chain(hall_token) {
             *file = folder.join(&*file);
+        }
+        if let Some(section) = &hall {
+            Rider::new(&section.rider)?;
         }
         if let Some(section) = &fohmixer {
             section.check()?;
         }
-        Ok(Self { server, fohmixer })
+        Ok(Self {
+            server,
+            fohmixer,
+            hall,
+        })
     }
 }
 
@@ -151,6 +170,21 @@ mod tests {
         let track = "[[fohmixer.track]]\nstrip = \"a\"\nname = \"A\"\n";
         let error = site(&format!("[fohmixer]\nport = 1\n{track}{track}")).unwrap_err();
         assert!(error.to_string().starts_with("[fohmixer]: two"), "{error}");
+    }
+
+    #[test]
+    fn the_hall_is_heard_when_the_file_says_where() {
+        assert_eq!(site("").unwrap().hall, None);
+        let text = "[hall]\nhub = \"foh:8480\"\ntoken_file = \"token\"\n";
+        let hall = site(text).unwrap().hall.unwrap();
+        assert_eq!(hall.hub, "foh:8480");
+        // Beside the site file.
+        assert!(hall.token_file.is_absolute() && hall.token_file.ends_with("token"));
+        assert_eq!(hall.rider.most_db, 12.0);
+        let rider = "[hall.rider]\nspeech = { from_lufs = -20, to_lufs = -18 }\n\
+                     music = { from_lufs = -15, to_lufs = -13 }\nmost_db = 21\n";
+        let error = site(&format!("{text}{rider}")).unwrap_err().to_string();
+        assert!(error.starts_with("[hall.rider]: "), "{error}");
     }
 
     #[test]
