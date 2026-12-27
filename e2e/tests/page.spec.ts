@@ -514,6 +514,8 @@ test("a plug-in's own window is worked in the page @windows", async ({ page }) =
 // works in it. An open window costs as much as many plug-ins, so there is only
 // ever one for the small pictures, and none once they are there.
 test('the plug-ins of a group are seen as they are @windows', async ({ page }) => {
+  // One window after the other, and all of them twice.
+  test.setTimeout(120_000);
   let [open, most] = [0, 0];
   page.on('websocket', (socket) => {
     if (!socket.url().endsWith('/ws')) return;

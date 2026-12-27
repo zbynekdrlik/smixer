@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use sx_proto::{ChainState, Ended, LessonState, LessonStatus, Status, TuningStatus};
-use sx_window::Picture;
+use sx_window::{Picture, Reader};
 use tokio::sync::{Mutex, watch};
 
 use crate::engine::Told;
@@ -16,6 +16,9 @@ use crate::window::{Look, Of};
 /// After its first picture a window still gets ready: its curves and meters
 /// come a moment later.
 const SETTLES: Duration = Duration::from_millis(1_500);
+/// So long its first picture may take. Else a window that never shows anything
+/// would keep all others waiting.
+const COMES: Duration = Duration::from_secs(15);
 /// Between two windows, so that the sound has the computer for itself again; and
 /// before it is tried again when somebody works in a window.
 const RESTS: Duration = Duration::from_secs(1);
@@ -30,8 +33,8 @@ pub struct Mark {
     /// How often the saved tuning took the place of the one of now, whose windows
     /// these are.
     used: u64,
-    /// When the plug-in learned.
-    learned: Option<u64>,
+    /// How often its process was started again, with the settings last saved.
+    restarts: u64,
 }
 
 impl Mark {
@@ -42,11 +45,10 @@ impl Mark {
         if !matches!(chain.state, ChainState::Running | ChainState::Off) {
             return None;
         }
-        let plugin = chain.plugins.get(of.plugin);
         Some(Self {
             run: told.server.engine.as_ref()?.run.clone(),
             used: status.tuning.as_ref().map_or(0, |tuning| tuning.used),
-            learned: plugin.and_then(|it| Some(it.learned.as_ref()?.at)),
+            restarts: chain.restarts,
         })
     }
 }
@@ -143,10 +145,45 @@ impl Changes {
     }
 }
 
+/// What a page has of the small picture of one window. It gets the next one when
+/// it has seen the one before.
+#[derive(Default)]
+pub struct Sends {
+    reader: Reader,
+    last: Option<Arc<Picture>>,
+    number: u64,
+}
+
+impl Sends {
+    /// The number with which the picture goes to the page now; nothing: it has it
+    /// already, or has not seen the last one yet.
+    pub fn next(&mut self, picture: &Arc<Picture>) -> Option<u64> {
+        let has = self
+            .last
+            .as_ref()
+            .is_some_and(|it| Arc::ptr_eq(it, picture));
+        if has || !self.reader.takes(self.number + 1) {
+            return None;
+        }
+        self.number += 1;
+        self.reader.sent(self.number);
+        self.last = Some(Arc::clone(picture));
+        Some(self.number)
+    }
+
+    pub fn seen(&mut self, number: u64) {
+        self.reader.seen(number);
+    }
+}
+
 /// The picture of a window that has just been opened, once it is ready.
 pub async fn settled(mut look: watch::Receiver<Look>) -> Result<Arc<Picture>, Ended> {
-    let comes = look.wait_for(|look| !matches!(look, Look::Coming)).await;
-    drop(comes.map_err(|_| Ended::Gone)?);
+    let comes = look.wait_for(|look| !matches!(look, Look::Coming));
+    match tokio::time::timeout(COMES, comes).await {
+        Ok(Ok(_)) => {}
+        Ok(Err(_)) => return Err(Ended::Gone),
+        Err(_) => return Err(Ended::NoPicture),
+    }
     // Unless it ends before.
     let ends = look.wait_for(|look| matches!(look, Look::Ended(_)));
     let _ = tokio::time::timeout(SETTLES, ends).await;
@@ -161,9 +198,7 @@ pub async fn settled(mut look: watch::Receiver<Look>) -> Result<Arc<Picture>, En
 mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    use sx_proto::{
-        ChainStatus, EngineView, InsertId, Learned, Place, PluginId, PluginStatus, ServerView,
-    };
+    use sx_proto::{ChainStatus, EngineView, InsertId, Place, PluginId, PluginStatus, ServerView};
     use sx_window::Spot;
 
     use super::*;
@@ -227,18 +262,7 @@ mod tests {
 
         type Change = fn(&mut Told);
         let changes: [Change; 3] = [
-            |told| {
-                let plugin = &mut told.status.as_mut().unwrap().chains[0].plugins[0];
-                plugin.learned = Some(Learned {
-                    plugin: PluginId {
-                        insert: of(0).insert,
-                        plugin: 0,
-                    },
-                    from: String::new(),
-                    at: 7,
-                    lufs: None,
-                });
-            },
+            |told| told.status.as_mut().unwrap().chains[0].restarts = 1,
             |told| told.server.engine.as_mut().unwrap().run = "second".into(),
             |told| tuning(told).used = 1,
         ];
@@ -382,5 +406,29 @@ mod tests {
         tokio::time::sleep(SETTLES / 2).await;
         tell.send_replace(Look::Ended(Ended::Gone));
         assert_eq!(shown.await.unwrap().unwrap_err(), Ended::Gone);
+
+        // Nobody waits for ever for one that shows nothing.
+        let (_tell, look) = watch::channel(Look::Coming);
+        let began = tokio::time::Instant::now();
+        assert_eq!(settled(look).await.unwrap_err(), Ended::NoPicture);
+        assert_eq!(began.elapsed(), COMES);
+        let (tell, look) = watch::channel(Look::Coming);
+        drop(tell);
+        assert_eq!(settled(look).await.unwrap_err(), Ended::Gone);
+    }
+
+    #[test]
+    fn a_page_gets_each_picture_once_and_when_it_has_seen_the_last_one() {
+        let mut sends = Sends::default();
+        let [first, second, third] = [1, 2, 3].map(picture);
+        assert_eq!(sends.next(&first), Some(1));
+        assert_eq!(sends.next(&second), None, "the first one is on its way");
+        sends.seen(1);
+        assert_eq!(sends.next(&first), None, "it has that one");
+        assert_eq!(sends.next(&second), Some(2));
+        sends.seen(1);
+        assert_eq!(sends.next(&third), None);
+        sends.seen(2);
+        assert_eq!(sends.next(&third), Some(3));
     }
 }

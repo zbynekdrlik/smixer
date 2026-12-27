@@ -36,6 +36,7 @@ use crate::live::{self, Faders, Service};
 use crate::phones::{Heard, Phones};
 use crate::pin::{self, WHOSE};
 use crate::rig::Rig;
+use crate::stills::Sends;
 use crate::window::{self, Look, Of, View, Windows};
 use crate::{Section, Site};
 
@@ -420,7 +421,7 @@ async fn show_window(mut socket: WebSocket, shared: Shared, headers: HeaderMap, 
     }
     // As they leave it. The page may not have been sent the last one.
     if let Look::Now(picture) = &*view.look().borrow() {
-        shared.windows.keep(&of, picture);
+        shared.windows.keep(&of, &view, picture);
     }
     shared.windows.leave(&who, view).await;
 }
@@ -469,24 +470,18 @@ async fn show_small(
     of: &Of,
 ) -> Result<Option<Ended>, axum::Error> {
     let mut changes = shared.windows.changes();
-    let mut reader = Reader::default();
+    let mut sends = Sends::default();
     let mut pulse = Pulse::new();
     // As long as this is here, somebody wants a picture.
     let asked = Arc::new(());
     let mut taking: Option<JoinHandle<Result<(), Ended>>> = None;
     // Once a second is enough to ask whether it can be taken now.
     let mut may_ask = true;
-    let mut shown: Option<Arc<Picture>> = None;
-    let mut number = 0;
     loop {
         match shared.windows.small(of) {
             Some(Some(picture)) => {
-                let is_new = shown.as_ref().is_none_or(|it| !Arc::ptr_eq(it, &picture));
-                if is_new && reader.takes(number + 1) {
-                    number += 1;
-                    reader.sent(number);
+                if let Some(number) = sends.next(&picture) {
                     send(socket, Message::Binary(bytes(&picture, number))).await?;
-                    shown = Some(picture);
                 }
             }
             // Apart from this page: a window that was opened is closed again also
@@ -536,7 +531,7 @@ async fn show_small(
         match said.transpose()? {
             Some(Message::Text(said)) => {
                 if let Ok(ToWindow::Seen { picture }) = serde_json::from_str(&said) {
-                    reader.seen(picture);
+                    sends.seen(picture);
                 }
             }
             Some(Message::Close(_)) | None => return Ok(None),
@@ -566,7 +561,7 @@ async fn work_window(
         match now {
             Look::Now(picture) if reader.takes(picture.number) => {
                 reader.sent(picture.number);
-                shared.windows.keep(of, &picture);
+                shared.windows.keep(of, view, &picture);
                 send(socket, Message::Binary(bytes(&picture, picture.number))).await?;
             }
             Look::Ended(why) => return Ok(Some(why)),
