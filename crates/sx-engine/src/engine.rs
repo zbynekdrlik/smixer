@@ -12,6 +12,7 @@ use dstack_audio_io::{Block, Process};
 use rtrb::Producer;
 use sx_proto::{LISTEN_OUTPUTS, STREAM_OUTPUTS};
 
+use crate::couple::{Compared, Couple};
 use crate::loudness::mesh;
 use crate::shared::{InsertShared, Shared};
 
@@ -68,6 +69,8 @@ pub(crate) struct Settings {
     pub plan: Plan,
     /// A whole tuning on its way.
     pub turn: Option<Turn>,
+    /// The two sources that are compared.
+    pub compared: Option<Compared>,
 }
 
 /// The moment from which on a whole tuning is in the stream. Each place changes
@@ -230,6 +233,8 @@ pub struct Engine {
     pub(crate) meters: Producer<f32>,
     /// The headphones for another thread, while it wants them.
     pub(crate) ears: Producer<f32>,
+    /// Two sources as they come in for another thread, while it compares them.
+    pub(crate) couple: Couple,
     pub(crate) shared: Arc<Shared>,
 }
 
@@ -435,6 +440,7 @@ impl Engine {
         self.listen_next = new.listen;
         self.level_next = new.listen_gain;
         self.plan = new.plan;
+        self.couple.turn(new.compared);
     }
 
     /// Everything that holds sound forgets it, except the lines of the sources
@@ -450,6 +456,7 @@ impl Engine {
             insert.restart();
         }
         self.limiter.restart();
+        self.couple.restart();
     }
 
     /// Goes to the time `start` of the next block. `given` says whether that
@@ -518,6 +525,7 @@ impl Engine {
                 if is_cut(source.sound.first(frames)) {
                     said.cut.store(true, Relaxed);
                 }
+                self.couple.hear((place, nth), source.sound.first(frames));
                 let before = latency(&source.inserts);
                 said.latency.store(before, Relaxed);
                 let room = self.plan.room(before + own, after);
@@ -552,6 +560,7 @@ impl Engine {
                 submaster.sound.first_mut(frames),
             ));
         }
+        self.couple.give(frames);
         for side in self.stream.first_mut(frames) {
             side.fill(0.0);
         }
