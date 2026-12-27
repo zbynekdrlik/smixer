@@ -277,6 +277,20 @@ test('a move is taken back as a whole, also when its end has not arrived yet', a
   await undo.click();
   await expect(gain).toHaveAttribute('aria-valuetext', '0.0 dB');
   await expect(undo).toBeDisabled();
+  // Pressed twice at once it takes two changes back, one after the other: what
+  // it did itself is nobody else's change.
+  await toMap(page);
+  const mute = page.getByRole('button', { name: 'Mute HAND 2', exact: true });
+  await mute.click();
+  await expect(mute).toHaveAttribute('aria-pressed', 'true');
+  await mute.click();
+  await expect(mute).toHaveAttribute('aria-pressed', 'false');
+  await undo.click();
+  await undo.click();
+  await expect(mute).toHaveAttribute('aria-pressed', 'true');
+  await expect(mute).toHaveAttribute('aria-pressed', 'false');
+  await expect(undo).toBeDisabled();
+  await expect(page.getByRole('alert')).toBeHidden();
 });
 
 /** Remembers the tuning; another test may have done it before. */
