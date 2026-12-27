@@ -2,6 +2,7 @@
 //! round while a hub is here.
 
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use sx_proto::{Command, Fader, LiveView, ServerView, State, ToPage};
@@ -327,7 +328,7 @@ fn many_faders_are_told_once() {
         muted: false,
     });
     asked(&engine, &done);
-    std::thread::sleep(std::time::Duration::from_millis(500));
+    std::thread::sleep(Duration::from_millis(500));
     asked(&engine, &done);
 }
 
@@ -452,7 +453,7 @@ fn a_live_that_takes_nothing_is_looked_for_again() {
     std::thread::spawn(move || {
         let beat = json!({ "event": "heartbeat", "data": { "main_tick_age_ms": 9_999.0 } });
         while live.0.send(Message::text(beat.to_string())).is_ok() {
-            std::thread::sleep(std::time::Duration::from_millis(100));
+            std::thread::sleep(Duration::from_millis(100));
         }
     });
     script.greet("12.2.5");
@@ -599,9 +600,40 @@ fn a_page_whose_live_takes_nothing_hears_of_it() {
     std::thread::spawn(move || {
         let beat = json!({ "event": "heartbeat", "data": { "main_tick_age_ms": 9_999.0 } });
         while live.0.send(Message::text(beat.to_string())).is_ok() {
-            std::thread::sleep(std::time::Duration::from_millis(100));
+            std::thread::sleep(Duration::from_millis(100));
         }
     });
     let why = page.answer(1).unwrap();
     assert!(why.contains("Ableton Live"), "{why}");
+}
+
+#[test]
+fn an_engine_that_hangs_holds_up_nothing_for_live() {
+    let (script, port) = Script::start();
+    let (engine, server, _) = begin(&format!("follow = {port}"));
+    is(&server, "on");
+    let mut live = script.greet("12.2.5");
+    live.answer(&stands(0.85, 0.0, false));
+    let mut done = vec![fader(0.0), pan(0.0), mute(false)];
+    asked(&engine, &done);
+    let mut page = page(&server);
+    page.hears_of(LEADS);
+
+    // It goes on telling levels, and answers nobody.
+    engine.change(|now| now.deaf = true);
+    let begun = Instant::now();
+    page.ask(1, fader(-10.0));
+    live.takes(&[(HAND_VOLUME, "value", json!(0.6))]);
+    // What Live has taken, the page is told: its next value is for Live, too.
+    page.ask(2, mute(true));
+    live.takes(&[(HAND, "mute", json!(true))]);
+    assert_eq!((page.answer(1), page.answer(2)), (None, None));
+    page.ask(3, fader(-6.0));
+    live.takes(&[(HAND_VOLUME, "value", json!(0.7))]);
+    assert_eq!(page.answer(3), None);
+    // Of the engine it would hear after twenty seconds.
+    assert!(begun.elapsed() < Duration::from_secs(10), "it is held up");
+    // The engine was given all of it, in its order.
+    done.extend([fader(-10.0), mute(true), fader(-6.0)]);
+    asked(&engine, &done);
 }
