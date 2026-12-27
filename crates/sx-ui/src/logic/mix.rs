@@ -1,0 +1,376 @@
+//! The desk that a service is run from: its strips in the order in which
+//! whoever runs it knows them, and what each of them says.
+
+use fohmixer_proto::volume::{value2db, volume_of};
+use sx_proto::{Desk, FADER_MAX_DB, FADER_MIN_DB, Fader, State, Values};
+use wstack_look::{Scale, Setting, Unit};
+
+use super::input::{FINE, number, tenth, told};
+use super::master::{Times, from_above, line};
+
+/// A fader, on the way it has in Live and on fohmixer's page.
+pub const FADER: Setting = Setting::new(LAW, Unit::Db);
+/// That way, also for a level beside it.
+pub const LAW: Scale = Scale::own((FADER_MIN_DB, FADER_MAX_DB), volume_of, db_of);
+/// What is written beside it.
+pub const MARKS: &[f64] = &[6.0, 0.0, -6.0, -12.0, -18.0, -24.0, -30.0, -40.0, -60.0];
+/// A muted sound that is louder than this, in LUFS, is one somebody may have
+/// forgotten.
+const CALLS_LUFS: f32 = -50.0;
+/// How far back the line of the stream goes, in seconds.
+pub const SHOWN_S: f64 = 60.0;
+/// What its picture shows, in LUFS.
+const EDGES: (f64, f64) = (-32.0, -8.0);
+
+fn db_of(volume: f64) -> f64 {
+    value2db(volume).max(FADER_MIN_DB)
+}
+
+/// What a strip of the desk stands for, by its place in the engine's desk.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sound {
+    Strip(usize),
+    Submaster(usize),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Strip {
+    pub of: Fader,
+    pub sound: Sound,
+    pub name: String,
+}
+
+/// The strips of a submaster.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Bay {
+    /// The submaster's place.
+    pub nth: usize,
+    pub strips: Vec<Strip>,
+}
+
+/// The desk: the faders `mix` in their order, by the submasters they belong to.
+/// Without any it has every strip.
+#[must_use]
+pub fn bays(desk: &Desk, mix: &[Fader]) -> Vec<Bay> {
+    let all: Vec<_>;
+    let mix = if mix.is_empty() {
+        all = desk
+            .strips
+            .iter()
+            .map(|strip| Fader::Strip(strip.id.clone()))
+            .collect();
+        &all
+    } else {
+        mix
+    };
+    let strips: Vec<_> = mix.iter().filter_map(|of| strip(desk, of)).collect();
+    let bays = (0..desk.submasters.len()).map(|nth| Bay {
+        nth,
+        strips: strips
+            .iter()
+            .filter(|(group, _)| *group == nth)
+            .map(|(_, strip)| strip.clone())
+            .collect(),
+    });
+    bays.filter(|bay| !bay.strips.is_empty()).collect()
+}
+
+/// The strip of a fader, and the place of its submaster; nothing for one that
+/// the engine does not have.
+fn strip(desk: &Desk, of: &Fader) -> Option<(usize, Strip)> {
+    let group = |id: &str| desk.submasters.iter().position(|group| group.id == id);
+    let (nth, sound, name) = match of {
+        Fader::Strip(id) => {
+            let place = desk.strips.iter().position(|strip| strip.id == *id)?;
+            let strip = &desk.strips[place];
+            (group(&strip.submaster)?, Sound::Strip(place), &strip.name)
+        }
+        Fader::Submaster(id) => {
+            let nth = group(id)?;
+            (nth, Sound::Submaster(nth), &desk.submasters[nth].name)
+        }
+    };
+    let strip = Strip {
+        of: of.clone(),
+        sound,
+        name: name.clone(),
+    };
+    Some((nth, strip))
+}
+
+/// Where a fader stands, in dB, and whether it is muted.
+#[must_use]
+pub fn stands(state: &State, of: &Fader) -> (f64, bool) {
+    let stands = match of {
+        Fader::Strip(id) => state.strips.get(id).map(|set| (set.fader_db, set.muted)),
+        Fader::Submaster(id) => {
+            let set = state.submasters.get(id);
+            set.map(|set| (set.fader_db, set.muted))
+        }
+    };
+    stands.unwrap_or((FADER_MIN_DB, true))
+}
+
+/// Whether it is of no use now: muted, and its fader closed.
+#[must_use]
+pub fn is_away(state: &State, of: &Fader) -> bool {
+    let (db, muted) = stands(state, of);
+    muted && db <= FADER_MIN_DB
+}
+
+/// A fader's place in words; closed it lets nothing through.
+#[must_use]
+pub fn fader_words(db: f64) -> String {
+    if db <= FADER_MIN_DB {
+        "\u{2212}\u{221e}".into()
+    } else {
+        number(db)
+    }
+}
+
+/// What a strip's meter shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Shown {
+    /// The higher side behind the fader, in dB; of a muted one what it would be.
+    pub peak: f64,
+    /// How loud it is before the fader, over three seconds, in LUFS.
+    pub loud: Option<f64>,
+    /// Whether it is muted and there is a sound.
+    pub calls: bool,
+}
+
+#[must_use]
+pub fn shown(values: &Values, sound: Sound, (db, muted): (f64, bool)) -> Shown {
+    let sound = match sound {
+        Sound::Strip(nth) => values.strips.get(nth).map(|strip| strip.sound),
+        Sound::Submaster(nth) => values.submasters.get(nth).copied(),
+    };
+    let Some(sound) = sound else {
+        return Shown {
+            peak: FADER_MIN_DB,
+            ..Shown::default()
+        };
+    };
+    let higher = |[left, right]: [f32; 2]| f64::from(left.max(right));
+    let peak = match sound.before.filter(|_| muted) {
+        Some(before) => higher(before) + db,
+        None => higher(sound.peak),
+    };
+    let loud = sound.loud.short_term;
+    Shown {
+        peak: peak.max(FADER_MIN_DB),
+        loud: told(loud),
+        calls: muted && loud.is_some_and(|loud| loud > CALLS_LUFS),
+    }
+}
+
+/// How loud the stream was in the last minute.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Trail(Times<Option<f64>>);
+
+impl Trail {
+    /// At the time `at`, in seconds, it is so loud.
+    pub fn add(&mut self, at: f64, loud: Option<f64>) {
+        self.0.add(at, loud, SHOWN_S);
+    }
+
+    /// Its line for a picture of 100 by 100.
+    #[must_use]
+    pub fn line(&self) -> String {
+        line(&self.0, SHOWN_S, |loud| loud.map(height))
+    }
+}
+
+/// Where a loudness lies in that picture, in percent from above.
+#[must_use]
+pub fn height(lufs: f64) -> f64 {
+    from_above(lufs, EDGES)
+}
+
+/// How the stream is against its aim, for whoever has a finger on a fader.
+#[must_use]
+pub fn hint(loud: Option<f64>, aim: f64) -> String {
+    let Some(loud) = loud else {
+        return "nič nehrá".into();
+    };
+    let off = tenth(loud - aim);
+    if off.abs() <= FINE {
+        "v cieli".into()
+    } else {
+        let side = if off < 0.0 { "pod" } else { "nad" };
+        format!("o {} {side} cieľom", number(off.abs()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sx_proto::{
+        Loud, SoundValues, StripState, StripValues, StripView, SubmasterState, SubmasterView,
+    };
+
+    fn desk() -> Desk {
+        let strip = |id: &str, group: &str| StripView {
+            id: id.into(),
+            name: id.to_uppercase(),
+            submaster: group.into(),
+            ..StripView::default()
+        };
+        let group = |id: &str| SubmasterView {
+            id: id.into(),
+            name: id.to_uppercase(),
+            ..SubmasterView::default()
+        };
+        Desk {
+            submasters: vec![group("hands"), group("empty"), group("hall")],
+            strips: vec![
+                strip("sync", "hands"),
+                strip("one", "hands"),
+                strip("left", "hall"),
+            ],
+            ..Desk::default()
+        }
+    }
+
+    fn names(bays: &[Bay]) -> Vec<(usize, Vec<&str>)> {
+        let of = bays.iter().map(|bay| {
+            let names = bay.strips.iter().map(|strip| &*strip.name);
+            (bay.nth, names.collect())
+        });
+        of.collect()
+    }
+
+    #[test]
+    fn the_desk_has_the_faders_of_the_service_in_their_order() {
+        let desk = desk();
+        assert_eq!(
+            names(&bays(&desk, &[])),
+            [(0, vec!["SYNC", "ONE"]), (2, vec!["LEFT"])]
+        );
+        let mix = [
+            // The whole hall has one fader, and its microphones none.
+            Fader::Submaster("hall".into()),
+            Fader::Strip("one".into()),
+            Fader::Strip("gone".into()),
+            Fader::Strip("sync".into()),
+        ];
+        let bays = bays(&desk, &mix);
+        assert_eq!(names(&bays), [(0, vec!["ONE", "SYNC"]), (2, vec!["HALL"])]);
+        assert_eq!(bays[0].strips[0].sound, Sound::Strip(1));
+        assert_eq!(bays[1].strips[0].sound, Sound::Submaster(2));
+        assert_eq!(bays[1].strips[0].of, mix[0]);
+    }
+
+    #[test]
+    fn a_fader_goes_the_way_it_has_in_live() {
+        for (db, part) in [(6.0, 1.0), (0.0, 0.85), (-18.0, 0.4), (-90.0, 0.0)] {
+            assert!((LAW.part(db) - part).abs() < 0.001, "{db}");
+        }
+        assert_eq!(FADER.at(0.0), FADER_MIN_DB);
+        assert_eq!((FADER.at(0.85), FADER.at(1.0)), (0.0, 6.0));
+        let words = [-90.0, -89.9, -6.25, 0.0, 3.0].map(fader_words);
+        assert_eq!(
+            words,
+            [
+                "\u{2212}\u{221e}",
+                "\u{2212}89.9",
+                "\u{2212}6.3",
+                "0.0",
+                "3.0"
+            ]
+        );
+    }
+
+    fn state(db: f64, muted: bool) -> State {
+        let mut state = State::default();
+        let strip = StripState {
+            fader_db: db,
+            pan: 0.0,
+            muted,
+            source: String::new(),
+            sources: Default::default(),
+            point_lufs: None,
+            auto: false,
+        };
+        state.strips.insert("one".into(), strip);
+        let hall = SubmasterState {
+            fader_db: db,
+            muted,
+            point_lufs: None,
+        };
+        state.submasters.insert("hall".into(), hall);
+        state
+    }
+
+    #[test]
+    fn what_is_muted_and_closed_is_out_of_the_way() {
+        for of in [Fader::Strip("one".into()), Fader::Submaster("hall".into())] {
+            assert_eq!(stands(&state(-3.0, true), &of), (-3.0, true));
+            assert!(is_away(&state(-90.0, true), &of));
+            assert!(!is_away(&state(-89.0, true), &of));
+            assert!(!is_away(&state(-90.0, false), &of));
+        }
+        // Nobody hears what the engine does not tell.
+        assert!(is_away(&State::default(), &Fader::Strip("one".into())));
+    }
+
+    #[test]
+    fn a_muted_strip_shows_what_it_holds_back() {
+        let sound = |short_term| SoundValues {
+            peak: [-20.0, -10.0],
+            before: Some([-8.0, -5.0]),
+            loud: Loud {
+                short_term,
+                ..Loud::default()
+            },
+            ..SoundValues::default()
+        };
+        let values = Values {
+            strips: vec![StripValues {
+                sound: sound(Some(-30.0)),
+                ..StripValues::default()
+            }],
+            submasters: vec![sound(Some(-50.0)), sound(None)],
+            ..Values::default()
+        };
+        let open = shown(&values, Sound::Strip(0), (-6.0, false));
+        assert_eq!(
+            (open.peak, open.loud, open.calls),
+            (-10.0, Some(-30.0), false)
+        );
+        let muted = shown(&values, Sound::Strip(0), (-6.0, true));
+        assert_eq!((muted.peak, muted.calls), (-11.0, true));
+        // So soft it is nobody who speaks.
+        assert!(!shown(&values, Sound::Submaster(0), (0.0, true)).calls);
+        let silent = shown(&values, Sound::Submaster(1), (-90.0, true));
+        assert_eq!(
+            (silent.peak, silent.loud, silent.calls),
+            (-90.0, None, false)
+        );
+        let gone = shown(&values, Sound::Strip(1), (0.0, false));
+        assert_eq!((gone.peak, gone.loud), (-90.0, None));
+    }
+
+    #[test]
+    fn the_line_of_the_stream_goes_back_a_minute() {
+        let mut trail = Trail::default();
+        assert_eq!(trail.line(), "");
+        trail.add(10.0, Some(-8.0));
+        trail.add(40.0, Some(-20.0));
+        trail.add(50.0, None);
+        trail.add(70.0, Some(-32.0));
+        assert_eq!(trail.line(), "M0.00,0.00 L50.00,50.00 M100.00,100.00 ");
+        trail.add(70.5, Some(-32.0));
+        assert!(trail.line().starts_with("M49.17,"), "{}", trail.line());
+    }
+
+    #[test]
+    fn the_stream_is_told_against_its_aim() {
+        assert_eq!(hint(None, -19.0), "nič nehrá");
+        for lufs in [-20.0, -19.0, -18.0] {
+            assert_eq!(hint(Some(lufs), -19.0), "v cieli");
+        }
+        assert_eq!(hint(Some(-21.5), -19.0), "o 2.5 pod cieľom");
+        assert_eq!(hint(Some(-12.0), -14.0), "o 2.0 nad cieľom");
+    }
+}

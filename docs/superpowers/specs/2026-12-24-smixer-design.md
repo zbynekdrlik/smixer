@@ -9,7 +9,7 @@ Draft 1 put smixer on Linux with its own processing. The owner ruled on 24.12.20
 - **Čo to je:** vlastný mixér streamu. Beží na tom istom počítači s Windowsom ako dnešný Ableton a načíta tie isté pluginy Sonible s dnešnými nastaveniami.
 - **Čo vie:** presne to, čo dnes v Abletone naozaj hrá. 12 pásov, submastre so spracovaním, hotový zväzok bez spracovania, výstup do streamu a odposluch.
 - **ASIO netreba:** smixer je v Dante sieti sám, pod vlastným menom, ako naše ostatné appky.
-- **Fadre sa nemenia:** dotyková obrazovka aj FOH stránka ostávajú vo fohmixeri.
+- **Fadre má aj smixer:** bohoslužba sa dá riadiť celá z jeho prvej stránky (rozhodnutie z 27.12.2026, #41). Dotyková obrazovka a FOH stránka vo fohmixeri fungujú ďalej a ukazujú to isté.
 - **Oneskorenia sa počítajú samy** na jednu sekundu. Nastavuje sa len to, ako neskoro zdroj príde.
 - **Prechod:** smixer beží potichu vedľa Abletonu a porovnáva sa s ním. Prepnutie je zmena jedného prepojenia v Dante sieti, návrat tiež.
 - **Potom, po jednom:** náhrada jednotlivých pluginov a odchod z Windowsu, každé ako samostatné rozhodnutie.
@@ -25,7 +25,7 @@ The stream's sound depends on Ableton Live, which none of our projects can test,
 - G1. Runs on the Windows computer that carries the mix today, beside Ableton until the change-over.
 - G2. The same mix with the same plug-ins and their present settings.
 - G3. The same delay as today, one second, because the picture of the stream is lined up to it.
-- G4. The operators keep fohmixer's strips. smixer answers fohmixer's protocol as today's Live does, names and labels included.
+- G4. A service is run from smixer's page alone: its first view is the desk with the strips of a service in the order the operators know (owner, 27.12.2026, #41; until then the faders were fohmixer's alone). fohmixer's strips go on working: smixer answers its protocol as Live did, names and labels included. While the stream comes from Live, the faders of the page move Live.
 - G5. Loudness inside: per strip, per submaster and for the stream (target -14 LUFS), and true peak.
 - G6. A change-over that is proven beforehand and undone in one step.
 - G7. Nothing outside the plug-in host and the start-up knows about Windows or VST3, so that both can be replaced later without a rebuild.
@@ -35,7 +35,7 @@ The stream's sound depends on Ableton Live, which none of our projects can test,
 - Linux, and replacements for the plug-ins, in this first version.
 - A general DAW: no clips, no timeline, no recording, no MIDI, no free routing editor.
 - A stream fader. The owner's ruling (fohmixer#184): loudness is corrected on the submaster that is off.
-- A second look for the faders. Lower delay than today.
+- Lower delay than today.
 
 ## 4. Failure even if it works technically
 

@@ -13,9 +13,7 @@ use crate::compare::{at_time, learning, tuning};
 use crate::control::{Headphones, listening};
 use crate::gauge::{Mend, Spring, auto_of, group_input, is_fine, strip_input};
 use crate::link::Link;
-use crate::logic::input::{
-    Input, TARGET_LUFS, now as strength_now, number, on_target, signed, told,
-};
+use crate::logic::input::{Input, now as strength_now, number, on_target, signed, told};
 use crate::logic::master::{Card, Kind, Lately, cards, group, groups, height, lesson, progress};
 use crate::logic::{arrives, chain, late_ms_of, spectrum, words};
 use crate::source::Power;
@@ -390,6 +388,7 @@ fn Spectrum(nth: usize) -> impl IntoView {
 #[component]
 fn Loudness(nth: usize) -> impl IntoView {
     let link = expect_context::<Link>();
+    let place = expect_context::<Place>();
     let lately = RwSignal::new(Lately::default());
     let last = StoredValue::new(0.0);
     Effect::new(move |_| {
@@ -413,7 +412,11 @@ fn Loudness(nth: usize) -> impl IntoView {
     });
     let words = |value: Option<f64>| value.map_or("\u{2013}".into(), number);
     let stream = Memo::new(move |_| stream_loud(link));
-    let is_on_target = move || stream.get().is_some_and(on_target);
+    let is_on_target = move || {
+        stream
+            .get()
+            .is_some_and(|loud| on_target(loud, place.aim.get()))
+    };
     let levels = [-10.0, -20.0, -30.0, -40.0, -50.0].map(|lufs| (lufs, height(lufs)));
     view! {
         <div class="pan loud" data-testid="loudness">
@@ -428,7 +431,7 @@ fn Loudness(nth: usize) -> impl IntoView {
                 <div><dt>"Zmena spolu"</dt><dd>{move || lately.with(Lately::added).map_or("\u{2013}".into(), signed)} <small>"dB"</small></dd></div>
                 <div><dt>"Najvyššia špička"</dt><dd>{move || words(lately.with(Lately::peak))} <small>"dB"</small></dd></div>
                 <div>
-                    <dt>{format!("Stream, cieľ {}", number(TARGET_LUFS).trim_end_matches(".0"))}</dt>
+                    <dt>{move || format!("Stream, cieľ \u{2212}{}", place.aim.get().lufs().abs())}</dt>
                     <dd class:fine=is_on_target>{move || words(stream.get())} <small>"LUFS"</small></dd>
                 </div>
             </dl>

@@ -16,7 +16,7 @@ use super::{Way, short};
 /// Why the strength at the input matters.
 pub const INPUT: [&str; 2] = [
     "Efekty za vstupom sú vyladené na určitú silu. Keď zdroj príde slabší, kompresor nezaberie a hlas sa stratí. Keď príde silnejší, efekt ho pritlačí viac, než má.",
-    "Preto sa tu nemieša fadrom, ale vráti sa vstup na jeho bod. Vyváženie medzi zdrojmi robí fohmixer.",
+    "Preto sa slabý vstup nedoháňa fadrom, ale vráti sa na svoj bod. Fader je až za efektmi zdroja a vyvažuje zdroje medzi sebou.",
 ];
 
 /// What holds an input by itself.
@@ -127,6 +127,16 @@ const LISTENS: &str = "Počuješ to isté, čo hrá v slúchadlách pri mixéri,
 /// What the stream's number and its bars say.
 pub const TARGET: &str = "Pri programe má byť hlasitosť pri cieli, vtedy je číslo zelené. \
     Stĺpce ukazujú špičky: tie smú ísť až k vrchu.";
+/// Which of the two aims it is held to now.
+pub const AIM: &str = "Cieľ hlasitosti streamu: pri reči \u{2212}19, pri hudbe \u{2212}14 LUFS. Mení len to, čo stránka ukazuje.";
+/// What the strength at a strip of the desk says.
+pub const STRENGTH: &str =
+    "Sila na vstupe oproti bodu, na ktorý sú vyladené efekty. Keď je mimo, stlačenie ju opraví.";
+/// What a group's devices add.
+pub const CHANGE: &str = "O koľko je skupina za svojimi efektmi hlasnejšia než pred nimi.";
+/// The faders move Live now.
+pub const LIVE_LEADS: &str = "Fadre a mute teraz riadia Ableton a smixer ide podľa neho. Ak hrá stream zo zálohy, pokračuj tu ako predtým.";
+pub const LIVE_ALONE: &str = "Smixer nehrá. Stream ide zo zálohy (Ableton) a tieto fadre a mute ju riadia, pokračuj tu. Úrovne a efekty sa vrátia so smixerom.";
 /// What the safety limiter is for.
 pub const LIMITER: &str = "Zachytí to, čo by bolo priveľmi hlasné. V bežnej prevádzke nerobí nič.";
 

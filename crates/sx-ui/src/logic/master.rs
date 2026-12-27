@@ -150,26 +150,65 @@ pub fn has_picture(card: &Card) -> bool {
     card.plugin.plugin == 0
 }
 
+/// What was seen in the last while, each with its time in seconds.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Times<T>(VecDeque<(f64, T)>);
+
+impl<T> Default for Times<T> {
+    fn default() -> Self {
+        Self(VecDeque::new())
+    }
+}
+
+impl<T> Times<T> {
+    /// Takes in what is seen at `at`, and lets go of what is older than `kept_s`.
+    pub fn add(&mut self, at: f64, seen: T, kept_s: f64) {
+        self.0.push_back((at, seen));
+        while self.0.front().is_some_and(|it| it.0 < at - kept_s) {
+            self.0.pop_front();
+        }
+    }
+}
+
+/// The line of what was seen for a picture of 100 by 100, `shown_s` wide: now is
+/// at the right. `height` is where it lies, from above; nothing is a gap.
+#[must_use]
+pub fn line<T>(times: &Times<T>, shown_s: f64, height: impl Fn(&T) -> Option<f64>) -> String {
+    let Some((now, _)) = times.0.back() else {
+        return String::new();
+    };
+    let mut line = String::new();
+    let mut is_open = false;
+    for (at, seen) in &times.0 {
+        let Some(height) = height(seen) else {
+            is_open = false;
+            continue;
+        };
+        let x = 100.0 - (now - at) / shown_s * 100.0;
+        let step = if is_open { "L" } else { "M" };
+        line += &format!("{step}{x:.2},{height:.2} ");
+        is_open = true;
+    }
+    line
+}
+
 /// How loud a group was in the last while, before its devices and behind them.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Lately {
-    /// When, in seconds; the loudness before and behind, and the highest level.
-    looks: VecDeque<(f64, [Option<f64>; 2], f64)>,
+    /// The loudness before and behind, and the highest level.
+    looks: Times<([Option<f64>; 2], f64)>,
 }
 
 impl Lately {
     /// At the time `at` it is so loud.
     pub fn add(&mut self, at: f64, loud: [Option<f64>; 2], peak: f64) {
-        self.looks.push_back((at, loud, peak));
-        while self.looks.front().is_some_and(|it| it.0 < at - SHOWN_S) {
-            self.looks.pop_front();
-        }
+        self.looks.add(at, (loud, peak), SHOWN_S);
     }
 
     /// The highest level behind the devices, in dB; nothing before any sound.
     #[must_use]
     pub fn peak(&self) -> Option<f64> {
-        let peaks = self.looks.iter().map(|(_, _, peak)| *peak);
+        let peaks = self.looks.0.iter().map(|(_, (_, peak))| *peak);
         peaks.max_by(f64::total_cmp).filter(|peak| *peak > EDGES.0)
     }
 
@@ -177,7 +216,7 @@ impl Lately {
     /// heard.
     #[must_use]
     pub fn added(&self) -> Option<f64> {
-        let both = self.looks.iter().filter_map(|(_, loud, _)| {
+        let both = self.looks.0.iter().filter_map(|(_, (loud, _))| {
             let [before, behind] = *loud;
             Some(behind? - before?)
         });
@@ -190,10 +229,10 @@ impl Lately {
     #[must_use]
     pub fn says(&self, at: f64) -> Option<String> {
         let ago = (1.0 - at.clamp(0.0, 1.0)) * SHOWN_S;
-        let then = self.looks.back()?.0 - ago;
-        let looks = self.looks.iter();
+        let then = self.looks.0.back()?.0 - ago;
+        let looks = self.looks.0.iter();
         let near = looks.min_by(|a, b| (a.0 - then).abs().total_cmp(&(b.0 - then).abs()))?;
-        let (_, loud, _) = near;
+        let (_, (loud, _)) = near;
         // Before the first look there is nothing to tell.
         if (near.0 - then).abs() > GAP_S {
             return None;
@@ -210,22 +249,9 @@ impl Lately {
     /// and a pause is a gap.
     #[must_use]
     pub fn line(&self, side: usize) -> String {
-        let Some((now, ..)) = self.looks.back() else {
-            return String::new();
-        };
-        let mut line = String::new();
-        let mut is_open = false;
-        for (at, loud, _) in &self.looks {
-            let Some(loud) = loud.get(side).copied().flatten() else {
-                is_open = false;
-                continue;
-            };
-            let x = 100.0 - (now - at) / SHOWN_S * 100.0;
-            let step = if is_open { "L" } else { "M" };
-            line += &format!("{step}{x:.2},{:.2} ", height(loud));
-            is_open = true;
-        }
-        line
+        line(&self.looks, SHOWN_S, |(loud, _)| {
+            loud.get(side).copied().flatten().map(height)
+        })
     }
 }
 

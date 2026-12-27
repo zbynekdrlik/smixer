@@ -6,9 +6,27 @@ use sx_proto::{AUTO_DB, HEARD_S, HISTORY_S, POINT_LUFS, SILENCE_DB, SPILL_LU, TR
 
 /// So near to its point a sound is as it should be, in LU, as in fohmixer.
 pub const FINE: f64 = 1.0;
-/// How loud the stream is meant to be, in LUFS: as loud as the video service
-/// plays it, and the target that fohmixer's page has for it.
-pub const TARGET_LUFS: f64 = -14.0;
+/// What the stream is held to: whoever runs the service says which of the two
+/// it is now.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Aim {
+    #[default]
+    Speech,
+    Music,
+}
+
+impl Aim {
+    /// How loud the stream is meant to be, in LUFS. Music is as loud as the
+    /// video service plays it.
+    #[must_use]
+    pub const fn lufs(self) -> f64 {
+        match self {
+            Self::Speech => -19.0,
+            Self::Music => -14.0,
+        }
+    }
+}
+
 /// From here on AUTO adds all it may, as the page rounds it, in dB.
 const AT_END_DB: f64 = AUTO_DB - 0.05;
 /// The spring's room below the point and above it, in LU.
@@ -106,8 +124,8 @@ pub fn now(input: &Input) -> String {
 
 /// Whether the stream is as loud as it is meant to be, as the page rounds it.
 #[must_use]
-pub fn on_target(loud: f64) -> bool {
-    (tenth(loud) - TARGET_LUFS).abs() <= FINE
+pub fn on_target(loud: f64, aim: Aim) -> bool {
+    tenth(loud - aim.lufs()).abs() <= FINE
 }
 
 /// To a tenth: nobody hears less.
@@ -390,7 +408,9 @@ mod tests {
             (-21.1, false),
             (14.0, false),
         ] {
-            assert_eq!(on_target(loud), on, "{loud}");
+            assert_eq!(on_target(loud, Aim::Music), on, "{loud}");
+            // Speech is five units softer.
+            assert_eq!(on_target(loud - 5.0, Aim::Speech), on, "{loud}");
         }
     }
 

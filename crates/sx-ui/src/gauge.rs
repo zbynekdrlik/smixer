@@ -136,12 +136,15 @@ pub fn Arriving(strip: usize, source: usize) -> impl IntoView {
     view! { <Level scale=SHOWN value=peak lying=true /> }
 }
 
-/// Brings the sound to its point, when it was off it lately and AUTO does not.
-#[component]
-pub fn Mend(strip: StripView, input: Signal<Input>, #[prop(optional)] long: bool) -> impl IntoView {
-    let link = expect_context::<Link>();
+/// By how much the input is to change, in dB, when the sound was off its point
+/// lately and AUTO does not bring it there; and what does it.
+pub fn mending(
+    link: Link,
+    strip: StripView,
+    input: Signal<Input>,
+) -> (Memo<Option<f64>>, impl Fn() + Copy + 'static) {
     let strip = StoredValue::new(strip);
-    let by = Memo::new(move |_| {
+    let mended = Memo::new(move |_| {
         let input = input.get();
         if !input.needs_hand() {
             return None;
@@ -151,8 +154,8 @@ pub fn Mend(strip: StripView, input: Signal<Input>, #[prop(optional)] long: bool
         // At the end of what can be trimmed there is nothing left to do.
         ((mended - trim).abs() >= 0.1).then_some((mended, mended - trim))
     });
-    let press = move |_| {
-        let Some((db, _)) = by.get_untracked() else {
+    let mend = move || {
+        let Some((db, _)) = mended.get_untracked() else {
             return;
         };
         let source = strip.with_value(|strip| {
@@ -164,9 +167,17 @@ pub fn Mend(strip: StripView, input: Signal<Input>, #[prop(optional)] long: bool
             link.ask(Command::Trim { strip, source, db });
         }
     };
-    let name = strip.with_value(|strip| strip.name.clone());
+    (Memo::new(move |_| mended.get().map(|(_, by)| by)), mend)
+}
+
+/// Brings the sound to its point, when it was off it lately and AUTO does not.
+#[component]
+pub fn Mend(strip: StripView, input: Signal<Input>, #[prop(optional)] long: bool) -> impl IntoView {
+    let link = expect_context::<Link>();
+    let name = strip.name.clone();
+    let (by, mend) = mending(link, strip, input);
     move || {
-        by.get().map(|(_, by)| {
+        by.get().map(|by| {
             let words = if long {
                 format!("SET INPUT {} dB", signed(by))
             } else {
@@ -176,7 +187,7 @@ pub fn Mend(strip: StripView, input: Signal<Input>, #[prop(optional)] long: bool
                 <button
                     class=if long { "ws-key go" } else { "fix" }
                     aria-label=format!("Set the input of {name} by {} dB", signed(by))
-                    on:click=press
+                    on:click=move |_| mend()
                 >
                     {words}
                 </button>

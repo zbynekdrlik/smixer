@@ -1,44 +1,14 @@
 import { readFileSync } from 'node:fs';
-import { expect, test as base, type Locator, type Page, type WebSocketRoute } from '@playwright/test';
+import { expect, type Locator, type Page, type WebSocketRoute } from '@playwright/test';
+import { enter as login, test, type } from './common';
 
-const PIN = '2468';
-
-/// Every test ends with a clean console; one that provokes a message says so.
-const test = base.extend<{ allowed: RegExp[] }>({
-  allowed: [
-    async ({ page }, use) => {
-      const allowed: RegExp[] = [];
-      const said: string[] = [];
-      page.on('pageerror', (error) => said.push(String(error)));
-      page.on('console', (message) => {
-        if (['error', 'warning'].includes(message.type())) said.push(message.text());
-      });
-      await use(allowed);
-      expect(said.filter((text) => !allowed.some((one) => one.test(text)))).toEqual([]);
-    },
-    { auto: true },
-  ],
-});
-
-/// With a finger, as on the page of fohmixer: the last digit is the end of it.
-async function type(page: Page, pin: string) {
-  const keys = page.getByRole('group', { name: 'Keypad' });
-  for (const digit of pin) await keys.getByRole('button', { name: digit, exact: true }).click();
-}
-
+/// Opens the page and goes to the map: the desk has tests of its own.
 async function enter(page: Page) {
-  await page.goto('/');
-  await type(page, PIN);
-  // The device and its plug-ins take a moment to start.
-  await expect(page.getByTestId('state')).toHaveText(/ALL IS WELL|LOOK HERE|SOMETHING IS WRONG/);
-  // Only once the sources come in is it known how long the network takes, which
-  // is part of the times that the page tells.
-  const missing = async () => {
-    const status = await (await page.request.get('/api/status')).json();
-    return status.problems.filter((one: string) => /(comes from|waits for) the network|engine/.test(one));
-  };
-  await expect.poll(missing).toEqual([]);
+  await login(page);
+  await map(page);
 }
+
+const map = (page: Page) => page.getByRole('button', { name: 'MAP', exact: true }).click();
 
 /// How far the slider in the picture of the test plug-in's window is filled,
 /// from 0 to 1.
@@ -116,6 +86,7 @@ test('only the PIN opens the page, and it stays open @phone', async ({ page, all
   await enter(page);
   await expect(page.getByTestId('version')).toHaveText(`v${version}`);
   await page.reload();
+  await map(page);
   await expect(page.getByTestId('row')).toHaveCount(7);
   // Nothing is wider than the screen, neither here nor in a sound's own view.
   const wide = () => page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
@@ -175,6 +146,7 @@ test('a later source waits less, and that outlives a reload', async ({ page }) =
   await toMap(page);
   await expect(page.getByRole('region', { name: 'ALREADY MASTERED' })).toContainText('136 ms neskôr');
   await page.reload();
+  await map(page);
   await open(page, 'BAND 2');
   await step(page, /^SYNC/).click();
   await expect(late).toHaveValue('135.5 ms');
@@ -375,6 +347,7 @@ test('a sound is heard from another source, and muted', async ({ page }) => {
   // Another browser sees the same.
   const other = await page.context().newPage();
   await other.goto('/');
+  await map(other);
   await expect(row(other, 'MODERATOR')).toContainText('MUTED');
   await other.close();
   await mute.click();
@@ -475,6 +448,7 @@ test("a plug-in's own window is worked in the page @windows", async ({ page }) =
   // and what is held is let go when that one is gone.
   const other = await page.context().newPage();
   await other.goto('/');
+  await map(other);
   await open(other, 'HAND 1');
   await step(other, /^HAND MICS:/).click();
   await other.getByRole('button', { name: /^Open the window/ }).first().click();
@@ -553,6 +527,7 @@ test('the plug-ins of a group are seen as they are @windows', async ({ page }) =
   await expect.poll(() => filled(small)).toBeCloseTo(0.9, 1);
   const other = await page.context().newPage();
   await other.goto('/');
+  await map(other);
   await other.getByRole('button', { name: 'MASTERING' }).click();
   await other.getByRole('button', { name: /^Open the window of/ }).nth(0).click();
   const theirs = other.getByRole('dialog', { name: /^The window of/ });
@@ -752,6 +727,7 @@ test('switching off wants a second press, and on again is on', async ({ page }) 
   };
   await dark();
   await page.reload();
+  await map(page);
   await expect(page.getByTestId('state')).toHaveText('SWITCHED OFF');
   await dark();
   // A plug-in of it says why there is nothing to see.
@@ -819,14 +795,14 @@ test('the stream says its target, and is green only near it @phone', async ({ pa
   });
   await enter(page);
   const number = page.getByTestId('stream');
-  await expect(page.getByRole('complementary', { name: 'Stream' })).toContainText('cie\u013e \u221214');
+  await expect(page.getByRole('complementary', { name: 'Stream' })).toContainText('cie\u013e \u221219');
   const GREEN = 'rgb(47, 199, 154)';
   for (const [value, text, near] of [
-    [-21.1, '\u221221.1', false],
-    [-14.96, '\u221215.0', true],
-    [-15.1, '\u221215.1', false],
-    [-13, '\u221213.0', true],
-    [-12.8, '\u221212.8', false],
+    [-26.1, '\u221226.1', false],
+    [-19.96, '\u221220.0', true],
+    [-20.1, '\u221220.1', false],
+    [-18, '\u221218.0', true],
+    [-17.8, '\u221217.8', false],
     [null, '\u2212\u221e', false],
   ] as const) {
     loud = value;

@@ -1,0 +1,189 @@
+import { expect, type Page } from '@playwright/test';
+import { enter, test } from './common';
+
+const strip = (page: Page, name: string) =>
+  page.getByTestId('strip').filter({ has: page.getByRole('button', { name: `Mute ${name}`, exact: true }) });
+const fader = (page: Page, name: string) => page.getByLabel(`Fader ${name}`, { exact: true });
+const mute = (page: Page, name: string) => page.getByRole('button', { name: `Mute ${name}`, exact: true });
+const undo = (page: Page) => page.getByRole('button', { name: 'UNDO' });
+const wide = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+
+/// Takes a fader by its cap, which is at `from` of its way, to `to`; 0 is below.
+async function pull(page: Page, name: string, from: number, to: number) {
+  const way = fader(page, name);
+  await way.scrollIntoViewIfNeeded();
+  const box = (await way.boundingBox())!;
+  const at = (part: number) => [box.x + box.width / 2, box.y + box.height * (1 - part)] as const;
+  await page.mouse.move(...at(from));
+  await page.mouse.down();
+  await page.mouse.move(...at(to), { steps: 12 });
+  await page.mouse.up();
+}
+
+/// Changes what the server says of itself and of the state on its way here.
+async function hear(page: Page, change: (said: Record<string, any>) => void) {
+  await page.routeWebSocket('**/ws', (socket) => {
+    const server = socket.connectToServer();
+    server.onMessage((message) => {
+      const said = JSON.parse(String(message));
+      change(said);
+      socket.send(JSON.stringify(said));
+    });
+  });
+}
+
+test('the page begins with the desk that a service is run from @phone', async ({ page }) => {
+  await enter(page);
+  // The tracks of fohmixer's page in their order, in their groups.
+  const names = page.getByTestId('strip').getByRole('button', { name: /^Mute / });
+  await expect(names).toHaveText(['HAND 1', 'HAND 2', 'MODERATOR', 'HAND MICS', 'BAND', 'BAND 2', 'CG']);
+  await expect(strip(page, 'HAND 1').getByTestId('loud')).toHaveText(/^\u2212\d+\.\dLUFS$/);
+  await expect(page.getByTestId('stream')).toHaveText(/^\u2212\d+\.\d$/);
+  // Its line grows from the right.
+  const line = page.getByRole('img', { name: /poslednú minútu/ }).locator('path');
+  await expect.poll(async () => (await line.getAttribute('d'))?.split('L').length ?? 0).toBeGreaterThan(4);
+  expect(await wide(page)).toBeLessThanOrEqual(0);
+  // What is chosen shows its way, and leads into each step of it.
+  const select = page.getByRole('button', { name: 'Select HAND 2' });
+  await select.click();
+  const sheet = page.getByRole('region', { name: 'The way of HAND 2' });
+  await expect(sheet).toBeInViewport();
+  await expect(sheet.getByRole('button', { name: /^SYNC/ })).toContainText(/čaká \d+ ms/);
+  await expect(sheet.getByRole('button', { name: /TESTPLUG/ })).toContainText('spolu za HAND MICS');
+  expect(await wide(page)).toBeLessThanOrEqual(0);
+  await sheet.getByRole('button', { name: 'Listen to HAND 2' }).click();
+  await expect(page.getByTitle('Back to the stream')).toContainText('HAND 2');
+  await page.getByRole('button', { name: 'Listen to the stream' }).click();
+  await expect(page.getByTitle('Back to the stream')).toContainText('the stream');
+  await sheet.getByRole('button', { name: /^EQ/ }).click();
+  await expect(page.getByLabel('1 bell, gain').first()).toBeVisible();
+  await page.getByRole('button', { name: 'BACK TO MIX' }).click();
+  await expect(select).toBeVisible();
+  await page.getByRole('button', { name: 'Mastering of HAND MICS' }).click();
+  await expect(page.getByRole('button', { name: 'BACK TO MIX' })).toBeHidden();
+  await expect(page.getByRole('heading', { name: 'HAND MICS' }).first()).toBeVisible();
+});
+
+test('a fader moves the sound, and is taken back as a whole @phone', async ({ page }) => {
+  await enter(page);
+  const way = fader(page, 'HAND 1');
+  await expect(way).toHaveAttribute('aria-valuetext', '0.0 dB');
+  const level = async () => {
+    const bar = strip(page, 'HAND 1').locator('.ws-level');
+    return Number.parseFloat(await bar.evaluate((one: HTMLElement) => one.style.getPropertyValue('--ws-l')));
+  };
+  await expect.poll(level).toBeGreaterThan(30);
+  await pull(page, 'HAND 1', 0.85, 0.3);
+  await expect(way).toHaveAttribute('aria-valuetext', /^-[1-4]\d\.\d dB$/);
+  await expect.poll(level).toBeLessThan(25);
+  // Another browser sees the same.
+  const other = await page.context().newPage();
+  await other.goto('/');
+  const there = await way.getAttribute('aria-valuetext');
+  await expect(fader(other, 'HAND 1')).toHaveAttribute('aria-valuetext', there!);
+  await other.close();
+  await undo(page).click();
+  await expect(way).toHaveAttribute('aria-valuetext', '0.0 dB');
+  await expect(undo(page)).toBeDisabled();
+  // Closed it lets nothing through.
+  await pull(page, 'HAND 1', 0.85, -0.1);
+  await expect(strip(page, 'HAND 1')).toContainText('\u2212\u221e');
+  await expect.poll(level).toBe(0);
+  await undo(page).click();
+  await expect(way).toHaveAttribute('aria-valuetext', '0.0 dB');
+});
+
+test('a muted sound that is there calls, and one out of use is folded away @phone', async ({ page }) => {
+  await enter(page);
+  const band = strip(page, 'BAND');
+  await mute(page, 'BAND').click();
+  await expect(mute(page, 'BAND')).toHaveAttribute('aria-pressed', 'true');
+  await expect(band).toContainText('MUTED');
+  // Somebody plays into it, so its name is red.
+  await expect(mute(page, 'BAND')).toHaveCSS('background-color', 'rgb(230, 57, 70)');
+  // It stays under the finger, and is gone a little later.
+  await pull(page, 'BAND', 0.85, -0.1);
+  await expect(band).toContainText('\u2212\u221e');
+  await expect(band).toBeVisible();
+  await expect(band).toBeHidden();
+  const group = page.getByRole('region', { name: 'BAND', exact: true });
+  const more = group.getByRole('button', { name: '1 MORE' });
+  await more.click();
+  await expect(band).toBeVisible();
+  await group.getByRole('button', { name: 'LESS' }).click();
+  await expect(band).toBeHidden();
+  await undo(page).click();
+  await expect(band).toBeVisible();
+  await expect(fader(page, 'BAND')).toHaveAttribute('aria-valuetext', '0.0 dB');
+  await undo(page).click();
+  await expect(mute(page, 'BAND')).toHaveAttribute('aria-pressed', 'false');
+  await expect(band).not.toContainText('MUTED');
+});
+
+test('a sound that comes too strong is mended from its strip', async ({ page }) => {
+  await enter(page);
+  const input = page.getByRole('button', { name: 'Input of HAND 2' });
+  // Without a point it leads to where one is set.
+  await expect(input).toHaveText('INPUT\u2013');
+  await input.click();
+  await page.getByRole('button', { name: 'THIS IS THE POINT' }).click();
+  await expect(page.getByTestId('strength')).toContainText('na vyladenom bode');
+  const gain = page.getByLabel('Input gain');
+  await gain.focus();
+  for (let nth = 0; nth < 60; nth++) await gain.press('ArrowUp');
+  await expect(gain).toHaveAttribute('aria-valuetext', '6.0 dB');
+  await page.waitForTimeout(1_600);
+  await page.getByRole('button', { name: 'BACK TO MIX' }).click();
+  await expect(input).toHaveText(/^INPUT\u2212[4-8]\.\d dB$/);
+  await input.click();
+  await expect(input).toHaveText('INPUTOK');
+  for (let nth = 0; nth < 3; nth++) await undo(page).click();
+  await expect(input).toHaveText('INPUT\u2013');
+  await expect(undo(page)).toBeDisabled();
+});
+
+test('the stream is held to speech or to music @phone', async ({ page }) => {
+  let loud = -19.4;
+  await hear(page, (said) => {
+    if (said.type === 'values') said.stream.sound.loud.short_term = loud;
+  });
+  await enter(page);
+  const sum = page.getByRole('complementary', { name: 'Stream' });
+  const number = page.getByTestId('stream');
+  const GREEN = 'rgb(47, 199, 154)';
+  await expect(sum).toContainText('v cieli');
+  await expect(number).toHaveCSS('color', GREEN);
+  await sum.getByRole('button', { name: /MUSIC/ }).click();
+  await expect(sum).toContainText('o 5.4 pod cieľom');
+  await expect(number).not.toHaveCSS('color', GREEN);
+  loud = -13.2;
+  await expect(sum).toContainText('v cieli');
+  await expect(number).toHaveCSS('color', GREEN);
+  // The map holds it to the same.
+  await page.getByRole('button', { name: 'MAP', exact: true }).click();
+  await expect(page.getByRole('complementary', { name: 'Stream' })).toContainText('cieľ \u221214');
+});
+
+test('the page says when its faders move Live', async ({ page }) => {
+  let live: { leads: boolean } | null = { leads: false };
+  let gone = false;
+  await hear(page, (said) => {
+    if (said.type !== 'server') return;
+    said.live = live;
+    if (gone) said.engine = null;
+  });
+  await enter(page);
+  const line = page.getByTestId('live');
+  await expect(line).toBeHidden();
+  live = { leads: true };
+  await page.reload();
+  await expect(line).toContainText('riadia Ableton');
+  await expect(fader(page, 'HAND 1')).toBeVisible();
+  // Also when the engine is gone the faders stay, and the page does not leave
+  // the desk.
+  gone = true;
+  await page.reload();
+  await expect(line).toContainText('Smixer nehrá');
+  await expect(page.getByTestId('state')).toHaveText('ENGINE DOES NOT RUN');
+  await expect(fader(page, 'HAND 1')).toBeVisible();
+});

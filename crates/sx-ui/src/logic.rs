@@ -5,6 +5,7 @@ pub mod input;
 pub mod knobs;
 pub mod map;
 pub mod master;
+pub mod mix;
 pub mod moves;
 pub mod spectrum;
 pub mod undo;
