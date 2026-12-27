@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Command, Desk, State, Status, Values};
+use crate::{Command, Desk, SourceId, State, Status, Values};
 
 /// The version of these messages. Raised when a program one version older
 /// would misunderstand something.
@@ -32,13 +32,6 @@ pub enum ToEngine {
 
 /// The first version of the engine that understands [`ToEngine::Alone`].
 pub const KNOWS_ALONE: (u32, u32) = (0, 18);
-
-/// A source of a strip.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SourceId {
-    pub strip: String,
-    pub source: String,
-}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]

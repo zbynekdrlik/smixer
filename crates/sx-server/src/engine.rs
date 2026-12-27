@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use axum::extract::ws::Utf8Bytes;
 use iem_engine_proto::{FrameError, MAX_FRAME, negotiate, write_frame};
 use sx_proto::{
-    Command, Desk, EngineView, Fader, FromEngine, History, KNOWS_ALONE, LiveView, PROTO,
+    Command, Desk, EngineView, Fader, FromEngine, HallView, History, KNOWS_ALONE, LiveView, PROTO,
     ServerView, SourceId, State, Status, ToEngine, ToPage, Values,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt, BufReader};
@@ -25,6 +25,9 @@ use crate::regular::Regular;
 
 /// Between two tries to connect.
 const AGAIN: Duration = Duration::from_millis(500);
+/// How long a connection may take. One that is refused takes two seconds on
+/// Windows, which tries again by itself, and a crashed engine waits as long.
+const CONNECTS: Duration = Duration::from_millis(500);
 /// The engine tells values 15 times a second: after this it is not there.
 const SILENT: Duration = Duration::from_secs(5);
 /// From this loudness on something is heard, in LUFS, as fohmixer has it.
@@ -85,15 +88,6 @@ enum Word {
     Alone(Vec<SourceId>),
 }
 
-/// Whether an engine of this version understands [`ToEngine::Alone`].
-fn knows_alone(version: &str) -> bool {
-    let mut parts = version.split('.').map(str::parse::<u32>);
-    let (Some(Ok(major)), Some(Ok(minor))) = (parts.next(), parts.next()) else {
-        return false;
-    };
-    (major, minor) >= KNOWS_ALONE
-}
-
 /// The engine, for everyone in the server.
 pub struct Engine {
     /// Behind one lock with the sending of news, so that whoever begins to
@@ -148,7 +142,7 @@ impl Engine {
         let knows = {
             let told = lock(&self.told);
             let engine = told.server.engine.as_ref();
-            engine.is_some_and(|engine| knows_alone(&engine.version))
+            engine.is_some_and(|engine| engine.is_from(KNOWS_ALONE))
         };
         if let Some(asks) = lock(&self.asks).as_ref().filter(|_| knows) {
             let _ = asks.try_send(Word::Alone(sources));
@@ -268,6 +262,11 @@ impl Engine {
         self.tell_server(|server| server.live = live);
     }
 
+    /// What goes on in the hall, and how the stream is to that.
+    pub fn tell_hall(&self, hall: HallView) {
+        self.tell_server(|server| server.hall = Some(hall));
+    }
+
     fn tell_server(&self, set: impl FnOnce(&mut ServerView)) {
         let mut told = lock(&self.told);
         let mut server = told.server.clone();
@@ -351,7 +350,7 @@ impl Engine {
         let mut starting: Option<JoinHandle<()>> = None;
         let mut last = String::new();
         loop {
-            match TcpStream::connect((Ipv4Addr::LOCALHOST, port)).await {
+            match connect(port).await {
                 Ok(stream) => {
                     started = None;
                     let ended = self.talk(stream).await;
@@ -524,6 +523,13 @@ async fn read(reader: &mut (impl AsyncReadExt + Unpin)) -> Result<Option<FromEng
         .ok())
 }
 
+/// A connection to what listens on `port` of this computer.
+async fn connect(port: u16) -> std::io::Result<TcpStream> {
+    tokio::time::timeout(CONNECTS, TcpStream::connect((Ipv4Addr::LOCALHOST, port)))
+        .await
+        .unwrap_or_else(|_| Err(std::io::ErrorKind::TimedOut.into()))
+}
+
 /// Windows opens no console window for the command.
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -547,21 +553,6 @@ async fn run(command: Vec<String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn only_an_engine_that_understands_it_is_told_who_speaks() {
-        for (version, wanted) in [
-            ("0.17.9", false),
-            ("0.18.0", true),
-            ("0.20.1", true),
-            ("1.0.0", true),
-            ("", false),
-            ("x.18", false),
-            ("0", false),
-        ] {
-            assert_eq!(knows_alone(version), wanted, "{version}");
-        }
-    }
 
     #[test]
     fn the_stream_is_as_loud_as_it_was_told_lately() {

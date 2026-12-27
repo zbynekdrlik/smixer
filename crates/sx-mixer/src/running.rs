@@ -16,6 +16,7 @@ use sx_proto::{AUTO_DB, Desk, InsertId, SourceId, Status};
 use crate::alike::Alike;
 use crate::hand::{self, Hand};
 use crate::health::Cut;
+use crate::lag::{Compares, Found};
 use crate::losses::{Loss, Losses};
 use crate::phones::{Hearing, Phones};
 use crate::site::SiteFile;
@@ -62,6 +63,7 @@ pub struct Running {
     added_db: Vec<f64>,
     /// The headphones for whoever listens away from this computer.
     _hearing: Option<Hearing>,
+    compares: Option<Compares>,
     network: Option<NetworkTime>,
     losses: Losses,
 }
@@ -131,6 +133,7 @@ impl Running {
         let (engine, mut control, loudness) = build(&site.mixer, state, on, &mut maker)?;
         let device = sx_dante::start(&site.dante, engine)?;
         let hearing = control.take_ears().and_then(|ears| phones.start(ears));
+        let compares = control.take_pair().and_then(Compares::start);
         let turns = site.mixer.inserts().map(|(id, _)| {
             let chain = chains.iter().position(|chain| chain.id == id);
             chain.map(|chain| (chain, Turns::default()))
@@ -146,6 +149,7 @@ impl Running {
             device,
             chains,
             _hearing: hearing,
+            compares,
             network: None,
             losses: Losses::default(),
         })
@@ -175,6 +179,13 @@ impl Running {
             }
             self.alone = sources;
         }
+    }
+
+    /// What the comparison `number` found; an error when nothing compares here.
+    pub fn found(&self, number: u32) -> Result<Found, String> {
+        let compares = self.compares.as_ref().filter(|it| it.goes_on());
+        let found = compares.map(|it| it.found(number));
+        found.ok_or_else(|| "the thread that compares sources does not run".into())
     }
 
     /// Writes down what was lost since the last `status`, and tells the network.

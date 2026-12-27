@@ -189,6 +189,7 @@ p { color: var(--soft); }
 .ws-fader .ws-level { width: 12px; }
 .ws-key.from { width: 100%; min-height: 44px; display: flex; align-items: center; justify-content: space-between; gap: 6px; text-align: left; white-space: normal; }
 .from .ws-level { flex: 0 0 6px; width: 6px; height: 30px; }
+.others { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
 
 .says { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; font-size: 15px; color: var(--soft); }
 .says strong { min-width: 82px; font: 600 26px/1 var(--mono); color: var(--text); } .says strong.fine { color: var(--fine); }

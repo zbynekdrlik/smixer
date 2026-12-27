@@ -210,6 +210,29 @@ test('the page says when its faders move Live', async ({ page }) => {
   await expect(line).toContainText('Ableton neodpovedá');
 });
 
+test('a stream far from its aim is told, and the aim goes with the hall @phone', async ({ page }) => {
+  let hall: object | null = null;
+  await hear(page, (said) => {
+    if (said.type === 'server') said.hall = hall;
+  });
+  await enter(page);
+  const far = page.getByTestId('far');
+  const aim = (name: string) => page.getByRole('group', { name: 'Aim' }).getByRole('button', { name });
+  await expect(aim('SPEECH')).toHaveAttribute('aria-pressed', 'true');
+  hall = { kind: 'music', off_db: null };
+  await page.reload();
+  await expect(aim('MUSIC')).toHaveAttribute('aria-pressed', 'true');
+  await expect(far).toBeHidden();
+  // Whoever knows better chooses the other one.
+  await aim('SPEECH').click();
+  await expect(aim('SPEECH')).toHaveAttribute('aria-pressed', 'true');
+  hall = { kind: 'speech', off_db: 9 };
+  await page.reload();
+  await expect(far).toHaveText('Reč je v streame už dlhšie príliš tichá: pridaj asi 9 dB tomu, kto hovorí.');
+  await expect(aim('SPEECH')).toHaveAttribute('aria-pressed', 'true');
+  expect(await wide(page)).toBeLessThanOrEqual(0);
+});
+
 /// The mixer changes, as when somebody works on another page of it.
 async function elsewhere(page: Page, work: (other: Page) => Promise<void>) {
   const other = await page.context().newPage();

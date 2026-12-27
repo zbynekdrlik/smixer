@@ -15,6 +15,7 @@
 
 mod auto;
 mod control;
+mod couple;
 mod device;
 mod ears;
 mod engine;
@@ -32,6 +33,7 @@ use astack_dynamics::Limiter;
 use sx_proto::DeviceSettings;
 
 pub use control::{Auto, ChangeError, Control, Health, InsertPeaks, Peaks};
+pub use couple::{Heard, Pair};
 pub use ears::Ears;
 pub use engine::Engine;
 pub use loudness::{Loud, Loudness, Loudnesses, StreamLoud};
@@ -45,6 +47,7 @@ pub use sx_proto::{
 };
 
 use control::Network;
+use couple::Couple;
 use engine::{Key, Source, Stereo, Strip, Submaster, change_ramp, gain_ramp, latency, phones_ramp};
 use played::DeviceHand;
 use shared::{InsertShared, Shared, SourceShared, StripShared, SubmasterShared};
@@ -277,6 +280,7 @@ pub fn build(
     let (input, output) = triple_buffer::triple_buffer(&settings);
     let (ears, sound) = ears::ring(rate);
     let listener = Ears::new(rate, sound, Arc::clone(&shared));
+    let (couple, pair) = Couple::new(rate, block);
     let keys = site.keys()?.into_iter().map(|of| Key {
         of,
         sound: Stereo::new(block),
@@ -301,6 +305,7 @@ pub fn build(
         settings: output,
         meters,
         ears,
+        couple,
         shared: Arc::clone(&shared),
     };
     Ok((
@@ -311,7 +316,7 @@ pub fn build(
             network,
             input,
             devices,
-            listener,
+            (listener, pair),
             shared,
         ),
         loudness,

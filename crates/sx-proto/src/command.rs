@@ -3,8 +3,11 @@
 use crate::DeviceSettings;
 use serde::{Deserialize, Serialize};
 
-use crate::desk::{Fader, InsertId, PluginId};
+use crate::desk::{Fader, InsertId, PluginId, SourceId};
 use crate::state::Listen;
+
+/// The first version of the engine that understands [`Command::FindLag`].
+pub const FINDS_LAG: (u32, u32) = (0, 19);
 
 /// A change. It is made whole or not at all; the state sent after it says what
 /// came of it.
@@ -94,6 +97,15 @@ pub enum Command {
     EndLearning {
         keep: bool,
     },
+    /// Finds out how much later the source `of` hears what `after` does
+    /// ([`crate::LagStatus`]). There is one such comparison at a time, and it ends
+    /// by itself: once the answer is sure, or after two minutes.
+    FindLag {
+        of: SourceId,
+        after: SourceId,
+    },
+    /// Ends that, and forgets it.
+    EndLag,
     /// Opens a plug-in's window on the computer's screen, or closes it.
     Window {
         insert: InsertId,
@@ -142,6 +154,8 @@ impl Command {
             | Self::UseSaved
             | Self::Learn { .. }
             | Self::EndLearning { .. }
+            | Self::FindLag { .. }
+            | Self::EndLag
             | Self::Window { .. }
             | Self::Power { .. }
             | Self::End => false,

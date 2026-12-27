@@ -633,6 +633,48 @@ test('of an engine from before the mastering page only what it knows is shown', 
   await expect(page.getByTestId('spectrum')).toBeHidden();
 });
 
+// Both microphones of the moderator hear the same hiss, the second one 169 ms
+// later: as late as both of them are set.
+test('how late a source arrives is measured against another one that hears the same @phone', async ({ page }) => {
+  test.setTimeout(150_000);
+  await enter(page);
+  await open(page, 'MODERATOR');
+  await step(page, /^SYNC/).click();
+  const late = page.getByLabel('Arrives late by', { exact: true });
+  await expect(late).toHaveValue('30.0 ms');
+  const others = page.getByRole('group', { name: 'Measure against' });
+  // The other one of the same person comes first, then one of each strip.
+  await expect(others.getByRole('button').first()).toHaveText('MODERATOR: wi-fi');
+  await expect(others.getByRole('button')).toHaveCount(7);
+  const said = page.locator('.lag').getByRole('status');
+
+  // Pressed again, it is called off. What was found before on another page is
+  // gone with it.
+  const against = others.getByRole('button', { name: 'MODERATOR: wi-fi' });
+  await against.click();
+  await expect(against).toHaveAttribute('aria-pressed', 'true');
+  await expect(said).toContainText('Počúvam tento zdroj aj MODERATOR: wi-fi');
+  await against.click();
+  await expect(against).toHaveAttribute('aria-pressed', 'false');
+  await expect(said).toContainText('Smixer to vie zmerať');
+
+  await against.click();
+  await expect(said).toContainText(
+    'o 169.0 ms skôr než do MODERATOR: wi-fi, a tak sú aj nastavené (MODERATOR: wi-fi 199.0 ms, tento zdroj 30.0 ms).',
+    { timeout: 60_000 },
+  );
+  const take = page.getByRole('button', { name: /^TAKE/ });
+  await expect(take).toBeHidden();
+  await late.fill('100');
+  await late.press('Enter');
+  await expect(said).toContainText('tento zdroj má mať 30.0 ms; nastavené je 100.0 ms.');
+  const wide = () => page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+  expect(await wide()).toBeLessThanOrEqual(0);
+  await take.click();
+  await expect(late).toHaveValue('30.0 ms');
+  await expect(take).toBeHidden();
+});
+
 test('what was saved is heard beside what is set now @phone', async ({ page }) => {
   await enter(page);
   const key = (name: string | RegExp) => page.getByRole('button', { name, exact: true });

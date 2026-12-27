@@ -13,13 +13,14 @@ use sx_dante::device;
 use sx_engine::{Auto, Loud, state_for};
 use sx_proto::{
     Change, Command, DanteStatus, Desk, DeviceState, Fader, FromEngine, InsertId, InsertValues,
-    Learned, LessonState, Listen, Place, PluginId, Receiving, Sending, SoundValues, SpectrumValues,
-    State, Status, StreamValues, StripValues, Tuning, TuningStatus, Values, level,
+    Learned, LessonState, Listen, Place, PluginId, Receiving, Sending, SoundValues, SourceId,
+    SpectrumValues, State, Status, StreamValues, StripValues, Tuning, TuningStatus, Values, level,
 };
 
 use crate::hand::{Hand, Wanted};
 use crate::health::Judge;
 use crate::keep::{Compared, Keep};
+use crate::lag::Lag;
 use crate::learn::{Act, Input, Learning, Wish};
 use crate::moves;
 use crate::phones::Phones;
@@ -180,6 +181,7 @@ pub struct Mixer {
     phones: Phones,
     together: Option<Together>,
     school: Option<School>,
+    lag: Option<Lag>,
     /// Counts what was done together, so that a late answer is known.
     rounds: u64,
     /// What AUTO did for the tuning of now, while the saved one is heard.
@@ -236,6 +238,7 @@ impl Mixer {
             phones,
             together: None,
             school: None,
+            lag: None,
             rounds: 0,
             auto: None,
             turning: None,
@@ -533,6 +536,17 @@ impl Mixer {
             Command::MeasureAgain => {
                 running.loudness.begin_again();
                 return Ok(true);
+            }
+            Command::FindLag { of, after } => {
+                self.lag = Some(compare(running, of, after)?);
+                self.tell_status(Instant::now());
+                return Ok(true);
+            }
+            Command::EndLag => {
+                let ended = running.control.compare(None);
+                self.lag = None;
+                self.tell_status(Instant::now());
+                return ended.map(|_| true).map_err(|error| error.to_string());
             }
             Command::Plugins { insert, on } => {
                 let at = running.control.turn();
@@ -1213,6 +1227,7 @@ impl Mixer {
             self.send(&FromEngine::Values(values));
         }
         self.finish();
+        self.go_on_comparing(now);
         if round.is_multiple_of(STATUS) {
             self.tell_status(now);
         }
@@ -1221,11 +1236,47 @@ impl Mixer {
         }
     }
 
+    /// Takes what is known of the two sources that are compared, and ends that
+    /// after its time.
+    fn go_on_comparing(&mut self, now: Instant) {
+        let Phase::On(running) = &mut self.phase else {
+            self.lag = None;
+            return;
+        };
+        let Some(lag) = self.lag.as_mut().filter(|lag| !lag.told.is_over) else {
+            return;
+        };
+        let (of, after) = (&lag.told.of, &lag.told.after);
+        let longer = running.control.longer_ms([after, of]);
+        if longer.is_ok_and(|ms| ms.total_cmp(&lag.longer_ms).is_ne()) {
+            // Half of what was heard came the one way and half the other.
+            match compare(running, of.clone(), after.clone()) {
+                Ok(again) => *lag = again,
+                Err(error) => tracing::error!(error, "the comparison does not begin anew"),
+            }
+            return;
+        }
+        match running.found(lag.number) {
+            Ok(found) => lag.hear(found, now),
+            Err(error) => {
+                tracing::error!(error, "two sources cannot be compared any more");
+                self.lag = None;
+                return;
+            }
+        }
+        if lag.told.is_over
+            && let Err(error) = running.control.compare(None)
+        {
+            tracing::error!(%error, "the comparison does not end");
+        }
+    }
+
     fn status(&mut self, now: Instant) -> Status {
         let mut status = Status {
             power: self.keep.saved.power,
             uptime_s: self.begun.elapsed().as_secs(),
             tuning: Some(self.tuning()),
+            lag: self.lag.as_ref().map(|lag| Box::new(lag.told.clone())),
             ..Status::default()
         };
         let mut added_db = Vec::new();
@@ -1455,6 +1506,18 @@ fn spectra(running: &Running) -> Vec<SpectrumValues> {
         SpectrumValues { of, before, behind }
     });
     spectra.collect()
+}
+
+/// Begins to compare two sources.
+fn compare(running: &mut Running, of: SourceId, after: SourceId) -> Result<Lag, String> {
+    let sources = [&after, &of];
+    let number = running.control.compare(Some(sources));
+    let number = number.map_err(|error| error.to_string())?;
+    let longer_ms = running.control.longer_ms(sources);
+    let longer_ms = longer_ms.map_err(|error| error.to_string())?;
+    // Without a thread that compares nobody has to wait for it.
+    running.found(number)?;
+    Ok(Lag::new(number, of, after, longer_ms, Instant::now()))
 }
 
 fn dante(status: device::Status) -> DanteStatus {

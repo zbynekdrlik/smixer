@@ -112,6 +112,16 @@ fn Desk() -> impl IntoView {
     let link = expect_context::<Link>();
     let place = expect_context::<Place>();
     provide_context(Hearing::new());
+    // The hall says when it is another one now; until then a press chooses.
+    let kind = Memo::new(move |_| {
+        link.server
+            .with(|server| server.hall.and_then(|hall| hall.kind))
+    });
+    Effect::new(move |_| {
+        if let Some(kind) = kind.get() {
+            place.aim.set(kind.into());
+        }
+    });
     // Whoever goes to where they are finds everything as it was.
     let view = Memo::new(move |_| place.view.get());
     let refused = move || {

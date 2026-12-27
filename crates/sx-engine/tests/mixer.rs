@@ -11,7 +11,9 @@ use common::{
     BELL, DUCKING, Dice, INPUTS, LOUDER, NETWORK, RATE, RECEIVE, Rig, SEND, TOTAL, WALL, insert,
     inserts, open, rig, site, try_rig,
 };
-use sx_engine::{ChangeError, DeviceSet, Fader, InsertId, Listen, Loud, Place, State, StripState};
+use sx_engine::{
+    ChangeError, DeviceSet, Fader, Heard, InsertId, Listen, Loud, Pair, Place, State, StripState,
+};
 use sx_proto::{CompressorSettings, DeviceSettings, Learned, PluginId, SourceId, SourceState};
 
 /// The media time at which a moment is heard: the block it leaves in carries
@@ -1062,6 +1064,125 @@ fn whoever_listens_on_another_thread_gets_the_same_as_the_headphones() {
     frames = 0;
     ears.take(|piece| frames += piece.len() / 2);
     assert_eq!(frames, 64);
+}
+
+/// Everything the pair gives until now: the number of each comparison and its
+/// frames.
+fn compared(pair: &mut Pair) -> Vec<(u32, Vec<[f32; 2]>)> {
+    let mut told: Vec<(u32, Vec<_>)> = Vec::new();
+    pair.take(|heard| match heard {
+        Heard::Begins(number) => told.push((number, Vec::new())),
+        Heard::Frame(frame) => match told.last_mut() {
+            Some((_, frames)) => frames.push(frame),
+            None => told.push((0, vec![frame])),
+        },
+    });
+    told
+}
+
+#[test]
+fn two_sources_are_handed_over_as_they_come_in() {
+    let mut rig = rig(&site(), &[]);
+    let mut pair = rig.control.take_pair().unwrap();
+    assert!(rig.control.take_pair().is_none(), "there is one");
+    assert_eq!(pair.rate(), RATE);
+    let of = |strip: &str, source: &str| SourceId {
+        strip: strip.into(),
+        source: source.into(),
+    };
+    let (voice, radio, band) = (
+        of("voice", "cable"),
+        of("voice", "radio"),
+        of("band", "band"),
+    );
+    // Neither the trim nor the mute nor the delay is in it, and the two sides
+    // of a source are one.
+    rig.control.set_trim("voice", "radio", 6.0).unwrap();
+    rig.control.mute_strip("band", true).unwrap();
+    let step = |at: u64| (at % 1_000) as f64 / 4_096.0;
+    let sound = |input: &str, at: u64| match input {
+        "Radio" => step(at),
+        "Band L" => 0.5,
+        "Band R" => 0.25,
+        "Voice" => 0.125,
+        _ => 0.0,
+    };
+    rig.run(10_000, &sound);
+    assert!(compared(&mut pair).is_empty(), "nobody compares");
+
+    let number = rig.control.compare(Some([&radio, &band])).unwrap();
+    let from = rig.at;
+    // More than the ring holds in all, so it goes over its end.
+    let mut frames = Vec::new();
+    for round in 0..5 {
+        rig.run(rig.at + 48_000, &sound);
+        for (nth, (told, more)) in compared(&mut pair).into_iter().enumerate() {
+            assert_eq!((told, nth), (if round == 0 { number } else { 0 }, 0));
+            frames.extend(more);
+        }
+    }
+    let wanted: Vec<_> = (from..rig.at).map(|at| [step(at) as f32, 0.375]).collect();
+    assert!(frames == wanted, "{} and {}", frames.len(), wanted.len());
+
+    // The next one has a number of its own, whatever was still on the way.
+    rig.run(rig.at + 1_000, &sound);
+    let next = rig.control.compare(Some([&radio, &voice])).unwrap();
+    assert_ne!(next, number);
+    rig.run(rig.at + 128, &sound);
+    let both = compared(&mut pair);
+    let ends = both
+        .iter()
+        .map(|(number, it)| (*number, it.last().unwrap()[1]));
+    assert_eq!(ends.collect::<Vec<_>>(), [(0, 0.375), (next, 0.125)]);
+
+    // Nobody takes it for longer than it holds: the same is missing in both, and
+    // the stream goes on.
+    rig.run(rig.at + 2 * u64::from(RATE) + 9_600, &sound);
+    let held = compared(&mut pair);
+    assert_eq!(held.len(), 1);
+    let (last, _) = *rig.sounds().last().unwrap();
+    assert!(last + 1_000 > rig.at, "the stream goes on");
+    // So it is when the time jumps.
+    for jump in [0, 10 * u64::from(RATE)] {
+        rig.at += jump;
+        let from = rig.at;
+        rig.run(from + 128, &sound);
+        let after = (from..rig.at).map(|at| [step(at) as f32, 0.125]).collect();
+        assert_eq!(compared(&mut pair), [(0, after)]);
+    }
+    // One that begins while there is no room is told of once there is.
+    rig.run(rig.at + 2 * u64::from(RATE) + 9_600, &sound);
+    let last = rig.control.compare(Some([&voice, &radio])).unwrap();
+    rig.run(rig.at + 128, &sound);
+    assert_eq!(compared(&mut pair).len(), 1);
+    let from = rig.at;
+    rig.run(from + 128, &sound);
+    let after = (from..rig.at).map(|at| [0.125, step(at) as f32]).collect();
+    assert_eq!(compared(&mut pair), [(last, after)]);
+
+    rig.control.compare(None).unwrap();
+    rig.run(rig.at + 128, &sound);
+    assert!(compared(&mut pair).is_empty());
+    let unknown = rig.control.compare(Some([&radio, &of("voice", "nothing")]));
+    assert!(matches!(unknown, Err(ChangeError::Unknown { .. })));
+}
+
+#[test]
+fn what_the_network_adds_to_one_of_two_sources_is_known() {
+    let mut rig = rig(&site(), &[]);
+    let of = |strip: &str, source: &str| SourceId {
+        strip: strip.into(),
+        source: source.into(),
+    };
+    let (voice, radio) = (of("voice", "cable"), of("voice", "radio"));
+    let longer = |rig: &Rig| rig.control.longer_ms([&voice, &radio]).unwrap();
+    assert_eq!(longer(&rig), 0.0);
+    let place = |label: &str| INPUTS.iter().position(|it| *it == label).unwrap();
+    let mut receive = vec![RECEIVE; INPUTS.len()];
+    receive[place("Voice")] = 96;
+    receive[place("Radio")] = 288;
+    rig.control.set_network(&receive, SEND);
+    assert_eq!(longer(&rig), 2.0);
 }
 
 #[test]

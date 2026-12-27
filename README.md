@@ -108,6 +108,14 @@ exchanged, or whose gain was changed, as long as its sound is not under -40 LUFS
 where a pause begins. The page and the log then say so. When it turns out to be far
 too much, it is taken back by three decibels in a second.
 
+How late a source arrives is set at its SYNC, and measured there too: a press on
+another source that hears the same, such as the other microphone of the same
+person, compares the two as they come in, before gain and mute, and what is heard
+in the stream is not changed by it. After 17 seconds in which both hear the same
+the page says how late the source is, if the other one is as late as is set, and a
+key sets it so. It ends by itself when five pieces of the sound agree. Whether that is right is for ears to judge: a microphone in the
+hall hears a voice from the loudspeakers, and may be wanted later than that.
+
 SAVE remembers how the sound is tuned: the gains and points at the inputs, how
 late the sources are, our own devices and what is set in the plug-ins. COMPARE
 lets the stream sound as it was saved, and back, without a gap: plug-ins whose
@@ -216,8 +224,10 @@ With the microphones AUTO knows which one speaks alone (above). None does while 
 band plays or one of the strips under `played` sounds: every open microphone hears
 the loudspeakers. The log says why there is none. Besides, astack's
 rider is asked once a second where it would bring the stream, and that is only
-written into the log and told in `/api/status`: it moves nothing. `[hall.rider]`
-sets where speech and music belong for it. After five seconds without a word of
+written into the log and told in `/api/status`: it moves nothing. When it would add
+or take 4 dB or more for a minute of speech or music, the page says so over the
+faders, with how much (`off_db` in the status). `[hall.rider]` sets where speech and
+music belong for it. The page's aim, SPEECH or MUSIC, goes with the hall too. After five seconds without a word of
 the hub nobody knows what goes on, and nothing is guessed.
 
 ## In the place of Ableton Live, for fohmixer

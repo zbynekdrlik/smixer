@@ -3,7 +3,8 @@
 
 use fohmixer_proto::volume::{value2db, volume_of};
 use sx_proto::{
-    Desk, FADER_MAX_DB, FADER_MIN_DB, Fader, LiveView, ServerView, State, StripView, Values,
+    Desk, FADER_MAX_DB, FADER_MIN_DB, Fader, HallView, LiveView, ServerView, State, StripView,
+    Values,
 };
 use wstack_look::{Scale, Setting, Unit};
 
@@ -155,6 +156,13 @@ pub fn beside(server: &ServerView) -> Option<&'static str> {
     })
 }
 
+/// What the stream lacks against its aim, when that is so for long.
+#[must_use]
+pub fn far_off(server: &ServerView) -> Option<String> {
+    let HallView { kind, off_db } = server.hall?;
+    Some(words::far_off(kind?, off_db?))
+}
+
 /// Whether a word of the name wants smaller letters to fit on a narrow strip.
 #[must_use]
 pub fn is_long(name: &str) -> bool {
@@ -257,7 +265,8 @@ pub fn hint(loud: Option<f64>, aim: f64) -> String {
 mod tests {
     use super::*;
     use sx_proto::{
-        Loud, SoundValues, StripState, StripValues, StripView, SubmasterState, SubmasterView,
+        HallKind, Loud, SoundValues, StripState, StripValues, StripView, SubmasterState,
+        SubmasterView,
     };
 
     fn desk() -> Desk {
@@ -415,6 +424,33 @@ mod tests {
             assert_eq!(beside(&server), says);
         }
         assert_eq!(beside(&ServerView::default()), None);
+    }
+
+    #[test]
+    fn a_stream_far_from_its_aim_is_told_with_what_mends_it() {
+        let of = |kind, off_db| {
+            far_off(&ServerView {
+                hall: Some(HallView { kind, off_db }),
+                ..ServerView::default()
+            })
+        };
+        let (speech, music) = (Some(HallKind::Speech), Some(HallKind::Music));
+        let said = of(speech, Some(9)).unwrap();
+        assert!(said.starts_with("Reč ") && said.contains("tichá"), "{said}");
+        assert!(
+            said.ends_with("pridaj asi 9 dB tomu, kto hovorí."),
+            "{said}"
+        );
+        let said = of(music, Some(-5)).unwrap();
+        assert!(
+            said.starts_with("Hudba ") && said.contains("hlasná"),
+            "{said}"
+        );
+        assert!(said.ends_with("uber asi 5 dB kapele."), "{said}");
+        for nothing in [of(speech, None), of(None, Some(9)), of(None, None)] {
+            assert_eq!(nothing, None);
+        }
+        assert_eq!(far_off(&ServerView::default()), None);
     }
 
     #[test]

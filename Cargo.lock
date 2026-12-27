@@ -151,6 +151,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "55ca83137a482d61d916ceb1eba52a684f98004f18e0cafea230fe5579c178a3"
 
 [[package]]
+name = "astack-align"
+version = "0.13.0"
+source = "git+https://github.com/zbynekdrlik/astack?tag=v0.13.0#72f24e549af788c74b0f024957dec7b18f2b5fed"
+dependencies = [
+ "astack-core",
+ "realfft",
+]
+
+[[package]]
 name = "astack-core"
 version = "0.13.0"
 source = "git+https://github.com/zbynekdrlik/astack?tag=v0.13.0#72f24e549af788c74b0f024957dec7b18f2b5fed"
@@ -4319,7 +4328,7 @@ checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 
 [[package]]
 name = "sx-conformance"
-version = "0.18.0"
+version = "0.19.0"
 dependencies = [
  "fohmixer-proto",
  "serde_json",
@@ -4331,7 +4340,7 @@ dependencies = [
 
 [[package]]
 name = "sx-dante"
-version = "0.18.0"
+version = "0.19.0"
 dependencies = [
  "assert_no_alloc",
  "chrono",
@@ -4356,7 +4365,7 @@ dependencies = [
 
 [[package]]
 name = "sx-engine"
-version = "0.18.0"
+version = "0.19.0"
 dependencies = [
  "assert_no_alloc",
  "astack-core",
@@ -4379,7 +4388,7 @@ dependencies = [
 
 [[package]]
 name = "sx-host"
-version = "0.18.0"
+version = "0.19.0"
 dependencies = [
  "assert_no_alloc",
  "astack-core",
@@ -4397,7 +4406,7 @@ dependencies = [
 
 [[package]]
 name = "sx-log"
-version = "0.18.0"
+version = "0.19.0"
 dependencies = [
  "tempfile",
  "tracing",
@@ -4407,8 +4416,9 @@ dependencies = [
 
 [[package]]
 name = "sx-mixer"
-version = "0.18.0"
+version = "0.19.0"
 dependencies = [
+ "astack-align",
  "astack-core",
  "astack-dynamics",
  "clap",
@@ -4441,7 +4451,7 @@ dependencies = [
 
 [[package]]
 name = "sx-proto"
-version = "0.18.0"
+version = "0.19.0"
 dependencies = [
  "astack-core",
  "astack-dynamics",
@@ -4452,7 +4462,7 @@ dependencies = [
 
 [[package]]
 name = "sx-server"
-version = "0.18.0"
+version = "0.19.0"
 dependencies = [
  "astack-core",
  "astack-rider",
@@ -4488,7 +4498,7 @@ dependencies = [
 
 [[package]]
 name = "sx-testplug"
-version = "0.18.0"
+version = "0.19.0"
 dependencies = [
  "vst3",
  "windows 0.62.2",
@@ -4496,7 +4506,7 @@ dependencies = [
 
 [[package]]
 name = "sx-tray"
-version = "0.18.0"
+version = "0.19.0"
 dependencies = [
  "clap",
  "serde",
@@ -4509,7 +4519,7 @@ dependencies = [
 
 [[package]]
 name = "sx-ui"
-version = "0.18.0"
+version = "0.19.0"
 dependencies = [
  "console_error_panic_hook",
  "fohmixer-proto",
@@ -4529,7 +4539,7 @@ dependencies = [
 
 [[package]]
 name = "sx-window"
-version = "0.18.0"
+version = "0.19.0"
 dependencies = [
  "jpeg-decoder",
  "jpeg-encoder",
