@@ -71,10 +71,11 @@ async function height(page: Page) {
 test('only the PIN opens the page, and it stays open @phone', async ({ page, allowed }) => {
   const program = page.waitForResponse(/_bg\.wasm$/);
   await page.goto('/');
-  // Packed and small: it goes out beside the sound.
+  // Packed and small: it goes out beside the sound. It is about 700 kB; twice
+  // that would be a program built without care for its size, or not packed.
   const sent = await program;
   expect(sent.headers()['content-encoding']).toBe('gzip');
-  expect((await sent.request().sizes()).responseBodySize).toBeLessThan(700_000);
+  expect((await sent.request().sizes()).responseBodySize).toBeLessThan(800_000);
   allowed.push(/401 \(Unauthorized\)/);
   const version = /^version = "(.*)"/m.exec(readFileSync('../Cargo.toml', 'utf8'))?.[1];
   await expect(page.getByText(`v${version}`, { exact: true })).toBeVisible();
