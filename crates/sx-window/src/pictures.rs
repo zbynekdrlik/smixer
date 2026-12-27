@@ -276,12 +276,13 @@ mod tests {
     }
 
     /// Gives what it was told to, one after another, and rings for each; then
-    /// it is over.
+    /// it is over, or gives nothing for ever.
     struct Script<'a> {
         bell: &'a Bell,
         looks: VecDeque<Result<bool, WindowError>>,
         parts: VecDeque<Result<Vec<(Area, Raster)>, WindowError>>,
         taken: Vec<Instant>,
+        is_endless: bool,
     }
 
     impl<'a> Script<'a> {
@@ -295,6 +296,7 @@ mod tests {
                 looks: VecDeque::new(),
                 parts: parts.into(),
                 taken: Vec::new(),
+                is_endless: false,
             }
         }
     }
@@ -306,13 +308,13 @@ mod tests {
 
         fn parts(&mut self) -> Result<Vec<(Area, Raster)>, WindowError> {
             self.taken.push(Instant::now());
-            let parts = self.parts.pop_front().unwrap();
-            if self.parts.is_empty() {
+            let parts = self.parts.pop_front();
+            if self.parts.is_empty() && !self.is_endless {
                 self.bell.stop();
             } else {
                 self.bell.change();
             }
-            parts
+            parts.unwrap_or(Ok(vec![]))
         }
 
         fn account(&self) -> String {
@@ -425,9 +427,8 @@ mod tests {
     #[test]
     fn no_picture_at_all_is_said() {
         let bell = Bell::default();
-        let none = || Ok(vec![]);
-        let mut script = Script::new(&bell, [none(), none(), none()]);
-        script.parts.extend((0..100_000).map(|_| none()));
+        let mut script = Script::new(&bell, []);
+        script.is_endless = true;
         let (pictures, end) = all(&mut script, FAST, ms(30));
         assert!(pictures.is_empty());
         let error = end.unwrap_err().to_string();

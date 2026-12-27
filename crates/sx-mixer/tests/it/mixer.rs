@@ -427,6 +427,47 @@ fn the_plug_ins_run_where_the_site_says() {
     engine.stop();
 }
 
+/// Whoever watches over the devices asks the engine's own what the stream
+/// lacked: here the plug-ins, whose process dies.
+#[cfg(unix)]
+#[test]
+fn what_the_stream_lacks_can_be_asked_for_on_the_network() {
+    use std::net::Ipv4Addr;
+
+    use dstack::info::client::{loss_figures, unicast_socket};
+
+    let _one = hold();
+    let folder = tempfile::tempdir().unwrap();
+    sx_testplug::install(folder.path()).unwrap();
+    let insert = "[[mixer.strip.insert]]\nkind = \"plugins\"\n\
+                  [[mixer.strip.insert.plugin]]\nfile = \"sx-testplug.vst3\"";
+    let names = (unique("lacks-mixer"), unique("lacks-stage"));
+    // The stage stays away: its device would answer too.
+    let site = write_site(folder.path(), &names.0, &names.1, insert);
+    let engine = Engine::start(&site, &folder.path().join("data"));
+    let mut client = Client::listening(engine.address);
+    client.status(|status| (status.chains.iter()).any(|c| c.state == ChainState::Running));
+    let socket = unicast_socket(Ipv4Addr::LOCALHOST).unwrap();
+    let told = || {
+        let figures = loss_figures(&socket, Ipv4Addr::LOCALHOST, None, crate::BOUND);
+        let app = figures.unwrap().app;
+        app.map(|app| app.startup_missed + app.missed + app.late)
+    };
+    client.ask(open(voice())).unwrap();
+    client.ask(open(Fader::Submaster("speech".into()))).unwrap();
+    until("it says something", || told().is_some());
+    let (before, dry) = (told().unwrap(), client.status(|_| true).chains[0].dry);
+    let killed = std::process::Command::new("kill")
+        .arg("-9")
+        .args(crate::compare::processes())
+        .status();
+    assert!(killed.unwrap().success());
+    let status = client.status(|now| now.chains[0].restarts == 1 && now.chains[0].dry > dry);
+    let lacked = status.chains[0].dry - dry;
+    until("it is told", || told().unwrap() >= before + lacked);
+    engine.stop();
+}
+
 /// Waits until the stream has the impulse at this level, always in its place in
 /// time. On a busy computer the plug-ins may be late, and the dry sound is heard
 /// instead for a moment.

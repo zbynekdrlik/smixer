@@ -207,8 +207,8 @@ impl Running {
                 Loss::Skipped(frames) => {
                     tracing::warn!(frames, "sound was lost: the device's time jumped");
                 }
-                Loss::Input(input, frames) => {
-                    tracing::warn!(input, frames, "sound did not come from the network");
+                Loss::Inputs(inputs) => {
+                    tracing::warn!(?inputs, "sound did not come from the network, in frames");
                 }
             }
         }

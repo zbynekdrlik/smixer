@@ -4423,6 +4423,7 @@ dependencies = [
  "astack-dynamics",
  "clap",
  "ctrlc",
+ "dstack",
  "dstack-audio-io",
  "dstack-resample",
  "ebur128",
