@@ -168,6 +168,8 @@ pub struct Change {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Undo {
     changes: Vec<(Change, f64)>,
+    /// So many are to be taken back already, and wait for their turn.
+    asked: usize,
     /// The start of the engine they were made in, and how often the saved tuning
     /// had taken the place of the one of now by then.
     of: Option<(String, u64)>,
@@ -205,13 +207,20 @@ impl Undo {
         self.changes.push((change, now));
     }
 
+    /// Whether there is nothing to ask for any more.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.changes.is_empty()
+        self.changes.len() <= self.asked
     }
 
-    /// The last change; it is no longer among them then.
+    /// The last change is to be taken back, as soon as it can be.
+    pub fn ask(&mut self) {
+        self.asked += 1;
+    }
+
+    /// The last change, which was asked for; it is no longer among them then.
     pub fn take(&mut self) -> Option<Change> {
+        self.asked = self.asked.saturating_sub(1);
         self.changes.pop().map(|(change, _)| change)
     }
 
@@ -498,6 +507,27 @@ mod tests {
         // It is a change of its own, whatever comes next.
         undo.did(from(trim("radio", 2.0)), 0.0);
         assert_eq!(taken(&mut undo), [trim("radio", 2.0), trim("radio", 1.0)]);
+    }
+
+    #[test]
+    fn what_was_asked_for_cannot_be_asked_for_again() {
+        let mut undo = Undo::default();
+        undo.did(from(trim("radio", 1.0)), 0.0);
+        undo.did(from(trim("cable", 1.0)), 0.0);
+        undo.ask();
+        assert!(!undo.is_empty());
+        undo.ask();
+        assert!(undo.is_empty());
+        assert_eq!(undo.take(), Some(from(trim("cable", 1.0))));
+        assert!(undo.is_empty());
+        // Changed meanwhile: that is there to be asked for.
+        undo.did(from(late("cable", 1.0)), 0.0);
+        assert!(!undo.is_empty());
+        assert_eq!(undo.take(), Some(from(late("cable", 1.0))));
+        assert!(!undo.is_empty());
+        undo.ask();
+        assert_eq!(undo.take(), Some(from(trim("radio", 1.0))));
+        assert!(undo.is_empty());
     }
 
     #[test]
