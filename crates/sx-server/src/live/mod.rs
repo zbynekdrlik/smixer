@@ -100,7 +100,9 @@ impl Faders {
         let live = &self.0;
         // The engine goes with Live then, as with whatever is done there.
         if !live.is_asked()
-            && let Some(given) = live.follows.give(by, &command)
+            && let Some(given) = live
+                .follows
+                .give(by, &command, *live.engine.mixes().borrow())
         {
             return Ok(given);
         }
@@ -176,6 +178,7 @@ async fn greet(
         return (StatusCode::SERVICE_UNAVAILABLE, "the mixer does not play").into_response();
     };
     let end = live.end.subscribe();
+    live.follows.hub_comes();
     upgrade
         .max_message_size(LONGEST)
         .on_upgrade(async move |socket| talk::talk(socket, &live, &set, end).await)

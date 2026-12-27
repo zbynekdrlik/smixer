@@ -59,6 +59,28 @@ pub(super) struct Change {
     pub volume: Option<(Fader, f64, f64)>,
 }
 
+/// A fader's level in `state`, and whether it is muted.
+fn fader_in(state: &State, fader: &Fader) -> Option<(f64, bool)> {
+    match fader {
+        Fader::Strip(id) => state.strips.get(id).map(|s| (s.fader_db, s.muted)),
+        Fader::Submaster(id) => state.submasters.get(id).map(|s| (s.fader_db, s.muted)),
+    }
+}
+
+/// What a volume, a pan or a mute says in `state`; nothing for what is not
+/// there.
+pub(super) fn stands(state: &State, written: &Written, is: &Is) -> Option<Value> {
+    Some(match is {
+        Is::Volume(Some(fader)) => {
+            let (db, _) = fader_in(state, fader)?;
+            written.volume(fader, db).into()
+        }
+        Is::Mute(fader) => fader_in(state, fader)?.1.into(),
+        Is::Pan(Some(strip)) => state.strips.get(strip)?.pan.into(),
+        _ => return None,
+    })
+}
+
 impl Moment {
     /// What the engine told, and its desk; nothing while it does not play.
     pub fn of(told: Told) -> Option<(Desk, Self)> {
@@ -81,15 +103,8 @@ impl Moment {
 
     /// A fader's level, and whether it is muted.
     fn fader(&self, fader: &Fader) -> (f64, bool) {
-        let found = match fader {
-            Fader::Strip(id) => self.state.strips.get(id).map(|s| (s.fader_db, s.muted)),
-            Fader::Submaster(id) => {
-                let submaster = self.state.submasters.get(id);
-                submaster.map(|s| (s.fader_db, s.muted))
-            }
-        };
         // Without a word of the engine nothing is taken for silent.
-        found.unwrap_or((0.0, false))
+        fader_in(&self.state, fader).unwrap_or((0.0, false))
     }
 
     fn pan(&self, strip: Option<&String>) -> f64 {

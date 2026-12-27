@@ -1,7 +1,7 @@
 //! The page over HTTP, its login and its WebSocket.
 
 use std::net::SocketAddr;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -31,6 +31,7 @@ use wstack_listen::send::{Beat, Line, newest, within};
 use wstack_login::{Door, Login};
 
 use crate::engine::Engine;
+use crate::last::{self, Last};
 use crate::live::{self, Faders, Service};
 use crate::phones::{Heard, Phones};
 use crate::pin::{self, WHOSE};
@@ -93,12 +94,15 @@ pub struct Server {
     address: SocketAddr,
     router: Router,
     engine: Arc<Engine>,
+    /// Where the mix is kept, and what is there.
+    keeps: (PathBuf, Option<Last>),
     section: Section,
     fohmixer: Option<Service>,
 }
 
 impl Server {
-    /// Takes the ports and reads the logins from the folder `data`.
+    /// Takes the ports and reads the logins and the last mix from the folder
+    /// `data`.
     ///
     /// # Errors
     ///
@@ -111,7 +115,8 @@ impl Server {
             tracing::warn!("there is no PIN: nobody can log in until `smixer-server pin` sets one");
         }
         let mix = site.fohmixer.as_ref().map(live::Section::mix);
-        let engine = Engine::new(mix.unwrap_or_default());
+        let last = last::read(data);
+        let engine = Engine::new(mix.unwrap_or_default(), last.clone());
         // Without a name the rig's map goes by the address.
         let machine = machine::this_machine(section.machine.as_deref()).unwrap_or_else(|error| {
             tracing::warn!(error, "the rig is not told which computer this is");
@@ -166,6 +171,7 @@ impl Server {
             address,
             router,
             engine,
+            keeps: (data.to_owned(), last),
             section,
             fohmixer,
         })
@@ -187,6 +193,8 @@ impl Server {
             start_engine,
             ..
         } = self.section;
+        let (data, last) = self.keeps;
+        let keeps = tokio::spawn(last::keep(Arc::clone(&self.engine), data, last));
         let engine = tokio::spawn(self.engine.keep(engine_port, start_engine));
         // A program that is started here must not hold our connections open.
         let listener = self.listener.tap_io(|stream| {
@@ -213,6 +221,7 @@ impl Server {
             // It says goodbye, which takes a moment at most.
             let _ = fohmixer.await;
         }
+        keeps.abort();
         engine.abort();
         served
     }

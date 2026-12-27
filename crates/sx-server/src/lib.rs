@@ -4,9 +4,10 @@
 //! ([`web`]) with the plug-ins' windows ([`window`]), the rig's service contract ([`rig`]), and fohmixer, for which it
 //! stands in the place of Ableton Live ([`live`]). It owns nothing of the
 //! sound. The engine ([`engine`]) plays on without it, so the server can be
-//! exchanged at any time.
+//! exchanged at any time; how the mixer was last, it keeps ([`last`]).
 
 mod engine;
+mod last;
 mod lately;
 mod live;
 mod phones;
