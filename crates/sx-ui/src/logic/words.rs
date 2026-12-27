@@ -8,7 +8,7 @@ use sx_proto::{
 };
 use wstack_listen::rules::Phase;
 
-use super::input::{Auto, Input, number};
+use super::input::{Auto, Input, number, signed};
 use super::master::{Kind, NEAR};
 use super::window::Over;
 use super::{Way, short};
@@ -20,7 +20,7 @@ pub const INPUT: [&str; 2] = [
 ];
 
 /// What holds an input by itself.
-pub const AUTO: &str = "Smixer drží vstup na jeho bode sám: pomaly a najviac o 6 dB. V pauzách a pri stlmenom zdroji nerobí nič. Potrebuje určený bod.";
+pub const AUTO: &str = "Smixer drží vstup na jeho bode sám: pomaly a najviac o 6 dB. Keď zo sály vie, že hovorí len tento mikrofón, dorovná aj 20 dB. V pauzách a pri stlmenom zdroji nerobí nič. Potrebuje určený bod.";
 
 /// Why the sounds wait for each other.
 pub const SYNC: [&str; 2] = [
@@ -183,6 +183,21 @@ pub fn strength(input: &Input) -> String {
         return "Engine, ktorý beží, je starší než stránka a silu na vstupe neposiela. Vymeníš ho v ENGINE."
             .into();
     }
+    let mut said = against_the_point(input);
+    if let Some(by) = input.changed_by() {
+        said += &format!(
+            " AUTO pridáva {} dB: mikrofón je zrejme iný alebo má inak nastavený zisk, pozri sa naň.",
+            signed(by)
+        );
+    }
+    if input.cut {
+        said +=
+            " Zvuk sem prichádza prebudený a orezaný: stíš ho pri zdroji, tu sa to opraviť nedá.";
+    }
+    said
+}
+
+fn against_the_point(input: &Input) -> String {
     let Some(point) = input.point else {
         return "LUFS. Bod ešte nie je určený: keď efekty hrajú dobre, stlač THIS IS THE POINT."
             .into();
@@ -564,8 +579,7 @@ mod tests {
             now: None,
             lately,
             point,
-            auto: None,
-            untold: false,
+            ..Input::default()
         })
     }
 
@@ -611,6 +625,25 @@ mod tests {
         }
         assert!(!input(Some(-26.0), Some(-23.0)).contains("AUTO"));
         assert!(!input(Some(-23.0), Some(-23.0)).contains("AUTO"));
+    }
+
+    #[test]
+    fn a_microphone_that_needs_a_look_is_told() {
+        let on_point = Input {
+            lately: Some(-23.0),
+            point: Some(-23.0),
+            auto: Some(12.3),
+            ..Input::default()
+        };
+        let told = strength(&on_point);
+        assert!(told.contains("AUTO pridáva +12.3 dB"), "{told}");
+        assert!(!told.contains("prebudený"), "{told}");
+        // Also where nobody has said yet what is right.
+        let cut = Input {
+            cut: true,
+            ..Input::default()
+        };
+        assert!(strength(&cut).contains("stíš ho pri zdroji"));
     }
 
     #[test]

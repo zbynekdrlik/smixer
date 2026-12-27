@@ -19,8 +19,8 @@ use crate::state::{Trimmed, as_set, fader, fader_db};
 use crate::{Surroundings, frames, look_ahead};
 use sx_proto::DeviceSettings;
 use sx_proto::{
-    DeviceSet, Fader, InsertId, LATE_MS, Learned, Listen, POINT_LUFS, Place, SourceState, State,
-    StripState, SubmasterState, TRIM_DB,
+    DeviceSet, Fader, InsertId, LATE_MS, Learned, Listen, POINT_LUFS, Place, SourceId, SourceState,
+    State, StripState, SubmasterState, TRIM_DB,
 };
 
 fn lateness(strip: &str, source: &str, ms: f64) -> Result<f64, SiteError> {
@@ -67,6 +67,8 @@ pub struct Peaks {
     /// Every source of every strip after its trim and its inserts, chosen or
     /// not.
     pub sources: Vec<Vec<[f64; 2]>>,
+    /// Which of them came with more than fits, and were cut off.
+    pub cut: Vec<Vec<bool>>,
     /// After the fader.
     pub submasters: Vec<[f64; 2]>,
     /// Before it.
@@ -655,11 +657,31 @@ impl Control {
         self.tell();
     }
 
+    /// Somebody speaks into these sources, which are one microphone, and into no
+    /// other: AUTO may go as far as [`ALONE_DB`](sx_proto::ALONE_DB) there. It
+    /// holds for five seconds. The ones that are not here come back.
+    pub fn set_alone<'a>(&mut self, sources: &'a [SourceId]) -> Vec<&'a SourceId> {
+        for (site, holds) in self.site.strips.iter().zip(&mut self.holds) {
+            for (source, hold) in site.sources.iter().zip(holds) {
+                let is = |it: &SourceId| it.strip == site.id && it.source == source.id;
+                hold.say_alone(sources.iter().any(is));
+            }
+        }
+        let is_here = |it: &&SourceId| {
+            let mut strips = self.site.strips.iter().filter(|strip| strip.id == it.strip);
+            strips.any(|strip| strip.sources.iter().any(|source| source.id == it.source))
+        };
+        sources.iter().filter(|it| !is_here(it)).collect()
+    }
+
     /// What was heard at the inputs of the strips, `seconds` after the last
     /// call: AUTO goes by that. It rests where a strip has no point, and where
     /// nobody hears it, because it is muted or closed.
     pub fn hold_inputs(&mut self, inputs: &[Loud], seconds: f64) {
         let mut is_other = false;
+        for hold in self.holds.iter_mut().flatten() {
+            hold.pass(seconds);
+        }
         let strips = self.site.strips.iter().zip(&mut self.holds);
         for ((site, holds), input) in strips.zip(inputs) {
             let Some(set) = self.state.strips.get(&site.id) else {
@@ -686,6 +708,18 @@ impl Control {
         if is_other {
             self.tell();
         }
+    }
+
+    /// Of which strips the chosen source is known to be the only microphone
+    /// somebody speaks into.
+    #[must_use]
+    pub fn alone(&self) -> Vec<bool> {
+        let strips = self.site.strips.iter().zip(&self.holds);
+        let alone = strips.map(|(site, holds)| {
+            let set = self.state.strips.get(&site.id);
+            holds.get(chosen(site, set)).is_some_and(Hold::is_alone)
+        });
+        alone.collect()
     }
 
     /// What AUTO adds to the chosen source of each strip now, in dB.
@@ -872,6 +906,11 @@ impl Control {
             sources: strips
                 .iter()
                 .map(|s| s.sources.iter().map(|s| s.peak.take()).collect())
+                .collect(),
+            cut: strips
+                .iter()
+                .map(|s| s.sources.iter().map(|s| s.cut.swap(false, Relaxed)))
+                .map(Iterator::collect)
                 .collect(),
             submasters: submasters.iter().map(|s| s.levels.after.take()).collect(),
             submasters_before: submasters.iter().map(|s| s.levels.before.take()).collect(),

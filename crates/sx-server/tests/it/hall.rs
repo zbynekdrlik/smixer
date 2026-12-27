@@ -4,7 +4,9 @@ use std::io::{BufRead, BufReader, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 
 use serde_json::{Value, json};
+use sx_proto::SourceId;
 
+use crate::engine::Engine;
 use crate::http::get;
 use crate::{Server, free_port, until};
 
@@ -27,8 +29,13 @@ fn answer(stream: &mut TcpStream, head: &str) {
 
 /// Says one word, in two pieces, as the network may give it.
 fn say(stream: &mut TcpStream, kind: &str) {
+    say_all(stream, kind, &[]);
+}
+
+/// The same with the microphones it is judged by.
+fn say_all(stream: &mut TcpStream, kind: &str, speech: &[Value]) {
     let state = json!({
-        "kind": kind, "since_ms": 1, "at_ms": 2, "speech": [], "music": [],
+        "kind": kind, "since_ms": 1, "at_ms": 2, "speech": speech, "music": [],
         "band": { "plays": null, "song": null, "beat": null }, "scene": null,
     });
     let word = format!("data: {state}\n\n");
@@ -96,6 +103,72 @@ fn the_rig_is_told_what_goes_on_in_the_hall() {
     answer(&mut stream, "200 OK\r\ntransfer-encoding: chunked");
     say(&mut stream, "speech");
     told(|hall| hall["kind"] == "speech");
+}
+
+#[test]
+fn the_engine_is_told_who_speaks_alone() {
+    let engine = Engine::start(0);
+    engine.change(|now| now.version = "0.18.0".into());
+    let hub = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let port = hub.local_addr().unwrap().port();
+    let server = Server::start(
+        engine.port,
+        &format!(
+            "[hall]\nhub = \"127.0.0.1:{port}\"\ntoken_file = \"token\"\n\
+             [[hall.microphone]]\ninstance = \"pa\"\nlabel = \"H1\"\n\
+             strip = \"voice\"\nsource = \"cable\""
+        ),
+    );
+    let (mut stream, _) = come(&hub);
+    answer(&mut stream, "200 OK\r\ntransfer-encoding: chunked");
+    let speaks = |stream: &mut TcpStream, second: bool| {
+        let one = |label: &str, open: bool| json!({ "instance": "pa", "label": label, "open": open, "sounds": open });
+        say_all(stream, "speech", &[one("H1", true), one("H2", second)]);
+    };
+    // Said again and again, also when the hub has nothing new.
+    let count = |engine: &Engine| {
+        let mut count = 0;
+        engine.change(|now| count = now.alone.len());
+        count
+    };
+    let voice = [SourceId {
+        strip: "voice".into(),
+        source: "cable".into(),
+    }];
+    speaks(&mut stream, false);
+    until("it is told twice", || (count(&engine) >= 2).then_some(()));
+    engine.change(|now| assert!(now.alone.iter().all(|it| *it == voice), "{:?}", now.alone));
+    // Beside it the rider goes along with the stream, which is too soft.
+    engine.change(|now| now.values.stream.sound.loud.short_term = Some(-26.0));
+    until("the rider would do something", || {
+        speaks(&mut stream, false);
+        let status = get(server.address, "/api/status").json();
+        let gain = status["hall"]["rider_db"].as_f64().unwrap();
+        (gain > 0.5).then_some(())
+    });
+    // A second one is open: that nobody is alone is said once.
+    speaks(&mut stream, true);
+    until("nobody is alone", || {
+        let mut is_over = false;
+        engine.change(|now| is_over = now.alone.last().is_some_and(Vec::is_empty));
+        is_over.then_some(())
+    });
+    let told = count(&engine);
+    std::thread::sleep(std::time::Duration::from_millis(2_500));
+    assert_eq!(count(&engine), told);
+
+    // An engine from before would hang up.
+    engine.change(|now| now.version = "0.17.0".into());
+    engine.cut();
+    until("it is there again", || {
+        let status = get(server.address, "/api/status").json();
+        (status["engine_version"] == "0.17.0").then_some(())
+    });
+    for _ in 0..3 {
+        speaks(&mut stream, false);
+        std::thread::sleep(std::time::Duration::from_secs(1));
+    }
+    assert_eq!(count(&engine), told);
 }
 
 #[test]

@@ -89,13 +89,19 @@ pub async fn along(
     second.set_missed_tick_behavior(MissedTickBehavior::Delay);
     loop {
         second.tick().await;
-        let kind = hall.borrow().kind(Instant::now());
-        let loud = engine.stream_loud().unwrap_or(SILENCE_DB);
+        let moment = Instant::now();
+        let kind = hall.borrow().kind(moment);
+        let loud = engine.stream_loud(moment).unwrap_or(SILENCE_DB);
         let (now, is_told) = ride.second(kind, loud.into());
         if is_told {
             let Would { loud, gain_db, .. } = now;
-            let then = loud + gain_db;
-            tracing::info!(?kind, loud, gain_db, then, "what a rider would do");
+            tracing::info!(
+                ?kind,
+                loud,
+                gain_db,
+                then = loud + gain_db,
+                "what a rider would do"
+            );
         }
         would.send_replace(now);
     }

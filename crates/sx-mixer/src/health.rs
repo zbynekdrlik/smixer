@@ -2,7 +2,9 @@
 
 use std::time::{Duration, Instant};
 
-use sx_proto::{ChainState, ChainStatus, DanteStatus, Desk, DeviceState, Health, State, Status};
+use sx_proto::{
+    AUTO_DB, ChainState, ChainStatus, DanteStatus, Desk, DeviceState, Health, State, Status,
+};
 
 /// What was lost is told for this long.
 const LATELY: Duration = Duration::from_secs(60);
@@ -28,6 +30,33 @@ impl Count {
     }
 }
 
+/// When the sources of every strip came with more than fits.
+#[derive(Default)]
+pub struct Cut(Vec<Vec<Option<Instant>>>);
+
+impl Cut {
+    /// `cut` says for which of them that is so now.
+    pub fn look(&mut self, now: Instant, cut: &[Vec<bool>]) {
+        self.0.resize_with(cut.len(), Vec::new);
+        for (last, cut) in self.0.iter_mut().zip(cut) {
+            last.resize(cut.len(), None);
+            for (last, _) in last.iter_mut().zip(cut).filter(|(_, cut)| **cut) {
+                *last = Some(now);
+            }
+        }
+    }
+
+    /// For which of them it was so in the last minute.
+    pub fn lately(&self, now: Instant) -> Vec<Vec<bool>> {
+        let lately =
+            |at: &Option<Instant>| at.is_some_and(|at| now.saturating_duration_since(at) < LATELY);
+        let strips = self.0.iter();
+        strips
+            .map(|strip| strip.iter().map(lately).collect())
+            .collect()
+    }
+}
+
 /// Judges one status after the other.
 #[derive(Default)]
 pub struct Judge {
@@ -38,8 +67,16 @@ pub struct Judge {
 }
 
 impl Judge {
-    /// Fills in the health and the problems of `status`.
-    pub fn judge(&mut self, now: Instant, desk: &Desk, state: &State, status: &mut Status) {
+    /// Fills in the health and the problems of `status`. `added_db` is what AUTO
+    /// adds to each strip.
+    pub fn judge(
+        &mut self,
+        now: Instant,
+        desk: &Desk,
+        state: &State,
+        added_db: &[f64],
+        status: &mut Status,
+    ) {
         let mut found: Vec<(Health, String)> = Vec::new();
         let mut say = |health, text: String| found.push((health, text));
         if let Some(dante) = &status.dante {
@@ -69,6 +106,7 @@ impl Judge {
             plugins(chain, &mut say);
         }
         waits(desk, state, &status.waits_ms, &mut say);
+        inputs(desk, state, &status.cut, added_db, &mut say);
         if self.lost.rose(now, status.lost_frames) {
             say(
                 Health::Warn,
@@ -188,6 +226,37 @@ fn waits(desk: &Desk, state: &State, waits: &[Vec<f64>], say: &mut impl FnMut(He
     }
 }
 
+/// What somebody has to look at where the sound comes from.
+fn inputs(
+    desk: &Desk,
+    state: &State,
+    cut: &[Vec<bool>],
+    added_db: &[f64],
+    say: &mut impl FnMut(Health, String),
+) {
+    for (place, nth) in open(desk, state) {
+        let is_cut = cut.get(place).and_then(|strip| strip.get(nth));
+        if is_cut.is_some_and(|cut| *cut) {
+            let name = named(desk, place, nth);
+            say(
+                Health::Warn,
+                format!("{name} comes too loud and is cut off: turn it down at its source"),
+            );
+        }
+        let added = added_db.get(place).copied().unwrap_or_default();
+        // To a tenth, as it is told.
+        if added.abs() >= AUTO_DB + 0.05 {
+            let name = named(desk, place, nth);
+            say(
+                Health::Warn,
+                format!(
+                    "AUTO adds {added:+.1} dB to {name}: look at the microphone, it was changed"
+                ),
+            );
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -258,7 +327,7 @@ mod tests {
 
     fn judged(judge: &mut Judge, at: Instant, mut status: Status) -> (Health, Vec<String>) {
         let (desk, state) = site();
-        judge.judge(at, &desk, &state, &mut status);
+        judge.judge(at, &desk, &state, &[], &mut status);
         (status.health, status.problems)
     }
 
@@ -328,7 +397,7 @@ mod tests {
             }
             let mut status = silent();
             status.waits_ms = vec![vec![-5.0]];
-            Judge::default().judge(Instant::now(), &desk, &state, &mut status);
+            Judge::default().judge(Instant::now(), &desk, &state, &[], &mut status);
             assert_eq!(status.health, Health::Ok);
         }
     }
@@ -462,5 +531,43 @@ mod tests {
             assert_eq!(at(80, 0).0, Health::Ok);
             assert_eq!(at(90, 1).0, health);
         }
+    }
+
+    #[test]
+    fn a_microphone_that_needs_a_look_is_said() {
+        let (desk, mut state) = site();
+        let said = |state: &State, cut: bool, added: f64| {
+            let mut status = good();
+            status.cut = vec![vec![cut]];
+            Judge::default().judge(Instant::now(), &desk, state, &[added], &mut status);
+            (status.health, status.problems)
+        };
+        assert_eq!(said(&state, false, 6.04), (Health::Ok, Vec::new()));
+        let (health, problems) = said(&state, true, -6.06);
+        assert_eq!(health, Health::Warn);
+        assert_eq!(
+            problems,
+            [
+                "Voice (Cable) comes too loud and is cut off: turn it down at its source",
+                "AUTO adds -6.1 dB to Voice (Cable): look at the microphone, it was changed",
+            ]
+        );
+        assert_eq!(said(&state, false, 12.0).1.len(), 1);
+        // Nobody hears it.
+        state.strips.get_mut("voice").unwrap().muted = true;
+        assert_eq!(said(&state, true, 12.0), (Health::Ok, Vec::new()));
+    }
+
+    #[test]
+    fn that_a_sound_was_cut_off_is_known_for_a_minute() {
+        let begun = Instant::now();
+        let at = |seconds| begun + Duration::from_secs(seconds);
+        let mut cut = Cut::default();
+        assert!(cut.lately(begun).is_empty());
+        cut.look(at(0), &[vec![false, true], vec![true]]);
+        cut.look(at(30), &[vec![false, false], vec![true]]);
+        assert_eq!(cut.lately(at(59)), [vec![false, true], vec![true]]);
+        assert_eq!(cut.lately(at(60)), [vec![false, false], vec![true]]);
+        assert_eq!(cut.lately(at(90)), [vec![false, false], vec![false]]);
     }
 }

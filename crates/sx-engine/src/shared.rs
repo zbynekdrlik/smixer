@@ -54,6 +54,8 @@ pub(crate) struct InsertShared {
 #[derive(Debug, Default)]
 pub(crate) struct SourceShared {
     pub peak: Peak,
+    /// Whether it came with more than fits since that was last read.
+    pub cut: AtomicBool,
     pub inserts: Vec<InsertShared>,
     /// Frames its inserts add.
     pub latency: AtomicI64,

@@ -6,20 +6,23 @@
 //! too old: nobody knows then, and nothing is guessed.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use astack_rider::{Kind, RiderSettings};
-use fohmixer_proto::happening::{Happening, HappeningKind};
+use fohmixer_proto::happening::{Happening, HappeningKind, HappeningSource};
 use http_body_util::{BodyExt as _, Empty};
 use hyper::body::Bytes;
 use hyper::client::conn::http1;
 use hyper::{Request, StatusCode, header};
 use hyper_util::rt::TokioIo;
 use serde::Deserialize;
+use sx_proto::SourceId;
 use tokio::net::TcpStream;
 use tokio::sync::watch;
-use tokio::time::timeout;
+use tokio::time::{MissedTickBehavior, interval, timeout};
 
+use crate::engine::Engine;
 use crate::ride;
 
 /// Without a word for so long nobody knows what goes on.
@@ -40,6 +43,22 @@ pub struct Section {
     pub token_file: PathBuf,
     #[serde(default = "ride::usual")]
     pub rider: RiderSettings,
+    /// The microphones that both know.
+    #[serde(default, rename = "microphone")]
+    pub microphones: Vec<Microphone>,
+}
+
+/// A microphone of the hall, and a source here that it comes to. One that comes
+/// to several is there several times.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Microphone {
+    /// How the hub names it.
+    pub instance: String,
+    pub label: String,
+    /// Where it is here.
+    pub strip: String,
+    pub source: String,
 }
 
 /// Why the hub is not heard.
@@ -88,6 +107,69 @@ impl Hall {
             HappeningKind::Speech => Some(Kind::Speech),
             HappeningKind::Music => Some(Kind::Music),
             HappeningKind::None => None,
+        }
+    }
+}
+
+/// The sources here of the one microphone that somebody speaks into. None while
+/// a second one is open, which may only hear the first, and while the band
+/// plays, which every open microphone hears.
+fn alone(said: &Happening, microphones: &[Microphone]) -> Vec<SourceId> {
+    // Of one whose mixer is away nobody knows.
+    let mut open = said.speech.iter().filter(|one| one.open != Some(false));
+    let (Some(one), None) = (open.next(), open.next()) else {
+        return Vec::new();
+    };
+    let is_plain = said.kind == HappeningKind::Speech && one.sounds;
+    if !is_plain || said.music.iter().any(|it| it.sounds) {
+        return Vec::new();
+    }
+    let here = microphones
+        .iter()
+        .filter(|it| (&it.instance, &it.label) == (&one.instance, &one.label));
+    here.map(|it| SourceId {
+        strip: it.strip.clone(),
+        source: it.source.clone(),
+    })
+    .collect()
+}
+
+/// Tells the engine once a second which microphone somebody speaks into alone,
+/// for ever.
+pub async fn tell(engine: Arc<Engine>, hall: watch::Receiver<Hall>, microphones: Vec<Microphone>) {
+    let mut second = interval(Duration::from_secs(1));
+    second.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    let mut is_told = false;
+    let mut unknown = Vec::new();
+    loop {
+        second.tick().await;
+        let sources = {
+            let hall = hall.borrow();
+            let said = hall.at(Instant::now());
+            if let Some(said) = said {
+                name_unknown(said, &microphones, &mut unknown);
+            }
+            said.map_or_else(Vec::new, |said| alone(said, &microphones))
+        };
+        // That there is none is said once: it is nothing that must be kept up.
+        if is_told || !sources.is_empty() {
+            is_told = !sources.is_empty();
+            engine.tell_alone(sources);
+        }
+    }
+}
+
+/// Writes down, once each, the microphones the hub says nothing of.
+fn name_unknown(said: &Happening, microphones: &[Microphone], named: &mut Vec<Microphone>) {
+    for it in microphones {
+        let is_it =
+            |one: &HappeningSource| (&one.instance, &one.label) == (&it.instance, &it.label);
+        if !said.speech.iter().any(is_it) && !named.contains(it) {
+            let Microphone {
+                instance, label, ..
+            } = it;
+            tracing::error!(instance, label, "the hall knows no such microphone");
+            named.push(it.clone());
         }
     }
 }
@@ -191,7 +273,6 @@ async fn hear(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fohmixer_proto::happening::HappeningSource;
 
     fn said(kind: HappeningKind) -> Happening {
         Happening {
@@ -216,6 +297,77 @@ mod tests {
         assert!(speech.at(later(5_000)).is_none());
         let pause = hall(HappeningKind::None);
         assert!(pause.kind(now).is_none() && pause.at(now).is_some());
+    }
+
+    #[test]
+    fn a_microphone_is_alone_when_nothing_else_could_be_heard_in_it() {
+        let source = |label: &str, open, sounds| HappeningSource {
+            instance: "pa".into(),
+            label: label.into(),
+            open,
+            sounds,
+        };
+        let here = |label: &str, strip: &str| Microphone {
+            instance: "pa".into(),
+            label: label.into(),
+            strip: strip.into(),
+            source: "cable".into(),
+        };
+        // The first one comes to two strips.
+        let ours = [here("H1", "one"), here("H2", "two"), here("H1", "sync")];
+        let speaks = |label: &str, others: &[HappeningSource], change: fn(&mut Happening)| {
+            let mut said = said(HappeningKind::Speech);
+            said.speech.push(source(label, Some(true), true));
+            said.speech.extend_from_slice(others);
+            said.music.push(source("Band", Some(true), false));
+            change(&mut said);
+            let strips = alone(&said, &ours).into_iter();
+            strips.map(|it| it.strip).collect::<Vec<_>>()
+        };
+        let closed = source("H3", Some(false), false);
+        let closed = [closed.clone(), closed];
+        assert_eq!(speaks("H1", &closed[..1], |_| ()), ["one", "sync"]);
+        assert_eq!(speaks("H2", &closed, |_| ()), ["two"]);
+        let nobody = Vec::<String>::new();
+        // One that is not here speaks.
+        assert_eq!(speaks("H3", &[], |_| ()), nobody);
+        // A second one is open, or may be.
+        for open in [Some(true), None] {
+            assert_eq!(speaks("H1", &[source("H3", open, false)], |_| ()), nobody);
+        }
+        let others: [fn(&mut Happening); 5] = [
+            |said| said.kind = HappeningKind::Music,
+            |said| said.kind = HappeningKind::None,
+            |said| said.music[0].sounds = true,
+            |said| said.speech[0].sounds = false,
+            |said| said.speech.clear(),
+        ];
+        for change in others {
+            assert_eq!(speaks("H1", &[], change), nobody);
+        }
+    }
+
+    #[test]
+    fn a_microphone_the_hall_does_not_know_is_named_once() {
+        let mut one = said(HappeningKind::None);
+        one.speech.push(HappeningSource {
+            instance: "pa".into(),
+            label: "H1".into(),
+            open: None,
+            sounds: false,
+        });
+        let here = |instance: &str, label: &str| Microphone {
+            instance: instance.into(),
+            label: label.into(),
+            strip: "one".into(),
+            source: "cable".into(),
+        };
+        let ours = [here("pa", "H1"), here("pa", "H2"), here("mbc", "H1")];
+        let mut named = Vec::new();
+        for _ in 0..2 {
+            name_unknown(&one, &ours, &mut named);
+            assert_eq!(named, ours[1..]);
+        }
     }
 
     #[test]

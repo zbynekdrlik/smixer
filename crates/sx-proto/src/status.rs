@@ -40,6 +40,9 @@ pub struct Status {
     /// milliseconds. Less than nothing: its way there needs that much more time
     /// than there is, and it is heard late.
     pub waits_ms: Vec<Vec<f64>>,
+    /// Which sources of every strip came in the last minute with more than fits:
+    /// their highest places were cut off before they were here.
+    pub cut: Vec<Vec<bool>>,
     /// What the sound of every strip waits behind its fader, in milliseconds.
     pub held_ms: Vec<f64>,
     /// Nothing from an engine that cannot save a tuning.

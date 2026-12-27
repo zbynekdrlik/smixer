@@ -210,6 +210,9 @@ impl Server {
             let rider = Rider::new(&section.rider).map_err(std::io::Error::other)?;
             let engine = Arc::clone(&self.engine);
             hall.spawn(ride::along(engine, heard.subscribe(), rider, would));
+            let microphones = section.microphones.clone();
+            let engine = Arc::clone(&self.engine);
+            hall.spawn(hall::tell(engine, heard.subscribe(), microphones));
             hall.spawn(hall::listen(section, heard));
         }
         let engine = tokio::spawn(self.engine.keep(engine_port, start_engine));

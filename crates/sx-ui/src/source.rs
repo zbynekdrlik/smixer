@@ -512,7 +512,13 @@ fn view_input(one: &One, input: Signal<Input>) -> impl IntoView + use<> {
                     disabled=move || !known.get()
                     on:click=hold
                 >
-                    {move || if auto.get() { "AUTO: HOLDS IT, ±6 dB" } else { "AUTO: OFF" }}
+                    {move || {
+                        if auto.get() {
+                            format!("AUTO: HOLDS IT, ±{:.0} dB", judged.with(Input::most))
+                        } else {
+                            "AUTO: OFF".into()
+                        }
+                    }}
                 </button>
             </Show>
             <Show when=move || known.get()>

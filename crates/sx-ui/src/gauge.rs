@@ -2,7 +2,7 @@
 //! were tuned for and what comes, as fohmixer draws it for the loudness.
 
 use leptos::prelude::*;
-use sx_proto::{Command, State, StripView, Values};
+use sx_proto::{Command, State, Status, StripView, Values};
 use wstack_look::Scale;
 use wstack_look::page::Level;
 
@@ -43,8 +43,22 @@ pub fn strip_lately(link: Link, nth: usize, strip: &StripView) -> Input {
         lately: was.map(|was| was + gain),
         point,
         auto,
+        alone: link
+            .values
+            .with(|values| values.strips.get(nth).is_some_and(|strip| strip.alone)),
+        cut: is_cut(link, nth, strip),
         untold: link.is_older(),
     }
+}
+
+/// Whether the source that the strip `nth` is heard from came with more than fits
+/// in the last minute.
+fn is_cut(link: Link, nth: usize, strip: &StripView) -> bool {
+    let source = link.state.with(|state| state.chosen(strip));
+    let cut = |status: &Status| status.cut.get(nth)?.get(source).copied();
+    link.status
+        .with(|status| status.as_ref().and_then(cut))
+        .unwrap_or_default()
 }
 
 /// The strip `nth` as it is heard now.
@@ -72,8 +86,8 @@ pub fn group_input(link: Link, nth: usize, id: String) -> Signal<Input> {
         point: link
             .state
             .with(|state| state.submasters.get(&id)?.point_lufs),
-        auto: None,
         untold: link.is_older(),
+        ..Input::default()
     });
     Signal::derive(move || {
         let voice = link
