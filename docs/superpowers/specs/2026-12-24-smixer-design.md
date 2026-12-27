@@ -2,7 +2,7 @@
 
 Status: draft 2, approved by the owner on 24.12.2026 to start with; the page is complete before the change-over (owner, 25.12.2026). Mockup: `docs/mockups/smixer-page-v4.html`, approved on 25.12.2026. This repository is public: tracks are described, not named; no hosts, addresses or channel numbers.
 
-**Since 27.12.2026 the change-over is done** (#9): the service of that day came from smixer, and Ableton Live was closed for good the same evening. What is written here about running beside Live, comparing with it and going back to it (goals 1 and 6, 5.5) is how it was done, not how it is. What comes now is #48: nothing of Live in the design, then one plug-in after the other replaced by a part of our own, then Linux, as iemmixer runs; models that help with the mix and the mastering, step by step (owner, 27.12.2026).
+**Since 27.12.2026 the change-over is done** (#9): the service of that day came from smixer, and Ableton Live was closed for good the same evening. What is written here about running beside Live, comparing with it and going back to it (goals 1 and 6, 5.5) is how it was done, not how it is. What comes now is #48: nothing of Live in the design; then the whole of it on Linux, as iemmixer runs, with the plug-ins of today, each chain a process of its own under Wine (#50); and models that take work off whoever mixes, step by step (owner, 27.12.2026). The bought plug-ins are not replaced: we build around them (owner, 26.12.2026, zbynekdrlik/astack#8).
 
 Draft 1 put smixer on Linux with its own processing. The owner ruled on 24.12.2026: first on Windows with the plug-ins in use today; the dependencies are broken one by one after the change-over.
 
@@ -14,7 +14,7 @@ Draft 1 put smixer on Linux with its own processing. The owner ruled on 24.12.20
 - **Fadre má aj smixer:** bohoslužba sa dá riadiť celá z jeho prvej stránky (rozhodnutie z 27.12.2026, #41). Dotyková obrazovka a FOH stránka vo fohmixeri fungujú ďalej a ukazujú to isté.
 - **Oneskorenia sa počítajú samy** na jednu sekundu. Nastavuje sa len to, ako neskoro zdroj príde.
 - **Prechod:** smixer beží potichu vedľa Abletonu a porovnáva sa s ním. Prepnutie je zmena jedného prepojenia v Dante sieti, návrat tiež.
-- **Potom, po jednom:** náhrada jednotlivých pluginov a odchod z Windowsu, každé ako samostatné rozhodnutie.
+- **Potom:** odchod z Windowsu na Linux s tými istými pluginmi Sonible (rozhodnutia z 26. a 27.12.2026, #50).
 
 ## 1. Intent
 
@@ -130,9 +130,8 @@ Each source needs one more free Dante flow while both run. Checked before the sh
 
 Not planned here; every line is a decision of its own when its time comes.
 
-- A plug-in replaced by our own processing or by one that runs on Linux, decided by a blind comparison (what is available: #1, Findings 3)
-- Leaving Windows, possible once the last Windows-only plug-in is gone
-- Lateness of a source measured by smixer itself instead of by hand
+- Leaving Windows with the plug-ins of today, which run under Wine (#50)
+- Lateness of a source measured by smixer itself instead of by hand (#36)
 
 ## 8. Open
 
