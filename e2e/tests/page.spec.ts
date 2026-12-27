@@ -651,13 +651,14 @@ test('the mastering of a group is on one page, and its plug-ins learn beside the
   const master = page.getByRole('region', { name: 'Mastering of HAND MICS' });
   await expect(master.getByTestId('input')).toHaveCount(4);
   await expect(master.getByTestId('input').nth(2)).toContainText('mešká 30.0 ms');
-  // The plug-in of the one voice comes before the two of the group, and those
-  // share a chain, so that one of them has no picture.
+  // The plug-in of the one voice comes before the two of the group, which share
+  // a chain. Each of the three has the picture of its window taken.
   const cards = master.getByRole('article');
   await expect(cards).toHaveCount(3);
   await expect(cards.nth(0)).toContainText('HAND 1');
   await expect(cards.nth(1)).toContainText('Stišujú spolu');
-  await expect(cards.nth(2)).toContainText('Ťuknutím otvoríš jeho okno');
+  await expect(cards.nth(2)).toContainText('Stišujú spolu');
+  await expect(cards.getByText('Ťuknutím otvoríš jeho okno')).toHaveCount(0);
   const wide = () => page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
   expect(await wide()).toBeLessThanOrEqual(0);
   // How loud it came and left is a line that grows.
