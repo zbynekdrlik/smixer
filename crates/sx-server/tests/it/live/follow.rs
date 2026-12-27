@@ -388,7 +388,8 @@ fn live_goes_with_smixer_while_a_hub_is_here() {
     asked(&engine, &done);
 
     // The hub is at Live again: that gets the mix people worked with until now,
-    // and from then on what is done there counts.
+    // and from then on what is done there counts. What it told before is known.
+    live.settled();
     drop(hub);
     live.takes(&[(HAND, "mute", json!(true))]);
     done.push(mute(true));
