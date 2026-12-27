@@ -518,6 +518,25 @@ fn an_engine_that_does_not_run_is_started() {
     });
 }
 
+/// Windows tries a refused connection for two seconds, also on this computer.
+/// Meanwhile a stream whose engine crashed would have no sound.
+#[test]
+fn an_engine_that_is_gone_is_started_within_a_second() {
+    let folder = tempfile::tempdir().unwrap();
+    let mark = folder.path().join("asked for");
+    let shell = if cfg!(windows) {
+        "\"cmd\", \"/c\", "
+    } else {
+        ""
+    };
+    let command = format!("[{shell}\"mkdir\", '{}']", mark.display());
+    let _server = Server::start(free_port(), &format!("start_engine = {command}"));
+    let listens = std::time::Instant::now();
+    until("it is started", || mark.exists().then_some(()));
+    let took = listens.elapsed();
+    assert!(took < Duration::from_millis(1_200), "{took:?}");
+}
+
 #[test]
 fn a_command_that_hangs_does_not_keep_the_engine_away() {
     let port = free_port();
