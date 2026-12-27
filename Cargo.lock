@@ -1430,8 +1430,8 @@ checksum = "3f9eec918d3f24069decb9af1554cad7c880e2da24a9afd88aca000531ab82c1"
 
 [[package]]
 name = "fohmixer-proto"
-version = "2.3.0"
-source = "git+https://github.com/zbynekdrlik/fohmixer?tag=v2.3.0#416cc148dff3fbcdd2aecfce93ecdb6dbf74aaee"
+version = "2.8.1"
+source = "git+https://github.com/zbynekdrlik/fohmixer?tag=v2.8.1#0619bc8faaf21c4ff068c06b5d0158fe6b9c253d"
 dependencies = [
  "serde",
  "serde_json",

@@ -29,7 +29,7 @@ astack-loudness = { git = "https://github.com/zbynekdrlik/astack", tag = "v0.13.
 astack-pan = { git = "https://github.com/zbynekdrlik/astack", tag = "v0.13.0" }
 astack-spectrum = { git = "https://github.com/zbynekdrlik/astack", tag = "v0.13.0" }
 # What fohmixer's hub and Live's control script say to each other.
-fohmixer-proto = { git = "https://github.com/zbynekdrlik/fohmixer", tag = "v2.3.0" }
+fohmixer-proto = { git = "https://github.com/zbynekdrlik/fohmixer", tag = "v2.8.1" }
 # The shared parts around a page, all of wstack from one tag.
 wstack-listen = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.10.0" }
 wstack-login = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.10.0" }

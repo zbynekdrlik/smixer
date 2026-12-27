@@ -5,12 +5,12 @@ use std::io::{Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::time::Instant;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::protocol::WebSocket;
 use tokio_tungstenite::tungstenite::{Message, client};
 
-use crate::BOUND;
+use crate::{BOUND, until};
 
 /// Asks a program on this computer. Its code, its head and its body; nothing
 /// when nobody is there.
@@ -31,6 +31,19 @@ pub fn ask(port: u16, what: &str, headers: &[String], body: &str) -> Option<(u16
     let (head, body) = answer.split_once("\r\n\r\n")?;
     let code = head.split(' ').nth(1)?.parse().ok()?;
     Some((code, head.to_owned(), body.to_owned()))
+}
+
+/// Logs in with `pin`, as soon as the login is there; what the browser keeps of
+/// it, as it sends it back.
+pub fn log_in(port: u16, pin: &str) -> String {
+    let pin = json!({ "pin": pin }).to_string();
+    let (_, head, _) = until("the login", || {
+        ask(port, "POST /api/login", &[], &pin).filter(|(code, ..)| *code == 200)
+    });
+    let set = head
+        .lines()
+        .find_map(|line| line.strip_prefix("set-cookie: "));
+    set.unwrap().split(';').next().unwrap().to_owned()
 }
 
 pub struct Socket {

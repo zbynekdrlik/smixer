@@ -6,8 +6,8 @@ use std::process::{Child, Command, Stdio};
 
 use serde_json::{Value, json};
 
-use crate::http::{Socket, ask};
-use crate::{free_port, until};
+use crate::free_port;
+use crate::http::{Socket, log_in};
 
 const PIN: &str = "2468";
 
@@ -80,14 +80,8 @@ impl Smixer {
 
     /// Somebody at smixer's own page.
     pub fn page(&self) -> Page {
-        let pin = json!({ "pin": PIN }).to_string();
-        let entered = until("smixer's page", || {
-            ask(self.page, "POST /api/login", &[], &pin).filter(|(code, ..)| *code == 200)
-        });
-        let mut head = entered.1.lines();
-        let cookie = head.find_map(|line| line.strip_prefix("set-cookie: "));
-        let cookie = cookie.unwrap().split(';').next().unwrap();
-        let socket = Socket::open(self.page, "/ws", &[("cookie", cookie)]).unwrap();
+        let cookie = log_in(self.page, PIN);
+        let socket = Socket::open(self.page, "/ws", &[("cookie", &cookie)]).unwrap();
         Page { socket, asked: 0 }
     }
 }
