@@ -386,7 +386,17 @@ async fn show_window(mut socket: WebSocket, shared: Shared, headers: HeaderMap, 
         return;
     };
     let of = Of { insert, plugin };
-    let view = match open_window(&mut socket, &shared, &who, &of, small).await {
+    if small {
+        let ended = tokio::select! {
+            ended = show_small(&mut socket, &shared, &who, &of) => ended,
+            () = shared.door.over(&headers, WHOSE) => Ok(Some(Ended::LoggedOut)),
+        };
+        if let Ok(Some(why)) = ended {
+            let _ = send(&mut socket, text(&FromWindow::Ended { why })).await;
+        }
+        return;
+    }
+    let view = match open_window(&mut socket, &shared, &who, &of).await {
         Ok(view) => view,
         Err(why) => {
             let _ = send(&mut socket, text(&FromWindow::Ended { why })).await;
@@ -395,7 +405,7 @@ async fn show_window(mut socket: WebSocket, shared: Shared, headers: HeaderMap, 
     };
     tracing::info!(who, ?of, "a plug-in's window is shown");
     let ended = tokio::select! {
-        ended = work_window(&mut socket, &shared, &who, &view) => ended,
+        ended = work_window(&mut socket, &shared, &who, &of, &view) => ended,
         () = shared.door.over(&headers, WHOSE) => Ok(Some(Ended::LoggedOut)),
     };
     match ended {
@@ -408,6 +418,10 @@ async fn show_window(mut socket: WebSocket, shared: Shared, headers: HeaderMap, 
         Ok(None) => tracing::info!(who, ?of, "a plug-in's window is left"),
         Err(error) => tracing::info!(who, ?of, %error, "a plug-in's window is left"),
     }
+    // As they leave it. The page may not have been sent the last one.
+    if let Look::Now(picture) = &*view.look().borrow() {
+        shared.windows.keep(&of, picture);
+    }
     shared.windows.leave(&who, view).await;
 }
 
@@ -418,10 +432,9 @@ async fn open_window(
     shared: &Shared,
     who: &str,
     of: &Of,
-    small: bool,
 ) -> Result<View, Ended> {
     // To its end, also when the page is gone: else nobody would close it.
-    let mut opening = std::pin::pin!(shared.windows.show(who, of, small));
+    let mut opening = std::pin::pin!(shared.windows.show(who, of, false));
     let mut there = tokio::time::interval(THERE);
     loop {
         tokio::select! {
@@ -447,12 +460,98 @@ fn ping() -> Message {
     Message::Ping(Bytes::new())
 }
 
+/// Sends the small picture of a window, and the next one when it is out of date,
+/// until the page goes, which is nothing, or there is none, which is why.
+async fn show_small(
+    socket: &mut WebSocket,
+    shared: &Shared,
+    who: &str,
+    of: &Of,
+) -> Result<Option<Ended>, axum::Error> {
+    let mut changes = shared.windows.changes();
+    let mut reader = Reader::default();
+    let mut pulse = Pulse::new();
+    // As long as this is here, somebody wants a picture.
+    let asked = Arc::new(());
+    let mut taking: Option<JoinHandle<Result<(), Ended>>> = None;
+    // Once a second is enough to ask whether it can be taken now.
+    let mut may_ask = true;
+    let mut shown: Option<Arc<Picture>> = None;
+    let mut number = 0;
+    loop {
+        match shared.windows.small(of) {
+            Some(Some(picture)) => {
+                let is_new = shown.as_ref().is_none_or(|it| !Arc::ptr_eq(it, &picture));
+                if is_new && reader.takes(number + 1) {
+                    number += 1;
+                    reader.sent(number);
+                    send(socket, Message::Binary(bytes(&picture, number))).await?;
+                    shown = Some(picture);
+                }
+            }
+            // Apart from this page: a window that was opened is closed again also
+            // when the page is gone.
+            Some(None) if taking.is_none() && may_ask => {
+                may_ask = false;
+                let windows = Arc::clone(&shared.windows);
+                let (who, of) = (who.to_owned(), of.clone());
+                let asked = Arc::downgrade(&asked);
+                taking = Some(tokio::spawn(
+                    async move { windows.take(&who, &of, asked).await },
+                ));
+            }
+            Some(None) | None => {}
+        }
+        let taken = async {
+            match &mut taking {
+                Some(taking) => taking.await,
+                None => std::future::pending().await,
+            }
+        };
+        let said = tokio::select! {
+            taken = taken => {
+                taking = None;
+                match taken {
+                    Ok(Ok(())) => continue,
+                    Ok(Err(why)) => return Ok(Some(why)),
+                    Err(error) => {
+                        tracing::error!(%error, "the taking of a small picture broke off");
+                        return Ok(Some(Ended::NotOpened));
+                    }
+                }
+            }
+            () = changes.next() => continue,
+            said = socket.recv() => said,
+            there = pulse.beat() => {
+                if !there {
+                    return Ok(None);
+                }
+                may_ask = true;
+                send(socket, ping()).await?;
+                send(socket, text(&FromWindow::There)).await?;
+                continue;
+            }
+        };
+        pulse.heard();
+        match said.transpose()? {
+            Some(Message::Text(said)) => {
+                if let Ok(ToWindow::Seen { picture }) = serde_json::from_str(&said) {
+                    reader.seen(picture);
+                }
+            }
+            Some(Message::Close(_)) | None => return Ok(None),
+            Some(_) => {}
+        }
+    }
+}
+
 /// Sends the pictures and does what comes back, until the page goes, which is
 /// nothing, or the pictures end, which is why.
 async fn work_window(
     socket: &mut WebSocket,
     shared: &Shared,
     who: &str,
+    of: &Of,
     view: &View,
 ) -> Result<Option<Ended>, axum::Error> {
     let mut look = view.look();
@@ -467,7 +566,8 @@ async fn work_window(
         match now {
             Look::Now(picture) if reader.takes(picture.number) => {
                 reader.sent(picture.number);
-                send(socket, Message::Binary(bytes(&picture))).await?;
+                shared.windows.keep(of, &picture);
+                send(socket, Message::Binary(bytes(&picture, picture.number))).await?;
             }
             Look::Ended(why) => return Ok(Some(why)),
             Look::Now(_) | Look::Coming => {}
@@ -525,10 +625,10 @@ async fn work_window(
     }
 }
 
-/// A picture as it goes to the page.
-fn bytes(picture: &Picture) -> Bytes {
+/// A picture as it goes to the page, where it has this `number`.
+fn bytes(picture: &Picture, number: u64) -> Bytes {
     let head = PictureHead {
-        number: picture.number,
+        number,
         width: picture.width,
         height: picture.height,
         left: picture.corner.x,
@@ -700,7 +800,7 @@ mod tests {
             jpeg: b"jpeg".to_vec(),
             took: Duration::ZERO,
         };
-        let sent = bytes(&picture);
+        let sent = bytes(&picture, 7);
         let (head, jpeg) = PictureHead::read(&sent).unwrap();
         assert_eq!((head.number, head.width, head.height), (7, 640, 480));
         assert_eq!((head.left, head.top, jpeg), (3, 4, &b"jpeg"[..]));

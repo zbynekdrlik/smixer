@@ -1,10 +1,10 @@
 //! The windows of plug-ins in the page. The engine opens a window behind
 //! everything else on the computer; its pictures are taken here, away from the
 //! sound, and here is the hand that works it. A window is open as long as
-//! somebody looks at it.
+//! somebody looks at it; for a small picture of it, only until that is taken.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use sx_proto::{Command, Ended, InsertId, Missed, ToWindow, WindowKey};
@@ -15,6 +15,7 @@ use tokio::time::timeout;
 
 use crate::engine::Engine;
 use crate::lock;
+use crate::stills::{self, Changes, Mark, Stills};
 
 /// Which plug-in of which chain.
 #[derive(Clone, Debug, PartialEq)]
@@ -262,10 +263,10 @@ impl<S> Table<S> {
         self.0.iter().filter(is_beside).map(|it| &*it.shown)
     }
 
-    /// Whether somebody who only wants a small picture has to do without: the
-    /// window of another plug-in of the chain would be closed for it.
-    fn is_taken(&self, of: &Of, is_good: impl Fn(&S) -> bool) -> bool {
-        self.beside(of).any(is_good)
+    /// Whether somebody who only wants a small picture has to wait: a window is
+    /// open, and that is enough.
+    fn is_busy(&self, is_good: impl Fn(&S) -> bool) -> bool {
+        self.0.iter().any(|it| is_good(&it.shown))
     }
 
     /// The first one looks at it.
@@ -331,6 +332,7 @@ pub struct Windows {
     open: tokio::sync::Mutex<Table<Shown>>,
     /// So many looked at a window so far.
     views: AtomicU64,
+    stills: Stills,
 }
 
 impl Windows {
@@ -339,7 +341,51 @@ impl Windows {
             engine,
             open: tokio::sync::Mutex::new(Table(Vec::new())),
             views: AtomicU64::default(),
+            stills: Stills::default(),
         }
+    }
+
+    /// Whether there may be other small pictures than before.
+    pub fn changes(&self) -> Changes {
+        self.stills.listen()
+    }
+
+    /// The small picture of a window as it would be now, or that there is none
+    /// yet; nothing while there is no window to open.
+    pub fn small(&self, of: &Of) -> Option<Option<Arc<Picture>>> {
+        let mark = Mark::new(&self.engine.told(), of)?;
+        Some(self.stills.kept(of, &mark))
+    }
+
+    /// Takes the picture of a window that is open anyway.
+    pub fn keep(&self, of: &Of, picture: &Arc<Picture>) {
+        if let Some(mark) = Mark::new(&self.engine.told(), of) {
+            self.stills.keep(of, mark, Arc::clone(picture));
+        }
+    }
+
+    /// Opens the window for its small picture, once no other one is open, and
+    /// closes it again. Nobody wants it any more when `asked` is gone.
+    ///
+    /// # Errors
+    ///
+    /// Fails when there is no window to see.
+    pub async fn take(&self, who: &str, of: &Of, asked: Weak<()>) -> Result<(), Ended> {
+        let wanted = || {
+            asked.upgrade()?;
+            let told = self.engine.told();
+            told.status.as_ref().filter(|it| stills::has_room(it))?;
+            Mark::new(&told, of)
+        };
+        let photo = async || {
+            let view = self.show(who, of, true).await?;
+            let picture = stills::settled(view.look()).await;
+            let picture = picture.map_err(|why| view.why(why));
+            self.leave(who, view).await;
+            tracing::info!(who, ?of, is_there = picture.is_ok(), "a small picture");
+            picture
+        };
+        self.stills.take(of, wanted, photo).await
     }
 
     /// Opens the window for `who`, or lets them look too. [`leave`](Self::leave)
@@ -365,7 +411,7 @@ impl Windows {
             there.shown.pace(there.is_small());
             return Ok(view(Arc::clone(&there.shown)));
         }
-        if is_small && open.is_taken(of, good) {
+        if is_small && open.is_busy(good) {
             return Err(Ended::Other);
         }
         // The engine closes them.
@@ -622,7 +668,7 @@ mod tests {
         assert!(table.join(&of(1), by(2), good).is_none(), "another plug-in");
         assert_eq!(table.beside(&of(1)).count(), 1);
         assert_eq!(table.beside(&of(0)).count(), 0);
-        assert!(table.is_taken(&of(1), good) && !table.is_taken(&of(0), good));
+        assert!(table.is_busy(good));
         let elsewhere = Of {
             insert: InsertId {
                 nth: 1,
@@ -638,7 +684,7 @@ mod tests {
 
         // Its pictures end, and the next one who looks opens it again.
         first.store(1, Ordering::Relaxed);
-        assert!(!table.is_taken(&of(1), good));
+        assert!(!table.is_busy(good));
         assert!(table.join(&of(0), by(3), good).is_none());
         let second = Arc::new(AtomicU64::new(0));
         table.begin(&of(0), &second, by(3));

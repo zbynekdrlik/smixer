@@ -113,8 +113,9 @@ const LOOKS: Duration = Duration::from_secs(1);
 const AGAIN: Duration = Duration::from_secs(4);
 const LONGEST: Duration = Duration::from_secs(64);
 
-/// The window of a plug-in as a small picture that only shows how it is now, a
-/// new one every second. What is around it says what a press on it does.
+/// The window of a plug-in as a small picture. The server sends a new one when it
+/// is out of date, and one a second while somebody works in the window. What is
+/// around it says what a press on it does.
 #[component]
 pub fn SmallWindow(opened: Opened) -> impl IntoView {
     // Every try has its own connection.

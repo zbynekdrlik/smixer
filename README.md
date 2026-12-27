@@ -118,7 +118,9 @@ now is the saved one then, and the same two keys bring it back.
 MASTERING shows one group on one page: how each of its sounds comes, its
 plug-ins in the order of the sound, how loud it leaves, and how strong it is by
 frequency before the group's own plug-ins and behind them. Their windows are seen
-small there, a picture a second; to look at them changes nothing. How much a
+small there; to look at them changes nothing. An open window costs as much of the
+computer as several plug-ins, so they are opened one after the other for their
+picture, which is kept until the plug-in has other settings. How much a
 plug-in turns down is measured, as none of them tells it: the sound behind its
 chain against the same moment before it, and that against the most it let through
 in the last half minute, which leaves its make-up gain out. Plug-ins that share a
