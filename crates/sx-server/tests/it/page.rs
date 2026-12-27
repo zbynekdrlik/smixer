@@ -398,6 +398,7 @@ fn running(window: Option<WindowView>) -> ChainStatus {
         problem: None,
         restarts: 0,
         missed: 0,
+        dry: 0,
         window,
         plugins: Vec::new(),
     }

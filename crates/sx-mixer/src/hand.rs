@@ -90,6 +90,8 @@ struct Known {
     status: sx_host::Status,
     /// Quanta that were missed, by whomever.
     missed: u64,
+    /// Quanta that were heard without the plug-ins, which were wanted.
+    dry: u64,
     /// The saved settings are other ones than those of now.
     differs: bool,
     /// The one that is open.
@@ -192,6 +194,7 @@ pub fn open(
         coming: None,
         class: None,
         missed: 0,
+        dry: [0; 2],
         works: false,
         rests: Instant::now(),
         touched: None,
@@ -361,6 +364,7 @@ impl Hand {
             problem: known.problem.clone(),
             restarts: known.restarts,
             missed: known.missed,
+            dry: known.dry,
             window: known.window,
             plugins: (known.plugins.iter().zip(&known.marks).enumerate())
                 .map(|(nth, (plugin, mark))| {
@@ -475,6 +479,8 @@ struct Watch {
     class: Option<Class>,
     /// What those missed that are gone.
     missed: u64,
+    /// How often each place was heard without its plug-ins, as far as looked at.
+    dry: [u64; 2],
     /// Somebody works in the window that is open.
     works: bool,
     /// What was changed in it at the computer itself before that is saved.
@@ -754,16 +760,19 @@ impl Watch {
         self.tell_difference();
     }
 
-    fn look(&self) {
+    fn look(&mut self) {
         let heard = self.way.heard().get();
         let mut known = lock(&self.known);
         known.missed = self.missed;
         for side in [&self.now, &self.saved].into_iter().flatten() {
             let status = side.keeper.status();
             known.missed += status.missed;
+            let dry = &mut self.dry[side.place];
             if side.place == heard {
+                known.dry += status.dry.saturating_sub(*dry);
                 known.status = status;
             }
+            *dry = status.dry;
             for event in side.keeper.events() {
                 match &event {
                     Event::Started { .. } | Event::LatencyChanged { .. } => {

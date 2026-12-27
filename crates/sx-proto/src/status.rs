@@ -190,6 +190,10 @@ pub struct ChainStatus {
     /// Blocks it was late for; the sound without it was heard then.
     #[serde(default)]
     pub missed: u64,
+    /// Blocks in which the sound without it was heard although it is wanted, for
+    /// whatever reason: late, broken down, or not started again yet.
+    #[serde(default)]
+    pub dry: u64,
     /// The one of its plug-ins whose window is open on the computer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub window: Option<WindowView>,

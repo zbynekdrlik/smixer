@@ -43,6 +43,7 @@ tracing = "0.1"
 wstack-listen.workspace = true
 
 [dev-dependencies]
+dstack.workspace = true
 dstack-audio-io.workspace = true
 fohmixer-proto.workspace = true
 socket2 = "0.6"
