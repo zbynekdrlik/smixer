@@ -176,6 +176,7 @@ async fn greet(
         return (StatusCode::SERVICE_UNAVAILABLE, "the mixer does not play").into_response();
     };
     let end = live.end.subscribe();
+    live.follows.hub_comes();
     upgrade
         .max_message_size(LONGEST)
         .on_upgrade(async move |socket| talk::talk(socket, &live, &set, end).await)
