@@ -358,7 +358,7 @@ fn live_goes_with_smixer_while_a_hub_is_here() {
     is(&server, "on");
     let mut live = script.greet("12.2.5");
     live.answer(&stands(0.85, 0.0, false));
-    let mut done = vec![fader(0.0), pan(0.0), mute(false)];
+    let done = [fader(0.0), pan(0.0), mute(false)];
     asked(&engine, &done);
 
     // Somebody at smixer's own page. Live is given it when the hub comes.
@@ -394,8 +394,9 @@ fn live_goes_with_smixer_while_a_hub_is_here() {
         live.settled();
         (asked_by_live(&engine).len() > done.len()).then_some(())
     });
-    done.push(fader(-10.0));
-    asked(&engine, &done);
+    // It may have said so more than once until it counted.
+    let told = asked_by_live(&engine).split_off(done.len());
+    assert!(told.iter().all(|it| *it == fader(-10.0)), "{told:?}");
 }
 
 #[test]
