@@ -638,3 +638,60 @@ fn an_engine_that_hangs_holds_up_nothing_for_live() {
     done.extend([fader(-10.0), mute(true), fader(-6.0)]);
     asked(&engine, &done);
 }
+
+#[test]
+fn a_move_that_live_takes_while_the_hub_comes_back_is_done_here_too() {
+    let (script, port) = Script::start();
+    let (engine, server, hubs) = begin(&format!("follow = {port}"));
+    is(&server, "on");
+    let mut live = script.greet("12.2.5");
+    live.answer(&stands(0.85, 0.0, false));
+    let mut done = vec![fader(0.0), pan(0.0), mute(false)];
+    asked(&engine, &done);
+    let mut page = page(&server);
+    page.hears_of(LEADS);
+
+    // Live is given the move, and the hub is here before it has answered.
+    page.ask(1, fader(-10.0));
+    let given = live.given();
+    let (mut hub, _) = Hub::there(hubs);
+    page.hears_of(FOLLOWS);
+    live.take(&given);
+    page.sees(|state| state.strips["hand-1"].fader_db == -10.0);
+    assert_eq!(page.answer(1), None);
+    done.push(fader(-10.0));
+    asked(&engine, &done);
+    // Both have it: Live is given nothing but what is new.
+    hub.set(HAND_PAN, "value", json!(0.5));
+    live.takes(&[(HAND_PAN, "value", json!(0.5))]);
+}
+
+#[test]
+fn what_the_hub_moves_on_is_not_taken_back_by_an_older_move() {
+    let (script, port) = Script::start();
+    let (engine, server, hubs) = begin(&format!("follow = {port}"));
+    is(&server, "on");
+    let mut live = script.greet("12.2.5");
+    live.answer(&stands(0.85, 0.0, false));
+    let done = [fader(0.0), pan(0.0), mute(false)];
+    asked(&engine, &done);
+    let mut page = page(&server);
+    page.hears_of(LEADS);
+    page.ask(1, fader(-10.0));
+    let given = live.given();
+    let of_the_page = live.1.clone();
+    let (mut hub, _) = Hub::there(hubs);
+    hub.set(HAND_VOLUME, "value", json!(0.7));
+    // It has both now, the older one first.
+    let newer = live.given();
+    assert_eq!(newer, [(HAND_VOLUME.into(), "value".into(), json!(0.7))]);
+    let of_the_hub = std::mem::replace(&mut live.1, of_the_page);
+    live.take(&given);
+    assert_eq!(page.answer(1), None);
+    live.1 = of_the_hub;
+    live.take(&newer);
+    // Live took the older one last as far as anybody knows here: once more.
+    live.takes(&[(HAND_VOLUME, "value", json!(0.7))]);
+    assert_eq!(hub.get(HAND_VOLUME, "value"), 0.7);
+    asked(&engine, &done);
+}
