@@ -9,8 +9,8 @@ use std::time::{Duration, Instant};
 use axum::extract::ws::Utf8Bytes;
 use iem_engine_proto::{FrameError, MAX_FRAME, negotiate, write_frame};
 use sx_proto::{
-    Command, Desk, EngineView, Fader, FromEngine, History, LiveView, PROTO, ServerView, State,
-    Status, ToEngine, ToPage, Values,
+    Command, Desk, EngineView, Fader, FromEngine, History, KNOWS_ALONE, LiveView, PROTO,
+    ServerView, SourceId, State, Status, ToEngine, ToPage, Values,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
@@ -27,6 +27,8 @@ use crate::regular::Regular;
 const AGAIN: Duration = Duration::from_millis(500);
 /// The engine tells values 15 times a second: after this it is not there.
 const SILENT: Duration = Duration::from_secs(5);
+/// From this loudness on something is heard, in LUFS, as fohmixer has it.
+const SOUNDS: f32 = -45.0;
 /// How long an engine that was started may take before it is started again.
 const STARTING: Duration = Duration::from_secs(20);
 /// How long an answer may take: a plug-in's window takes seconds to open.
@@ -76,13 +78,29 @@ struct Asked {
     answer: Answer,
 }
 
+/// What goes to the engine.
+enum Word {
+    Do(Asked),
+    /// See [`ToEngine::Alone`].
+    Alone(Vec<SourceId>),
+}
+
+/// Whether an engine of this version understands [`ToEngine::Alone`].
+fn knows_alone(version: &str) -> bool {
+    let mut parts = version.split('.').map(str::parse::<u32>);
+    let (Some(Ok(major)), Some(Ok(minor))) = (parts.next(), parts.next()) else {
+        return false;
+    };
+    (major, minor) >= KNOWS_ALONE
+}
+
 /// The engine, for everyone in the server.
 pub struct Engine {
     /// Behind one lock with the sending of news, so that whoever begins to
     /// listen misses nothing.
     told: Mutex<Told>,
     news: broadcast::Sender<News>,
-    asks: Mutex<Option<mpsc::Sender<Asked>>>,
+    asks: Mutex<Option<mpsc::Sender<Word>>>,
     mixes: watch::Sender<bool>,
     regular: Mutex<Regular>,
     lately: Mutex<Lately>,
@@ -121,6 +139,43 @@ impl Engine {
 
     pub fn told(&self) -> Told {
         lock(&self.told).clone()
+    }
+
+    /// Somebody speaks into these sources and into no other. It is said again
+    /// every second, so that nothing is lost when it does not come through; an
+    /// engine from before is not told, it would hang up.
+    pub fn tell_alone(&self, sources: Vec<SourceId>) {
+        let knows = {
+            let told = lock(&self.told);
+            let engine = told.server.engine.as_ref();
+            engine.is_some_and(|engine| knows_alone(&engine.version))
+        };
+        if let Some(asks) = lock(&self.asks).as_ref().filter(|_| knows) {
+            let _ = asks.try_send(Word::Alone(sources));
+        }
+    }
+
+    /// How loud the stream was in the three seconds before `now`, in LUFS;
+    /// nothing while it is silent, or no engine says it.
+    pub fn stream_loud(&self, now: Instant) -> Option<f32> {
+        let told = lock(&self.told);
+        let (when, values) = told.values.as_ref()?;
+        let loud = values.stream.sound.loud.short_term;
+        loud.filter(|_| now.saturating_duration_since(*when) < SILENT)
+    }
+
+    /// Whether something is heard now in one of these strips, muted or not, or
+    /// may be: of what is not told nobody knows.
+    pub fn sounds(&self, strips: &[String], now: Instant) -> bool {
+        let told = lock(&self.told);
+        let (Some(desk), Some((when, values))) = (&told.desk, &told.values) else {
+            return !strips.is_empty();
+        };
+        let is_old = now.saturating_duration_since(*when) >= SILENT;
+        let there = desk.strips.iter().zip(&values.strips);
+        let mut asked = there.filter(|(strip, _)| strips.contains(&strip.id));
+        (is_old && !strips.is_empty())
+            || asked.any(|(_, it)| it.sound.input.momentary.is_some_and(|loud| loud >= SOUNDS))
     }
 
     /// Has `read` look at it, where a copy would be too much.
@@ -179,7 +234,7 @@ impl Engine {
             command,
             answer,
         };
-        asks.send(asked).await.map_err(|_| gone())?;
+        asks.send(Word::Do(asked)).await.map_err(|_| gone())?;
         Ok(Pending {
             answered,
             patience,
@@ -350,7 +405,7 @@ impl Engine {
             return Err(refused("it speaks another version"));
         }
         // Whoever hears that it is there may ask at once.
-        let (asks, mut asked) = mpsc::channel::<Asked>(16);
+        let (asks, mut asked) = mpsc::channel::<Word>(16);
         *lock(&self.asks) = Some(asks);
         tracing::info!(version, run, "the engine is there");
         self.tell_engine(Some(EngineView { version, run }));
@@ -358,7 +413,16 @@ impl Engine {
         let answers = Mutex::new(HashMap::<u64, Answer>::new());
         let write = async {
             let mut id = 0;
-            while let Some(ask) = asked.recv().await {
+            while let Some(word) = asked.recv().await {
+                let ask = match word {
+                    Word::Do(ask) => ask,
+                    Word::Alone(sources) => {
+                        writer
+                            .write_all(&frame(&ToEngine::Alone { sources })?)
+                            .await?;
+                        continue;
+                    }
+                };
                 id += 1;
                 let message = ToEngine::Do {
                     id,
@@ -483,6 +547,73 @@ async fn run(command: Vec<String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_an_engine_that_understands_it_is_told_who_speaks() {
+        for (version, wanted) in [
+            ("0.17.9", false),
+            ("0.18.0", true),
+            ("0.20.1", true),
+            ("1.0.0", true),
+            ("", false),
+            ("x.18", false),
+            ("0", false),
+        ] {
+            assert_eq!(knows_alone(version), wanted, "{version}");
+        }
+    }
+
+    #[test]
+    fn the_stream_is_as_loud_as_it_was_told_lately() {
+        let engine = Engine::new(Vec::new(), None);
+        let now = Instant::now();
+        assert_eq!(engine.stream_loud(now), None);
+        let mut values = Values::default();
+        values.stream.sound.loud.short_term = Some(-26.0);
+        lock(&engine.told).values = Some((now, values));
+        let at = |ms| engine.stream_loud(now + Duration::from_millis(ms));
+        assert_eq!(
+            (at(0), at(4_999), at(5_000)),
+            (Some(-26.0), Some(-26.0), None)
+        );
+    }
+
+    #[test]
+    fn a_strip_sounds_until_it_is_known_that_it_does_not() {
+        let engine = Engine::new(Vec::new(), None);
+        let now = Instant::now();
+        let asked = |ids: &[&str], ms| {
+            let ids: Vec<_> = ids.iter().map(|id| (*id).to_owned()).collect();
+            engine.sounds(&ids, now + Duration::from_millis(ms))
+        };
+        // Nothing is asked for, and nothing is told.
+        assert_eq!((asked(&[], 0), asked(&["film"], 0)), (false, true));
+        let strip = |id: &str| sx_proto::StripView {
+            id: id.into(),
+            ..Default::default()
+        };
+        let louds = [Some(-45.1), Some(-45.0), None];
+        let strips = louds.map(|loud| {
+            let mut strip = sx_proto::StripValues::default();
+            strip.sound.input.momentary = loud;
+            strip
+        });
+        {
+            let mut told = lock(&engine.told);
+            told.desk = Some(Desk {
+                strips: ["soft", "film", "still"].map(strip).into(),
+                ..Desk::default()
+            });
+            let values = Values {
+                strips: strips.into(),
+                ..Values::default()
+            };
+            told.values = Some((now, values));
+        }
+        assert!(asked(&["film"], 0) && asked(&["still", "film"], 0));
+        assert!(!asked(&["soft", "still"], 4_999) && !asked(&[], 5_000));
+        assert!(asked(&["soft"], 5_000));
+    }
 
     #[test]
     fn whoever_loads_plug_ins_is_waited_for_longer() {

@@ -2,7 +2,9 @@
 
 use std::collections::VecDeque;
 
-use sx_proto::{AUTO_DB, HEARD_S, HISTORY_S, POINT_LUFS, SILENCE_DB, SPILL_LU, TRIM_DB, Values};
+use sx_proto::{
+    ALONE_DB, AUTO_DB, HEARD_S, HISTORY_S, POINT_LUFS, SILENCE_DB, SPILL_LU, TRIM_DB, Values,
+};
 
 /// So near to its point a sound is as it should be, in LU, as in fohmixer.
 pub const FINE: f64 = 1.0;
@@ -27,8 +29,8 @@ impl Aim {
     }
 }
 
-/// From here on AUTO adds all it may, as the page rounds it, in dB.
-const AT_END_DB: f64 = AUTO_DB - 0.05;
+/// As the page rounds it, so near to a number is that number, in dB.
+const ROUND_DB: f64 = 0.05;
 /// The spring's room below the point and above it, in LU.
 pub const ROOM: (f64, f64) = (-13.0, 9.0);
 /// What is judged: so many values, and none of them older than so many.
@@ -49,6 +51,10 @@ pub struct Input {
     pub point: Option<f64>,
     /// What AUTO adds to the trim right now, in dB; nothing while it is off.
     pub auto: Option<f64>,
+    /// The hall says that somebody speaks into this microphone and into no other.
+    pub alone: bool,
+    /// It came with more than fits in the last minute.
+    pub cut: bool,
     /// The engine is older than 0.9 and tells no strength.
     pub untold: bool,
 }
@@ -77,13 +83,33 @@ impl Input {
         self.off().is_some_and(|off| off.abs() > FINE)
     }
 
+    /// How much AUTO may add now, or take away, in dB. What it has added already
+    /// stays when nobody says any more who speaks.
+    #[must_use]
+    pub fn most(&self) -> f64 {
+        if self.alone {
+            ALONE_DB
+        } else {
+            self.auto.unwrap_or_default().abs().max(AUTO_DB)
+        }
+    }
+
+    /// What AUTO adds, when that is more than a voice alone explains: the
+    /// microphone is another one, or its gain was changed.
+    #[must_use]
+    pub fn changed_by(&self) -> Option<f64> {
+        self.auto.filter(|adds| adds.abs() >= AUTO_DB + ROUND_DB)
+    }
+
     /// What AUTO does about it; nothing while it is off.
     #[must_use]
     pub fn auto_does(&self) -> Option<Auto> {
         let (adds, off) = (self.auto?, self.off()?);
-        Some(if off - adds < -SPILL_LU {
+        // As the engine tells it from what the others spill.
+        let usual = adds.clamp(-AUTO_DB, AUTO_DB);
+        Some(if !self.alone && off - usual < -SPILL_LU {
             Auto::Rests
-        } else if adds.abs() > AT_END_DB && adds * off < 0.0 {
+        } else if adds.abs() > self.most() - ROUND_DB && adds * off < 0.0 {
             Auto::AtEnd
         } else {
             Auto::Goes
@@ -273,8 +299,7 @@ mod tests {
             now: Some(-20.0),
             lately: Some(lately),
             point,
-            auto: None,
-            untold: false,
+            ..Input::default()
         }
     }
 
@@ -353,7 +378,7 @@ mod tests {
         assert_eq!(does(-23.0, Some(6.0)), (Some(Auto::Goes), false));
         assert_eq!(does(-23.0, Some(-6.0)), (Some(Auto::Goes), false));
         // As the page rounds it, this is not yet the end.
-        assert_eq!(does(-26.0, Some(AT_END_DB)), (Some(Auto::Goes), false));
+        assert_eq!(does(-26.0, Some(5.95)), (Some(Auto::Goes), false));
         // Ten under the point without what AUTO adds.
         assert_eq!(does(-31.0, Some(2.0)), (Some(Auto::Goes), false));
         assert_eq!(does(-31.1, Some(2.0)), (Some(Auto::Rests), true));
@@ -363,6 +388,64 @@ mod tests {
             ..input(0.0, Some(-23.0))
         };
         assert_eq!((silent.auto_does(), silent.needs_hand()), (None, false));
+    }
+
+    #[test]
+    fn alone_auto_goes_farther_and_never_rests() {
+        let does = |lately, auto| {
+            let input = Input {
+                auto: Some(auto),
+                alone: true,
+                ..input(lately, Some(-23.0))
+            };
+            (input.auto_does(), input.needs_hand())
+        };
+        assert_eq!(does(-38.0, 0.0), (Some(Auto::Goes), false));
+        assert_eq!(does(-26.0, 12.0), (Some(Auto::Goes), false));
+        assert_eq!(does(-26.0, 19.95), (Some(Auto::Goes), false));
+        assert_eq!(does(-26.0, 20.0), (Some(Auto::AtEnd), true));
+    }
+
+    #[test]
+    fn what_auto_gave_a_changed_microphone_it_goes_on_holding() {
+        let with = |lately, auto| Input {
+            auto: Some(auto),
+            ..input(lately, Some(-23.0))
+        };
+        assert_eq!(
+            [0.0, 5.0, 15.0, -9.0].map(|auto| with(-23.0, auto).most()),
+            [6.0, 6.0, 15.0, 9.0]
+        );
+        let alone = Input {
+            alone: true,
+            ..with(-23.0, 15.0)
+        };
+        assert_eq!(alone.most(), 20.0);
+        let does = |lately, auto| with(lately, auto).auto_does();
+        // On its point, too loud, and too soft for more.
+        assert_eq!(does(-23.0, 15.0), Some(Auto::Goes));
+        assert_eq!(does(-20.0, 15.0), Some(Auto::Goes));
+        assert_eq!(does(-26.0, 15.0), Some(Auto::AtEnd));
+        // What it hears of others is 10 under the point without the first six.
+        assert_eq!(does(-27.0, 15.0), Some(Auto::AtEnd));
+        assert_eq!(does(-27.1, 15.0), Some(Auto::Rests));
+    }
+
+    #[test]
+    fn what_no_voice_explains_is_a_changed_microphone() {
+        let by = |auto| Input {
+            auto,
+            ..Input::default()
+        };
+        for (auto, wanted) in [
+            (None, None),
+            (Some(6.0), None),
+            (Some(-6.04), None),
+            (Some(6.1), Some(6.1)),
+            (Some(-12.0), Some(-12.0)),
+        ] {
+            assert_eq!(by(auto).changed_by(), wanted);
+        }
     }
 
     #[test]

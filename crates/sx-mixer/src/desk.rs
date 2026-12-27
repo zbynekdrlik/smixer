@@ -378,6 +378,11 @@ impl Mixer {
             Event::Peers(serve::Event::Unknown { peer, id, why }) => {
                 self.done(peer, id, Err(why));
             }
+            Event::Peers(serve::Event::Alone(sources)) => {
+                if let Phase::On(running) = &mut self.phase {
+                    running.hear_alone(sources);
+                }
+            }
             Event::Peers(serve::Event::Asked {
                 peer,
                 id,
@@ -1223,6 +1228,7 @@ impl Mixer {
             tuning: Some(self.tuning()),
             ..Status::default()
         };
+        let mut added_db = Vec::new();
         if let Phase::On(running) = &self.phase {
             let health = running.control.health();
             let ms = 1_000.0 / f64::from(self.site.mixer.rate);
@@ -1236,6 +1242,8 @@ impl Mixer {
                 status.held_ms = in_ms(health.held);
             }
             status.dante = Some(dante(running.device.status()));
+            status.cut = running.cut.lately(now);
+            added_db = running.control.auto_db();
             let learned = &self.keep.saved.state.learned;
             let chains = running.chains.iter().map(|hand| hand.status(learned));
             status.chains = chains.collect();
@@ -1243,7 +1251,7 @@ impl Mixer {
         let school = self.school.iter();
         status.lessons = (school.flat_map(|it| it.learning.lessons())).collect();
         let state: &State = &self.keep.saved.state;
-        self.judge.judge(now, &self.desk, state, &mut status);
+        (self.judge).judge(now, &self.desk, state, &added_db, &mut status);
         let phase = match &self.phase {
             Phase::Starting => Some("it starts: the plug-ins are loaded".to_owned()),
             Phase::Failed(why) => Some(format!("it did not start: {why}")),
@@ -1262,6 +1270,9 @@ impl Mixer {
 
     fn tell_status(&mut self, now: Instant) {
         let status = self.status(now);
+        if let Phase::On(running) = &mut self.phase {
+            running.note_losses(now, &self.desk, &self.keep.saved.state, &status);
+        }
         self.send(&FromEngine::Status(status));
     }
 
@@ -1376,12 +1387,15 @@ fn values(running: &mut Running, now: Instant, holds: bool) -> Values {
     if holds {
         let control = &mut running.control;
         control.hold_inputs(&loud.strip_inputs, VALUES.as_secs_f64());
+        running.note_auto();
     }
     let strips = loud.strip_inputs.iter().zip(&loud.strips);
     let submasters = loud.submaster_inputs.iter().zip(&loud.submasters);
     let sounds = strips.chain(submasters);
     (running.alike).look(sounds.map(|(before, behind)| [*before, *behind]));
+    running.cut.look(now, &peaks.cut);
     let mut added = running.control.auto_db().into_iter();
+    let mut alone = running.control.alone().into_iter();
     let chains = &running.chains;
     let turns = running.turns.iter_mut().map(|turns| {
         let (chain, turns) = turns.as_mut()?;
@@ -1398,6 +1412,7 @@ fn values(running: &mut Running, now: Instant, holds: bool) -> Values {
                     sound: sound(peak, Some(before), loud, input),
                     sources: sources.into_iter().map(|peak| peak.map(level)).collect(),
                     auto_db: tenth(added.next()).unwrap_or_default(),
+                    alone: alone.next().unwrap_or_default(),
                 }
             })
             .collect(),

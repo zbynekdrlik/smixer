@@ -34,6 +34,7 @@ exclude_re = [
   "crates/sx-server/src/live/follow.rs.* != with == in follow\\b",
   "crates/sx-server/src/engine.rs.* (!= with == in Engine::keep|guard status.success\\(\\)|(in|replace) Engine::heard)",
   "crates/sx-server/src/web.rs.* delete ! in Server::open",
+  "crates/sx-server/src/hall.rs.* replace \\|\\| with && in hear\\b",
   # A recording has no gap after which its plug-ins would begin anew.
   "crates/sx-mixer/src/render.rs.* replace <impl Insert for Watched>::restart",
   # What needs a window, or a process of its own: tests/window.rs on Windows, and

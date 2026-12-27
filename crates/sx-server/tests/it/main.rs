@@ -7,6 +7,7 @@
 mod engine;
 #[path = "../../../../tests-common/free_port.rs"]
 mod free_port;
+mod hall;
 mod http;
 mod live;
 mod page;

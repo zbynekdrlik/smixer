@@ -288,6 +288,22 @@ fn highest([left, right]: [&[f64]; 2]) -> [f64; 2] {
     [left, right].map(|side| side.iter().fold(0.0, |peak: f64, x| peak.max(x.abs())))
 }
 
+/// From here on a sample is as high as the network can carry it, whatever it
+/// was before.
+const FULL: f64 = 0.9999;
+/// So many of them in a row are no peak that just fits: there the sound was cut
+/// off.
+const CUT: usize = 3;
+
+/// Whether the sound came with more than fits.
+fn is_cut(sides: [&[f64]; 2]) -> bool {
+    highest(sides).iter().any(|peak| *peak >= FULL)
+        && sides.iter().any(|side| {
+            let mut rows = side.windows(CUT);
+            rows.any(|row| row.iter().all(|x| x.abs() >= FULL))
+        })
+}
+
 impl Source {
     /// Takes what counts for the next block, which is in the stream at `heard`.
     /// How late the source arrives comes back.
@@ -498,6 +514,9 @@ impl Engine {
                     for (to, x) in side.iter_mut().zip(input) {
                         *to = *x;
                     }
+                }
+                if is_cut(source.sound.first(frames)) {
+                    said.cut.store(true, Relaxed);
                 }
                 let before = latency(&source.inserts);
                 said.latency.store(before, Relaxed);

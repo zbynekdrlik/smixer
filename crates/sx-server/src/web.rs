@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use astack_rider::Rider;
 use axum::Router;
 use axum::body::Bytes;
 use axum::extract::ws::{Message, Utf8Bytes, WebSocket, WebSocketUpgrade};
@@ -23,7 +24,7 @@ use sx_window::{Picture, Reader};
 use tokio::net::TcpListener;
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::{mpsc, watch};
-use tokio::task::JoinHandle;
+use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::Interval;
 use tower::ServiceExt as _;
 use tower_http::compression::CompressionLayer;
@@ -31,10 +32,12 @@ use wstack_listen::send::{Beat, Line, newest, within};
 use wstack_login::{Door, Login};
 
 use crate::engine::Engine;
+use crate::hall::{self, Hall};
 use crate::last::{self, Last};
 use crate::live::{self, Faders, Service};
 use crate::phones::{Heard, Phones};
 use crate::pin::{self, WHOSE};
+use crate::ride::{self, Would};
 use crate::rig::Rig;
 use crate::stills::Sends;
 use crate::window::{self, Look, Of, View, Windows};
@@ -99,6 +102,7 @@ pub struct Server {
     keeps: (PathBuf, Option<Last>),
     section: Section,
     fohmixer: Option<Service>,
+    hall: Option<(hall::Section, watch::Sender<Hall>, watch::Sender<Would>)>,
 }
 
 impl Server {
@@ -131,10 +135,15 @@ impl Server {
             machine,
         };
         let token = section.token().map_err(StartError::Token)?;
+        let (hall, heard) = watch::channel(Hall::default());
+        let (would, does) = watch::channel(Would::default());
         let service = Rig {
             engine: Arc::clone(&engine),
             runtime: tokio::runtime::Handle::current(),
+            hall: site.hall.is_some().then_some(heard),
+            would: does,
         };
+        let hall = site.hall.map(|section| (section, hall, would));
         let door = Door::new(Arc::new(login), "smixer", |_| vec![WHOSE.into()]);
         // First what the page does not show: once the page is there, all is.
         let fohmixer = match site.fohmixer {
@@ -175,6 +184,7 @@ impl Server {
             keeps: (data.to_owned(), last),
             section,
             fohmixer,
+            hall,
         })
     }
 
@@ -196,6 +206,17 @@ impl Server {
         } = self.section;
         let (data, last) = self.keeps;
         let keeps = tokio::spawn(last::keep(Arc::clone(&self.engine), data, last));
+        let mut hall = JoinSet::new();
+        if let Some((section, heard, would)) = self.hall {
+            let rider = Rider::new(&section.rider).map_err(std::io::Error::other)?;
+            let engine = Arc::clone(&self.engine);
+            hall.spawn(ride::along(engine, heard.subscribe(), rider, would));
+            let microphones = section.microphones.clone();
+            let engine = Arc::clone(&self.engine);
+            let played = section.played.clone();
+            hall.spawn(hall::tell(engine, heard.subscribe(), microphones, played));
+            hall.spawn(hall::listen(section, heard));
+        }
         let engine = tokio::spawn(self.engine.keep(engine_port, start_engine));
         // A program that is started here must not hold our connections open.
         let listener = self.listener.tap_io(|stream| {

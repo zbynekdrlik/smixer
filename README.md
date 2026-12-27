@@ -101,7 +101,12 @@ point. AUTO keeps a source there by itself: at most 6 dB up or down, by a
 quarter of a decibel in a second, judged by the last twenty seconds in which it was
 heard, and not in pauses, while it is muted, or for what is more than 10 LU under
 the point. The gain that was set stays as it is; when AUTO is switched off, what
-it added becomes part of that gain.
+it added becomes part of that gain. For a microphone of which the hall says that
+somebody speaks into it and into no other one, it goes up to 20 dB, by one decibel
+in a second while it is more than 6 dB off: that brings back a microphone that was
+exchanged, or whose gain was changed, as long as its sound is not under -40 LUFS,
+where a pause begins. The page and the log then say so. When it turns out to be far
+too much, it is taken back by three decibels in a second.
 
 SAVE remembers how the sound is tuned: the gains and points at the inputs, how
 late the sources are, our own devices and what is set in the plug-ins. COMPARE
@@ -186,6 +191,34 @@ From then on it looks for a newer release by itself and installs it between 3 an
 5 in the morning; `C:\ProgramData\smixer\update.off` stops that. An engine that
 runs is never touched: its new version begins with its next start, which the page
 offers. A version that does not answer is taken back.
+
+## What goes on in the hall
+
+fohmixer's hub in the hall says whether somebody speaks, the band plays, or
+neither, and which microphones are open. With this section of the site file the
+server listens to it:
+
+```toml
+[hall]
+hub = "foh:8480"               # its name or address, and the port
+token_file = "hall-token"      # beside this file
+
+played = ["lyrics"]            # strips the loudspeakers play too, of which the hub says nothing
+
+[[hall.microphone]]            # a microphone of the hall, and where it comes here
+instance = "pa"
+label = "HAND 1"
+strip = "hand-1"
+source = "cable"
+```
+
+With the microphones AUTO knows which one speaks alone (above). None does while the
+band plays or one of the strips under `played` sounds: every open microphone hears
+the loudspeakers. The log says why there is none. Besides, astack's
+rider is asked once a second where it would bring the stream, and that is only
+written into the log and told in `/api/status`: it moves nothing. `[hall.rider]`
+sets where speech and music belong for it. After five seconds without a word of
+the hub nobody knows what goes on, and nothing is guessed.
 
 ## In the place of Ableton Live, for fohmixer
 

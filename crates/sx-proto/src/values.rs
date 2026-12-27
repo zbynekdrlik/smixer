@@ -92,6 +92,9 @@ pub struct StripValues {
     pub sources: Vec<[f32; 2]>,
     /// What AUTO adds to the trim of the chosen source right now, in dB.
     pub auto_db: f32,
+    /// Whether the chosen source is known to be the only microphone somebody
+    /// speaks into ([`crate::ToEngine::Alone`]).
+    pub alone: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]

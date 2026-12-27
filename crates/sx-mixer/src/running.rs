@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 use std::io;
 use std::path::PathBuf;
+use std::time::Instant;
 
 use astack_core::Insert;
 use sx_dante::{Device, NetworkTime};
@@ -10,10 +11,12 @@ use sx_engine::{
     BuildError, Control, InsertSite, Loudness, PluginsSite, State, Surroundings, build,
 };
 use sx_host::{QUANTUM, Setting};
-use sx_proto::InsertId;
+use sx_proto::{AUTO_DB, Desk, InsertId, SourceId, Status};
 
 use crate::alike::Alike;
 use crate::hand::{self, Hand};
+use crate::health::Cut;
+use crate::losses::{Loss, Losses};
 use crate::phones::{Hearing, Phones};
 use crate::site::SiteFile;
 use crate::turns::Turns;
@@ -52,9 +55,15 @@ pub struct Running {
     /// What each insert of the site turns down, for the chains.
     pub turns: Vec<Option<(usize, Turns)>>,
     pub alike: Alike,
+    pub cut: Cut,
+    /// The sources that are known to be the only microphone somebody speaks into.
+    alone: Vec<SourceId>,
+    /// What AUTO added to each strip as it was last written down.
+    added_db: Vec<f64>,
     /// The headphones for whoever listens away from this computer.
     _hearing: Option<Hearing>,
     network: Option<NetworkTime>,
+    losses: Losses,
 }
 
 /// The chains of plug-ins, in the order of the site. Those that are there when
@@ -129,12 +138,16 @@ impl Running {
         Ok(Self {
             turns: turns.collect(),
             alike: Alike::default(),
+            cut: Cut::default(),
+            alone: Vec::new(),
+            added_db: Vec::new(),
             control,
             loudness,
             device,
             chains,
             _hearing: hearing,
             network: None,
+            losses: Losses::default(),
         })
     }
 
@@ -149,6 +162,58 @@ impl Running {
             tracing::info!(?now, "the network takes");
             self.control.set_network(&receive, now.send as usize);
             self.network = Some(now);
+        }
+    }
+
+    /// The hall says that somebody speaks into these sources and into no other.
+    pub fn hear_alone(&mut self, sources: Vec<SourceId>) {
+        let unknown = self.control.set_alone(&sources);
+        if sources != self.alone {
+            tracing::info!(?sources, "the only microphone somebody speaks into");
+            for SourceId { strip, source } in unknown {
+                tracing::error!(strip, source, "the mixer has no such microphone");
+            }
+            self.alone = sources;
+        }
+    }
+
+    /// Writes down what was lost since the last `status`, and tells the network.
+    pub fn note_losses(&mut self, now: Instant, desk: &Desk, state: &State, status: &Status) {
+        for loss in self.losses.count(now, desk, state, status) {
+            match loss {
+                Loss::Blocks(blocks) => {
+                    tracing::warn!(blocks, "sound of the stream was lost: not made in time");
+                }
+                Loss::Broken(blocks) => {
+                    tracing::warn!(blocks, "sound was lost: an insert gave it back broken");
+                }
+                Loss::Skipped(frames) => {
+                    tracing::warn!(frames, "sound was lost: the device's time jumped");
+                }
+                Loss::Input(input, frames) => {
+                    tracing::warn!(input, frames, "sound did not come from the network");
+                }
+            }
+        }
+        self.device.tell_lost(self.losses.lost());
+    }
+
+    /// Writes down what AUTO does, by whole decibels.
+    pub fn note_auto(&mut self) {
+        let now = self.control.auto_db();
+        self.added_db.resize(now.len(), 0.0);
+        let strips = self.control.site().strips.iter();
+        for ((strip, now), was) in strips.zip(now).zip(&mut self.added_db) {
+            if (now - *was).abs() < 1.0 {
+                continue;
+            }
+            let strip = &strip.id;
+            if now.abs() > AUTO_DB && was.abs() <= AUTO_DB {
+                tracing::warn!(strip, now, "AUTO adds what only a changed microphone needs");
+            } else {
+                tracing::info!(strip, now, "AUTO adds");
+            }
+            *was = now;
         }
     }
 

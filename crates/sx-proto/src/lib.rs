@@ -29,13 +29,13 @@ pub use desk::{
     Desk, Fader, InsertId, InsertView, Place, PluginId, SourceView, StripView, SubmasterView,
 };
 pub use device::DeviceSettings;
-pub use message::{FromEngine, PROTO, ToEngine};
+pub use message::{FromEngine, KNOWS_ALONE, PROTO, SourceId, ToEngine};
 pub use page::{
     Ask, EngineView, HEARD_S, HISTORY_S, Heard, History, LiveView, PIN_DIGITS, ServerView, ToPage,
 };
 pub use state::{
-    AUTO_DB, DeviceSet, FADER_MAX_DB, FADER_MIN_DB, LATE_MS, Learned, Listen, POINT_LUFS, SPILL_LU,
-    SourceState, State, StripState, SubmasterState, TRIM_DB,
+    ALONE_DB, AUTO_DB, DeviceSet, FADER_MAX_DB, FADER_MIN_DB, LATE_MS, Learned, Listen, POINT_LUFS,
+    SPILL_LU, SourceState, State, StripState, SubmasterState, TRIM_DB,
 };
 pub use status::{
     ChainState, ChainStatus, Change, DanteStatus, DeviceState, Health, LISTEN_OUTPUTS, LessonState,

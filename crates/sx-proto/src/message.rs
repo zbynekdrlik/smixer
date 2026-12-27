@@ -24,6 +24,20 @@ pub enum ToEngine {
         by: String,
         command: Command,
     },
+    /// The hall says that somebody speaks into these sources, which are one
+    /// microphone, and into no other one; or, with none, that this is not so. It
+    /// holds for five seconds. For engines from [`KNOWS_ALONE`] on.
+    Alone { sources: Vec<SourceId> },
+}
+
+/// The first version of the engine that understands [`ToEngine::Alone`].
+pub const KNOWS_ALONE: (u32, u32) = (0, 18);
+
+/// A source of a strip.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SourceId {
+    pub strip: String,
+    pub source: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -76,6 +90,15 @@ mod tests {
                 who: "x".into(),
             },
             r#"{"type":"hello","proto":1,"who":"x"}"#,
+        );
+        there_and_back(
+            &ToEngine::Alone {
+                sources: vec![SourceId {
+                    strip: "voice".into(),
+                    source: "cable".into(),
+                }],
+            },
+            r#"{"type":"alone","sources":[{"strip":"voice","source":"cable"}]}"#,
         );
         there_and_back(
             &ask(Command::Fader {

@@ -7,8 +7,8 @@ use std::time::Duration;
 
 use iem_engine_proto::{MediaHeader, read_frame, write_frame, write_media};
 use sx_proto::{
-    ChainStatus, Command, DanteStatus, Desk, Fader, FromEngine, Health, PROTO, Sending, SourceView,
-    State, Status, StripState, StripView, SubmasterState, ToEngine, Values,
+    ChainStatus, Command, DanteStatus, Desk, Fader, FromEngine, Health, PROTO, Sending, SourceId,
+    SourceView, State, Status, StripState, StripView, SubmasterState, ToEngine, Values,
 };
 
 pub const TOTAL_MS: f64 = 500.0;
@@ -88,6 +88,9 @@ pub struct Now {
     /// How often somebody wanted to hear it who could not.
     pub refused: usize,
     asked: Vec<(String, Command)>,
+    pub version: String,
+    /// Which sources somebody speaks into alone, as it was told each time.
+    pub alone: Vec<Vec<SourceId>>,
     stream: Option<TcpStream>,
 }
 
@@ -194,6 +197,8 @@ impl Engine {
                 heard_out: 0,
                 refused: 0,
                 asked: Vec::new(),
+                version: "7.7.7".into(),
+                alone: Vec::new(),
                 stream: None,
             })),
         };
@@ -320,7 +325,7 @@ impl Engine {
             for message in [
                 FromEngine::Hello {
                     proto: now.proto,
-                    version: "7.7.7".into(),
+                    version: now.version.clone(),
                     run: "run".into(),
                 },
                 FromEngine::Desk(now.desk.clone()),
@@ -331,8 +336,13 @@ impl Engine {
             }
         }
         while read_frame(&mut reader, &mut body).is_ok() {
-            let Ok(ToEngine::Do { id, by, command }) = serde_json::from_slice(&body) else {
-                panic!("not a command");
+            let (id, by, command) = match serde_json::from_slice(&body) {
+                Ok(ToEngine::Do { id, by, command }) => (id, by, command),
+                Ok(ToEngine::Alone { sources }) => {
+                    self.lock().alone.push(sources);
+                    continue;
+                }
+                _ => panic!("not a command"),
             };
             let mut now = self.lock();
             now.asked.push((by, command.clone()));

@@ -195,6 +195,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "astack-rider"
+version = "0.13.0"
+source = "git+https://github.com/zbynekdrlik/astack?tag=v0.13.0#72f24e549af788c74b0f024957dec7b18f2b5fed"
+dependencies = [
+ "astack-core",
+ "serde",
+]
+
+[[package]]
 name = "astack-spectrum"
 version = "0.13.0"
 source = "git+https://github.com/zbynekdrlik/astack?tag=v0.13.0#72f24e549af788c74b0f024957dec7b18f2b5fed"
@@ -1430,8 +1439,8 @@ checksum = "3f9eec918d3f24069decb9af1554cad7c880e2da24a9afd88aca000531ab82c1"
 
 [[package]]
 name = "fohmixer-proto"
-version = "2.3.0"
-source = "git+https://github.com/zbynekdrlik/fohmixer?tag=v2.3.0#416cc148dff3fbcdd2aecfce93ecdb6dbf74aaee"
+version = "2.8.1"
+source = "git+https://github.com/zbynekdrlik/fohmixer?tag=v2.8.1#0619bc8faaf21c4ff068c06b5d0158fe6b9c253d"
 dependencies = [
  "serde",
  "serde_json",
@@ -1991,6 +2000,7 @@ dependencies = [
  "pin-project-lite",
  "smallvec",
  "tokio",
+ "want",
 ]
 
 [[package]]
@@ -4309,7 +4319,7 @@ checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 
 [[package]]
 name = "sx-conformance"
-version = "0.17.1"
+version = "0.18.0"
 dependencies = [
  "fohmixer-proto",
  "serde_json",
@@ -4321,7 +4331,7 @@ dependencies = [
 
 [[package]]
 name = "sx-dante"
-version = "0.17.1"
+version = "0.18.0"
 dependencies = [
  "assert_no_alloc",
  "chrono",
@@ -4346,7 +4356,7 @@ dependencies = [
 
 [[package]]
 name = "sx-engine"
-version = "0.17.1"
+version = "0.18.0"
 dependencies = [
  "assert_no_alloc",
  "astack-core",
@@ -4369,7 +4379,7 @@ dependencies = [
 
 [[package]]
 name = "sx-host"
-version = "0.17.1"
+version = "0.18.0"
 dependencies = [
  "assert_no_alloc",
  "astack-core",
@@ -4387,7 +4397,7 @@ dependencies = [
 
 [[package]]
 name = "sx-log"
-version = "0.17.1"
+version = "0.18.0"
 dependencies = [
  "tempfile",
  "tracing",
@@ -4397,7 +4407,7 @@ dependencies = [
 
 [[package]]
 name = "sx-mixer"
-version = "0.17.1"
+version = "0.18.0"
 dependencies = [
  "astack-core",
  "astack-dynamics",
@@ -4430,7 +4440,7 @@ dependencies = [
 
 [[package]]
 name = "sx-proto"
-version = "0.17.1"
+version = "0.18.0"
 dependencies = [
  "astack-core",
  "astack-dynamics",
@@ -4441,14 +4451,19 @@ dependencies = [
 
 [[package]]
 name = "sx-server"
-version = "0.17.1"
+version = "0.18.0"
 dependencies = [
+ "astack-core",
+ "astack-rider",
  "axum",
  "clap",
  "dstack",
  "dstack-endpoint",
  "fohmixer-proto",
  "futures-util",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
  "iem-engine-proto",
  "mime_guess",
  "rust-embed",
@@ -4472,7 +4487,7 @@ dependencies = [
 
 [[package]]
 name = "sx-testplug"
-version = "0.17.1"
+version = "0.18.0"
 dependencies = [
  "vst3",
  "windows 0.62.2",
@@ -4480,7 +4495,7 @@ dependencies = [
 
 [[package]]
 name = "sx-tray"
-version = "0.17.1"
+version = "0.18.0"
 dependencies = [
  "clap",
  "serde",
@@ -4493,7 +4508,7 @@ dependencies = [
 
 [[package]]
 name = "sx-ui"
-version = "0.17.1"
+version = "0.18.0"
 dependencies = [
  "console_error_panic_hook",
  "fohmixer-proto",
@@ -4513,7 +4528,7 @@ dependencies = [
 
 [[package]]
 name = "sx-window"
-version = "0.17.1"
+version = "0.18.0"
 dependencies = [
  "jpeg-decoder",
  "jpeg-encoder",
@@ -5024,6 +5039,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "try-lock"
+version = "0.2.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e421abadd41a4225275504ea4d6566923418b7f05506fbc9c0fe86ba7396114b"
+
+[[package]]
 name = "tungstenite"
 version = "0.29.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5231,6 +5252,15 @@ dependencies = [
  "libc",
  "same-file",
  "windows-sys 0.101.0",
+]
+
+[[package]]
+name = "want"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ec4cdd0dd910afe868b7ef477227d8d538b46b3075031afee8a9f2acb0a2ed0b"
+dependencies = [
+ "try-lock",
 ]
 
 [[package]]

@@ -9,19 +9,22 @@ use fohmixer_proto::layout::{Control, LayoutResponse};
 use fohmixer_proto::roles::MBC_INSTANCE;
 use serde_json::{Value, json};
 
-use crate::http::{Socket, ask};
+use crate::http::{Socket, ask, log_in};
 use crate::{fohmixer, free_port, until};
 
 const PIN: &str = "1357";
 /// What both hubs know of each other: 32 bytes, of no meaning.
 const LINK: &str = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=";
 const TOKEN: &str = "an-invented-token-for-the-proof-0123456789";
+/// With it a hub says what goes on.
+pub const HALL_TOKEN: &str = "an-invented-token-for-the-hall-0123456789";
 
 pub struct Hub {
     process: Child,
     _data: tempfile::TempDir,
-    port: u16,
-    token: String,
+    pub port: u16,
+    /// The login of its engineer.
+    cookie: String,
 }
 
 impl Drop for Hub {
@@ -58,8 +61,13 @@ impl Hub {
     /// The one in the hall.
     pub fn in_the_hall(link: u16) -> Self {
         let rest = format!(
-            "[lufs]\nport = 0\n[[instances]]\nname = \"{MBC_INSTANCE}\"\n\
-             link = \"ws://127.0.0.1:{link}\"\n"
+            "[lufs]\nport = {}\n[[instances]]\nname = \"{MBC_INSTANCE}\"\n\
+             link = \"ws://127.0.0.1:{link}\"\n\
+             [happening]\nsongs = \"{MBC_INSTANCE}\"\n\
+             speech = [{{ instance = \"{MBC_INSTANCE}\", label = \"HAND 1\" }}, \
+             {{ instance = \"{MBC_INSTANCE}\", label = \"HAND 2\" }}]\n\
+             music = [{{ instance = \"{MBC_INSTANCE}\", label = \"BAND\" }}]\n",
+            free_port()
         );
         Self::start(&rest)
     }
@@ -79,6 +87,7 @@ impl Hub {
         tell(at, ["pin", "set-engineer"], PIN);
         tell(at, ["link", "set-secret"], LINK);
         tell(at, ["automation", "set-token"], TOKEN);
+        tell(at, ["happening", "set-token"], HALL_TOKEN);
         let process = Command::new(fohmixer().join("fohmixer-hub"))
             .env("FOHMIXER_DATA", at)
             .stdin(Stdio::null())
@@ -88,27 +97,26 @@ impl Hub {
             process,
             _data: data,
             port,
-            token: String::new(),
+            cookie: String::new(),
         };
-        let pin = json!({ "pin": PIN }).to_string();
-        let (_, _, body) = until("the hub", || {
-            ask(port, "POST /api/auth", &[], &pin).filter(|(code, ..)| *code == 200)
-        });
-        let body: Value = serde_json::from_str(&body).unwrap();
-        hub.token = body["token"].as_str().unwrap().into();
+        hub.cookie = log_in(port, PIN);
         hub
     }
 
-    fn get(&self, path: &str, token: &str) -> Option<String> {
-        let bearer = format!("Authorization: Bearer {token}");
-        let answer = ask(self.port, &format!("GET {path}"), &[bearer], "");
+    /// What it answers to who brings `header`.
+    fn get(&self, path: &str, header: String) -> Option<String> {
+        let answer = ask(self.port, &format!("GET {path}"), &[header], "");
         answer
             .filter(|(code, ..)| *code == 200)
             .map(|(.., body)| body)
     }
 
+    fn engineer(&self) -> String {
+        format!("Cookie: {}", self.cookie)
+    }
+
     pub fn status(&self) -> HubStatus {
-        let body = self.get("/api/status", &self.token).unwrap();
+        let body = self.get("/api/status", self.engineer()).unwrap();
         serde_json::from_str(&body).unwrap()
     }
 
@@ -126,7 +134,7 @@ impl Hub {
 
     /// The names under the faders, from left to right.
     pub fn labels(&self) -> Vec<String> {
-        let Some(body) = self.get("/api/layout", &self.token) else {
+        let Some(body) = self.get("/api/layout", self.engineer()) else {
             return Vec::new();
         };
         let served: LayoutResponse = serde_json::from_str(&body).unwrap();
@@ -140,13 +148,14 @@ impl Hub {
 
     /// What camera-box reads: whether only the first hand is open.
     pub fn proof(&self) -> Value {
-        let body = self.get("/api/mbc/stream-proof", TOKEN).unwrap();
+        let bearer = format!("Authorization: Bearer {TOKEN}");
+        let body = self.get("/api/mbc/stream-proof", bearer).unwrap();
         serde_json::from_str(&body).unwrap()
     }
 
     pub fn page(&self) -> Page {
-        let path = format!("/ws?token={}&proto=2", self.token);
-        let socket = Socket::open(self.port, &path, &[]).unwrap();
+        let cookie = [("cookie", self.cookie.as_str())];
+        let socket = Socket::open(self.port, "/ws?proto=2", &cookie).unwrap();
         Page { socket, written: 0 }
     }
 }
@@ -197,18 +206,30 @@ impl Page {
     }
 
     /// Moves a control, as a finger does that then lets go; it is done when
-    /// the hub says so.
+    /// the hub says so. For about a second after smixer came the hub reads where
+    /// the strips are, and takes nothing.
     pub fn set(&mut self, target: &str, property: &str, value: &Value) {
+        until("the hub takes it", || {
+            let Some(why) = self.write(target, property, value) else {
+                return Some(());
+            };
+            assert!(why.ends_with("tracks are being read"), "{target}: {why}");
+            None
+        });
+    }
+
+    /// Why the hub does not write it, if so.
+    fn write(&mut self, target: &str, property: &str, value: &Value) -> Option<String> {
         self.written += 1;
         let written = self.written;
         self.socket.say(&json!({
             "type": "set", "instance": MBC_INSTANCE, "target": target, "prop": property,
             "value": value, "seq": written, "t": 0.0, "final": true,
         }));
-        let ack = self.wait("the hub has written it", |message| match message {
+        let ack = self.wait("the hub answers", |message| match message {
             ServerMsg::Ack { items } => items.into_iter().find(|item| item.seq == written),
             _ => None,
         });
-        assert_eq!(ack.error, None, "{target}");
+        ack.error
     }
 }
