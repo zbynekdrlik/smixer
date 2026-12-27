@@ -31,7 +31,7 @@ use wstack_listen::send::{Beat, Line, newest, within};
 use wstack_login::{Door, Login};
 
 use crate::engine::Engine;
-use crate::live::Service;
+use crate::live::{self, Faders, Service};
 use crate::phones::{Heard, Phones};
 use crate::pin::{self, WHOSE};
 use crate::rig::Rig;
@@ -79,6 +79,8 @@ pub enum StartError {
 #[derive(Clone)]
 struct Shared {
     engine: Arc<Engine>,
+    /// Without them every change is the engine's.
+    faders: Option<Faders>,
     windows: Arc<Windows>,
     phones: Arc<Phones>,
     door: Door,
@@ -108,7 +110,8 @@ impl Server {
         if login.pins().names().map_err(StartError::Logins)?.is_empty() {
             tracing::warn!("there is no PIN: nobody can log in until `smixer-server pin` sets one");
         }
-        let engine = Engine::new();
+        let mix = site.fohmixer.as_ref().map(live::Section::mix);
+        let engine = Engine::new(mix.unwrap_or_default());
         // Without a name the rig's map goes by the address.
         let machine = machine::this_machine(section.machine.as_deref()).unwrap_or_else(|error| {
             tracing::warn!(error, "the rig is not told which computer this is");
@@ -127,15 +130,6 @@ impl Server {
             runtime: tokio::runtime::Handle::current(),
         };
         let door = Door::new(Arc::new(login), "smixer", |_| vec![WHOSE.into()]);
-        let shared = Shared {
-            engine: Arc::clone(&engine),
-            windows: Arc::new(Windows::new(Arc::clone(&engine))),
-            phones: Phones::new(Arc::clone(&engine), section.engine_port),
-            door: door.clone(),
-            rig: contract::router(info, token, Arc::new(service)),
-        };
-        let port = section.port;
-        let taken = |source| StartError::Port { port, source };
         // First what the page does not show: once the page is there, all is.
         let fohmixer = match site.fohmixer {
             Some(section) => {
@@ -145,6 +139,16 @@ impl Server {
             }
             None => None,
         };
+        let shared = Shared {
+            engine: Arc::clone(&engine),
+            faders: fohmixer.as_ref().map(Service::faders),
+            windows: Arc::new(Windows::new(Arc::clone(&engine))),
+            phones: Phones::new(Arc::clone(&engine), section.engine_port),
+            door: door.clone(),
+            rig: contract::router(info, token, Arc::new(service)),
+        };
+        let port = section.port;
+        let taken = |source| StartError::Port { port, source };
         let listener = TcpListener::bind(("0.0.0.0", port)).await.map_err(taken)?;
         let address = listener.local_addr().map_err(taken)?;
         let router = Router::new()
@@ -580,7 +584,10 @@ async fn talk(socket: WebSocket, shared: Shared, headers: HeaderMap, who: String
                 }
             };
             // In the order in which they came; the answers when they are there.
-            let begun = engine.begin(&who, ask.command).await;
+            let begun = match &shared.faders {
+                Some(faders) => faders.begin(&who, ask.command).await,
+                None => engine.begin(&who, ask.command).await,
+            };
             let answers = answers.clone();
             tokio::spawn(async move {
                 let result = match begun {

@@ -6,7 +6,8 @@
 //! fohmixer notices the change: a set with a track for every fader ([`set`]),
 //! what it says at a moment ([`moment`]), the commands ([`commands`]), the
 //! connection ([`talk`]), and the loudness ([`loudness`]). As long as Live mixes
-//! too, both have the same faders ([`follow`]).
+//! too, both have the same faders ([`follow`]), and while Live is the one the
+//! stream comes from, a page of smixer moves those of Live.
 //!
 //! It is there only while the mixer plays. A hub that comes earlier is turned
 //! away, as it is while Live does not run, and tries again.
@@ -34,7 +35,7 @@ use axum::serve::ListenerExt as _;
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 
-use crate::engine::Engine;
+use crate::engine::{Engine, Pending};
 use crate::lock;
 use moment::{Moment, Written};
 use set::Set;
@@ -53,6 +54,7 @@ struct Live {
     /// The set, and the desk of the engine it was made for.
     set: Mutex<Option<(sx_proto::Desk, Arc<Set>)>>,
     written: Mutex<Written>,
+    follows: follow::Follows,
     /// Says when it ends, to every connection.
     end: watch::Sender<()>,
 }
@@ -87,6 +89,25 @@ impl Live {
     }
 }
 
+/// The faders for the page: Live's, as long as those are the ones that count.
+#[derive(Clone)]
+pub(crate) struct Faders(Arc<Live>);
+
+impl Faders {
+    /// Hands a change that a page asks for to whom it concerns, in the order in
+    /// which they come.
+    pub async fn begin(&self, by: &str, command: sx_proto::Command) -> Result<Pending, String> {
+        let live = &self.0;
+        // The engine goes with Live then, as with whatever is done there.
+        if !live.is_asked()
+            && let Some(given) = live.follows.give(by, &command)
+        {
+            return Ok(given);
+        }
+        live.engine.begin(by, command).await
+    }
+}
+
 /// The place where fohmixer's hub finds the mixer.
 pub(crate) struct Service {
     listener: TcpListener,
@@ -100,6 +121,7 @@ impl Service {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, section.port)).await?;
         tracing::info!(port = section.port, "listening for fohmixer");
         let live = Live {
+            follows: follow::Follows::of(&section),
             engine,
             section,
             set: Mutex::default(),
@@ -110,6 +132,11 @@ impl Service {
             listener,
             live: Arc::new(live),
         })
+    }
+
+    /// The faders as a page moves them.
+    pub fn faders(&self) -> Faders {
+        Faders(Arc::clone(&self.live))
     }
 
     /// Serves until `end` is done.

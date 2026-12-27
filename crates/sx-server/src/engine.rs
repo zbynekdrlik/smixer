@@ -9,8 +9,8 @@ use std::time::{Duration, Instant};
 use axum::extract::ws::Utf8Bytes;
 use iem_engine_proto::{FrameError, MAX_FRAME, negotiate, write_frame};
 use sx_proto::{
-    Command, Desk, EngineView, FromEngine, History, PROTO, ServerView, State, Status, ToEngine,
-    ToPage, Values,
+    Command, Desk, EngineView, Fader, FromEngine, History, LiveView, PROTO, ServerView, State,
+    Status, ToEngine, ToPage, Values,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
@@ -66,7 +66,8 @@ impl News {
     }
 }
 
-type Answer = oneshot::Sender<Result<(), String>>;
+/// Where the answer to a change goes: done, or why not.
+pub type Answer = oneshot::Sender<Result<(), String>>;
 
 struct Asked {
     by: String,
@@ -87,11 +88,13 @@ pub struct Engine {
 }
 
 impl Engine {
-    pub fn new() -> Arc<Self> {
+    /// `mix`: the faders a service is run with.
+    pub fn new(mix: Vec<Fader>) -> Arc<Self> {
         let told = Told {
             server: ServerView {
                 version: env!("CARGO_PKG_VERSION").into(),
-                engine: None,
+                mix,
+                ..ServerView::default()
             },
             ..Told::default()
         };
@@ -158,15 +161,52 @@ impl Engine {
             answer,
         };
         asks.send(asked).await.map_err(|_| gone())?;
-        Ok(Pending { answered, patience })
+        Ok(Pending {
+            answered,
+            patience,
+            whose: "the engine",
+        })
     }
 
     fn tell(&self, message: ToPage) {
-        let Some(news) = News::new(message) else {
+        if let Some(news) = News::new(message) {
+            self.hand_on(&mut lock(&self.told), news);
+        }
+    }
+
+    /// Says what the faders are while the engine does not mix, and cannot say it.
+    pub fn stand_in(&self, set: impl FnOnce(&mut State)) {
+        let mut told = lock(&self.told);
+        let Some(old) = told.state.as_ref().filter(|_| !*self.mixes.borrow()) else {
             return;
         };
-        let mut more = None;
+        let mut state = old.clone();
+        set(&mut state);
+        if *old != state
+            && let Some(news) = News::new(ToPage::State(state))
+        {
+            self.hand_on(&mut told, news);
+        }
+    }
+
+    /// Ableton Live is there beside the engine, or leads now, or is gone.
+    pub fn tell_live(&self, live: Option<LiveView>) {
+        self.tell_server(|server| server.live = live);
+    }
+
+    fn tell_server(&self, set: impl FnOnce(&mut ServerView)) {
         let mut told = lock(&self.told);
+        let mut server = told.server.clone();
+        set(&mut server);
+        if told.server != server
+            && let Some(news) = News::new(ToPage::Server(server))
+        {
+            self.hand_on(&mut told, news);
+        }
+    }
+
+    fn hand_on(&self, told: &mut Told, news: News) {
+        let mut more = None;
         match &*news.message {
             ToPage::Server(server) => told.server = server.clone(),
             ToPage::Desk(desk) => told.desk = Some(desk.clone()),
@@ -227,10 +267,7 @@ impl Engine {
             told.status = None;
             told.values = None;
         }
-        self.tell(ToPage::Server(ServerView {
-            version: env!("CARGO_PKG_VERSION").into(),
-            engine,
-        }));
+        self.tell_server(|server| server.engine = engine);
     }
 
     /// Keeps the connection to the engine on `port`. `start` is the command
@@ -343,10 +380,11 @@ impl Engine {
     }
 }
 
-/// A change that was handed to the engine.
+/// A change that was handed to the engine, or to Live.
 pub struct Pending {
     answered: oneshot::Receiver<Result<(), String>>,
     patience: Duration,
+    whose: &'static str,
 }
 
 /// How long the answer may take.
@@ -361,11 +399,20 @@ fn patience(command: &Command) -> Duration {
 }
 
 impl Pending {
+    /// A change that Ableton Live was given instead.
+    pub fn of_live(answered: oneshot::Receiver<Result<(), String>>) -> Self {
+        Self {
+            answered,
+            patience: ANSWER,
+            whose: "Ableton Live",
+        }
+    }
+
     pub async fn wait(self) -> Result<(), String> {
         match timeout(self.patience, self.answered).await {
             Ok(Ok(result)) => result,
-            Ok(Err(_)) => Err("the engine ended before it answered".into()),
-            Err(_) => Err("the engine did not answer".into()),
+            Ok(Err(_)) => Err(format!("{} ended before it answered", self.whose)),
+            Err(_) => Err(format!("{} did not answer", self.whose)),
         }
     }
 }

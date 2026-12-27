@@ -4,14 +4,15 @@
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 
 use serde_json::{Value, json};
-use sx_proto::{Command, Fader};
+use sx_proto::{Command, Fader, LiveView, ServerView, State, ToPage};
 use tokio_tungstenite::tungstenite::protocol::WebSocket;
 use tokio_tungstenite::tungstenite::{Message, accept};
 
 use super::{Hub, begin, desk};
 use crate::engine::Engine;
-use crate::http::get;
-use crate::{BOUND, free_port, until};
+use crate::http::{get, log_in};
+use crate::page::Page;
+use crate::{BOUND, PIN, free_port, until};
 
 /// Live's control script, as far as somebody who listens needs it. The test
 /// says what it answers.
@@ -19,7 +20,8 @@ struct Script {
     listener: TcpListener,
 }
 
-struct Listener(WebSocket<TcpStream>);
+/// The connection, and the name of what it was given last.
+struct Listener(WebSocket<TcpStream>, Value);
 
 impl Script {
     fn start() -> (Self, u16) {
@@ -34,7 +36,7 @@ impl Script {
         let (stream, _) = until("somebody comes", || self.listener.accept().ok());
         stream.set_nonblocking(false).unwrap();
         stream.set_read_timeout(Some(BOUND)).unwrap();
-        let mut listener = Listener(accept(stream).unwrap());
+        let mut listener = Listener(accept(stream).unwrap(), Value::Null);
         listener.say(&json!({
             "event": "connect",
             "data": { "instance": "mbc", "set_name": "smixer", "live_version": version, "proto": 1 },
@@ -89,6 +91,7 @@ impl Listener {
                 break serde_json::from_str::<Value>(&text).unwrap();
             }
         };
+        self.1 = message["uuid"].clone();
         let given = message["commands"].as_array().unwrap().iter().map(|it| {
             assert_eq!(it["name"], "set_prop");
             let text = |value: &Value| value.as_str().unwrap().to_owned();
@@ -111,7 +114,7 @@ impl Listener {
         });
         let done = vec![json!({ "ok": true, "data": null }); given.len()];
         self.tell(&items.collect());
-        self.say(&json!({ "event": "result", "uuid": "lead", "data": done }));
+        self.say(&json!({ "event": "result", "uuid": self.1, "data": done }));
     }
 
     /// The same, when it has to be exactly this.
@@ -451,4 +454,151 @@ fn a_live_that_takes_nothing_is_looked_for_again() {
         }
     });
     script.greet("12.2.5");
+}
+
+/// A page that is logged in.
+fn page(server: &crate::Server) -> Page {
+    let cookie = log_in(server.address, PIN).cookie();
+    Page::open(server.address, &[("cookie", &cookie)]).unwrap()
+}
+
+impl Page {
+    /// Waits until the server says that Live is so.
+    fn hears_of(&mut self, live: Option<LiveView>) -> ServerView {
+        self.wait(|message| match message {
+            ToPage::Server(server) if server.live == live => Some(server),
+            _ => None,
+        })
+    }
+
+    /// Waits for a state of which this is true.
+    fn sees(&mut self, is: impl Fn(&State) -> bool) {
+        self.wait(|message| match message {
+            ToPage::State(state) if is(&state) => Some(()),
+            _ => None,
+        });
+    }
+}
+
+const LEADS: Option<LiveView> = Some(LiveView { leads: true });
+const FOLLOWS: Option<LiveView> = Some(LiveView { leads: false });
+
+#[test]
+fn a_page_moves_the_faders_of_live_while_live_leads() {
+    let (script, port) = Script::start();
+    let (engine, server, hubs) = begin(&format!("follow = {port}"));
+    is(&server, "on");
+    let mut page = page(&server);
+    let told = page.hears_of(None);
+    // The hands have no marker, and so no strip in fohmixer.
+    assert_eq!(told.mix, [hand()]);
+    let mut live = script.greet("12.2.5");
+    live.answer(&stands(0.85, 0.0, false));
+    let mut done = vec![fader(0.0), pan(0.0), mute(false)];
+    asked(&engine, &done);
+    page.hears_of(LEADS);
+
+    page.ask(1, fader(-10.0));
+    live.takes(&[(HAND_VOLUME, "value", json!(0.6))]);
+    assert_eq!(page.answer(1), None);
+    page.ask(2, pan(0.5));
+    page.ask(3, mute(true));
+    live.takes(&[(HAND_PAN, "value", json!(0.5))]);
+    live.takes(&[(HAND, "mute", json!(true))]);
+    assert_eq!((page.answer(2), page.answer(3)), (None, None));
+    // The engine went with it, and heard nothing of the page itself.
+    done.extend([pan(0.5), mute(true)]);
+    until("the engine is asked", || {
+        (asked_by_live(&engine).len() > done.len()).then_some(())
+    });
+    let mut by_live = asked_by_live(&engine);
+    let Command::Fader { db, .. } = by_live.remove(3) else {
+        panic!("no fader: {by_live:?}");
+    };
+    assert!((db + 10.0).abs() < 0.01, "{db}");
+    assert_eq!(by_live, done);
+    assert!(engine.asked().iter().all(|(by, _)| by == "Live"));
+
+    // What it does not take, the page is told.
+    page.ask(4, mute(false));
+    assert_eq!(live.given().len(), 1);
+    let no = json!({ "ok": false, "error": "live error", "errorType": "RuntimeError" });
+    live.say(&json!({ "event": "result", "uuid": live.1, "data": [no] }));
+    assert_eq!(page.answer(4).as_deref(), Some("live error"));
+
+    // What Live does not have is the engine's alone, as is what is no fader.
+    let hands = Command::Mute {
+        of: Fader::Submaster("hands".into()),
+        muted: true,
+    };
+    page.ask(5, hands.clone());
+    assert_eq!(page.answer(5), None);
+    let last = engine.asked().pop().unwrap();
+    assert!(last.0.starts_with("page") && last.1 == hands, "{last:?}");
+
+    // So is everything while a hub is here, and Live is given it.
+    let (_hub, _) = Hub::there(hubs);
+    page.hears_of(FOLLOWS);
+    page.ask(6, mute(false));
+    assert_eq!(page.answer(6), None);
+    assert_eq!(engine.asked().pop().unwrap().1, mute(false));
+    live.takes(&[(HAND, "mute", json!(false))]);
+
+    drop(live);
+    page.hears_of(None);
+}
+
+#[test]
+fn a_page_works_with_live_when_the_engine_is_gone() {
+    let (script, port) = Script::start();
+    let (engine, server, _) = begin(&format!("follow = {port}"));
+    is(&server, "on");
+    let mut live = script.greet("12.2.5");
+    live.answer(&stands(0.85, 0.0, false));
+    asked(&engine, &[fader(0.0), pan(0.0), mute(false)]);
+    let mut page = page(&server);
+    page.hears_of(LEADS);
+    engine.end();
+    page.wait(|message| match message {
+        ToPage::Server(server) => server.engine.is_none().then_some(()),
+        _ => None,
+    });
+
+    page.ask(1, mute(true));
+    live.takes(&[(HAND, "mute", json!(true))]);
+    page.sees(|state| state.strips["hand-1"].muted);
+    // What is done in Live itself is seen too.
+    live.tell(&json!([
+        { "key": format!("{HAND_VOLUME}.value"), "value": 0.6 },
+        { "key": format!("{HAND_PAN}.value"), "value": -0.5 },
+    ]));
+    page.sees(|state| {
+        let strip = &state.strips["hand-1"];
+        strip.muted && strip.fader_db == -10.0 && strip.pan == -0.5
+    });
+    // There is nobody for the rest.
+    page.ask(2, Command::MeasureAgain);
+    assert!(page.answer(2).is_some());
+}
+
+#[test]
+fn a_page_whose_live_takes_nothing_hears_of_it() {
+    let (script, port) = Script::start();
+    let (engine, server, _) = begin(&format!("follow = {port}"));
+    is(&server, "on");
+    let mut live = script.greet("12.2.5");
+    live.answer(&stands(0.85, 0.0, false));
+    asked(&engine, &[fader(0.0), pan(0.0), mute(false)]);
+    let mut page = page(&server);
+    page.hears_of(LEADS);
+    page.ask(1, mute(true));
+    assert_eq!(live.given().len(), 1);
+    std::thread::spawn(move || {
+        let beat = json!({ "event": "heartbeat", "data": { "main_tick_age_ms": 9_999.0 } });
+        while live.0.send(Message::text(beat.to_string())).is_ok() {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    });
+    let why = page.answer(1).unwrap();
+    assert!(why.contains("Ableton Live"), "{why}");
 }

@@ -188,7 +188,7 @@ const NOT_LOUD: sx_proto::Loud = sx_proto::Loud {
 /// Where a fader stands at `db`. From -18 dB up its way is a straight one, so
 /// there the place is exact and 0 dB is where Live has it; below, fohmixer
 /// looks for the place in steps.
-fn place(db: f64) -> f64 {
+pub(super) fn place(db: f64) -> f64 {
     if db >= -18.0 {
         ((db + 34.0) / 40.0).min(1.0)
     } else {

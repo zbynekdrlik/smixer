@@ -5,32 +5,39 @@
 //! fohmixer's hub: it asks for the volume, the mute and the pan of every track
 //! that the site file names, and is told each change of them. Whoever has the
 //! hub leads. As long as the hub is at Live, the engine does what is done
-//! there, and in Live nothing is changed. While it is here, Live is given what
-//! is done here.
+//! there, and in Live nothing is changed but what a page of smixer asks of a
+//! fader: it goes to Live, and from there to the engine, so that the page is of
+//! use also when the engine is gone and the stream comes from Live. While the
+//! hub is here, Live is given what is done here.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::net::Ipv4Addr;
+use std::sync::Mutex;
 use std::time::Duration;
 
 use fohmixer_proto::path::escape_name;
 use futures_util::{SinkExt as _, StreamExt as _};
 use serde_json::{Value, json};
-use sx_proto::Fader;
+use sx_proto::{Command, Fader, LiveView, State};
 use tokio::net::TcpStream;
+use tokio::sync::{mpsc, oneshot};
 use tokio::time::{Instant, MissedTickBehavior, interval, timeout, timeout_at};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::{WebSocketStream, client_async};
 
 use super::Live;
-use super::moment::change;
+use super::moment::{change, place};
 use super::set::Is;
-use super::site::Track;
+use super::site::{Section, Track};
+use crate::engine::{Answer, Pending};
 use crate::lock;
 
 /// Who moves a fader, in the engine's log.
 const WHO: &str = "Live";
 /// How long until it is tried again.
 const AGAIN: Duration = Duration::from_secs(1);
+/// What a page asks of Live goes under this name.
+const PAGE: &str = "page";
 /// The script says something ten times a second.
 const SILENT: Duration = Duration::from_secs(5);
 /// How often Live is given what is new, at most.
@@ -61,6 +68,17 @@ struct Followed {
     target: String,
 }
 
+impl Followed {
+    /// The command that has it say `value`.
+    fn set(&self, value: &Value) -> Value {
+        json!({
+            "target": self.target,
+            "name": "set_prop",
+            "args": { "prop": self.property, "value": value },
+        })
+    }
+}
+
 fn followed(tracks: &[Track]) -> Vec<Followed> {
     let mut all = Vec::new();
     for track in tracks {
@@ -86,19 +104,107 @@ fn followed(tracks: &[Track]) -> Vec<Followed> {
     all
 }
 
+/// What a page asks of a fader, as Live takes it.
+fn wanted(command: &Command) -> Option<(Is, Value)> {
+    Some(match command {
+        Command::Fader { of, db } => (Is::Volume(Some(of.clone())), place(*db).into()),
+        Command::Mute { of, muted } => (Is::Mute(of.clone()), (*muted).into()),
+        Command::Pan { strip, pan } => (Is::Pan(Some(strip.clone())), (*pan).into()),
+        _ => return None,
+    })
+}
+
+/// Has `state` say what a command does.
+fn set(state: &mut State, command: &Command) {
+    let (of, db, mute) = match command {
+        Command::Fader { of, db } => (of, Some(*db), None),
+        Command::Mute { of, muted } => (of, None, Some(*muted)),
+        Command::Pan { strip, pan } => {
+            if let Some(strip) = state.strips.get_mut(strip) {
+                strip.pan = *pan;
+            }
+            return;
+        }
+        _ => return,
+    };
+    let fader = match of {
+        Fader::Strip(id) => {
+            let strip = state.strips.get_mut(id);
+            strip.map(|strip| (&mut strip.fader_db, &mut strip.muted))
+        }
+        Fader::Submaster(id) => {
+            let submaster = state.submasters.get_mut(id);
+            submaster.map(|submaster| (&mut submaster.fader_db, &mut submaster.muted))
+        }
+    };
+    if let Some((fader_db, muted)) = fader {
+        *fader_db = db.unwrap_or(*fader_db);
+        *muted = mute.unwrap_or(*muted);
+    }
+}
+
+/// What Live is to do because of a page.
+struct Given {
+    by: String,
+    nth: usize,
+    value: Value,
+    answer: Answer,
+}
+
+/// The connection to Live, for whoever has something for it.
+struct There {
+    give: mpsc::UnboundedSender<Given>,
+    /// Which of the followed Live has.
+    has: Vec<bool>,
+}
+
+/// What is followed, and Live while it is there.
+pub(super) struct Follows {
+    all: Vec<Followed>,
+    there: Mutex<Option<There>>,
+}
+
+impl Follows {
+    pub fn of(section: &Section) -> Self {
+        Self {
+            all: followed(&section.tracks),
+            there: Mutex::default(),
+        }
+    }
+
+    /// Gives Live what is asked; nothing when it is not there, or not the one
+    /// whom it concerns.
+    pub fn give(&self, by: &str, command: &Command) -> Option<Pending> {
+        let (is, value) = wanted(command)?;
+        let nth = self.all.iter().position(|it| it.is == is)?;
+        let there = lock(&self.there);
+        let there = there.as_ref().filter(|there| there.has[nth])?;
+        let (answer, answered) = oneshot::channel();
+        let given = Given {
+            by: by.to_owned(),
+            nth,
+            value,
+            answer,
+        };
+        there.give.send(given).ok()?;
+        Some(Pending::of_live(answered))
+    }
+}
+
 /// Goes with Live, or has Live go with smixer, for ever; for ever nothing when
 /// the site file does not ask for it.
 pub(super) async fn follow(live: &Live) {
     let Some(port) = live.section.follow else {
         return std::future::pending().await;
     };
-    let followed = followed(&live.section.tracks);
     let mut last = String::new();
     loop {
-        let ended = match listen(live, &followed, port).await {
+        let ended = match listen(live, port).await {
             Ok(never) => match never {},
             Err(ended) => ended.to_string(),
         };
+        *lock(&live.follows.there) = None;
+        live.engine.tell_live(None);
         if ended != last {
             tracing::warn!(port, why = ended, "Live is not followed");
             last = ended;
@@ -122,11 +228,8 @@ async fn next(script: &mut Script, heard: &mut Instant) -> Result<Value, Ended> 
 }
 
 /// Follows or leads until the connection ends.
-async fn listen(
-    live: &Live,
-    followed: &[Followed],
-    port: u16,
-) -> Result<std::convert::Infallible, Ended> {
+async fn listen(live: &Live, port: u16) -> Result<std::convert::Infallible, Ended> {
+    let followed = &live.follows.all;
     let to = (Ipv4Addr::LOCALHOST, port);
     let stream = TcpStream::connect(to).await;
     let stream = stream.map_err(tokio_tungstenite::tungstenite::Error::Io)?;
@@ -174,6 +277,9 @@ async fn listen(
         theirs,
         given: None,
     };
+    let (give, mut given) = mpsc::unbounded_channel::<Given>();
+    let has = faders.theirs.iter().map(|value| !value.is_null()).collect();
+    *lock(&live.follows.there) = Some(There { give, has });
     let mut mixes = live.engine.mixes();
     // Only once the engine has done what Live said.
     let mut mixing = *mixes.borrow_and_update();
@@ -185,6 +291,8 @@ async fn listen(
     pace.set_missed_tick_behavior(MissedTickBehavior::Delay);
     // Since when Live owes an answer to what it was given.
     let mut owes: Option<Instant> = None;
+    // The same for what pages asked, the oldest first.
+    let mut asked = VecDeque::<(Instant, Answer)>::new();
     loop {
         tokio::select! {
             // Before anything is written, what was heard counts.
@@ -192,9 +300,15 @@ async fn listen(
             message = next(&mut script, &mut heard) => {
                 let message = message?;
                 if message["event"] == "result" {
-                    owes = None;
-                    for why in refused(&message["data"]) {
+                    let refused = refused(&message["data"]);
+                    for why in &refused {
                         tracing::error!(why, "Live does not take a fader of smixer");
+                    }
+                    if message["uuid"] != PAGE {
+                        owes = None;
+                    } else if let Some((_, answer)) = asked.pop_front() {
+                        // The page may be gone.
+                        let _ = answer.send(refused.first().map_or(Ok(()), |why| Err((*why).into())));
                     }
                 }
                 if message["event"] != "values" {
@@ -218,7 +332,26 @@ async fn listen(
                     faders.tell_all().await;
                 }
             }
+            Some(Given { by, nth, value, answer }) = given.recv() => {
+                if live.is_asked() {
+                    // Since it was asked the hub came here, and Live goes with us.
+                    let _ = answer.send(Err("smixer leads again just now: once more".into()));
+                    continue;
+                }
+                let it = &followed[nth];
+                tracing::info!(by, target = it.target, %value, "a page moves a fader of Live");
+                let ask = json!({ "uuid": PAGE, "commands": [it.set(&value)] }).to_string();
+                asked.push_back((Instant::now(), answer));
+                let sent = timeout(SILENT, script.send(Message::text(ask))).await;
+                sent.map_err(|_| Ended::Silent)??;
+            }
             _ = pace.tick() => {
+                let leads = !live.is_asked();
+                live.engine.tell_live(Some(LiveView { leads }));
+                live.engine.stand_in(|state| faders.show(state));
+                if asked.front().is_some_and(|(since, _)| since.elapsed() >= SILENT) {
+                    return Err(Ended::Silent);
+                }
                 if let Some(since) = owes {
                     if since.elapsed() >= SILENT {
                         return Err(Ended::Silent);
@@ -264,6 +397,16 @@ impl Faders<'_> {
         let given = self.given.as_ref().map(|given| &given[nth]);
         if counts_here(given, self.live.is_asked(), value) {
             self.tell(nth).await;
+        }
+    }
+
+    /// Has `state` say what Live says: what the faders are as long as nobody
+    /// else can tell.
+    fn show(&self, state: &mut State) {
+        for (it, value) in self.followed.iter().zip(&self.theirs) {
+            if let Ok(change) = change(it.property, &it.is, value) {
+                set(state, &change.command);
+            }
         }
     }
 
@@ -322,11 +465,7 @@ impl Faders<'_> {
         for (it, given) in self.followed.iter().zip(given) {
             let ours = moment.read(&set, &written, &it.is);
             if is_another(given, &ours) {
-                news.push(json!({
-                    "target": it.target,
-                    "name": "set_prop",
-                    "args": { "prop": it.property, "value": ours },
-                }));
+                news.push(it.set(&ours));
                 *given = ours;
             }
         }

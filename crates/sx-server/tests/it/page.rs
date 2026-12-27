@@ -16,14 +16,14 @@ use crate::engine::Engine;
 use crate::http::{ask, get, log_in};
 use crate::{BOUND, PIN, Server, free_port, set_pin, until};
 
-struct Page {
+pub struct Page {
     socket: WebSocket<TcpStream>,
 }
 
 impl Page {
     /// Opens the socket with the given headers; the HTTP code when it is
     /// refused.
-    fn open(to: SocketAddr, headers: &[(&'static str, &str)]) -> Result<Self, u16> {
+    pub fn open(to: SocketAddr, headers: &[(&'static str, &str)]) -> Result<Self, u16> {
         Self::open_at(to, "/ws", headers)
     }
 
@@ -53,11 +53,11 @@ impl Page {
         }
     }
 
-    fn wait<T>(&mut self, mut pick: impl FnMut(ToPage) -> Option<T>) -> T {
+    pub fn wait<T>(&mut self, mut pick: impl FnMut(ToPage) -> Option<T>) -> T {
         until("a message", || pick(self.next()))
     }
 
-    fn ask(&mut self, id: u64, command: Command) {
+    pub fn ask(&mut self, id: u64, command: Command) {
         let text = serde_json::to_string(&Ask { id, command }).unwrap();
         self.socket.send(Message::text(text)).unwrap();
     }
@@ -70,7 +70,7 @@ impl Page {
         assert!(!timed_out, "it is not left");
     }
 
-    fn answer(&mut self, to: u64) -> Option<String> {
+    pub fn answer(&mut self, to: u64) -> Option<String> {
         self.wait(|message| match message {
             ToPage::Done { id, error } if id == to => Some(error),
             _ => None,
