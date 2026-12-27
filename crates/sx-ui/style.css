@@ -75,7 +75,7 @@ p { color: var(--soft); }
 .sum .ws-key { width: 100%; margin-top: 8px; }
 
 .sheet { flex: none; display: flex; align-items: stretch; gap: 8px; padding: 8px; background: var(--bar); border-top: 3px solid var(--c); border-radius: 12px; overflow-x: auto; }
-.sheet h2 { align-self: center; margin: 0 6px; font: 700 20px/1.05 var(--display); white-space: nowrap; } .sheet .st { flex: 1 0 104px; max-width: 220px; } .sheet .st + .st { margin-left: 0; }
+.sheet h2 { flex: none; align-self: center; margin: 0 6px; font: 700 20px/1.05 var(--display); white-space: nowrap; } .sheet .st { flex: 1 0 104px; max-width: 220px; } .sheet .st + .st { margin-left: 0; }
 
 /* The map */
 .map { --who: 96px; --strong: 250px; display: grid; grid-template-columns: var(--who) var(--strong) minmax(0, 1fr) 122px; grid-template-rows: 40px minmax(0, 1fr) 24px; background: var(--bar); border-radius: 12px; overflow: hidden; }
