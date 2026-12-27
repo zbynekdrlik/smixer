@@ -207,7 +207,7 @@ impl Link {
 
     /// Asks for a change.
     pub fn ask(self, command: Command) {
-        self.ask_then(command, || {});
+        self.ask_in_move(command, || {});
     }
 
     /// Asks for a change that concerns all that is set, once every value that is
@@ -216,28 +216,22 @@ impl Link {
         self.after_moves(move || self.ask(command));
     }
 
-    /// Asks for the next value of a move; `then` hears that it was answered, and
-    /// may ask for the one after it.
-    pub fn ask_in_move(self, command: Command, then: impl FnOnce() + 'static) {
-        self.moves.update_value(Moves::begin);
-        self.ask_then(command, move || {
-            then();
-            self.go_on(self.moves.try_update_value(Moves::end));
-        });
-    }
-
     fn after_moves(self, next: impl FnOnce() + 'static) {
-        let next: Next = Box::new(next);
-        self.go_on(self.moves.try_update_value(|moves| moves.after(next)));
+        self.moves.update_value(|moves| moves.after(Box::new(next)));
+        self.go_on();
     }
 
-    fn go_on(self, ready: Option<Vec<Next>>) {
-        ready.into_iter().flatten().for_each(|next| next());
+    /// One after the other: each may begin a move of its own.
+    fn go_on(self) {
+        while let Some(next) = self.moves.try_update_value(Moves::ready).flatten() {
+            next();
+        }
     }
 
-    /// Asks for a change; `then` hears that it was made, or refused. What came of
-    /// it is in [`state`](Self::state) by then.
-    fn ask_then(self, command: Command, then: impl FnOnce() + 'static) {
+    /// Asks for a change, which may be the next value of a move; `then` hears
+    /// that it was made, or refused, and may ask for the one after it. What came
+    /// of it is in [`state`](Self::state) by then.
+    pub fn ask_in_move(self, command: Command, then: impl FnOnce() + 'static) {
         let back = self.desk.with_untracked(|desk| {
             self.state.with_untracked(|state| {
                 self.status
@@ -245,7 +239,7 @@ impl Link {
             })
         });
         let set = command.clone();
-        self.send(command, move |done| {
+        self.send_as_move(command, move |done| {
             if let Some(back) = back.filter(|_| done) {
                 self.undo
                     .update(|undo| undo.did(Change { set, back }, now()));
@@ -268,11 +262,21 @@ impl Link {
             if !is_left {
                 return self.refused.set(Some(words::NOT_UNDONE.into()));
             }
-            self.send(change.back.clone(), move |done| {
+            self.send_as_move(change.back.clone(), move |done| {
                 if !done {
                     self.undo.update(|undo| undo.keep(change));
                 }
             });
+        });
+    }
+
+    /// What waits for the moves waits for the answer to this one too.
+    fn send_as_move(self, command: Command, then: impl FnOnce(bool) + 'static) {
+        self.moves.update_value(Moves::begin);
+        self.send(command, move |done| {
+            then(done);
+            self.moves.update_value(Moves::end);
+            self.go_on();
         });
     }
 
