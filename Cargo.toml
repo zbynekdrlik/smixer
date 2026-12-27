@@ -21,6 +21,7 @@ dstack-audio-io = { git = "https://github.com/zbynekdrlik/dstack", tag = "v1.1.2
 dstack-resample = { git = "https://github.com/zbynekdrlik/dstack", tag = "v1.1.2" }
 iem-engine-proto = { git = "https://github.com/zbynekdrlik/iemmixer", tag = "v3.3.12" }
 # What is done to the sound, all of astack from one tag.
+astack-align = { git = "https://github.com/zbynekdrlik/astack", tag = "v0.13.0" }
 astack-core = { git = "https://github.com/zbynekdrlik/astack", tag = "v0.13.0" }
 astack-delay = { git = "https://github.com/zbynekdrlik/astack", tag = "v0.13.0" }
 astack-dynamics = { git = "https://github.com/zbynekdrlik/astack", tag = "v0.13.0" }

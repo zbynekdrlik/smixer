@@ -351,8 +351,8 @@ impl Control {
 
     fn places(&self, [first, second]: [&SourceId; 2]) -> Result<[(usize, usize); 2], ChangeError> {
         let place = |of: &SourceId| {
-            let (strip, nth, _) = self.source(&of.strip, &of.source)?;
-            Ok((strip, nth))
+            let found = self.source(&of.strip, &of.source);
+            found.map(|(strip, nth, _)| (strip, nth))
         };
         Ok([place(first)?, place(second)?])
     }

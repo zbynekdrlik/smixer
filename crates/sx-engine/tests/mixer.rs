@@ -1093,7 +1093,7 @@ fn two_sources_are_handed_over_as_they_come_in() {
     let (voice, radio, band) = (
         of("voice", "cable"),
         of("voice", "radio"),
-        of("band", "mix"),
+        of("band", "band"),
     );
     // Neither the trim nor the mute nor the delay is in it, and the two sides
     // of a source are one.
@@ -1121,9 +1121,7 @@ fn two_sources_are_handed_over_as_they_come_in() {
             frames.extend(more);
         }
     }
-    let wanted: Vec<_> = (from..rig.at)
-        .map(|at| [step(at) as f32, 0.375])
-        .collect();
+    let wanted: Vec<_> = (from..rig.at).map(|at| [step(at) as f32, 0.375]).collect();
     assert!(frames == wanted, "{} and {}", frames.len(), wanted.len());
 
     // The next one has a number of its own, whatever was still on the way.
@@ -1132,7 +1130,9 @@ fn two_sources_are_handed_over_as_they_come_in() {
     assert_ne!(next, number);
     rig.run(rig.at + 128, &sound);
     let both = compared(&mut pair);
-    let ends = both.iter().map(|(number, it)| (*number, it.last().unwrap()[1]));
+    let ends = both
+        .iter()
+        .map(|(number, it)| (*number, it.last().unwrap()[1]));
     assert_eq!(ends.collect::<Vec<_>>(), [(0, 0.375), (next, 0.125)]);
 
     // Nobody takes it for longer than it holds: it says that something is
@@ -1140,7 +1140,8 @@ fn two_sources_are_handed_over_as_they_come_in() {
     rig.run(rig.at + 2 * u64::from(RATE) + 9_600, &sound);
     let held = compared(&mut pair);
     assert_eq!(held.len(), 1);
-    assert!(rig.stream()[0] > 0.0);
+    let (last, _) = *rig.sounds().last().unwrap();
+    assert!(last + 1_000 > rig.at, "the stream goes on");
     rig.run(rig.at + 128, &sound);
     let after = compared(&mut pair);
     assert_eq!((after.len(), after[0].0), (1, next));

@@ -102,6 +102,13 @@ pub enum Fader {
     Submaster(String),
 }
 
+/// A source of a strip.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SourceId {
+    pub strip: String,
+    pub source: String,
+}
+
 /// Where inserts sit.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]

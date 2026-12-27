@@ -26,10 +26,11 @@ pub use astack_dynamics::{CompressorSettings, GateSettings};
 pub use astack_eq::settings::{BandSettings, EqualiserSettings, Shape};
 pub use command::Command;
 pub use desk::{
-    Desk, Fader, InsertId, InsertView, Place, PluginId, SourceView, StripView, SubmasterView,
+    Desk, Fader, InsertId, InsertView, Place, PluginId, SourceId, SourceView, StripView,
+    SubmasterView,
 };
 pub use device::DeviceSettings;
-pub use message::{FromEngine, KNOWS_ALONE, PROTO, SourceId, ToEngine};
+pub use message::{FromEngine, KNOWS_ALONE, PROTO, ToEngine};
 pub use page::{
     Ask, EngineView, HEARD_S, HISTORY_S, Heard, History, LiveView, PIN_DIGITS, ServerView, ToPage,
 };
@@ -38,9 +39,9 @@ pub use state::{
     SPILL_LU, SourceState, State, StripState, SubmasterState, TRIM_DB,
 };
 pub use status::{
-    ChainState, ChainStatus, Change, DanteStatus, DeviceState, Health, LISTEN_OUTPUTS, LessonState,
-    LessonStatus, NO_SOUND, PluginStatus, Receiving, STREAM_OUTPUTS, Sending, Status, TuningStatus,
-    WindowView,
+    ChainState, ChainStatus, Change, DanteStatus, DeviceState, Health, LISTEN_OUTPUTS, LagStatus,
+    LessonState, LessonStatus, NO_SOUND, PluginStatus, Receiving, STREAM_OUTPUTS, Sending, Status,
+    TuningStatus, WindowView,
 };
 pub use tuning::Tuning;
 pub use unheard::Unheard;

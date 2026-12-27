@@ -93,6 +93,8 @@ pub fn back(
         | Command::UseSaved
         | Command::Learn { .. }
         | Command::EndLearning { .. }
+        | Command::FindLag { .. }
+        | Command::EndLag
         | Command::Window { .. }
         | Command::Power { .. }
         | Command::End => return None,

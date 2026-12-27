@@ -20,6 +20,7 @@ use sx_proto::{
 use crate::hand::{Hand, Wanted};
 use crate::health::Judge;
 use crate::keep::{Compared, Keep};
+use crate::lag::Lag;
 use crate::learn::{Act, Input, Learning, Wish};
 use crate::moves;
 use crate::phones::Phones;
@@ -180,6 +181,7 @@ pub struct Mixer {
     phones: Phones,
     together: Option<Together>,
     school: Option<School>,
+    lag: Option<Lag>,
     /// Counts what was done together, so that a late answer is known.
     rounds: u64,
     /// What AUTO did for the tuning of now, while the saved one is heard.
@@ -236,6 +238,7 @@ impl Mixer {
             phones,
             together: None,
             school: None,
+            lag: None,
             rounds: 0,
             auto: None,
             turning: None,
@@ -533,6 +536,21 @@ impl Mixer {
             Command::MeasureAgain => {
                 running.loudness.begin_again();
                 return Ok(true);
+            }
+            Command::FindLag { of, after } => {
+                let number = running
+                    .control
+                    .compare(Some([&after, &of]))
+                    .map_err(|error| error.to_string())?;
+                self.lag = Some(Lag::new(number, of, after, Instant::now()));
+                self.tell_status(Instant::now());
+                return Ok(true);
+            }
+            Command::EndLag => {
+                let ended = running.control.compare(None);
+                self.lag = None;
+                self.tell_status(Instant::now());
+                return ended.map(|_| true).map_err(|error| error.to_string());
             }
             Command::Plugins { insert, on } => {
                 let at = running.control.turn();
@@ -1213,6 +1231,7 @@ impl Mixer {
             self.send(&FromEngine::Values(values));
         }
         self.finish();
+        self.go_on_comparing(now);
         if round.is_multiple_of(STATUS) {
             self.tell_status(now);
         }
@@ -1221,11 +1240,31 @@ impl Mixer {
         }
     }
 
+    /// Takes what is known of the two sources that are compared, and ends that
+    /// after its time.
+    fn go_on_comparing(&mut self, now: Instant) {
+        let Phase::On(running) = &mut self.phase else {
+            self.lag = None;
+            return;
+        };
+        let Some(lag) = self.lag.as_mut().filter(|lag| !lag.told.is_over) else {
+            return;
+        };
+        let found = running.found(lag.number, &lag.told.of, &lag.told.after);
+        lag.hear(found, now);
+        if lag.told.is_over
+            && let Err(error) = running.control.compare(None)
+        {
+            tracing::error!(%error, "the comparison does not end");
+        }
+    }
+
     fn status(&mut self, now: Instant) -> Status {
         let mut status = Status {
             power: self.keep.saved.power,
             uptime_s: self.begun.elapsed().as_secs(),
             tuning: Some(self.tuning()),
+            lag: self.lag.as_ref().map(|lag| Box::new(lag.told.clone())),
             ..Status::default()
         };
         let mut added_db = Vec::new();

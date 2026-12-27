@@ -15,6 +15,7 @@ use sx_proto::{AUTO_DB, InsertId, SourceId};
 use crate::alike::Alike;
 use crate::hand::{self, Hand};
 use crate::health::Cut;
+use crate::lag::{Compares, Found};
 use crate::phones::{Hearing, Phones};
 use crate::site::SiteFile;
 use crate::turns::Turns;
@@ -60,6 +61,7 @@ pub struct Running {
     added_db: Vec<f64>,
     /// The headphones for whoever listens away from this computer.
     _hearing: Option<Hearing>,
+    compares: Option<Compares>,
     network: Option<NetworkTime>,
 }
 
@@ -128,6 +130,7 @@ impl Running {
         let (engine, mut control, loudness) = build(&site.mixer, state, on, &mut maker)?;
         let device = sx_dante::start(&site.dante, engine)?;
         let hearing = control.take_ears().and_then(|ears| phones.start(ears));
+        let compares = control.take_pair().and_then(Compares::start);
         let turns = site.mixer.inserts().map(|(id, _)| {
             let chain = chains.iter().position(|chain| chain.id == id);
             chain.map(|chain| (chain, Turns::default()))
@@ -143,6 +146,7 @@ impl Running {
             device,
             chains,
             _hearing: hearing,
+            compares,
             network: None,
         })
     }
@@ -170,6 +174,19 @@ impl Running {
                 tracing::error!(strip, source, "the mixer has no such microphone");
             }
             self.alone = sources;
+        }
+    }
+
+    /// What the comparison `number` found: how much later `of` hears what
+    /// `after` does, where they come from. What the network adds to the way of
+    /// one of them is not in it.
+    pub fn found(&self, number: u32, of: &SourceId, after: &SourceId) -> Found {
+        let compares = self.compares.as_ref();
+        let found = compares.map(|it| it.found(number)).unwrap_or_default();
+        let longer_ms = self.control.longer_ms([after, of]).unwrap_or_default();
+        Found {
+            later_ms: found.later_ms.map(|ms| ms - longer_ms),
+            ..found
         }
     }
 

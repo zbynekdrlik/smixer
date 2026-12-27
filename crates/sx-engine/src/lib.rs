@@ -15,8 +15,8 @@
 
 mod auto;
 mod control;
-mod device;
 mod couple;
+mod device;
 mod ears;
 mod engine;
 mod loudness;
