@@ -214,6 +214,8 @@ impl Comparison {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sx_dante::{Block, Process};
+    use sx_engine::{Control, Engine, Site, State, Surroundings, build};
 
     /// Noise that is the same at the same place, as loud as a voice.
     fn noise(at: i64) -> f32 {
@@ -249,6 +251,89 @@ mod tests {
             let wanted = frames as f64 / 96.0;
             assert!((later - wanted).abs() < 0.03, "{later}, not {wanted}");
         }
+    }
+
+    /// A mixer of two sources, the voice's and the hall's.
+    fn mixer() -> (Engine, Control) {
+        let labels = ["voice", "hall"].map(String::from);
+        let strips = labels.each_ref().map(|id| {
+            format!(
+                "[[strip]]\nid = \"{id}\"\nname = \"{id}\"\nsubmaster = \"all\"\n\
+                 [[strip.source]]\nid = \"cable\"\nname = \"Cable\"\nchannels = [\"{id}\"]\n"
+            )
+        });
+        let site = "rate = 96000\ntotal_ms = 500.0\n[[submaster]]\nid = \"all\"\nname = \"All\"\n";
+        let site: Site = toml::from_str(&(site.to_owned() + &strips.concat())).unwrap();
+        let on = Surroundings {
+            inputs: &labels,
+            block: 960,
+            receive: 0,
+            send: 0,
+        };
+        let built = build(&site, &State::default(), on, &mut |_, _| unreachable!());
+        let (engine, control, _loudness) = built.unwrap();
+        (engine, control)
+    }
+
+    #[test]
+    fn it_is_told_when_nobody_compares_any_more() {
+        let (_engine, mut control) = mixer();
+        let compares = Compares::start(control.take_pair().unwrap()).unwrap();
+        assert!(compares.goes_on());
+        compares.end.store(true, Ordering::Relaxed);
+        let begun = Instant::now();
+        while compares.goes_on() {
+            assert!(begun.elapsed() < Duration::from_secs(10));
+            std::thread::sleep(LOOK);
+        }
+    }
+
+    #[test]
+    fn the_thread_finds_it_out_for_the_comparison_it_belongs_to_and_ends() {
+        let (mut engine, mut control) = mixer();
+        let compares = Compares::start(control.take_pair().unwrap()).unwrap();
+        let ended = Arc::downgrade(&compares.found);
+        let [voice, hall] = ["voice", "hall"].map(|strip| SourceId {
+            strip: strip.into(),
+            source: "cable".into(),
+        });
+
+        let mut at = 0_i64;
+        let mut hear = |number: u32| {
+            let begun = Instant::now();
+            loop {
+                let found = compares.found(number);
+                if found.later_ms.is_some() {
+                    return found;
+                }
+                assert!(begun.elapsed() < Duration::from_secs(60), "{found:?}");
+                // A fifth of a second at once, ten times as fast as it sounds.
+                for _ in 0..20 {
+                    let frames = at..at + 960;
+                    let first = frames.clone().map(|at| f64::from(noise(at)));
+                    let second = frames.map(|at| f64::from(noise(at - 518)));
+                    let coming: Vec<_> = first.chain(second).collect();
+                    let mut leaving = vec![0.0; 2 * 960];
+                    let mut block = Block::new(960, &coming, &mut leaving);
+                    engine.process(&mut block);
+                    at += 960;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        };
+        let number = control.compare(Some([&voice, &hall])).unwrap();
+        let found = hear(number);
+        assert!((found.later_ms.unwrap() - 518.0 / 96.0).abs() < 0.03);
+        assert!(found.seconds >= 15, "{found:?}");
+        // The other way round it is another comparison, which begins with nothing.
+        let next = control.compare(Some([&hall, &voice])).unwrap();
+        assert_eq!(compares.found(next), Found::default());
+        let found = hear(next);
+        assert!((found.later_ms.unwrap() + 518.0 / 96.0).abs() < 0.03);
+        assert_eq!(compares.found(number), Found::default());
+
+        drop(compares);
+        assert_eq!(ended.strong_count(), 0, "the thread is gone");
     }
 
     #[test]

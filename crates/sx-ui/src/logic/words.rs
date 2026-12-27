@@ -144,7 +144,7 @@ pub fn far_off(kind: HallKind, off_db: i32) -> String {
         HallKind::Music => ("Hudba", "kapele"),
     };
     let db = off_db.abs();
-    if off_db < 0 {
+    if off_db.is_negative() {
         format!("{what} je v streame už dlhšie príliš hlasná: uber asi {db} dB {who}.")
     } else {
         format!("{what} je v streame už dlhšie príliš tichá: pridaj asi {db} dB {who}.")
@@ -296,7 +296,7 @@ pub fn lag(told: &Compared) -> String {
     let comes = if by == "0.0" {
         format!("To isté sem prichádza naraz s {name}")
     } else {
-        let how = if found.later_ms < 0.0 {
+        let how = if found.later_ms.is_sign_negative() {
             "skôr"
         } else {
             "neskôr"
