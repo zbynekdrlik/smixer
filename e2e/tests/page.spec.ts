@@ -284,6 +284,29 @@ test('a sound that comes too strong is brought back to its point', async ({ page
   await expect(gain).toHaveAttribute('aria-valuetext', '0.0 dB');
 });
 
+test('a move is taken back as a whole, also when its end has not arrived yet', async ({ page }) => {
+  // As over a slow line: every answer is 300 ms late.
+  await page.routeWebSocket('**/ws', (socket) => {
+    const server = socket.connectToServer();
+    server.onMessage((message) => setTimeout(() => socket.send(message), 300));
+  });
+  await enter(page);
+  await open(page, 'HAND 2');
+  const gain = page.getByLabel('Input gain');
+  await expect(gain).toHaveAttribute('aria-valuetext', '0.0 dB');
+  const at = await gain.boundingBox();
+  if (!at) throw new Error('no fader');
+  await page.mouse.move(at.x + at.width / 2, at.y + at.height * 0.8);
+  await page.mouse.down();
+  await page.mouse.move(at.x + at.width / 2, at.y + at.height * 0.6, { steps: 12 });
+  await expect(gain).toHaveAttribute('aria-valuetext', /^[1-9]\d?\.\d dB$/);
+  await page.mouse.up();
+  const undo = page.getByRole('button', { name: 'UNDO' });
+  await undo.click();
+  await expect(gain).toHaveAttribute('aria-valuetext', '0.0 dB');
+  await expect(undo).toBeDisabled();
+});
+
 /** Remembers the tuning; another test may have done it before. */
 async function save(page: Page) {
   const key = page.getByRole('button', { name: 'SAVE', exact: true });

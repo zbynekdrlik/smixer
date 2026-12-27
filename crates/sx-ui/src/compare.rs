@@ -65,11 +65,11 @@ pub fn CompareKeys() -> impl IntoView {
     });
     // The first time there is nothing to lose.
     let over_old = Memo::new(move |_| !no_save.get() && now.with(|now| now.saved_at.is_some()));
-    let save = move || link.ask(Command::SaveTuning);
+    let save = move || link.ask_for_all(Command::SaveTuning);
     let saved = move || now.with(|now| now.is_saved);
     // While it is loaded, the key calls it off.
     let compare = move |_| {
-        link.ask(Command::Compare {
+        link.ask_for_all(Command::Compare {
             saved: !now.with_untracked(busy),
         });
     };
@@ -120,7 +120,7 @@ pub fn SavedLine() -> impl IntoView {
     let coming = Memo::new(move |_| now.with(|now| now.is_coming));
     let heard = Memo::new(move |_| now.with(|now| now.is_saved.then_some(now.saved_at).flatten()));
     let learned = Memo::new(move |_| now.with(|now| now.is_learned));
-    let back = move |_| link.ask(Command::Compare { saved: false });
+    let back = move |_| link.ask_for_all(Command::Compare { saved: false });
     move || {
         if coming.get() {
             let line = view! {
@@ -137,7 +137,7 @@ pub fn SavedLine() -> impl IntoView {
                 <button
                     class="ws-key"
                     title=words::USE
-                    on:click=move |_| link.ask(Command::UseSaved)
+                    on:click=move |_| link.ask_for_all(Command::UseSaved)
                 >
                     {if learned { "USE WHAT THEY LEARNED" } else { "USE THE SAVED ONE" }}
                 </button>
