@@ -132,11 +132,14 @@ fn a_window_that_windows_enlarges_is_whole_in_the_pictures() {
     }
     let menu = loop {
         let picture = pictures.recv_timeout(LONG).unwrap().unwrap();
-        if picture.corner == at(40, 0) {
+        // It opens before it is painted.
+        if picture.corner == at(40, 0) && colour(&picture, at(-20, 60)) == 'g' {
             break picture;
         }
     };
     assert_eq!((menu.width, menu.height), (360, 120));
-    assert_eq!(colour(&menu, at(-20, 60)), 'g');
-    assert_eq!(colour(&menu, at(23, 23)), 'b');
+    // Its three lines are 100 x 60 at -40, 30.
+    for (x, y, is) in [(-37, 33, 'g'), (56, 86, 'g'), (63, 80, 'w'), (100, 30, 'b')] {
+        assert_eq!(colour(&menu, at(x, y)), is, "{x}, {y}");
+    }
 }

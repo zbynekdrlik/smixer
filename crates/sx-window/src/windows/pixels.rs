@@ -45,9 +45,6 @@ use crate::{Area, Window, WindowError};
 /// the one being read, and the one Windows writes.
 const FRAMES: i32 = 3;
 
-/// By so many pixels a frame may be larger than Windows says the window is.
-const SLACK: u32 = 2;
-
 fn no_picture(what: &str) -> impl Fn(windows::core::Error) -> WindowError {
     move |error| WindowError::NoPicture(format!("{what}: {error}"))
 }
@@ -164,11 +161,14 @@ fn standing(window: Window) -> String {
         Ok(window) => window,
         Err(error) => return error.to_string(),
     };
-    let place = |area: Result<Area, WindowError>| match area {
-        Ok(area) => format!(
+    let place = |area: Area| {
+        format!(
             "{} x {} at {}, {}",
             area.width, area.height, area.left, area.top
-        ),
+        )
+    };
+    let whole = match bounds(window) {
+        Ok((told, really)) => format!("{} and on the screen {}", place(told), place(really)),
         Err(error) => error.to_string(),
     };
     let mut cloaked = 0_u32;
@@ -185,11 +185,9 @@ fn standing(window: Window) -> String {
             ),
         )
     };
-    let inside = client(window).ok_or(WindowError::Gone);
+    let inside = client(window).map_or_else(|| WindowError::Gone.to_string(), place);
     format!(
-        "is {}, its inside {}, visible: {is_visible}, cloaked: {}",
-        place(bounds(window)),
-        place(inside),
+        "is {whole}, its inside {inside}, visible: {is_visible}, cloaked: {}",
         asked.map_or_else(|error| error.to_string(), |()| cloaked.to_string())
     )
 }
@@ -281,7 +279,8 @@ impl Capture {
         Ok(capture)
     }
 
-    /// The part of the newest frame that shows `inside` of the window.
+    /// The part of the newest frame that shows `inside` of the window, as large
+    /// as its program counts it.
     fn newest(&self, window: HWND, inside: &Area) -> Result<Newest, WindowError> {
         let Some(frame) = lock(&self.waits).take() else {
             return Ok(Newest::None);
@@ -292,31 +291,22 @@ impl Capture {
             if size != self.size {
                 return Ok(Newest::OtherSize(size));
             }
-            let whole = bounds(window)?;
+            let (told, really) = bounds(window)?;
             let side = |length: i32| u32::try_from(length).unwrap_or(0);
             let (width, height) = (side(size.Width), side(size.Height));
-            if width.abs_diff(whole.width) > SLACK || height.abs_diff(whole.height) > SLACK {
+            let Some(part) = inside.in_frame(&told, &really, width, height) else {
                 // From before the window got its size; the next one is on its way.
                 return Ok(Newest::LeftOut(format!(
-                    "it was {width} x {height} of a window of {} x {}",
-                    whole.width, whole.height
-                )));
-            }
-            let frame_area = Area {
-                width,
-                height,
-                ..whole
-            };
-            let Some(part) = inside.in_picture_of(&frame_area) else {
-                return Ok(Newest::LeftOut(format!(
-                    "the inside {inside:?} is not in {frame_area:?}"
+                    "it was {width} x {height} of a window of {} x {}, on the screen {} x {}",
+                    told.width, told.height, really.width, really.height
                 )));
             };
             let surface = frame.Surface().map_err(&failed)?;
             let access: IDirect3DDxgiInterfaceAccess = surface.cast().map_err(&failed)?;
             // SAFETY: the surface of a frame of Direct3D 11 is such a texture.
             let texture: ID3D11Texture2D = unsafe { access.GetInterface() }.map_err(&failed)?;
-            self.read(&texture, &part).map(Newest::Raster)
+            let raster = self.read(&texture, &part)?;
+            Ok(Newest::Raster(raster.sized(inside.width, inside.height)))
         })();
         // Windows gets the room back in any case.
         let _ = frame.Close();
@@ -398,8 +388,9 @@ fn lock<T>(value: &Mutex<T>) -> MutexGuard<'_, T> {
     value.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// The visible part of the window with its frame: what Windows captures.
-fn bounds(window: HWND) -> Result<Area, WindowError> {
+/// The visible part of the window with its frame, which is what Windows captures:
+/// as the window's program is told, and as it really is on the screen.
+fn bounds(window: HWND) -> Result<(Area, Area), WindowError> {
     let whole = || {
         let mut whole = RECT::default();
         // SAFETY: Windows itself checks the handle, and fills the rectangle.
@@ -424,7 +415,8 @@ fn bounds(window: HWND) -> Result<Area, WindowError> {
         whole()?
     };
     // This one is in the screen's pixels, whoever asks.
-    Ok(area_of(visible).as_in(&real, &told))
+    let visible = area_of(visible);
+    Ok((visible.as_in(&real, &told), visible))
 }
 
 /// The graphics card, or Windows' own stand-in on a computer without one; and
