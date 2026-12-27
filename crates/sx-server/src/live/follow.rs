@@ -403,7 +403,9 @@ async fn listen(live: &Live, port: u16) -> Result<std::convert::Infallible, Ende
 
 /// The page may be gone.
 fn answer(to: Option<Answer>, done: Result<(), String>) {
-    let _ = to.map(|to| to.send(done));
+    if let Some(to) = to {
+        let _ = to.send(done);
+    }
 }
 
 /// Why Live did not take something. It is not tried again before the fader
@@ -444,7 +446,7 @@ impl Faders<'_> {
         }
         // While smixer leads, Live is not listened to; and what it is asked to
         // take is newer than what it tells before it has answered.
-        if self.given.is_none() && self.on_its_way(nth).is_none() {
+        if !self.live.follows.is_led() && self.on_its_way(nth).is_none() {
             self.tell(nth, value).await;
         }
     }

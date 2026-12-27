@@ -871,4 +871,8 @@ fn moves_of_two_faders_at_once_are_done_once_each() {
     });
     assert_eq!(last.len(), done.len() + 2);
     assert_eq!(last[done.len()], fader(0.0));
+    // It is not given back what it said itself.
+    std::thread::sleep(Duration::from_millis(300));
+    page.ask(3, mute(true));
+    live.takes(&[(HAND, "mute", json!(true))]);
 }
