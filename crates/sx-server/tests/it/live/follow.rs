@@ -975,3 +975,45 @@ fn live_is_handed_what_a_hub_did_while_it_was_away() {
     }
     asked(&engine, &[fader(-6.0), pan(0.0), mute(false)]);
 }
+
+#[test]
+fn a_server_that_starts_without_an_engine_knows_the_last_mix() {
+    let (script, port) = Script::start();
+    let (engine, mut server, _) = begin(&format!("follow = {port}"));
+    is(&server, "on");
+    engine.change(|now| now.state.strips.get_mut("hand-1").unwrap().fader_db = -7.5);
+    let file = server.data().join("last.json");
+    until("the mix is on the disk", || {
+        let kept = std::fs::read_to_string(&file).ok()?;
+        kept.contains("-7.5").then_some(())
+    });
+    engine.end();
+    server.again();
+    let mut page = page(&server);
+    let known = page.wait(|message| match message {
+        ToPage::Desk(desk) => Some(desk),
+        _ => None,
+    });
+    assert_eq!(known, desk());
+    page.sees(|state| state.strips["hand-1"].fader_db == -7.5);
+
+    // So the page has faders for Live.
+    let mut live = script.greet("12.2.5");
+    live.answer(&stands(0.85, 0.0, false));
+    page.sees(|state| state.strips["hand-1"].fader_db == 0.0);
+    page.ask(1, mute(true));
+    live.takes(&[(HAND, "mute", json!(true))]);
+    page.sees(|state| state.strips["hand-1"].muted);
+
+    // A file that is broken stops nothing.
+    std::fs::write(&file, "{ \"desk\": ").unwrap();
+    server.again();
+    let mut page = self::page(&server);
+    page.ask(1, mute(true));
+    let mut known = false;
+    page.wait(|message| {
+        known |= matches!(message, ToPage::Desk(_));
+        matches!(message, ToPage::Done { .. }).then_some(())
+    });
+    assert!(!known);
+}
