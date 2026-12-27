@@ -4,19 +4,20 @@
 use std::ffi::OsString;
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::Ordering;
+use std::time::Duration;
 
-use astack_core::{Choice, Insert};
-use plughost::{
-    BlockContext, Events, FallbackReason, RealtimeConfig, RealtimeEndpoint, RealtimeOutput,
-};
+use astack_core::Insert;
 
-use crate::chain::{Chain, HostError, Plugin, Sound};
+use crate::chain::{HostError, Plugin};
 use crate::cover::Cover;
 use crate::gain::Gain;
 use crate::gather::{Gather, Quantum, Single, is_sound, to_single};
-use crate::keeper::{self, Keeper};
+use crate::here::{self, Pace};
+use crate::keeper::Keeper;
+use crate::rack;
 use crate::room::Room;
+use crate::way::{Came, Shared, Way};
 
 /// Frames handed to the plug-ins at once, unless there is a reason for another
 /// number.
@@ -32,22 +33,8 @@ pub(crate) const fn added(quantum: usize) -> usize {
     (1 + AHEAD) * quantum
 }
 
-/// What the two halves tell each other, without a lock.
-pub(crate) struct Shared {
-    /// The plug-ins are wanted; off, the dry sound is heard.
-    pub(crate) on: Choice,
-    /// The plug-ins do not run, or are about to start again: what comes from
-    /// them does not belong to `latency`. Set before the start and taken back
-    /// when `latency` is that of the new start.
-    pub(crate) unsettled: AtomicBool,
-    /// The way through the whole chain, in frames.
-    pub(crate) latency: AtomicUsize,
-    /// Quanta heard without the plug-ins although they were wanted.
-    pub(crate) dry: AtomicU64,
-    /// How much stronger the sound comes out than it went in, in dB, as the bits
-    /// of the number; none in silence.
-    pub(crate) gain: AtomicU64,
-}
+/// How long a plug-in in a process of this one's may take for an answer.
+const PATIENCE: Duration = Duration::from_secs(10);
 
 /// Plug-ins in a row in a process of their own, in step with the sound: the half
 /// that the sound runs through. It never waits for them. Sound that is not
@@ -83,16 +70,35 @@ pub struct Setting {
     pub room: Room,
     /// Environment variables for it, besides those of this process.
     pub variables: Vec<(OsString, OsString)>,
+    /// Whose process it is.
+    pub home: Home,
+}
+
+/// Where the plug-ins of a chain are at home. The delay and what is heard are
+/// the same.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Home {
+    /// In a process of this program's, which has to be for the system the
+    /// plug-ins are made for.
+    #[default]
+    Here,
+    /// In a program that this command starts: `sx-rack` ([`run_rack`]) or, on
+    /// Linux with plug-ins made for Windows, Wine with `sx-rack.exe`. A rack
+    /// that ends is started again.
+    ///
+    /// [`run_rack`]: crate::run_rack
+    Rack(Vec<OsString>),
 }
 
 impl LiveChain {
     /// Starts a process with `plugins` in it, stereo. `application` is the
-    /// executable that calls [`run_if_helper`](crate::run_if_helper).
+    /// executable that calls [`run_if_helper`](crate::run_if_helper); a rack has
+    /// its own.
     ///
     /// # Errors
     ///
-    /// As [`Chain::open`](crate::Chain::open), and for plug-ins that delay the
-    /// sound by more than a second.
+    /// As [`Chain::open`](crate::Chain::open), for plug-ins that delay the
+    /// sound by more than a second, and when a rack does not start.
     ///
     /// # Panics
     ///
@@ -106,60 +112,36 @@ impl LiveChain {
             rate,
             quantum,
             turn: (place, of),
-            ref room,
-            ref variables,
+            ref home,
+            ..
         } = setting;
         let mut gather = Gather::new(quantum);
         gather.take_turn(place, of);
-        let sound = Sound {
-            rate,
-            block: quantum,
-            live: true,
+        let (way, keeper) = match home {
+            Home::Here => {
+                let (way, keeper) =
+                    here::open(application, plugins, setting, Pace::Live, PATIENCE)?;
+                (Way::Here(Box::new(way)), keeper)
+            }
+            Home::Rack(command) => {
+                let (way, keeper) = rack::open(command, plugins, setting)?;
+                (Way::Rack(way), keeper)
+            }
         };
-        let mut chain = Chain::start(
-            application,
-            plugins,
-            sound,
-            &keeper::timeouts(),
-            room,
-            variables,
-        )?;
-        let snapshot = chain.inner.snapshot()?.slots;
-        // The dry sound is ours, not plughost's `Fallback::Dry`: plughost plays
-        // the plug-ins as soon as they run again, when their own delays are
-        // still empty, and that is silence (#4).
-        let config = RealtimeConfig::new(quantum).with_latency(AHEAD);
-        let endpoint = chain.inner.realtime_endpoint(&config)?;
-        let latency = chain.inner.start_realtime()? as usize + quantum;
-        let longest = added(quantum) + rate as usize;
-        if latency > longest {
-            return Err(HostError::TooLong { frames: latency });
-        }
-        let shared = Arc::new(Shared {
-            on: Choice::default(),
-            unsettled: AtomicBool::new(false),
-            latency: AtomicUsize::new(latency),
-            dry: AtomicU64::new(0),
-            gain: AtomicU64::new(f64::NAN.to_bits()),
-        });
-        shared.on.set(true, 0);
         let player = Player {
-            endpoint,
-            shared: Arc::clone(&shared),
-            cover: Cover::new(longest),
+            way,
+            shared: Arc::clone(&keeper.shared),
+            cover: Cover::new(added(quantum) + rate as usize),
             gain: Gain::default(),
             rate: f64::from(rate),
             coming: [vec![0.0; quantum], vec![0.0; quantum]],
             played: [vec![0.0; quantum], vec![0.0; quantum]],
-            events: Events::new(),
-            produced: Events::for_block(),
-            latency,
+            latency: keeper.shared.latency.load(Ordering::Acquire),
             since: Since::Opened,
             missed: false,
             wanted: true,
             heard: 0,
         };
-        let keeper = Keeper::start(chain, snapshot, shared, longest)?;
         Ok((Self { gather, player }, keeper))
     }
 }
@@ -202,15 +184,13 @@ enum Since {
 
 /// What happens to one quantum.
 struct Player {
-    endpoint: RealtimeEndpoint,
+    way: Way,
     shared: Arc<Shared>,
     cover: Cover,
     gain: Gain,
     rate: f64,
     coming: Single,
     played: Single,
-    events: Events,
-    produced: Events,
     latency: usize,
     since: Since,
     /// The last quantum was not done in time.
@@ -226,26 +206,13 @@ impl Player {
     fn next(&mut self, coming: &Quantum, heard: &mut Quantum) {
         to_single(coming, &mut self.coming);
         let frames = heard[0].len();
-        let [left, right] = &mut self.played;
-        let outcome = self.endpoint.process_audio_f32(
-            &BlockContext::new(frames),
-            &[&self.coming[0], &self.coming[1]],
-            &mut [left, right],
-            &[],
-            &self.events,
-            &mut self.produced,
-        );
-        // Asked after the endpoint, which follows a new start by itself: the
-        // keeper raised `unsettled` before that start, so sound of it is never
-        // taken for sound of the old one.
-        let settled = !self.shared.unsettled.load(Ordering::Acquire);
+        let answer = self.way.next(&self.coming, &mut self.played);
         let mut moved = false;
-        if settled {
-            let latency = self.shared.latency.load(Ordering::Acquire);
-            moved = latency != self.latency;
-            self.latency = latency;
+        if answer.settled {
+            moved = answer.latency != self.latency;
+            self.latency = answer.latency;
         }
-        let there = self.there(&outcome, frames) && settled && !moved;
+        let there = self.there(answer.came, frames) && answer.settled && !moved;
         if let Some(wanted) = self.shared.on.due(self.heard) {
             self.wanted = wanted;
         }
@@ -260,13 +227,13 @@ impl Player {
     }
 
     /// Whether `played` holds sound of the plug-ins that can be heard.
-    fn there(&mut self, outcome: &Result<RealtimeOutput, plughost::Error>, frames: usize) -> bool {
+    fn there(&mut self, came: Came, frames: usize) -> bool {
         let own = self.latency.saturating_sub(added(frames));
         // plughost fades the quantum after a missed one in from its own
         // fallback, which is silence here.
         let faded = std::mem::take(&mut self.missed);
-        match outcome {
-            Ok(RealtimeOutput::Processed) => {
+        match came {
+            Came::Sound => {
                 let filled = match &mut self.since {
                     Since::Opened => {
                         self.since = Since::Always;
@@ -280,13 +247,9 @@ impl Player {
                 };
                 filled && !faded && is_sound(&self.played)
             }
-            Ok(RealtimeOutput::Fallback(FallbackReason::Priming))
-                if matches!(self.since, Since::Opened) =>
-            {
-                true
-            }
+            Came::NotYet if matches!(self.since, Since::Opened) => true,
             // The plug-ins get this quantum, only later than they should.
-            Ok(RealtimeOutput::Fallback(FallbackReason::Missed)) => {
+            Came::Late => {
                 self.missed = true;
                 match &mut self.since {
                     Since::Again(quanta) => *quanta += 1,
@@ -295,7 +258,7 @@ impl Player {
                 false
             }
             // They get nothing until they are started again.
-            _ => {
+            Came::NotYet | Came::Nothing => {
                 self.since = Since::Again(0);
                 false
             }

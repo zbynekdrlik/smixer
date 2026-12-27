@@ -17,18 +17,22 @@ astack-core.workspace = true
 astack-loudness.workspace = true
 clap = { version = "4.5", features = ["derive"] }
 hound = "3.5"
+getrandom = "0.4"
+memmap2 = "0.9"
 # Young and still 0.x: pinned exactly, and kept behind this crate's own types (#1).
 # The library and its helper must be the same version.
 plughost = { version = "=0.6.2", features = ["file"] }
 plughost-helper = "=0.6.2"
+postcard = { version = "1", features = ["use-std"] }
+serde = { version = "1", features = ["derive"] }
 # For sx-probe alone, as clap and hound are.
 sx-window = { path = "../sx-window" }
+tempfile = "3"
 thiserror = "2"
 
 [dev-dependencies]
 assert_no_alloc.workspace = true
 sx-testplug = { path = "../sx-testplug" }
-tempfile = "3"
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", features = [

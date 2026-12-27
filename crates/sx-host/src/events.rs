@@ -3,8 +3,10 @@
 use std::fmt;
 use std::time::Duration;
 
+use serde::{Deserialize, Serialize};
+
 /// What happened to a live chain.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Event {
     /// The process runs and gets the sound.
     Started { process: u32, latency: usize },
@@ -29,7 +31,7 @@ pub enum Event {
 }
 
 /// Why a chain has to do without its plug-ins.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Failure {
     /// The process ended by itself.
     Crashed,
@@ -81,7 +83,7 @@ impl fmt::Display for Event {
 
 /// A live chain in numbers. The counts begin when it was opened and go on when
 /// its process is started again.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Status {
     /// The process the plug-ins run in; `None` while there is none.
     pub process: Option<u32>,

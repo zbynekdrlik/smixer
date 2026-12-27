@@ -10,7 +10,7 @@ use sx_dante::{Device, NetworkTime};
 use sx_engine::{
     BuildError, Control, InsertSite, Loudness, PluginsSite, State, Surroundings, build,
 };
-use sx_host::{QUANTUM, Setting};
+use sx_host::{Home, QUANTUM, Setting};
 use sx_proto::{AUTO_DB, Desk, InsertId, SourceId, Status};
 
 use crate::alike::Alike;
@@ -86,6 +86,7 @@ fn chains_of(site: &SiteFile) -> Vec<(InsertId, &PluginsSite, Setting)> {
             turn: (place, of),
             room: site.computer.plugins.clone(),
             variables: Vec::new(),
+            home: Home::Here,
         };
         (id, plugins, setting)
     });
@@ -291,6 +292,7 @@ mod tests {
                 turn: (place, 2),
                 room: Room::new(Some(&[0, 5]), Some(Priority::BelowNormal)).unwrap(),
                 variables: Vec::new(),
+                home: Home::Here,
             };
             (InsertId { at, nth }, setting)
         };

@@ -9,24 +9,30 @@
 //! that it can be replaced (#1, design 5.3).
 //!
 //! An application that uses this crate calls [`run_if_helper`] first: the
-//! process of a chain is the application's own executable, started again.
+//! process of a chain is the application's own executable, started again. On
+//! another system than the plug-ins are made for they are at home in a program of
+//! their own, `sx-rack` ([`Home::Rack`]).
 
 mod chain;
 mod cover;
 mod events;
 mod gain;
 mod gather;
+mod here;
 mod keeper;
 mod live;
+mod rack;
 mod retries;
 mod room;
 mod state;
 mod steady;
+mod way;
 
 pub use chain::{Chain, HostError, Knob, Parameter, Plugin, Rendered, Sound};
 pub use events::{Event, Failure, Status};
 pub use keeper::Keeper;
-pub use live::{LiveChain, QUANTUM, Setting};
+pub use live::{Home, LiveChain, QUANTUM, Setting};
+pub use rack::run_rack;
 pub use room::{Priority, Room, RoomError};
 pub use state::{SavedState, StateError};
 pub use steady::SteadyChain;

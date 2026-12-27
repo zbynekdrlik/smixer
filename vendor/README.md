@@ -31,10 +31,12 @@ Its callback never waits, which is right for an audio callback. In `sx-rack`
 (#50) no audio callback calls it but a thread that hands on what the engine sent
 and has time until the engine looks for it. So there is a latency of 0 quanta,
 with which a callback plays its own output, and `RealtimeEndpoint::wait_while`,
-which says how long it may wait for that:
+which says how long it may wait for that. Without latency there are no callbacks
+that play nothing after a new start, so `RealtimeEndpoint::generation` tells of it:
 
-- `src/realtime/endpoint.rs`: the field `wait`, the function `wait_while`, and in
-  `serve` the loop between handing a quantum over and reading an output.
+- `src/realtime/endpoint.rs`: the field `wait`, the functions `wait_while` and
+  `generation`, and in `serve` the loop between handing a quantum over and reading
+  an output.
 - `src/chain/realtime.rs`: a latency of 0 is taken; it has five lanes, and its
   deadline is one quantum.
 - `src/realtime.rs`: the words about it.

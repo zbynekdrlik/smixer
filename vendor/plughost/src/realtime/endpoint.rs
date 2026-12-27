@@ -203,6 +203,13 @@ impl RealtimeEndpoint {
         self.wait = Some(Box::new(wait));
     }
 
+    /// The generation of the last callback, 0 before the first. A callback whose generation is
+    /// another than the one before began with plugins that had been reset; with a latency of 0
+    /// nothing else tells so.
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
     /// The ring, for a test to play the helper's part in it.
     #[cfg(test)]
     pub(super) fn ring(&mut self) -> &mut Ring {
