@@ -342,7 +342,7 @@ pub const NOTHING_LEARNED: &str = "Zatvorí túto správu. Vstupy už majú silu
 pub const LEARNS_NOW: &str = "Pluginy sa práve učia. SAVE a COMPARE pôjdu, keď skončia.";
 /// Of a plug-in without a switch for it.
 pub const LEARNS_INSIDE: &str = "Učí sa tlačidlom vo svojom okne.";
-/// Of one whose chain has one window at a time.
+/// Of one whose window an older engine opens only for work in it.
 pub const NO_PICTURE: &str = "Ťuknutím otvoríš jeho okno";
 /// What stands where the picture of a window will be.
 pub const PICTURE_COMES: &str = "Obrázok okna sa pripravuje…";

@@ -42,8 +42,8 @@ exclude_re = [
   "crates/sx-window/src/answers.rs.* replace serve ",
   "crates/sx-window/src/input.rs.* replace Hand::(act|let_go) ",
   "crates/sx-server/src/window.rs.* replace (Shown::(leaves|pace)|View::act|Windows::(close|leave)) ",
-  "crates/sx-server/src/window.rs.* (in|replace) Windows::(act|begin_work|show)\\b",
-  "crates/sx-server/src/web.rs.* (in|replace) (show|work)_window\\b",
+  "crates/sx-server/src/window.rs.* (in|replace) Windows::(act|begin_work|keep|show|small|take)\\b",
+  "crates/sx-server/src/web.rs.* (in|replace) (show_window|show_small|open_window|work_window)\\b",
   # Ten seconds to the nanosecond.
   "crates/sx-server/src/web.rs.* replace < with <= in Pulse::beat",
   "crates/sx-window/src/pictures.rs.* replace (<impl Drop for Pictures>::drop|Pictures::at_most) ",

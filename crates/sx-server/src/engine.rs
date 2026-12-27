@@ -178,6 +178,11 @@ impl Engine {
             || asked.any(|(_, it)| it.sound.input.momentary.is_some_and(|loud| loud >= SOUNDS))
     }
 
+    /// Has `read` look at it, where a copy would be too much.
+    pub fn look<T>(&self, read: impl FnOnce(&Told) -> T) -> T {
+        read(&lock(&self.told))
+    }
+
     /// The mixer as it is, or was last.
     pub fn last(&self) -> Option<Last> {
         let told = lock(&self.told);

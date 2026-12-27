@@ -548,9 +548,22 @@ test("a plug-in's own window is worked in the page @windows", async ({ page }) =
   await expect.poll(() => filled(picture)).toBeCloseTo(0.9, 1);
 });
 
-// The windows of all plug-ins of a group are seen small, all the time; only who
-// opens one large works in it.
+// The windows of all plug-ins of a group are seen small; only who opens one large
+// works in it. An open window costs as much as many plug-ins, so there is only
+// ever one for the small pictures, and none once they are there.
 test('the plug-ins of a group are seen as they are @windows', async ({ page }) => {
+  // One window after the other, and all of them twice.
+  test.setTimeout(120_000);
+  let [open, most] = [0, 0];
+  page.on('websocket', (socket) => {
+    if (!socket.url().endsWith('/ws')) return;
+    socket.on('framereceived', ({ payload }) => {
+      const { chains } = JSON.parse(String(payload));
+      if (!chains) return;
+      open = chains.filter((chain: { window?: object }) => chain.window).length;
+      most = Math.max(most, open);
+    });
+  });
   await enter(page);
   await save(page);
   const compare = page.getByRole('button', { name: 'COMPARE: NOW' });
@@ -558,10 +571,11 @@ test('the plug-ins of a group are seen as they are @windows', async ({ page }) =
   const shots = page.getByRole('button', { name: /^Open the window of/ });
   await expect(shots).toHaveCount(3);
   const small = shots.nth(0).locator('img');
-  await expect(small).toBeVisible();
-  // The two of the group share a chain, which has one window at a time.
-  await expect(shots.nth(1).locator('img')).toBeVisible();
-  await expect(shots.nth(2).locator('img')).toHaveCount(0);
+  for (let nth = 0; nth < 3; nth++) {
+    await expect(shots.nth(nth).locator('img')).toBeVisible({ timeout: 30_000 });
+  }
+  await expect.poll(() => open).toBe(0);
+  expect(most).toBe(1);
 
   await shots.nth(0).click();
   const large = page.getByRole('dialog', { name: /^The window of/ });
@@ -570,12 +584,11 @@ test('the plug-ins of a group are seen as they are @windows', async ({ page }) =
   await expect(large).toBeHidden();
   await expect(small).toBeVisible();
 
-  // The other one of the chain is opened instead of its neighbour, whose picture
-  // comes back once that is closed.
+  // Another one, and the picture of its neighbour stays.
   await shots.nth(2).click();
   await expect(large.getByRole('img')).toBeVisible();
   await large.getByRole('button', { name: 'CLOSE' }).click();
-  await expect(shots.nth(1).locator('img')).toBeVisible({ timeout: 30_000 });
+  await expect(shots.nth(1).locator('img')).toBeVisible();
   // Nobody has changed anything by looking.
   await expect(page.getByRole('alert')).toBeHidden();
   await expect(compare).toBeDisabled();
@@ -597,7 +610,7 @@ test('the plug-ins of a group are seen as they are @windows', async ({ page }) =
   // And now there is something to compare, and to go back to.
   await compare.click();
   await page.getByRole('button', { name: 'USE THE SAVED ONE' }).click();
-  await expect.poll(() => filled(small)).toBeCloseTo(0.9, 1);
+  await expect.poll(() => filled(small), { timeout: 30_000 }).toBeCloseTo(0.9, 1);
 });
 
 test('of an engine from before the mastering page only what it knows is shown', async ({ page }) => {
@@ -676,13 +689,14 @@ test('the mastering of a group is on one page, and its plug-ins learn beside the
   const master = page.getByRole('region', { name: 'Mastering of HAND MICS' });
   await expect(master.getByTestId('input')).toHaveCount(4);
   await expect(master.getByTestId('input').nth(2)).toContainText('mešká 30.0 ms');
-  // The plug-in of the one voice comes before the two of the group, and those
-  // share a chain, so that one of them has no picture.
+  // The plug-in of the one voice comes before the two of the group, which share
+  // a chain. Each of the three has the picture of its window taken.
   const cards = master.getByRole('article');
   await expect(cards).toHaveCount(3);
   await expect(cards.nth(0)).toContainText('HAND 1');
   await expect(cards.nth(1)).toContainText('Stišujú spolu');
-  await expect(cards.nth(2)).toContainText('Ťuknutím otvoríš jeho okno');
+  await expect(cards.nth(2)).toContainText('Stišujú spolu');
+  await expect(cards.getByText('Ťuknutím otvoríš jeho okno')).toHaveCount(0);
   const wide = () => page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
   expect(await wide()).toBeLessThanOrEqual(0);
   // How loud it came and left is a line that grows.
