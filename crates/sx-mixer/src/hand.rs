@@ -760,16 +760,19 @@ impl Watch {
         self.tell_difference();
     }
 
-    fn look(&self) {
+    fn look(&mut self) {
         let heard = self.way.heard().get();
         let mut known = lock(&self.known);
         known.missed = self.missed;
         for side in [&self.now, &self.saved].into_iter().flatten() {
             let status = side.keeper.status();
             known.missed += status.missed;
+            let dry = &mut self.dry[side.place];
             if side.place == heard {
+                known.dry += status.dry.saturating_sub(*dry);
                 known.status = status;
             }
+            *dry = status.dry;
             for event in side.keeper.events() {
                 match &event {
                     Event::Started { .. } | Event::LatencyChanged { .. } => {

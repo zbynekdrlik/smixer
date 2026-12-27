@@ -4,11 +4,11 @@
 use std::time::{Duration, Instant};
 
 use sx_dante::Lost;
-use sx_proto::{ChainStatus, DanteStatus, Desk, Place, State, Status};
+use sx_proto::{ChainStatus, DanteStatus, Desk, DeviceState, FADER_MIN_DB, Place, State, Status};
 
 use crate::health::open;
 
-/// So long after the sound has begun nothing that is lost is a fault.
+/// So long after a device has started nothing that is lost is a fault.
 const BEGINS: Duration = Duration::from_secs(10);
 /// A loss of one kind is written down so often at the most.
 const EVERY: Duration = Duration::from_secs(10);
@@ -25,12 +25,7 @@ impl Told {
     fn more(&mut self, now: Instant, count: u64) -> Option<u64> {
         let may = |at| now.saturating_duration_since(at) >= EVERY;
         let more = count.saturating_sub(self.count);
-        if more == 0 {
-            // It starts from the beginning with a device that starts again.
-            self.count = count;
-            return None;
-        }
-        if !self.at.is_none_or(may) {
+        if more == 0 || !self.at.is_none_or(may) {
             return None;
         }
         *self = Self {
@@ -60,18 +55,47 @@ pub enum Loss {
     Inputs(Vec<(String, u64)>),
 }
 
-/// Counts from one start of the sound to its end.
+/// Counts from each start of the device: the numbers on the network begin with
+/// it too.
 #[derive(Default)]
 pub struct Losses {
-    begun: Option<Instant>,
+    /// Which start of the device it is, and since when it is known.
+    begun: Option<(u64, Instant)>,
     lost: Lost,
     blocks: u64,
     broken: u64,
     /// Per chain.
-    missed: Vec<u64>,
+    dry: Vec<u64>,
     told: [Told; 3],
-    /// Per input of the device.
-    inputs: Vec<Told>,
+    inputs: Inputs,
+}
+
+/// What each input of the device lost, as far as written down.
+#[derive(Default)]
+struct Inputs {
+    lost: Vec<u64>,
+    at: Option<Instant>,
+}
+
+impl Inputs {
+    /// One line has them all: what the network loses, many of them lose.
+    fn more(&mut self, now: Instant, dante: &DanteStatus) -> Option<Loss> {
+        let may = |at| now.saturating_duration_since(at) >= EVERY;
+        if !self.at.is_none_or(may) {
+            return None;
+        }
+        self.lost.resize(dante.receive.len(), 0);
+        let inputs = self.lost.iter_mut().zip(&dante.receive);
+        // One whose sender is gone goes on losing: it is told once it is back.
+        let there = inputs.filter(|(_, input)| input.receiving);
+        let more = there.map(|(told, input)| (input.label.clone(), rise(told, input.lost)));
+        let more: Vec<_> = more.filter(|(_, frames)| *frames > 0).collect();
+        if more.is_empty() {
+            return None;
+        }
+        self.at = Some(now);
+        Some(Loss::Inputs(more))
+    }
 }
 
 impl Losses {
@@ -84,16 +108,24 @@ impl Losses {
         state: &State,
         status: &Status,
     ) -> Vec<Loss> {
-        let Some(dante) = &status.dante else {
+        let runs = |dante: &&DanteStatus| dante.state == DeviceState::Running;
+        let Some(dante) = status.dante.as_ref().filter(runs) else {
             return Vec::new();
         };
-        let begins = now.saturating_duration_since(*self.begun.get_or_insert(now)) < BEGINS;
+        let since = match self.begun {
+            Some((starts, since)) if starts == dante.starts => since,
+            _ => {
+                self.begins(dante.starts, now);
+                now
+            }
+        };
+        let begins = now.saturating_duration_since(since) < BEGINS;
         let missed =
             rise(&mut self.blocks, dante.lost_blocks) + rise(&mut self.broken, status.broken);
-        self.missed.resize(status.chains.len(), 0);
+        self.dry.resize(status.chains.len(), 0);
         let mut late = 0;
-        for (chain, before) in status.chains.iter().zip(&mut self.missed) {
-            let more = rise(before, chain.missed);
+        for (chain, before) in status.chains.iter().zip(&mut self.dry) {
+            let more = rise(before, chain.dry);
             late += if is_heard(desk, state, chain) {
                 more
             } else {
@@ -109,7 +141,17 @@ impl Losses {
         self.written(now, dante, status)
     }
 
-    /// Everything since the start of the sound.
+    /// What the device counts begins anew with it. The engine and the chains go
+    /// on.
+    fn begins(&mut self, starts: u64, now: Instant) {
+        self.begun = Some((starts, now));
+        self.lost = Lost::default();
+        self.blocks = 0;
+        self.told[0] = Told::default();
+        self.inputs = Inputs::default();
+    }
+
+    /// Everything since the start of the device.
     pub const fn lost(&self) -> Lost {
         self.lost
     }
@@ -119,23 +161,22 @@ impl Losses {
         let blocks = blocks.more(now, dante.lost_blocks).map(Loss::Blocks);
         let broken = broken.more(now, status.broken).map(Loss::Broken);
         let skipped = skipped.more(now, status.lost_frames).map(Loss::Skipped);
-        let mut all: Vec<_> = [blocks, broken, skipped].into_iter().flatten().collect();
-        self.inputs.resize(dante.receive.len(), Told::default());
-        let inputs = self.inputs.iter_mut().zip(&dante.receive);
-        // One whose sender is gone goes on losing: it is told once it is back.
-        let there = inputs.filter(|(_, input)| input.receiving);
-        all.extend(there.filter_map(|(told, input)| {
-            let more = told.more(now, input.lost)?;
-            Some(Loss::Inputs(vec![(input.label.clone(), more)]))
-        }));
-        all
+        let inputs = self.inputs.more(now, dante);
+        let all = [blocks, broken, skipped, inputs];
+        all.into_iter().flatten().collect()
     }
 }
 
 /// Whether the stream has the sound that goes through the chain.
 fn is_heard(desk: &Desk, state: &State, chain: &ChainStatus) -> bool {
+    let is_up = |fader_db| fader_db > FADER_MIN_DB;
     open(desk, state).any(|(strip, source)| {
         let strip = &desk.strips[strip];
+        if !is_up(state.strips[&strip.id].fader_db)
+            || !is_up(state.submasters[&strip.submaster].fader_db)
+        {
+            return false;
+        }
         match &chain.insert.at {
             Place::Source {
                 strip: of,
@@ -150,8 +191,8 @@ fn is_heard(desk: &Desk, state: &State, chain: &ChainStatus) -> bool {
 #[cfg(test)]
 mod tests {
     use sx_proto::{
-        ChainState, DeviceState, FADER_MIN_DB, InsertId, Receiving, SourceState, SourceView,
-        StripState, StripView, SubmasterState, SubmasterView,
+        ChainState, InsertId, Receiving, SourceState, SourceView, StripState, StripView,
+        SubmasterState, SubmasterView,
     };
 
     use super::*;
