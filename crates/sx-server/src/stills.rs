@@ -417,6 +417,20 @@ mod tests {
         assert_eq!(settled(look).await.unwrap_err(), Ended::Gone);
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn who_waits_for_a_picture_hears_of_each_that_is_kept() {
+        let stills = Stills::default();
+        let mark = Mark::new(&told(), &of(0)).unwrap();
+        stills.keep(&of(0), mark.clone(), picture(1));
+        let mut changes = stills.listen();
+        for number in [2, 3] {
+            let quiet = tokio::time::timeout(RESTS, changes.next()).await;
+            assert!(quiet.is_err(), "nothing was kept since");
+            stills.keep(&of(1), mark.clone(), picture(number));
+            changes.next().await;
+        }
+    }
+
     #[test]
     fn a_page_gets_each_picture_once_and_when_it_has_seen_the_last_one() {
         let mut sends = Sends::default();
