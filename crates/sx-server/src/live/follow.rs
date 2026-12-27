@@ -11,9 +11,10 @@
 //! hub is here, Live is given what is done here, and when it goes, Live is
 //! handed the mix as people worked with it here until then. What Live has does
 //! not count before that: a hub that is only started anew must open no
-//! microphone.
+//! microphone. What pages move while Live is away, Live is handed when it is
+//! back, too.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::net::Ipv4Addr;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -50,6 +51,11 @@ const PACE: Duration = Duration::from_millis(100);
 /// after so long in any case: its next value is for Live as well, and an engine
 /// that hangs must not hold it up.
 const HERE_TOO: Duration = Duration::from_secs(1);
+/// The site file names Live, and it is not there.
+const GONE: LiveView = LiveView {
+    leads: false,
+    gone: true,
+};
 /// A volume that is no further away is the same: 0.02 dB. The place of a fader
 /// that somebody moved on smixer's page is worked out of its dB.
 const HAIR: f64 = 0.0005;
@@ -176,6 +182,8 @@ struct Now {
     there: Option<There>,
     /// Whether a hub has led here, and Live has not been handed the mix since.
     led: bool,
+    /// What pages moved last while Live was away and no hub here.
+    missed: BTreeMap<usize, Value>,
 }
 
 /// What is followed, and how it stands.
@@ -194,7 +202,10 @@ impl Follows {
 
     /// From now on what is here counts, until Live is handed it.
     pub fn hub_comes(&self) {
-        lock(&self.now).led = true;
+        let mut now = lock(&self.now);
+        now.led = true;
+        // It moves them on.
+        now.missed.clear();
     }
 
     fn is_led(&self) -> bool {
@@ -202,12 +213,21 @@ impl Follows {
     }
 
     /// Gives Live what is asked; nothing when it is not there, or not the one
-    /// whom it concerns.
-    pub fn give(&self, by: &str, command: &Command) -> Option<Pending> {
+    /// whom it concerns. When it is not there, and the engine `mixes` and will do
+    /// it, Live is given it later.
+    pub fn give(&self, by: &str, command: &Command, mixes: bool) -> Option<Pending> {
         let (is, value) = wanted(command)?;
         let nth = self.all.iter().position(|it| it.is == is)?;
-        let now = lock(&self.now);
-        let there = now.there.as_ref().filter(|there| there.has[nth])?;
+        let mut now = lock(&self.now);
+        let Some(there) = &now.there else {
+            if mixes {
+                now.missed.insert(nth, value);
+            }
+            return None;
+        };
+        if !there.has[nth] {
+            return None;
+        }
         let (answer, answered) = oneshot::channel();
         let given = Given {
             by: by.to_owned(),
@@ -227,6 +247,7 @@ pub(super) async fn follow(live: &Live) {
     let Some(port) = live.section.follow else {
         return std::future::pending().await;
     };
+    live.engine.tell_live(Some(GONE));
     let mut last = String::new();
     loop {
         let ended = match listen(live, port).await {
@@ -234,7 +255,7 @@ pub(super) async fn follow(live: &Live) {
             Err(ended) => ended.to_string(),
         };
         lock(&live.follows.now).there = None;
-        live.engine.tell_live(None);
+        live.engine.tell_live(Some(GONE));
         if ended != last {
             tracing::warn!(port, why = ended, "Live is not followed");
             last = ended;
@@ -312,13 +333,18 @@ async fn listen(live: &Live, port: u16) -> Result<std::convert::Infallible, Ende
     };
     let (give, mut given) = mpsc::unbounded_channel::<Given>();
     let has = faders.theirs.iter().map(|value| !value.is_null()).collect();
-    lock(&live.follows.now).there = Some(There { give, has });
+    // Whatever a page asks from now on comes after what Live missed.
+    let missed = {
+        let mut now = lock(&live.follows.now);
+        now.there = Some(There { give, has });
+        std::mem::take(&mut now.missed)
+    };
     let mut mixes = live.engine.mixes();
     // Only once the engine has done what Live said.
     let mut mixing = *mixes.borrow_and_update();
     // A Live that comes back while smixer leads has the faders of its file.
     if !live.is_asked() {
-        faders.agree(&mut script).await?;
+        faders.agree(&mut script, missed).await?;
     }
     let mut pace = interval(PACE);
     pace.set_missed_tick_behavior(MissedTickBehavior::Delay);
@@ -329,7 +355,7 @@ async fn listen(live: &Live, port: u16) -> Result<std::convert::Infallible, Ende
             biased;
             () = live.end.closed(), if live.follows.is_led() => {
                 tracing::info!("smixer goes with Live");
-                faders.agree(&mut script).await?;
+                faders.agree(&mut script, BTreeMap::new()).await?;
             }
             // Before anything is written, what was heard counts.
             message = next(&mut script, &mut heard) => {
@@ -468,9 +494,14 @@ impl Faders<'_> {
         Ok(sent.map_err(|_| Ended::Silent)??)
     }
 
-    /// Live leads from now on. Where a hub was here since Live was told last,
-    /// Live is handed what is here; everything else is done as Live has it.
-    async fn agree(&mut self, script: &mut Script) -> Result<(), Ended> {
+    /// Live leads from now on. Live is handed what it `missed`, and where a hub
+    /// was here since it was told last, everything that is here; the rest is done
+    /// as Live has it.
+    async fn agree(
+        &mut self,
+        script: &mut Script,
+        mut missed: BTreeMap<usize, Value>,
+    ) -> Result<(), Ended> {
         self.given = None;
         // Looked at under the lock: a hub that comes just now is seen here, or
         // says so afterwards.
@@ -480,11 +511,11 @@ impl Faders<'_> {
         };
         for nth in 0..self.followed.len() {
             let theirs = self.theirs[nth].clone();
-            if !led {
+            let ours = missed.remove(&nth).or_else(|| led.then(|| self.here(nth)));
+            let Some(value) = ours else {
                 self.tell(nth, &theirs).await;
                 continue;
-            }
-            let value = self.here(nth);
+            };
             if is_another(&theirs, &value) {
                 let given = Given {
                     by: "smixer".into(),

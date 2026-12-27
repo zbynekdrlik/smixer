@@ -100,7 +100,9 @@ impl Faders {
         let live = &self.0;
         // The engine goes with Live then, as with whatever is done there.
         if !live.is_asked()
-            && let Some(given) = live.follows.give(by, &command)
+            && let Some(given) = live
+                .follows
+                .give(by, &command, *live.engine.mixes().borrow())
         {
             return Ok(given);
         }
