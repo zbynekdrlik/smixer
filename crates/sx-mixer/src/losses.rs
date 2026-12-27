@@ -55,8 +55,9 @@ pub enum Loss {
     Broken(u64),
     /// The device's time jumped over so many frames.
     Skipped(u64),
-    /// So many frames did not come from the network for this input.
-    Input(String, u64),
+    /// So many frames did not come from the network, for each input that lacks
+    /// some.
+    Inputs(Vec<(String, u64)>),
 }
 
 /// Counts from one start of the sound to its end.
@@ -125,7 +126,7 @@ impl Losses {
         let there = inputs.filter(|(_, input)| input.receiving);
         all.extend(there.filter_map(|(told, input)| {
             let more = told.more(now, input.lost)?;
-            Some(Loss::Input(input.label.clone(), more))
+            Some(Loss::Inputs(vec![(input.label.clone(), more)]))
         }));
         all
     }
@@ -149,14 +150,14 @@ fn is_heard(desk: &Desk, state: &State, chain: &ChainStatus) -> bool {
 #[cfg(test)]
 mod tests {
     use sx_proto::{
-        ChainState, InsertId, Receiving, SourceState, SourceView, StripState, StripView,
-        SubmasterState, SubmasterView,
+        ChainState, DeviceState, FADER_MIN_DB, InsertId, Receiving, SourceState, SourceView,
+        StripState, StripView, SubmasterState, SubmasterView,
     };
 
     use super::*;
 
-    /// A strip with two sources, of which the cable is chosen, and one that is
-    /// muted; both in one submaster.
+    /// A strip with two sources, of which the cable is chosen, one that is muted,
+    /// and one whose fader is closed; all in one submaster.
     fn site() -> (Desk, State) {
         let source = |id: &str| SourceView {
             id: id.into(),
@@ -173,12 +174,12 @@ mod tests {
                 id: "all".into(),
                 ..SubmasterView::default()
             }],
-            strips: vec![strip("voice"), strip("muted")],
+            strips: ["voice", "muted", "closed"].map(strip).into(),
             ..Desk::default()
         };
-        let set = |muted| StripState {
+        let set = |muted, fader_db| StripState {
             auto: false,
-            fader_db: 0.0,
+            fader_db,
             pan: 0.0,
             muted,
             source: "cable".into(),
@@ -186,8 +187,11 @@ mod tests {
             point_lufs: None,
         };
         let mut state = State::default();
-        state.strips.insert("voice".into(), set(false));
-        state.strips.insert("muted".into(), set(true));
+        state.strips.insert("voice".into(), set(false, 0.0));
+        state.strips.insert("muted".into(), set(true, 0.0));
+        state
+            .strips
+            .insert("closed".into(), set(false, FADER_MIN_DB));
         let all = SubmasterState {
             fader_db: 0.0,
             muted: false,
@@ -197,14 +201,16 @@ mod tests {
         (desk, state)
     }
 
-    fn chain(at: Place, missed: u64) -> ChainStatus {
+    fn chain(at: Place, dry: u64) -> ChainStatus {
         ChainStatus {
             insert: InsertId { at, nth: 0 },
             state: ChainState::Running,
             latency_ms: 0.0,
             problem: None,
             restarts: 0,
-            missed,
+            // Those of the plug-ins to compare with, which nobody hears, too.
+            missed: 7 * dry,
+            dry,
             window: None,
             plugins: Vec::new(),
         }
@@ -221,6 +227,7 @@ mod tests {
             receive: vec![input("L"), input("R")],
             ..DanteStatus::default()
         };
+        (dante.state, dante.starts) = (DeviceState::Running, 1);
         change(&mut status, &mut dante);
         status.dante = Some(dante);
         status
@@ -249,6 +256,7 @@ mod tests {
             (Place::Strip("voice".into()), 1),
             (Place::Strip("muted".into()), 0),
             (Place::Submaster("all".into()), 1),
+            (Place::Strip("closed".into()), 0),
             (Place::Submaster("other".into()), 0),
         ] {
             let mut losses = Losses::default();
@@ -282,9 +290,43 @@ mod tests {
         // Each is counted, and written down again after a while.
         assert_eq!(count(18, 6, 3), (vec![], lost(4, 5, 0)));
         assert_eq!(count(19, 7, 3), (vec![Loss::Blocks(3)], lost(4, 6, 0)));
-        // A device that starts again counts from the beginning.
-        assert_eq!(count(30, 0, 3), (vec![], lost(4, 6, 0)));
-        assert_eq!(count(31, 1, 3), (vec![Loss::Blocks(1)], lost(4, 7, 0)));
+    }
+
+    #[test]
+    fn a_device_that_starts_again_counts_from_the_beginning() {
+        let (desk, state) = site();
+        let mut losses = Losses::default();
+        let start = Instant::now();
+        let mut count = |second, device, starts, blocks, broken| {
+            let status = status(|status, dante| {
+                (dante.state, dante.starts) = (device, starts);
+                dante.lost_blocks = blocks;
+                dante.receive[0].lost = 10 * blocks;
+                status.broken = broken;
+            });
+            let now = start + Duration::from_secs(second);
+            (losses.count(now, &desk, &state, &status), losses.lost())
+        };
+        let input = |frames| Loss::Inputs(vec![("L".into(), frames)]);
+        // The network comes a minute after the program.
+        assert_eq!(
+            count(0, DeviceState::Waiting, 0, 0, 0),
+            (vec![], Lost::default())
+        );
+        let first = (vec![Loss::Blocks(5), input(50)], lost(5, 0, 0));
+        assert_eq!(count(60, DeviceState::Running, 1, 5, 0), first);
+        let second = (vec![Loss::Blocks(3), input(30)], lost(5, 3, 0));
+        assert_eq!(count(71, DeviceState::Running, 1, 8, 0), second);
+        // It is gone, and nothing of the one before is said of the next.
+        assert_eq!(
+            count(80, DeviceState::Retrying, 1, 0, 1),
+            (vec![], lost(5, 3, 0))
+        );
+        let third = (
+            vec![Loss::Blocks(4), Loss::Broken(1), input(40)],
+            lost(5, 0, 0),
+        );
+        assert_eq!(count(82, DeviceState::Running, 2, 4, 1), third);
     }
 
     #[test]
@@ -307,10 +349,10 @@ mod tests {
             dante.receive[0].lost = 96;
             dante.receive[1].lost = 16;
         });
-        let input = |label: &str, frames| Loss::Input(label.into(), frames);
+        let both = vec![("L".into(), 96), ("R".into(), 16)];
         assert_eq!(
             back,
-            [Loss::Skipped(128), input("L", 96), input("R", 16)],
+            [Loss::Skipped(128), Loss::Inputs(both)],
             "the frames of both, and those left out"
         );
         assert_eq!(losses.lost(), Lost::default(), "that is the network's");

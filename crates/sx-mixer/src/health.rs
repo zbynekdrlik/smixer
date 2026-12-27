@@ -427,6 +427,7 @@ mod tests {
             problem: problem.map(str::to_owned),
             restarts: 0,
             missed: 0,
+            dry: 0,
             window: None,
             plugins: Vec::new(),
         };
@@ -508,6 +509,7 @@ mod tests {
                         problem: None,
                         restarts: 0,
                         missed: n,
+                        dry: 0,
                         window: None,
                         plugins: Vec::new(),
                     }];

@@ -232,6 +232,7 @@ mod tests {
             problem: None,
             restarts: 0,
             missed: 0,
+            dry: 0,
             window: None,
             plugins: vec![PluginStatus::default()],
         };

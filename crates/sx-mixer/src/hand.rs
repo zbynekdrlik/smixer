@@ -90,6 +90,8 @@ struct Known {
     status: sx_host::Status,
     /// Quanta that were missed, by whomever.
     missed: u64,
+    /// Quanta that were heard without the plug-ins, which were wanted.
+    dry: u64,
     /// The saved settings are other ones than those of now.
     differs: bool,
     /// The one that is open.
@@ -192,6 +194,7 @@ pub fn open(
         coming: None,
         class: None,
         missed: 0,
+        dry: [0; 2],
         works: false,
         rests: Instant::now(),
         touched: None,
@@ -361,6 +364,7 @@ impl Hand {
             problem: known.problem.clone(),
             restarts: known.restarts,
             missed: known.missed,
+            dry: known.dry,
             window: known.window,
             plugins: (known.plugins.iter().zip(&known.marks).enumerate())
                 .map(|(nth, (plugin, mark))| {
@@ -475,6 +479,8 @@ struct Watch {
     class: Option<Class>,
     /// What those missed that are gone.
     missed: u64,
+    /// How often each place was heard without its plug-ins, as far as looked at.
+    dry: [u64; 2],
     /// Somebody works in the window that is open.
     works: bool,
     /// What was changed in it at the computer itself before that is saved.
