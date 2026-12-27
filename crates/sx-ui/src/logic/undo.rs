@@ -34,6 +34,10 @@ pub fn back(
             set.map(|set| (set.muted, set.point_lufs))
         }
     };
+    let fader_db = |of: &Fader| match of {
+        Fader::Strip(id) => state.strips.get(id).map(|set| set.fader_db),
+        Fader::Submaster(id) => state.submasters.get(id).map(|set| set.fader_db),
+    };
     Some(match command {
         Command::Mute { of: fader, .. } => Command::Mute {
             of: fader.clone(),
@@ -75,9 +79,12 @@ pub fn back(
                 on,
             }
         }
-        // Faders and pans are moved in fohmixer.
-        Command::Fader { .. }
-        | Command::Pan { .. }
+        Command::Fader { of: fader, .. } => Command::Fader {
+            of: fader.clone(),
+            db: fader_db(fader)?,
+        },
+        // Pans are moved in fohmixer.
+        Command::Pan { .. }
         | Command::Listen { .. }
         | Command::MeasureAgain
         | Command::SaveTuning
@@ -94,7 +101,8 @@ pub fn back(
 /// Whether two changes are about the same thing.
 fn same(one: &Command, other: &Command) -> bool {
     match (one, other) {
-        (Command::Point { of: a, .. }, Command::Point { of: b, .. }) => a == b,
+        (Command::Point { of: a, .. }, Command::Point { of: b, .. })
+        | (Command::Fader { of: a, .. }, Command::Fader { of: b, .. }) => a == b,
         (
             Command::Trim {
                 strip: a,
@@ -200,6 +208,10 @@ mod tests {
         Fader::Strip("voice".into())
     }
 
+    fn fader(of: &Fader, db: f64) -> Command {
+        Command::Fader { of: of.clone(), db }
+    }
+
     fn trim(source: &str, db: f64) -> Command {
         Command::Trim {
             strip: "voice".into(),
@@ -236,6 +248,7 @@ mod tests {
         state.submasters.insert("speech".into(), set);
 
         let mute = |of: Fader, muted| Command::Mute { of, muted };
+        let level = state.strips["voice"].fader_db;
         let point = |of: Fader, lufs| Command::Point { of, lufs };
         let choose = |source: &str| Command::Choose {
             strip: "voice".into(),
@@ -261,6 +274,8 @@ mod tests {
         for (change, wanted) in [
             (mute(strip(), true), mute(strip(), false)),
             (mute(group.clone(), false), mute(group.clone(), true)),
+            (fader(&strip(), 3.0), fader(&strip(), level)),
+            (fader(&group, 3.0), fader(&group, -2.0)),
             (point(strip(), Some(-20.0)), point(strip(), None)),
             (point(group.clone(), None), point(group, Some(-19.0))),
             (choose("cable"), choose("radio")),
@@ -274,10 +289,7 @@ mod tests {
         }
         for change in [
             Command::MeasureAgain,
-            Command::Fader {
-                of: strip(),
-                db: 0.0,
-            },
+            fader(&Fader::Strip("gone".into()), 0.0),
             Command::Listen { to: Listen::Stream },
             Command::End,
             trim("gone", 0.0),
@@ -349,7 +361,7 @@ mod tests {
     }
 
     #[test]
-    fn points_move_as_one_too() {
+    fn points_and_faders_move_as_one_too() {
         let group = Fader::Submaster("speech".into());
         let point = |of: &Fader, lufs| Command::Point {
             of: of.clone(),
@@ -360,11 +372,20 @@ mod tests {
             point(&strip(), -1.0),
             point(&strip(), -2.0),
             point(&group, -3.0),
+            fader(&strip(), -4.0),
+            fader(&strip(), -5.0),
+            fader(&group, -6.0),
         ] {
             undo.did(change, 0.0);
         }
         let taken: Vec<_> = std::iter::from_fn(|| undo.take()).collect();
-        assert_eq!(taken, [point(&group, -3.0), point(&strip(), -1.0)]);
+        let left = [
+            fader(&group, -6.0),
+            fader(&strip(), -4.0),
+            point(&group, -3.0),
+            point(&strip(), -1.0),
+        ];
+        assert_eq!(taken, left);
     }
 
     #[test]

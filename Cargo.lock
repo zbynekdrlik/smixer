@@ -4496,6 +4496,7 @@ name = "sx-ui"
 version = "0.17.0"
 dependencies = [
  "console_error_panic_hook",
+ "fohmixer-proto",
  "futures-channel",
  "futures-util",
  "gloo-net",

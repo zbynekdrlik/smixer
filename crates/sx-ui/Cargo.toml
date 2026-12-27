@@ -12,6 +12,7 @@ publish = false
 workspace = true
 
 [dependencies]
+fohmixer-proto.workspace = true
 console_error_panic_hook = "0.1"
 futures-channel = "0.3"
 futures-util = { version = "0.3", default-features = false, features = ["async-await-macro", "sink", "std"] }

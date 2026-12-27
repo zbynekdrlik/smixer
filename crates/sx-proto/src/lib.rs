@@ -31,7 +31,7 @@ pub use desk::{
 pub use device::DeviceSettings;
 pub use message::{FromEngine, PROTO, ToEngine};
 pub use page::{
-    Ask, EngineView, HEARD_S, HISTORY_S, Heard, History, PIN_DIGITS, ServerView, ToPage,
+    Ask, EngineView, HEARD_S, HISTORY_S, Heard, History, LiveView, PIN_DIGITS, ServerView, ToPage,
 };
 pub use state::{
     AUTO_DB, DeviceSet, FADER_MAX_DB, FADER_MIN_DB, LATE_MS, Learned, Listen, POINT_LUFS, SPILL_LU,
