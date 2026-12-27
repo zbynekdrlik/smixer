@@ -1,10 +1,10 @@
 //! The windows of plug-ins in the page. The engine opens a window behind
 //! everything else on the computer; its pictures are taken here, away from the
 //! sound, and here is the hand that works it. A window is open as long as
-//! somebody looks at it.
+//! somebody looks at it; for a small picture of it, only until that is taken.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use sx_proto::{Command, Ended, InsertId, Missed, ToWindow, WindowKey};
@@ -15,6 +15,7 @@ use tokio::time::timeout;
 
 use crate::engine::Engine;
 use crate::lock;
+use crate::stills::{self, Changes, Mark, Stills};
 
 /// Which plug-in of which chain.
 #[derive(Clone, Debug, PartialEq)]
@@ -122,15 +123,17 @@ impl Holder {
 
 /// A window with its pictures and its hand, for everyone who looks at it.
 struct Shown {
+    /// What its pictures show; nothing: the plug-in did not run any more.
+    mark: Option<Mark>,
     look: watch::Receiver<Look>,
     hand: Mutex<(Hand, Holder)>,
-    /// The window of another plug-in of its chain takes its place.
+    /// Another window takes its place.
     is_replaced: AtomicBool,
     pictures: Pictures,
 }
 
 impl Shown {
-    fn start(window: Window) -> Result<Self, WindowError> {
+    fn start(window: Window, mark: Option<Mark>) -> Result<Self, WindowError> {
         let hand = Hand::with_answers(window)?;
         let (tell, look) = watch::channel(Look::Coming);
         let pictures = Pictures::start(window, Settings::default(), move |picture| {
@@ -143,6 +146,7 @@ impl Shown {
             });
         })?;
         Ok(Self {
+            mark,
             look,
             hand: Mutex::new((hand, Holder::default())),
             is_replaced: AtomicBool::new(false),
@@ -262,10 +266,15 @@ impl<S> Table<S> {
         self.0.iter().filter(is_beside).map(|it| &*it.shown)
     }
 
-    /// Whether somebody who only wants a small picture has to do without: the
-    /// window of another plug-in of the chain would be closed for it.
-    fn is_taken(&self, of: &Of, is_good: impl Fn(&S) -> bool) -> bool {
-        self.beside(of).any(is_good)
+    /// The other windows that are open only for a small picture.
+    fn small(&self, but: &Of) -> impl Iterator<Item = &Open<S>> {
+        self.0.iter().filter(|it| it.of != *but && it.is_small())
+    }
+
+    /// Whether somebody who only wants a small picture has to wait: a window is
+    /// open, and that is enough.
+    fn is_busy(&self, is_good: impl Fn(&S) -> bool) -> bool {
+        self.0.iter().any(|it| is_good(&it.shown))
     }
 
     /// The first one looks at it.
@@ -331,6 +340,7 @@ pub struct Windows {
     open: tokio::sync::Mutex<Table<Shown>>,
     /// So many looked at a window so far.
     views: AtomicU64,
+    stills: Stills,
 }
 
 impl Windows {
@@ -339,7 +349,52 @@ impl Windows {
             engine,
             open: tokio::sync::Mutex::new(Table(Vec::new())),
             views: AtomicU64::default(),
+            stills: Stills::default(),
         }
+    }
+
+    /// Whether there may be other small pictures than before.
+    pub fn changes(&self) -> Changes {
+        self.stills.listen()
+    }
+
+    /// The small picture of a window as it would be now, or that there is none
+    /// yet; nothing while there is no window to open.
+    pub fn small(&self, of: &Of) -> Option<Option<Arc<Picture>>> {
+        let mark = self.engine.look(|told| Mark::new(told, of))?;
+        Some(self.stills.kept(of, &mark))
+    }
+
+    /// Takes the picture of a window that is open anyway.
+    pub fn keep(&self, of: &Of, view: &View, picture: &Arc<Picture>) {
+        if let Some(mark) = &view.shown.mark {
+            self.stills.keep(of, mark.clone(), Arc::clone(picture));
+        }
+    }
+
+    /// Opens the window for its small picture, once no other one is open, and
+    /// closes it again. Nobody wants it any more when `asked` is gone.
+    ///
+    /// # Errors
+    ///
+    /// Fails when there is no window to see.
+    pub async fn take(&self, who: &str, of: &Of, asked: Weak<()>) -> Result<(), Ended> {
+        let wanted = || {
+            asked.upgrade()?;
+            self.engine.look(|told| {
+                told.status.as_ref().filter(|it| stills::has_room(it))?;
+                Mark::new(told, of)
+            })
+        };
+        let photo = async || {
+            let view = self.show(who, of, true).await?;
+            let picture = stills::settled(view.look()).await;
+            let picture = picture.map_err(|why| view.why(why));
+            self.leave(who, view).await;
+            tracing::info!(who, ?of, is_there = picture.is_ok(), "a small picture");
+            picture
+        };
+        self.stills.take(of, wanted, photo).await
     }
 
     /// Opens the window for `who`, or lets them look too. [`leave`](Self::leave)
@@ -365,12 +420,18 @@ impl Windows {
             there.shown.pace(there.is_small());
             return Ok(view(Arc::clone(&there.shown)));
         }
-        if is_small && open.is_taken(of, good) {
+        if is_small && open.is_busy(good) {
             return Err(Ended::Other);
         }
         // The engine closes them.
         for shown in open.beside(of) {
             shown.is_replaced.store(true, Ordering::Relaxed);
+        }
+        // Of the others only what is there for a small picture, which can be taken
+        // later: one window is open while this one opens, not two.
+        for small in open.small(of) {
+            small.shown.is_replaced.store(true, Ordering::Relaxed);
+            self.close(who, &small.of).await;
         }
         let shown = match self.begin(who, of).await {
             Ok(shown) => Arc::new(shown),
@@ -386,13 +447,15 @@ impl Windows {
     }
 
     async fn begin(&self, who: &str, of: &Of) -> Result<Shown, Ended> {
+        // As it is before: what changes from now on may not be in its pictures.
+        let mark = self.engine.look(|told| Mark::new(told, of));
         if let Err(error) = self.engine.ask(who, of.ask(How::Looks)).await {
             tracing::warn!(who, ?of, error, "a plug-in's window does not open");
             return Err(Ended::NotOpened);
         }
         // An older engine opened it, as it always did, and says nothing of it.
         let window = self.window(of).ok_or(Ended::Older)?;
-        let shown = spawn_blocking(move || Shown::start(window)).await;
+        let shown = spawn_blocking(move || Shown::start(window, mark)).await;
         let (error, why) = match shown {
             Ok(Ok(shown)) => return Ok(shown),
             Ok(Err(error)) => (error.to_string(), ended(&error)),
@@ -404,12 +467,14 @@ impl Windows {
 
     /// Where the engine says the window is.
     fn window(&self, of: &Of) -> Option<Window> {
-        let status = self.engine.told().status?;
-        let chain = status.chains.iter().find(|it| it.insert == of.insert)?;
-        let window = chain.window.filter(|it| it.plugin == of.plugin)?;
-        Some(Window {
-            handle: window.handle,
-            process: window.process,
+        self.engine.look(|told| {
+            let mut chains = told.status.as_ref()?.chains.iter();
+            let chain = chains.find(|it| it.insert == of.insert)?;
+            let window = chain.window.filter(|it| it.plugin == of.plugin)?;
+            Some(Window {
+                handle: window.handle,
+                process: window.process,
+            })
         })
     }
 
@@ -483,11 +548,14 @@ impl Windows {
             shown.pace(open.0[nth].is_small());
         }
         drop(open);
-        // The last one waits for the picture that is just being taken.
-        let end = spawn_blocking(move || drop(shown));
-        if end.await.is_err() {
-            tracing::error!(who, "the end of a window's pictures broke");
-        }
+        // The last one waits for the picture that is just being taken, and nobody
+        // for that.
+        let who = who.to_owned();
+        tokio::spawn(async move {
+            if spawn_blocking(move || drop(shown)).await.is_err() {
+                tracing::error!(who, "the end of a window's pictures broke");
+            }
+        });
     }
 }
 
@@ -622,7 +690,7 @@ mod tests {
         assert!(table.join(&of(1), by(2), good).is_none(), "another plug-in");
         assert_eq!(table.beside(&of(1)).count(), 1);
         assert_eq!(table.beside(&of(0)).count(), 0);
-        assert!(table.is_taken(&of(1), good) && !table.is_taken(&of(0), good));
+        assert!(table.is_busy(good));
         let elsewhere = Of {
             insert: InsertId {
                 nth: 1,
@@ -633,12 +701,17 @@ mod tests {
         assert_eq!(table.beside(&elsewhere).count(), 0, "another chain");
         let joined = table.join(&of(0), by(2), good).unwrap();
         assert!(Arc::ptr_eq(&joined.shown, &first) && !joined.is_small());
+        assert_eq!(table.small(&of(1)).count(), 0, "somebody has it large");
         assert_eq!(table.leave(&first, 1), Left::Nothing, "one still looks");
         assert!(table.0[0].is_small());
+        // Whoever opens another one does not wait for its picture.
+        assert_eq!(table.small(&of(0)).count(), 0);
+        let small: Vec<_> = table.small(&of(1)).map(|it| it.of.clone()).collect();
+        assert_eq!(small, [of(0)]);
 
         // Its pictures end, and the next one who looks opens it again.
         first.store(1, Ordering::Relaxed);
-        assert!(!table.is_taken(&of(1), good));
+        assert!(!table.is_busy(good));
         assert!(table.join(&of(0), by(3), good).is_none());
         let second = Arc::new(AtomicU64::new(0));
         table.begin(&of(0), &second, by(3));
