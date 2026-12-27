@@ -155,12 +155,6 @@ pub const STRENGTH: &str =
     "Sila na vstupe oproti bodu, na ktorý sú vyladené efekty. Keď je mimo, stlačenie ju opraví.";
 /// What a group's devices add.
 pub const CHANGE: &str = "O koľko je skupina za svojimi efektmi hlasnejšia než pred nimi.";
-/// The faders move Live now.
-pub const LIVE_LEADS: &str = "Fadre a mute teraz riadia Ableton a smixer ide podľa neho. Ak hrá stream zo zálohy, pokračuj tu ako predtým.";
-pub const LIVE_ALONE: &str = "Smixer nehrá. Stream ide zo zálohy (Ableton) a tieto fadre a mute ju riadia, pokračuj tu. Úrovne a efekty sa vrátia so smixerom.";
-/// A way back that is not there now.
-pub const LIVE_GONE: &str = "Ableton neodpovedá, záloha teraz nie je. Fadre a mute platia v smixeri a Ableton ich dostane, keď sa vráti.";
-pub const BOTH_GONE: &str = "Neodpovedá smixer ani Ableton: fadre a mute teraz nič nemenia.";
 /// UNDO leaves alone what somebody else has set since.
 pub const NOT_UNDONE: &str = "Nevrátené: medzitým to zmenil niekto iný.";
 /// What the safety limiter is for.

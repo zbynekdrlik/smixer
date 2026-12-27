@@ -1,6 +1,5 @@
 //! As fohmixer's hub talks with it: the messages of Live's control script.
 
-mod follow;
 mod talk;
 mod there;
 

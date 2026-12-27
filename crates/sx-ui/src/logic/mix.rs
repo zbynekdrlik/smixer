@@ -3,8 +3,7 @@
 
 use fohmixer_proto::volume::{value2db, volume_of};
 use sx_proto::{
-    Desk, FADER_MAX_DB, FADER_MIN_DB, Fader, HallView, LiveView, ServerView, State, StripView,
-    Values,
+    Desk, FADER_MAX_DB, FADER_MIN_DB, Fader, HallView, ServerView, State, StripView, Values,
 };
 use wstack_look::{Scale, Setting, Unit};
 
@@ -141,19 +140,6 @@ pub fn is_away(state: &State, of: &Fader) -> bool {
 #[must_use]
 pub fn is_plain(state: &State, of: &Fader) -> bool {
     known(state, of).is_none_or(|(db, muted)| !muted && db.abs() < SAME_DB)
-}
-
-/// What whoever moves a fader has to know about Ableton Live beside smixer.
-#[must_use]
-pub fn beside(server: &ServerView) -> Option<&'static str> {
-    let LiveView { leads, gone } = server.live?;
-    Some(match (server.engine.is_some(), gone) {
-        (true, true) => words::LIVE_GONE,
-        (false, true) => words::BOTH_GONE,
-        (true, false) if leads => words::LIVE_LEADS,
-        (false, false) if leads => words::LIVE_ALONE,
-        _ => return None,
-    })
 }
 
 /// What the stream lacks against its aim, when that is so for long.
@@ -403,27 +389,6 @@ mod tests {
         }
         // Before the state is there nobody is told that something is missing.
         assert!(is_plain(&State::default(), &hall));
-    }
-
-    #[test]
-    fn whoever_moves_a_fader_hears_what_it_does() {
-        let engine = Some(sx_proto::EngineView::default());
-        for (engine, leads, gone, says) in [
-            (engine.clone(), false, false, None),
-            (engine.clone(), true, false, Some(words::LIVE_LEADS)),
-            (engine.clone(), false, true, Some(words::LIVE_GONE)),
-            (None, false, false, None),
-            (None, true, false, Some(words::LIVE_ALONE)),
-            (None, false, true, Some(words::BOTH_GONE)),
-        ] {
-            let server = ServerView {
-                engine,
-                live: Some(LiveView { leads, gone }),
-                ..ServerView::default()
-            };
-            assert_eq!(beside(&server), says);
-        }
-        assert_eq!(beside(&ServerView::default()), None);
     }
 
     #[test]

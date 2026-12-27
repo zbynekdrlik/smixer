@@ -75,10 +75,10 @@ impl Ear {
 }
 
 /// The rehearsal, with its page, its engine, fohmixer and the loudness on
-/// these ports, and with the one of a Live that it follows.
-fn play(ports: [u16; 4], follow: Option<u16>) -> Program {
+/// these ports.
+fn play(ports: [u16; 4]) -> Program {
     let program = Command::new(built("examples/rehearsal"))
-        .args(ports.into_iter().chain(follow).map(|port| port.to_string()))
+        .args(ports.map(|port| port.to_string()))
         // What cargo runs in this repository does so, and only then is it
         // sure that no Dante device shows up in the network.
         .env("DSTACK_TEST_LOOPBACK", "1")
@@ -100,11 +100,6 @@ pub struct Smixer {
 
 impl Smixer {
     pub fn start() -> Self {
-        Self::beside(None)
-    }
-
-    /// Beside a Live whose control script is there: it follows that one.
-    pub fn beside(live_script: impl Into<Option<u16>>) -> Self {
         let [page, engine, live] = [(); 3].map(|()| free_port());
         let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let loudness = socket.local_addr().unwrap().port();
@@ -113,7 +108,7 @@ impl Smixer {
             engine,
             live,
             loudness,
-            program: play([page, engine, live, loudness], live_script.into()),
+            program: play([page, engine, live, loudness]),
         }
     }
 
@@ -121,7 +116,7 @@ impl Smixer {
     pub fn again(self) -> Self {
         drop(self.program);
         Self {
-            program: play([self.page, self.engine, self.live, self.loudness], None),
+            program: play([self.page, self.engine, self.live, self.loudness]),
             ..self
         }
     }
@@ -147,12 +142,6 @@ impl Page {
         self.socket.wait("the answer to the page", |message| {
             let done = message["type"] == "done" && message["id"] == id;
             done.then(|| assert_eq!(message["error"], json!(null), "{command:?}"))
-        });
-    }
-    /// Waits for a state of the mixer that is as `is` says.
-    pub fn shows(&mut self, what: &str, mut is: impl FnMut(&Value) -> bool) {
-        self.socket.wait(what, |message| {
-            (message["type"] == "state" && is(message)).then_some(())
         });
     }
 }

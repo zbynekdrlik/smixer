@@ -194,10 +194,7 @@ impl Link {
         self.there.set(false);
         // Which faders there are does not change by that: they stay under the
         // finger where they are.
-        self.server.update(|server| {
-            server.engine = None;
-            server.live = None;
-        });
+        self.server.update(|server| server.engine = None);
         self.silent();
         let open = self.open.try_update_value(std::mem::take);
         for then in open.into_iter().flat_map(|open| open.waiting.into_values()) {

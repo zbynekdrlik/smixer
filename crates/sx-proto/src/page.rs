@@ -38,8 +38,6 @@ pub struct ServerView {
     /// The faders a service is run with, in the order in which whoever runs it
     /// knows them. Without any it is every strip.
     pub mix: Vec<Fader>,
-    /// Nothing when no Ableton Live is meant to have the same faders.
-    pub live: Option<LiveView>,
     /// Nothing when nobody tells what goes on in the hall.
     pub hall: Option<HallView>,
 }
@@ -60,19 +58,6 @@ pub struct HallView {
 pub enum HallKind {
     Speech,
     Music,
-}
-
-/// Ableton Live beside smixer, with the same faders.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct LiveView {
-    /// Whether its faders are the ones that count: the stream comes from it, and
-    /// what is asked of a fader here is done there.
-    pub leads: bool,
-    /// Whether it does not answer: it ended, hangs, or was not started. A fader
-    /// that a page moves meanwhile moves in smixer alone, and Live is given it
-    /// when it is back.
-    pub gone: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

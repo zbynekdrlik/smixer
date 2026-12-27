@@ -8,9 +8,8 @@
 //! ```
 //!
 //! The ports are, in this order: the page's, the engine's, the one for
-//! fohmixer, the one where fohmixer's hub takes loudness, and the one of the
-//! control script of Live whose faders are followed. Without the third and the
-//! fourth nothing is there for fohmixer.
+//! fohmixer, and the one where fohmixer's hub takes loudness. Without the last
+//! two nothing is there for fohmixer.
 //!
 //! A program that was built and is started by itself wants
 //! `DSTACK_TEST_LOOPBACK=1`, which `cargo run` sets: the devices of a rehearsal
@@ -166,12 +165,9 @@ const TRACKS: [(&str, &str, &str, &str); 7] = [
 ];
 
 /// The part of the site file for a hub that comes to `port` and takes loudness
-/// on `loudness`. The faders go with those of the Live at `follow`.
-fn fohmixer(port: u16, loudness: u16, follow: Option<u16>) -> Result<String, std::fmt::Error> {
+/// on `loudness`.
+fn fohmixer(port: u16, loudness: u16) -> Result<String, std::fmt::Error> {
     let mut text = format!("[fohmixer]\nport = {port}\nloudness = \"127.0.0.1:{loudness}\"\n");
-    if let Some(follow) = follow {
-        writeln!(text, "follow = {follow}")?;
-    }
     for (what, id, name, marker) in TRACKS {
         writeln!(
             text,
@@ -339,7 +335,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let port = ports.next().unwrap_or(Ok(8490))?;
     let engine_port = ports.next().unwrap_or(Ok(39301))?;
     let fohmixer = match (ports.next().transpose()?, ports.next().transpose()?) {
-        (Some(port), Some(loudness)) => fohmixer(port, loudness, ports.next().transpose()?)?,
+        (Some(port), Some(loudness)) => fohmixer(port, loudness)?,
         _ => String::new(),
     };
     let folder = tempfile::tempdir()?;

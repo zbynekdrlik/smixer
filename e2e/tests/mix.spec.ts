@@ -180,34 +180,17 @@ test('the stream is held to speech or to music @phone', async ({ page }) => {
   await expect(page.getByRole('complementary', { name: 'Stream' })).toContainText('cieľ \u221214');
 });
 
-test('the page says when its faders move Live', async ({ page }) => {
-  let live = { leads: false, gone: false };
+test('the faders stay where they are when the engine is gone', async ({ page }) => {
   let gone = false;
   await hear(page, (said) => {
-    if (said.type !== 'server') return;
-    said.live = live;
-    if (gone) said.engine = null;
+    if (said.type === 'server' && gone) said.engine = null;
   });
   await enter(page);
-  const line = page.getByTestId('live');
-  await expect(line).toBeHidden();
-  live = { leads: true, gone: false };
-  await page.reload();
-  await expect(line).toContainText('riadia Ableton');
   await expect(fader(page, 'HAND 1')).toBeVisible();
-  // Also when the engine is gone the faders stay, and the page does not leave
-  // the desk.
   gone = true;
   await page.reload();
-  await expect(line).toContainText('Smixer nehrá');
   await expect(page.getByTestId('state')).toHaveText('ENGINE DOES NOT RUN');
   await expect(fader(page, 'HAND 1')).toBeVisible();
-  live = { leads: false, gone: true };
-  await page.reload();
-  await expect(line).toContainText('smixer ani Ableton');
-  gone = false;
-  await page.reload();
-  await expect(line).toContainText('Ableton neodpovedá');
 });
 
 test('a stream far from its aim is told, and the aim goes with the hall @phone', async ({ page }) => {

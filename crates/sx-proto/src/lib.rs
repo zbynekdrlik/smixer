@@ -32,7 +32,7 @@ pub use desk::{
 pub use device::DeviceSettings;
 pub use message::{FromEngine, KNOWS_ALONE, PROTO, ToEngine};
 pub use page::{
-    Ask, EngineView, HEARD_S, HISTORY_S, HallKind, HallView, Heard, History, LiveView, PIN_DIGITS,
+    Ask, EngineView, HEARD_S, HISTORY_S, HallKind, HallView, Heard, History, PIN_DIGITS,
     ServerView, ToPage,
 };
 pub use state::{

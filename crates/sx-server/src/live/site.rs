@@ -23,10 +23,6 @@ pub struct Section {
     /// Where that hub takes loudness. It is sent while a hub is connected.
     #[serde(default = "loudness")]
     pub loudness: SocketAddr,
-    /// The port of the control script in Live, as long as Live mixes too: what
-    /// is done to its faders, mutes and pans is done here as well.
-    #[serde(default)]
-    pub follow: Option<u16>,
     /// The names fohmixer knows. Every other strip and submaster is there too,
     /// under the name it has here, so that nothing is hidden from the proof of
     /// what the stream gets.
@@ -72,8 +68,6 @@ pub enum SiteError {
     Fader(String),
     #[error("two tracks have the label {0:?}")]
     Label(String),
-    #[error("smixer cannot follow itself: `follow` is the port of Live's control script")]
-    Itself,
     #[error("the marker of the track {name:?}: {why}")]
     Marker { name: String, why: String },
 }
@@ -121,9 +115,6 @@ impl Section {
     /// Fails when fohmixer could not tell the tracks apart or would not take a
     /// marker.
     pub(crate) fn check(&self) -> Result<(), SiteError> {
-        if self.follow == Some(self.port) {
-            return Err(SiteError::Itself);
-        }
         let mut names = HashSet::new();
         let mut faders = HashSet::new();
         let mut labels = HashSet::new();
@@ -180,7 +171,6 @@ mod tests {
         )
         .unwrap();
         assert_eq!(section.loudness.to_string(), "127.0.0.1:39110");
-        assert_eq!(section.follow, None);
         let of: Vec<_> = section.tracks.iter().map(|track| &track.of).collect();
         assert_eq!(
             of,
@@ -222,8 +212,9 @@ mod tests {
             let error = read(&format!("{good}{more}")).unwrap_err();
             assert!(error.contains(why), "{error}, not {why}");
         }
+        // Of a time when Ableton Live mixed beside smixer.
         let error = read(&format!("follow = 39103\n{good}")).unwrap_err();
-        assert!(error.contains("follow itself"), "{error}");
+        assert!(error.contains("unknown field `follow`"), "{error}");
         // A strip and a submaster may have the same id: they are two faders.
         read(&format!(
             "{good}{}",
