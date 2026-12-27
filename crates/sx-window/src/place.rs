@@ -1,5 +1,9 @@
 //! Places on the desktop, in pixels.
 
+/// By so many pixels a frame may be larger than Windows says the window is.
+#[cfg_attr(not(windows), allow(dead_code))]
+const SLACK: u32 = 2;
+
 /// A place in the plug-in's window, counted from the upper left corner of the
 /// plug-in's part of it. A menu that sticks out has places outside, also
 /// negative ones.
@@ -58,6 +62,35 @@ impl Area {
             width,
             height,
         })
+    }
+
+    /// Where this one, the inside of a window, lies in a frame of `width` x
+    /// `height` that Windows captured of all of it. The window is as large as its
+    /// program is `told`, or, on a scaled screen, as it `really` is there. None
+    /// for a frame of another size: that is from before the window got this one.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub(crate) fn in_frame(
+        &self,
+        told: &Self,
+        really: &Self,
+        width: u32,
+        height: u32,
+    ) -> Option<Self> {
+        let is_of = |window: &Self| {
+            width.abs_diff(window.width) <= SLACK && height.abs_diff(window.height) <= SLACK
+        };
+        let frame = Self {
+            width,
+            height,
+            ..*told
+        };
+        if is_of(told) {
+            self.in_picture_of(&frame)
+        } else if is_of(really) {
+            self.as_in(told, &frame).in_picture_of(&frame)
+        } else {
+            None
+        }
     }
 
     /// This one, which was counted as `one` was, counted as `other` is: the same
@@ -141,6 +174,34 @@ mod tests {
         ] {
             assert_eq!(outside.in_picture_of(&window), None, "{outside:?}");
         }
+    }
+
+    #[test]
+    fn a_frame_shows_the_window_as_told_or_as_large_as_it_really_is() {
+        let told = area(158, 156, 1001, 634);
+        let really = area(198, 195, 1252, 792);
+        let inside = area(159, 182, 1000, 607);
+        let part = |width, height| inside.in_frame(&told, &really, width, height);
+        assert_eq!(part(1001, 634), Some(area(1, 26, 1000, 607)));
+        assert_eq!(part(1003, 636), Some(area(1, 26, 1000, 607)));
+        assert_eq!(part(1252, 792), Some(area(1, 32, 1251, 758)));
+        assert_eq!(part(1254, 790), Some(area(1, 32, 1253, 756)));
+        // Of the window before it got its size, or half of one and half of the other.
+        for (width, height) in [
+            (1004, 634),
+            (1001, 637),
+            (1255, 792),
+            (1252, 789),
+            (1001, 792),
+            (320, 200),
+        ] {
+            assert_eq!(part(width, height), None, "{width} x {height}");
+        }
+        assert_eq!(
+            inside.in_frame(&told, &told, 1001, 634),
+            part(1001, 634),
+            "on a screen that is not scaled"
+        );
     }
 
     #[test]

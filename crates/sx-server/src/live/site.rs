@@ -109,6 +109,13 @@ fn label(marker: &str) -> Result<Option<String>, String> {
 }
 
 impl Section {
+    /// The faders fohmixer makes strips of, in their order: those whoever runs a
+    /// service works with.
+    pub(crate) fn mix(&self) -> Vec<Fader> {
+        let shown = self.tracks.iter().filter(|track| track.marker.is_some());
+        shown.map(|track| track.of.clone()).collect()
+    }
+
     /// # Errors
     ///
     /// Fails when fohmixer could not tell the tracks apart or would not take a
@@ -182,6 +189,7 @@ mod tests {
                 &Fader::Submaster("hands".into())
             ]
         );
+        assert_eq!(section.mix(), [Fader::Strip("hand-1".into())]);
     }
 
     #[test]

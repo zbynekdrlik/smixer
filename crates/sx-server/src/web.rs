@@ -1,7 +1,7 @@
 //! The page over HTTP, its login and its WebSocket.
 
 use std::net::SocketAddr;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -15,10 +15,10 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::serve::ListenerExt as _;
 use dstack_endpoint::contract::{self, Info, machine};
-use futures_util::{SinkExt, StreamExt};
+use futures_util::{FutureExt, SinkExt, StreamExt};
 use rust_embed::RustEmbed;
 use serde::Serialize;
-use sx_proto::{Ask, Ended, FromWindow, PictureHead, ToPage, ToWindow};
+use sx_proto::{Ask, Ended, FromWindow, Missed, PictureHead, ToPage, ToWindow};
 use sx_window::{Picture, Reader};
 use tokio::net::TcpListener;
 use tokio::sync::broadcast::error::RecvError;
@@ -31,7 +31,8 @@ use wstack_listen::send::{Beat, Line, newest, within};
 use wstack_login::{Door, Login};
 
 use crate::engine::Engine;
-use crate::live::Service;
+use crate::last::{self, Last};
+use crate::live::{self, Faders, Service};
 use crate::phones::{Heard, Phones};
 use crate::pin::{self, WHOSE};
 use crate::rig::Rig;
@@ -79,6 +80,8 @@ pub enum StartError {
 #[derive(Clone)]
 struct Shared {
     engine: Arc<Engine>,
+    /// Without them every change is the engine's.
+    faders: Option<Faders>,
     windows: Arc<Windows>,
     phones: Arc<Phones>,
     door: Door,
@@ -91,12 +94,15 @@ pub struct Server {
     address: SocketAddr,
     router: Router,
     engine: Arc<Engine>,
+    /// Where the mix is kept, and what is there.
+    keeps: (PathBuf, Option<Last>),
     section: Section,
     fohmixer: Option<Service>,
 }
 
 impl Server {
-    /// Takes the ports and reads the logins from the folder `data`.
+    /// Takes the ports and reads the logins and the last mix from the folder
+    /// `data`.
     ///
     /// # Errors
     ///
@@ -108,7 +114,9 @@ impl Server {
         if login.pins().names().map_err(StartError::Logins)?.is_empty() {
             tracing::warn!("there is no PIN: nobody can log in until `smixer-server pin` sets one");
         }
-        let engine = Engine::new();
+        let mix = site.fohmixer.as_ref().map(live::Section::mix);
+        let last = last::read(data);
+        let engine = Engine::new(mix.unwrap_or_default(), last.clone());
         // Without a name the rig's map goes by the address.
         let machine = machine::this_machine(section.machine.as_deref()).unwrap_or_else(|error| {
             tracing::warn!(error, "the rig is not told which computer this is");
@@ -127,15 +135,6 @@ impl Server {
             runtime: tokio::runtime::Handle::current(),
         };
         let door = Door::new(Arc::new(login), "smixer", |_| vec![WHOSE.into()]);
-        let shared = Shared {
-            engine: Arc::clone(&engine),
-            windows: Arc::new(Windows::new(Arc::clone(&engine))),
-            phones: Phones::new(Arc::clone(&engine), section.engine_port),
-            door: door.clone(),
-            rig: contract::router(info, token, Arc::new(service)),
-        };
-        let port = section.port;
-        let taken = |source| StartError::Port { port, source };
         // First what the page does not show: once the page is there, all is.
         let fohmixer = match site.fohmixer {
             Some(section) => {
@@ -145,6 +144,16 @@ impl Server {
             }
             None => None,
         };
+        let shared = Shared {
+            engine: Arc::clone(&engine),
+            faders: fohmixer.as_ref().map(Service::faders),
+            windows: Arc::new(Windows::new(Arc::clone(&engine))),
+            phones: Phones::new(Arc::clone(&engine), section.engine_port),
+            door: door.clone(),
+            rig: contract::router(info, token, Arc::new(service)),
+        };
+        let port = section.port;
+        let taken = |source| StartError::Port { port, source };
         let listener = TcpListener::bind(("0.0.0.0", port)).await.map_err(taken)?;
         let address = listener.local_addr().map_err(taken)?;
         let router = Router::new()
@@ -162,6 +171,7 @@ impl Server {
             address,
             router,
             engine,
+            keeps: (data.to_owned(), last),
             section,
             fohmixer,
         })
@@ -183,6 +193,8 @@ impl Server {
             start_engine,
             ..
         } = self.section;
+        let (data, last) = self.keeps;
+        let keeps = tokio::spawn(last::keep(Arc::clone(&self.engine), data, last));
         let engine = tokio::spawn(self.engine.keep(engine_port, start_engine));
         // A program that is started here must not hold our connections open.
         let listener = self.listener.tap_io(|stream| {
@@ -209,6 +221,7 @@ impl Server {
             // It says goodbye, which takes a moment at most.
             let _ = fohmixer.await;
         }
+        keeps.abort();
         engine.abort();
         served
     }
@@ -363,12 +376,17 @@ async fn show_window(mut socket: WebSocket, shared: Shared, headers: HeaderMap, 
     let Ok(Some(Ok(Message::Text(first)))) = first else {
         return;
     };
-    let Ok(ToWindow::Show { insert, plugin }) = serde_json::from_str(&first) else {
+    let Ok(ToWindow::Show {
+        insert,
+        plugin,
+        small,
+    }) = serde_json::from_str(&first)
+    else {
         tracing::warn!(who, "a page does not say which window it wants");
         return;
     };
     let of = Of { insert, plugin };
-    let view = match open_window(&mut socket, &shared, &who, &of).await {
+    let view = match open_window(&mut socket, &shared, &who, &of, small).await {
         Ok(view) => view,
         Err(why) => {
             let _ = send(&mut socket, text(&FromWindow::Ended { why })).await;
@@ -377,7 +395,7 @@ async fn show_window(mut socket: WebSocket, shared: Shared, headers: HeaderMap, 
     };
     tracing::info!(who, ?of, "a plug-in's window is shown");
     let ended = tokio::select! {
-        ended = work_window(&mut socket, &view) => ended,
+        ended = work_window(&mut socket, &shared, &who, &view) => ended,
         () = shared.door.over(&headers, WHOSE) => Ok(Some(Ended::LoggedOut)),
     };
     match ended {
@@ -400,9 +418,10 @@ async fn open_window(
     shared: &Shared,
     who: &str,
     of: &Of,
+    small: bool,
 ) -> Result<View, Ended> {
     // To its end, also when the page is gone: else nobody would close it.
-    let mut opening = std::pin::pin!(shared.windows.show(who, of));
+    let mut opening = std::pin::pin!(shared.windows.show(who, of, small));
     let mut there = tokio::time::interval(THERE);
     loop {
         tokio::select! {
@@ -430,10 +449,18 @@ fn ping() -> Message {
 
 /// Sends the pictures and does what comes back, until the page goes, which is
 /// nothing, or the pictures end, which is why.
-async fn work_window(socket: &mut WebSocket, view: &View) -> Result<Option<Ended>, axum::Error> {
+async fn work_window(
+    socket: &mut WebSocket,
+    shared: &Shared,
+    who: &str,
+    view: &View,
+) -> Result<Option<Ended>, axum::Error> {
     let mut look = view.look();
     let mut reader = Reader::default();
     let mut pulse = Pulse::new();
+    // Whether a press was dropped that had to wait: what is there already was
+    // done meanwhile, and comes too late as well.
+    let mut is_late = false;
     loop {
         // Apart from the sending: the lock is the pictures' too.
         let now = look.borrow_and_update().clone();
@@ -445,23 +472,31 @@ async fn work_window(socket: &mut WebSocket, view: &View) -> Result<Option<Ended
             Look::Ended(why) => return Ok(Some(why)),
             Look::Now(_) | Look::Coming => {}
         }
-        let said = tokio::select! {
-            changed = look.changed() => {
-                if changed.is_err() {
-                    return Ok(Some(Ended::Gone));
+        let there = match is_late {
+            true => socket.recv().now_or_never(),
+            false => None,
+        };
+        is_late = there.is_some();
+        let said = match there {
+            Some(said) => said,
+            None => tokio::select! {
+                changed = look.changed() => {
+                    if changed.is_err() {
+                        return Ok(Some(Ended::Gone));
+                    }
+                    continue;
                 }
-                continue;
-            }
-            said = socket.recv() => said,
-            there = pulse.beat() => {
-                if !there {
-                    return Ok(None);
+                said = socket.recv() => said,
+                there = pulse.beat() => {
+                    if !there {
+                        return Ok(None);
+                    }
+                    // The one for the browser, the other for the page.
+                    send(socket, ping()).await?;
+                    send(socket, text(&FromWindow::There)).await?;
+                    continue;
                 }
-                // The one for the browser, the other for the page.
-                send(socket, ping()).await?;
-                send(socket, text(&FromWindow::There)).await?;
-                continue;
-            }
+            },
         };
         pulse.heard();
         let said = match said.transpose()? {
@@ -476,9 +511,15 @@ async fn work_window(socket: &mut WebSocket, view: &View) -> Result<Option<Ended
         if let ToWindow::Seen { picture } = said {
             reader.seen(picture);
         }
-        match window::input(&said).map_or(Ok(None), |input| view.act(&input)) {
+        let Some(input) = window::input(&said).filter(|_| !is_late) else {
+            continue;
+        };
+        match shared.windows.act(who, view, &input).await {
             Ok(None) => {}
-            Ok(Some(why)) => send(socket, text(&FromWindow::Missed { why })).await?,
+            Ok(Some(why)) => {
+                is_late = why == Missed::NotNow;
+                send(socket, text(&FromWindow::Missed { why })).await?;
+            }
             Err(why) => return Ok(Some(why)),
         }
     }
@@ -552,7 +593,10 @@ async fn talk(socket: WebSocket, shared: Shared, headers: HeaderMap, who: String
                 }
             };
             // In the order in which they came; the answers when they are there.
-            let begun = engine.begin(&who, ask.command).await;
+            let begun = match &shared.faders {
+                Some(faders) => faders.begin(&who, ask.command).await,
+                None => engine.begin(&who, ask.command).await,
+            };
             let answers = answers.clone();
             tokio::spawn(async move {
                 let result = match begun {

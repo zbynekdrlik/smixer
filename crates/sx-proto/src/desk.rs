@@ -130,6 +130,15 @@ pub struct InsertId {
     pub nth: usize,
 }
 
+/// One plug-in of a chain.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct PluginId {
+    /// The chain.
+    pub insert: InsertId,
+    /// Its place in it.
+    pub plugin: usize,
+}
+
 impl Desk {
     /// The inserts at `place`; none when there is no such place.
     #[must_use]

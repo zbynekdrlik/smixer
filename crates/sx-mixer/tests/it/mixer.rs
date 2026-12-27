@@ -17,7 +17,7 @@ use crate::{hold, unique, until, write_site};
 pub struct Engine {
     pub address: SocketAddr,
     end: End,
-    thread: JoinHandle<()>,
+    thread: Option<JoinHandle<()>>,
 }
 
 impl Engine {
@@ -31,13 +31,22 @@ impl Engine {
         Self {
             address: mixer.address(),
             end: mixer.end(),
-            thread: std::thread::spawn(move || mixer.run()),
+            thread: Some(std::thread::spawn(move || mixer.run())),
         }
     }
 
-    pub fn stop(self) {
+    pub fn stop(mut self) {
         self.end.end();
-        self.thread.join().unwrap();
+        self.thread.take().unwrap().join().unwrap();
+    }
+}
+
+/// The plug-ins of a test that failed would be in the way of those after it.
+impl Drop for Engine {
+    fn drop(&mut self) {
+        self.end.end();
+        let thread = self.thread.take();
+        thread.map(JoinHandle::join);
     }
 }
 
@@ -224,6 +233,7 @@ fn plug_ins_that_do_not_start_are_told_and_the_sound_goes_past_them() {
         insert: insert(0),
         plugin: 0,
         open: true,
+        looks: false,
     };
     let refused = client.ask(window).unwrap_err();
     assert!(refused.contains("do not run"), "{refused}");
@@ -246,6 +256,7 @@ fn plug_ins_that_did_not_start_are_tried_again_until_they_do() {
     let settings = sx_testplug::Settings {
         gain: 0.5,
         delay: 6_144,
+        ..sx_testplug::Settings::default()
     };
     std::fs::write(folder.path().join("half"), settings.to_state()).unwrap();
     let insert = "[[mixer.strip.insert]]\nkind = \"plugins\"\n\
@@ -278,14 +289,15 @@ fn plug_ins_that_did_not_start_are_tried_again_until_they_do() {
     stage.stop();
 }
 
-/// The processors, one bit each, and the priority of the processes that `parent`
-/// has started from the engine's program, as Windows itself says it.
+/// The processes that `parent` has started from the engine's program, as Windows
+/// itself says it: the number of each, and its processors, one bit each, with its
+/// priority.
 #[cfg(windows)]
-pub fn processes_with_plug_ins(parent: u32) -> Vec<String> {
+pub fn processes_with_plug_ins(parent: u32) -> Vec<(String, String)> {
     let ask = format!(
         "Get-CimInstance Win32_Process -Filter \"ParentProcessId={parent} AND Name='smixer-engine.exe'\" | \
          ForEach-Object {{ $p = Get-Process -Id $_.ProcessId; \
-         \"$($p.ProcessorAffinity) $($p.PriorityClass)\" }}"
+         \"$($p.Id) $($p.ProcessorAffinity) $($p.PriorityClass)\" }}"
     );
     let told = std::process::Command::new("powershell.exe")
         .args(["-NoProfile", "-Command", &ask])
@@ -293,7 +305,10 @@ pub fn processes_with_plug_ins(parent: u32) -> Vec<String> {
         .unwrap();
     assert!(told.status.success(), "{told:?}");
     let told = String::from_utf8_lossy(&told.stdout).into_owned();
-    told.lines().map(|line| line.trim().to_string()).collect()
+    let told = told.lines().filter_map(|line| line.trim().split_once(' '));
+    let mut told: Vec<_> = told.map(|(id, at)| (id.into(), at.into())).collect();
+    told.sort();
+    told
 }
 
 #[cfg(windows)]
@@ -312,9 +327,10 @@ fn the_plug_ins_run_where_the_site_says() {
     let engine = Engine::start(&site, &folder.path().join("data"));
     let mut client = Client::listening(engine.address);
     client.status(|status| (status.chains.iter()).any(|c| c.state == ChainState::Running));
-    assert_eq!(
-        processes_with_plug_ins(std::process::id()),
-        ["1 BelowNormal"]
+    let processes = processes_with_plug_ins(std::process::id());
+    assert!(
+        matches!(&processes[..], [(_, at)] if at == "1 BelowNormal"),
+        "{processes:?}"
     );
     engine.stop();
 }
@@ -340,6 +356,7 @@ fn plug_ins_are_heard_at_the_same_moment_and_can_be_taken_out() {
     let settings = sx_testplug::Settings {
         gain: 0.5,
         delay: 6_144,
+        ..sx_testplug::Settings::default()
     };
     std::fs::write(folder.path().join("half"), settings.to_state()).unwrap();
     // Its files are beside the site file.
@@ -392,6 +409,7 @@ fn plug_ins_are_heard_at_the_same_moment_and_can_be_taken_out() {
         },
         plugin,
         open: true,
+        looks: false,
     };
     client.ask(window(0)).unwrap_err();
     client.ask(window(7)).unwrap_err();

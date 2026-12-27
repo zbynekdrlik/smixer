@@ -47,6 +47,10 @@ jobs:
         run: sudo apt-get update -qq && sudo apt-get install -qq --no-install-recommends libasound2-dev
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      # Windows scales a large screen only, and one test needs it scaled.
+      - name: A large screen
+        if: runner.os == 'Windows'
+        run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
       - run: cargo test --locked --workspace --no-fail-fast
 
   # The page, in a real browser on the whole of smixer.

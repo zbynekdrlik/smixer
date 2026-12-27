@@ -97,6 +97,21 @@ mod tests {
             }),
             r#"{"type":"do","id":7,"by":"page","command":{"do":"plugins","insert":{"at":{"source":{"strip":"voice","source":"cable"}},"nth":1},"on":false}}"#,
         );
+        for (looks, text) in [(false, ""), (true, r#","looks":true"#)] {
+            let start = r#"{"type":"do","id":7,"by":"page","command":{"do":"window","insert":{"at":{"strip":"voice"},"nth":0},"plugin":1,"open":true"#;
+            there_and_back(
+                &ask(Command::Window {
+                    insert: InsertId {
+                        at: Place::Strip("voice".into()),
+                        nth: 0,
+                    },
+                    plugin: 1,
+                    open: true,
+                    looks,
+                }),
+                &format!("{start}{text}}}}}"),
+            );
+        }
         there_and_back(
             &ask(Command::Listen {
                 to: Listen::Strip("voice".into()),
@@ -111,6 +126,15 @@ mod tests {
                 },
             }),
             r#"{"type":"do","id":7,"by":"page","command":{"do":"listen","to":{"what":"inside","id":{"at":{"strip":"voice"},"behind":1}}}}"#,
+        );
+        there_and_back(
+            &ask(Command::Listen {
+                to: Listen::Alike {
+                    at: Place::Submaster("speech".into()),
+                    behind: true,
+                },
+            }),
+            r#"{"type":"do","id":7,"by":"page","command":{"do":"listen","to":{"what":"alike","id":{"at":{"submaster":"speech"},"behind":true}}}}"#,
         );
         there_and_back(
             &ask(Command::Device {

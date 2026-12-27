@@ -16,14 +16,14 @@ use crate::engine::Engine;
 use crate::http::{ask, get, log_in};
 use crate::{BOUND, PIN, Server, free_port, set_pin, until};
 
-struct Page {
+pub struct Page {
     socket: WebSocket<TcpStream>,
 }
 
 impl Page {
     /// Opens the socket with the given headers; the HTTP code when it is
     /// refused.
-    fn open(to: SocketAddr, headers: &[(&'static str, &str)]) -> Result<Self, u16> {
+    pub fn open(to: SocketAddr, headers: &[(&'static str, &str)]) -> Result<Self, u16> {
         Self::open_at(to, "/ws", headers)
     }
 
@@ -53,11 +53,11 @@ impl Page {
         }
     }
 
-    fn wait<T>(&mut self, mut pick: impl FnMut(ToPage) -> Option<T>) -> T {
+    pub fn wait<T>(&mut self, mut pick: impl FnMut(ToPage) -> Option<T>) -> T {
         until("a message", || pick(self.next()))
     }
 
-    fn ask(&mut self, id: u64, command: Command) {
+    pub fn ask(&mut self, id: u64, command: Command) {
         let text = serde_json::to_string(&Ask { id, command }).unwrap();
         self.socket.send(Message::text(text)).unwrap();
     }
@@ -70,7 +70,7 @@ impl Page {
         assert!(!timed_out, "it is not left");
     }
 
-    fn answer(&mut self, to: u64) -> Option<String> {
+    pub fn answer(&mut self, to: u64) -> Option<String> {
         self.wait(|message| match message {
             ToPage::Done { id, error } if id == to => Some(error),
             _ => None,
@@ -264,6 +264,7 @@ fn window(server: &Server, cookie: &str, plugin: usize) -> Ended {
     let show = ToWindow::Show {
         insert: chain(),
         plugin,
+        small: false,
     };
     let show = serde_json::to_string(&show).unwrap();
     // On a slow network it takes a moment.
@@ -402,6 +403,7 @@ fn while_a_window_takes_long_to_open_the_page_hears_that_somebody_is_there() {
     let show = ToWindow::Show {
         insert: chain(),
         plugin: 1,
+        small: true,
     };
     let show = serde_json::to_string(&show).unwrap();
     page.socket.send(Message::text(show)).unwrap();
@@ -446,6 +448,7 @@ fn a_plug_ins_window_is_opened_for_who_looks_and_closed_after_them() {
             insert: chain(),
             plugin: 1,
             open,
+            looks: open,
         };
         ("page 127.0.0.1".to_owned(), command)
     };
@@ -460,6 +463,7 @@ fn a_plug_ins_window_is_opened_for_who_looks_and_closed_after_them() {
         restarts: 0,
         missed: 0,
         window,
+        plugins: Vec::new(),
     };
     engine.change(|now| now.chains = vec![running(None)]);
     assert_eq!(window(&server, &cookie, 1), Ended::Older);

@@ -38,6 +38,8 @@ pub(crate) fn change(control: &mut Control, command: &Command) -> Option<Result<
         | Command::SaveTuning
         | Command::Compare { .. }
         | Command::UseSaved
+        | Command::Learn { .. }
+        | Command::EndLearning { .. }
         | Command::Window { .. }
         | Command::Power { .. }
         | Command::End => return None,

@@ -3,7 +3,8 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::desk::InsertId;
+use crate::desk::{InsertId, PluginId};
+use crate::state::Learned;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -44,6 +45,49 @@ pub struct Status {
     /// Nothing from an engine that cannot save a tuning.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tuning: Option<TuningStatus>,
+    /// The plug-ins that learn ([`crate::Command::Learn`]), and what came of it
+    /// last.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub lessons: Vec<LessonStatus>,
+}
+
+/// How it goes with a plug-in that learns.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LessonStatus {
+    pub plugin: PluginId,
+    pub state: LessonState,
+    /// How loud the sound was meanwhile, in LUFS.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lufs: Option<f64>,
+    /// Why it did not learn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem: Option<String>,
+    /// What it has set anew, as far as it tells.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub changes: Vec<Change>,
+}
+
+/// The [`LessonStatus::problem`] of a plug-in that waited for its sound too long.
+pub const NO_SOUND: &str = "no sound came that it could learn from";
+
+/// A setting of a plug-in before it learned and after, in its own words.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Change {
+    pub title: String,
+    pub from: String,
+    pub to: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LessonState {
+    /// The second one is loaded.
+    Loads,
+    /// For its sound, and until that is on its point.
+    Waits,
+    Learns,
+    Learned,
+    Failed,
 }
 
 /// The saved [`crate::Tuning`] and the one of now.
@@ -58,6 +102,8 @@ pub struct TuningStatus {
     pub is_saved: bool,
     /// It was asked for, and its plug-ins are loaded.
     pub is_coming: bool,
+    /// The saved one is what plug-ins learned beside the one of now.
+    pub is_learned: bool,
     /// So many times it has taken the place of the one of now since the engine
     /// began. What was changed before that cannot be taken back.
     pub used: u64,
@@ -144,6 +190,24 @@ pub struct ChainStatus {
     /// The one of its plug-ins whose window is open on the computer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub window: Option<WindowView>,
+    /// Its plug-ins in their order; nothing before they have started, and from
+    /// an engine that cannot have them learn.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub plugins: Vec<PluginStatus>,
+}
+
+/// What is known of a plug-in.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PluginStatus {
+    /// It has a switch with which it learns.
+    pub can_learn: bool,
+    /// Whether it ever learned, as far as its settings tell.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub has_learned: Option<bool>,
+    /// When it did so here.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub learned: Option<Learned>,
 }
 
 /// The window of a plug-in on the mixing computer, for the server, which shows

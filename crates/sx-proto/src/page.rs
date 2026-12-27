@@ -5,7 +5,7 @@ use std::collections::VecDeque;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Command, Desk, State, Status, Values};
+use crate::{Command, Desk, Fader, State, Status, Values};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
@@ -35,6 +35,24 @@ pub struct ServerView {
     pub version: String,
     /// Nothing while the engine does not answer.
     pub engine: Option<EngineView>,
+    /// The faders a service is run with, in the order in which whoever runs it
+    /// knows them. Without any it is every strip.
+    pub mix: Vec<Fader>,
+    /// Nothing when no Ableton Live is meant to have the same faders.
+    pub live: Option<LiveView>,
+}
+
+/// Ableton Live beside smixer, with the same faders.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LiveView {
+    /// Whether its faders are the ones that count: the stream comes from it, and
+    /// what is asked of a fader here is done there.
+    pub leads: bool,
+    /// Whether it does not answer: it ended, hangs, or was not started. A fader
+    /// that a page moves meanwhile moves in smixer alone, and Live is given it
+    /// when it is back.
+    pub gone: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

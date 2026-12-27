@@ -109,6 +109,7 @@ fn a_plug_ins_window_is_open_as_long_as_who_asked_for_it_is_there() {
         insert,
         plugin: 0,
         open: true,
+        looks: false,
     })
     .unwrap();
     stays.status(|status| status.chains[0].window.is_some());

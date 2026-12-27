@@ -3,6 +3,7 @@
 //! real time (#4), and whether their windows can be worked from elsewhere (#7).
 //! It opens no sound card and no network.
 
+mod learn;
 mod live;
 mod same;
 mod steps;
@@ -47,6 +48,9 @@ enum Command {
     /// Runs chains in real time, each in a process of its own, and prints every
     /// ten seconds whether they keep up
     Live(live::LiveArgs),
+    /// Has a plug-in learn from a stereo WAV file by its own switch, and prints
+    /// when it was done and which of its settings are others since
+    Learn(learn::LearnArgs),
     /// Opens the window of a plug-in behind the others, works it as somebody who
     /// sits elsewhere would, and writes pictures of it
     Window(window::WindowArgs),
@@ -177,6 +181,7 @@ fn run(command: &Command) -> Result<(), Box<dyn Error>> {
             );
         }
         Command::Live(args) => live::run(args)?,
+        Command::Learn(args) => learn::run(args)?,
         Command::Window(args) => window::run(args)?,
     }
     Ok(())

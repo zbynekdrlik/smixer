@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
+use sx_engine::Trimmed;
 use sx_proto::{InsertId, Listen, State, Tuning};
 
 /// A change is written this long after it was made, together with those that
@@ -56,6 +57,10 @@ pub struct Keep {
     /// [`saved`](Self::saved). The file always has this one: whoever starts
     /// from it plays what is set now.
     pub now: Option<Tuning>,
+    /// The inputs that were brought to their points for a lesson, as long as
+    /// nobody has said whether what it brought stays. The file has them as they
+    /// were before.
+    pub trimmed: Vec<Trimmed>,
     written: Saved,
     since: Option<Instant>,
 }
@@ -100,19 +105,34 @@ impl Keep {
             written: saved.clone(),
             saved,
             now: None,
+            trimmed: Vec::new(),
             since: None,
         };
         Ok((keep, problem))
     }
 
-    /// What the file shall have.
-    fn content(&self) -> Cow<'_, Saved> {
-        let Some(now) = &self.now else {
+    /// What the file shall have: what somebody has set, without what is only
+    /// tried.
+    pub fn content(&self) -> Cow<'_, Saved> {
+        if self.now.is_none() && self.trimmed.is_empty() {
             return Cow::Borrowed(&self.saved);
-        };
+        }
         let mut saved = self.saved.clone();
-        now.put(&mut saved.state, &mut saved.off);
+        if let Some(now) = &self.now {
+            now.put(&mut saved.state, &mut saved.off);
+        }
+        // The last one first: another one may have been before it.
+        for trimmed in self.trimmed.iter().rev() {
+            trimmed.back_in(&mut saved.state);
+        }
         Cow::Owned(saved)
+    }
+
+    /// Nothing is tried any more: what is in the file counts.
+    pub fn go_back(&mut self) {
+        self.saved = self.content().into_owned();
+        self.now = None;
+        self.trimmed.clear();
     }
 
     /// Writes what changed once it has settled.
@@ -138,7 +158,7 @@ impl Keep {
             let mut saved = content.clone();
             // An engine before 0.9 does not know the places inside a path, and
             // would put the whole file aside.
-            if let Listen::Inside { .. } = saved.state.listen {
+            if let Listen::Inside { .. } | Listen::Alike { .. } = saved.state.listen {
                 saved.state.listen = Listen::Stream;
             }
             let text = serde_json::to_vec_pretty(&saved).map_err(io::Error::other)?;
@@ -152,7 +172,7 @@ impl Keep {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sx_proto::Place;
+    use sx_proto::{Place, SourceState, StripState};
 
     fn changed() -> Saved {
         Saved {
@@ -202,13 +222,20 @@ mod tests {
         let file = folder.path().join("state.json");
         let (mut keep, _) = Keep::open(file.clone()).unwrap();
         keep.saved = changed();
-        keep.saved.state.listen = Listen::Inside {
-            at: Place::Strip("voice".into()),
-            behind: 1,
-        };
-        keep.write().unwrap();
+        let at = Place::Strip("voice".into());
+        for listen in [
+            Listen::Alike {
+                at: at.clone(),
+                behind: true,
+            },
+            Listen::Inside { at, behind: 1 },
+        ] {
+            keep.saved.state.listen = listen;
+            keep.write().unwrap();
+            let written = Keep::open(file.clone()).unwrap().0.saved;
+            assert_eq!(written.state.listen, Listen::Stream);
+        }
         let written = Keep::open(file).unwrap().0.saved;
-        assert_eq!(written.state.listen, Listen::Stream);
         assert_eq!(written.off, changed().off);
     }
 
@@ -227,6 +254,54 @@ mod tests {
         keep.now = None;
         keep.write().unwrap();
         assert!(Keep::open(file).unwrap().0.saved.off.is_empty());
+    }
+
+    #[test]
+    fn an_input_is_in_the_file_as_it_was_before_the_lesson() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("state.json");
+        let (mut keep, _) = Keep::open(file.clone()).unwrap();
+        let trim = |state: &mut State, trim_db| {
+            let set = SourceState {
+                trim_db,
+                ..SourceState::default()
+            };
+            let voice = StripState {
+                fader_db: 0.0,
+                pan: 0.0,
+                muted: false,
+                source: "cable".into(),
+                sources: [("cable".into(), set)].into(),
+                point_lufs: None,
+                auto: false,
+            };
+            state.strips.insert("voice".into(), voice);
+        };
+        let trimmed = |before, after| Trimmed {
+            strip: "voice".into(),
+            source: "cable".into(),
+            before: Some(before),
+            after: Some(after),
+        };
+        let mut before = changed();
+        trim(&mut before.state, Some(1.0));
+        keep.saved = before.clone();
+        trim(&mut keep.saved.state, Some(5.5));
+        // One lesson after the other.
+        keep.trimmed = vec![trimmed(1.0, 4.0), trimmed(4.0, 5.5)];
+        keep.write().unwrap();
+        assert_eq!(Keep::open(file.clone()).unwrap().0.saved, before);
+        // Also while the saved tuning is heard.
+        keep.now = Some(Tuning::of(&keep.saved.state, &keep.saved.off));
+        trim(&mut keep.saved.state, Some(-3.0));
+        assert_eq!(*keep.content(), before);
+        keep.go_back();
+        assert_eq!(keep.saved, before);
+        assert!(keep.now.is_none() && keep.trimmed.is_empty());
+        // Somebody wants it as it is.
+        trim(&mut keep.saved.state, Some(5.5));
+        keep.write().unwrap();
+        assert_eq!(Keep::open(file).unwrap().0.saved, keep.saved);
     }
 
     #[test]

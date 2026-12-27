@@ -38,7 +38,7 @@ pub use loudness::{Loud, Loudness, Loudnesses, StreamLoud};
 pub use site::{
     InsertSite, PluginSite, PluginsSite, Site, SiteError, SourceSite, StripSite, SubmasterSite,
 };
-pub use state::{fader, state_for};
+pub use state::{Trimmed, fader, state_for};
 pub use sx_proto::{
     DeviceSet, FADER_MAX_DB, FADER_MIN_DB, Fader, InsertId, LISTEN_OUTPUTS, Listen, Place,
     STREAM_OUTPUTS, SourceState, State, StripState, SubmasterState,
@@ -266,10 +266,11 @@ pub fn build(
     });
     let sounds = engine::measured(strips.len(), submasters.len());
     let (meters, sound) = loudness::ring(rate, sounds);
+    let has_inserts = site.submasters.iter().map(|it| !it.inserts.is_empty());
     let loudness = Loudness::new(
         rate,
         strips.len(),
-        submasters.len(),
+        &has_inserts.collect::<Vec<_>>(),
         sound,
         Arc::clone(&shared),
     )?;
@@ -295,6 +296,8 @@ pub fn build(
         listen: settings.listen,
         listen_next: settings.listen,
         phones: phones_ramp(rate),
+        level: gain_ramp(rate, settings.listen_gain),
+        level_next: settings.listen_gain,
         settings: output,
         meters,
         ears,

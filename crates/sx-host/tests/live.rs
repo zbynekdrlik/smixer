@@ -16,10 +16,10 @@ use std::time::{Duration, Instant};
 use assert_no_alloc::{AllocDisabler, violation_count};
 use astack_core::Insert;
 use sx_host::{
-    Event, Failure, HostError, Keeper, LiveChain, Plugin, Room, SavedState, Setting, Status,
+    Event, Failure, HostError, Keeper, Knob, LiveChain, Plugin, Room, SavedState, Setting, Status,
     SteadyChain,
 };
-use sx_testplug::{CRASH, HANG, LONGER, RESTLESS, SPOIL, Settings, stall};
+use sx_testplug::{CRASH, HANG, LEARNED, LONGER, RESTLESS, SPOIL, Settings, stall};
 
 /// Counts memory taken or given back inside `assert_no_alloc`.
 #[global_allocator]
@@ -392,6 +392,8 @@ impl Run {
 const QUARTER: Settings = Settings {
     gain: 0.25,
     delay: 480,
+    cut: 0.0,
+    most: f64::INFINITY,
 };
 
 #[test]
@@ -401,6 +403,7 @@ fn a_live_chain_and_a_steady_one_give_the_same_samples_at_the_delay_they_tell() 
         Settings {
             gain: 0.5,
             delay: 1000,
+            ..Settings::default()
         },
     ];
     let latency = ADDED + 480 + 1000;
@@ -443,7 +446,13 @@ fn a_live_chain_and_a_steady_one_give_the_same_samples_at_the_delay_they_tell() 
             assert_eq!(left, right);
             computed.extend(left);
             run.wait();
+            // It is the same for every sound, also where one begins or ends.
+            if let Some(gain) = run.keeper().gain() {
+                let wanted = 20.0 * 0.125_f64.log10();
+                assert!((gain - wanted).abs() < 1e-3, "{gain}, not {wanted}");
+            }
         }
+        assert!(run.keeper().gain().is_some());
 
         assert_eq!(run.heard, computed);
         let first = computed.iter().position(|sample| *sample != 0.0);
@@ -525,6 +534,7 @@ fn failure(sample: f64, how: Failure, missing: usize) {
     let settings = Settings {
         gain: 0.25,
         delay: 6144,
+        ..Settings::default()
     };
     let mut run = Run::open(&[settings]);
     run.until_plugins();
@@ -703,6 +713,43 @@ fn the_settings_saved_last_come_back() {
     run.until_back(1);
     assert_eq!(run.chain.latency(), ADDED + 960);
     run.verdict_as_reported();
+}
+
+/// The setting `title` of the only plug-in, as it is now.
+fn knob(run: &Run, title: &str) -> Knob {
+    let knobs = run
+        .keeper()
+        .knobs(0)
+        .expect("the plug-in says its settings");
+    let knob = knobs.into_iter().find(|knob| knob.title == title);
+    knob.expect("it has this setting")
+}
+
+#[test]
+fn a_plug_in_that_plays_says_its_settings_and_is_turned() {
+    let mut run = Run::open(&[QUARTER]);
+    run.until_plugins();
+    let learn = knob(&run, "Learn On/Off");
+    assert_eq!((learn.at, learn.steps, learn.automatic), (0.0, 1, true));
+    let turn = |run: &Run, id, at| run.keeper().turn(0, id, at);
+    turn(&run, learn.id, 1.0).expect("it learns");
+    run.until("it has learned", |run| knob(run, "Cut").at == LEARNED.0);
+    // As the real ones: nobody but the host turns it off.
+    assert_eq!(knob(&run, "Learn On/Off").at, 1.0);
+    let gain = knob(&run, "Gain");
+    assert_eq!((gain.at, gain.steps), (LEARNED.1, 0));
+    turn(&run, gain.id, QUARTER.gain).expect("it is turned back");
+    // What was on its way then has the gain from before, or both.
+    (0..12).for_each(|_| run.send(None));
+    run.gain = QUARTER.gain * (1.0 - LEARNED.0);
+    run.until_plugins();
+    let learned = Settings {
+        cut: LEARNED.0,
+        ..QUARTER
+    };
+    assert_eq!(saves(&run), learned);
+    turn(&run, 99, 1.0).expect_err("there is no such setting");
+    run.keeper().knobs(1).expect_err("there is one plug-in");
 }
 
 #[test]

@@ -1,6 +1,8 @@
 //! The window of a plug-in, over the page: its pictures as they come, and
 //! everything a finger, a mouse or the keyboard does in it.
 
+use std::time::Duration;
+
 use futures_channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use futures_util::future::Either;
 use futures_util::{SinkExt, StreamExt, future, pin_mut};
@@ -104,6 +106,96 @@ fn forget(url: &str) {
     let _ = Url::revoke_object_url(url);
 }
 
+/// How long a small picture is looked at before the next one may come, and how
+/// long after a window that did not come it is tried again: that long, and twice
+/// as long after each further time, up to the longest.
+const LOOKS: Duration = Duration::from_secs(1);
+const AGAIN: Duration = Duration::from_secs(4);
+const LONGEST: Duration = Duration::from_secs(64);
+
+/// The window of a plug-in as a small picture that only shows how it is now, a
+/// new one every second. What is around it says what a press on it does.
+#[component]
+pub fn SmallWindow(opened: Opened) -> impl IntoView {
+    // Every try has its own connection.
+    let again = Trigger::new();
+    let wait = StoredValue::new(AGAIN);
+    move || {
+        again.track();
+        view_small(&opened, again, wait)
+    }
+}
+
+fn view_small(
+    opened: &Opened,
+    again: Trigger,
+    wait: StoredValue<Duration>,
+) -> impl IntoView + use<> {
+    let shown = Shown::new();
+    let (to_window, asked) = unbounded();
+    let first = ToWindow::Show {
+        insert: opened.insert.clone(),
+        plugin: opened.plugin,
+        small: true,
+    };
+    spawn_local(shown.follow(first, asked));
+    let to_window = StoredValue::new(Some(to_window));
+    // The one before is on the screen until the new one is there.
+    let before = StoredValue::new(None::<String>);
+    let timer = StoredValue::new(None::<TimeoutHandle>);
+    let later = move |what: Box<dyn FnOnce()>, after| {
+        if let Some(timer) = timer.get_value() {
+            timer.clear();
+        }
+        let handle = set_timeout_with_handle(what, after);
+        timer.set_value(handle.ok());
+    };
+    on_cleanup(move || {
+        to_window.set_value(None::<UnboundedSender<ToWindow>>);
+        if let Some(timer) = timer.get_value() {
+            timer.clear();
+        }
+        // The one on the screen, and the next one that is not there yet.
+        let next = shown.picture.get_untracked().map(|(_, url)| url);
+        let before = before.get_value().filter(|url| next.as_ref() != Some(url));
+        next.iter().chain(&before).for_each(|url| forget(url));
+    });
+    let there = move |_| {
+        let Some((head, url)) = shown.picture.get_untracked() else {
+            return;
+        };
+        if let Some(old) = before.get_value().filter(|old| *old != url) {
+            forget(&old);
+        }
+        before.set_value(Some(url));
+        wait.set_value(AGAIN);
+        later(Box::new(move || ask_seen(to_window, head.number)), LOOKS);
+    };
+    Effect::new(move |_| {
+        if shown.ended.with(Option::is_some) {
+            let after = wait.get_value();
+            wait.set_value((after * 2).min(LONGEST));
+            later(Box::new(move || again.notify()), after);
+        }
+    });
+    let source = move || {
+        shown
+            .picture
+            .with(|it| it.as_ref().map(|(_, url)| url.clone()))
+    };
+    let none = move || shown.picture.with(Option::is_none);
+    let said = move || {
+        none().then(|| match shown.ended.get() {
+            None => words::PICTURE_COMES,
+            Some(why) => words::over_small(why),
+        })
+    };
+    view! {
+        <img src=source alt="" draggable="false" hidden=none on:load=there />
+        {move || said().map(|said| view! { <span>{said}</span> })}
+    }
+}
+
 /// The window of a plug-in; `close` when it is not needed any more.
 #[component]
 pub fn PluginWindow(
@@ -136,6 +228,7 @@ fn view_window(opened: &Opened) -> impl IntoView + use<> {
     let first = ToWindow::Show {
         insert: opened.insert.clone(),
         plugin: opened.plugin,
+        small: false,
     };
     spawn_local(shown.follow(first, asked));
     // With the last sender the connection ends too.

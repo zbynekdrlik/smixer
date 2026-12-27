@@ -6,6 +6,8 @@
 //! passes. `--nocapture` shows which it was.
 #![cfg(windows)]
 #![allow(clippy::unwrap_used, clippy::panic)]
+// Only Windows itself can move its mouse.
+#![allow(unsafe_code)]
 
 use std::process::Command;
 use std::sync::mpsc::channel;
@@ -13,15 +15,16 @@ use std::time::Duration;
 
 use sx_window::WindowError;
 use sx_window::answers::{self, Answers};
-use sx_window::{Area, Hand, Input, Key, NOTCH, Picture, Pictures, Settings, Spot, Window};
+use sx_window::{Area, Hand, Input, Key, NOTCH, Picture, Pictures, Settings, Window};
+use windows::Win32::Foundation::HWND;
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_MOVE, MOUSEINPUT, SendInput,
+};
+use windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow;
 
 mod sample;
 
-use sample::{LONG, Sample, sample_file};
-
-fn at(x: i32, y: i32) -> Spot {
-    Spot { x, y }
-}
+use sample::{LONG, Sample, at, colour, sample_file};
 
 /// Slowly: Windows has time to say that its own pointer is elsewhere.
 fn act(hand: &mut Hand, inputs: impl IntoIterator<Item = Input>) {
@@ -138,6 +141,50 @@ fn a_window_that_is_gone_is_said() {
     assert_eq!(started.err(), Some(WindowError::Gone));
 }
 
+/// Somebody at the computer moves its mouse, but not off its place.
+fn mouse() {
+    let moved = INPUT {
+        r#type: INPUT_MOUSE,
+        Anonymous: INPUT_0 {
+            mi: MOUSEINPUT {
+                dwFlags: MOUSEEVENTF_MOVE,
+                ..Default::default()
+            },
+        },
+    };
+    // SAFETY: one input of the size that is told.
+    let sent = unsafe { SendInput(&[moved], size_of::<INPUT>() as i32) };
+    assert_eq!(sent, 1);
+}
+
+/// Other tests open their windows meanwhile, and Windows puts them in front.
+#[test]
+fn whoever_works_at_the_computer_itself_is_seen() {
+    let samples = [Sample::new(), Sample::new()];
+    for (front, other) in [(0, 1), (1, 0)] {
+        let started = std::time::Instant::now();
+        loop {
+            assert!(
+                started.elapsed() < sample::LONG,
+                "it does not come in front"
+            );
+            let window = HWND(samples[front].window.handle as usize as *mut _);
+            mouse();
+            // SAFETY: a plain call. Who sent the last input may do it.
+            let _ = unsafe { SetForegroundWindow(window) };
+            std::thread::sleep(Duration::from_millis(50));
+            let worked = [front, other].map(|nth| samples[nth].window.worked_here().unwrap());
+            if let [Some(ago), None] = worked {
+                assert!(ago < Duration::from_secs(5), "{ago:?}");
+                break;
+            }
+        }
+    }
+    let gone = samples[0].window;
+    drop(samples);
+    assert_eq!(gone.worked_here(), Err(WindowError::Gone));
+}
+
 /// A window that asks Windows where the pointer is gets the place of the hand,
 /// also when it is under another one.
 fn asks(answers: Answers) -> (Sample, Hand) {
@@ -217,28 +264,6 @@ fn a_file_that_is_not_the_plug_in_is_left_alone() {
     let silent = Sample::new();
     let error = answers::report(silent.window.process).unwrap_err();
     assert!(error.to_string().contains("does not answer"), "{error}");
-}
-
-/// The colour of a pixel, as a letter.
-fn colour(picture: &Picture, spot: Spot) -> char {
-    let mut decoder = jpeg_decoder::Decoder::new(&*picture.jpeg);
-    let pixels = decoder.decode().unwrap();
-    let info = decoder.info().unwrap();
-    let size = (u32::from(info.width), u32::from(info.height));
-    assert_eq!(size, (picture.width, picture.height));
-    let (x, y) = (spot.x + picture.corner.x, spot.y + picture.corner.y);
-    let first = (y as usize * usize::from(info.width) + x as usize) * 3;
-    match pixels[first..first + 3]
-        .iter()
-        .map(|part| *part > 128)
-        .collect::<Vec<_>>()[..]
-    {
-        [true, false, false] => 'r',
-        [false, true, false] => 'g',
-        [false, false, true] => 'b',
-        [true, true, true] => 'w',
-        _ => '?',
-    }
 }
 
 #[test]

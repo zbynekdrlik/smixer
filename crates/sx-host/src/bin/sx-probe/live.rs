@@ -45,7 +45,7 @@ pub struct LiveArgs {
 }
 
 /// Sound to play in a loop, left and right.
-type Sound = [Vec<f64>; 2];
+pub type Sound = [Vec<f64>; 2];
 
 pub fn run(args: &LiveArgs) -> Result<(), Box<dyn Error>> {
     let sound = match &args.input {
@@ -239,7 +239,7 @@ fn print(played: &Played, keepers: &[Keeper], before: &[Duration]) {
 }
 
 /// The first `seconds` of a stereo WAV file.
-fn read(file: &Path, rate: u32, seconds: u32) -> Result<Sound, Box<dyn Error>> {
+pub fn read(file: &Path, rate: u32, seconds: u32) -> Result<Sound, Box<dyn Error>> {
     let named = |error: &dyn std::fmt::Display| format!("{}: {error}", file.display());
     let mut reader = WavReader::open(file).map_err(|error| named(&error))?;
     let format = reader.spec();

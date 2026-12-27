@@ -8,11 +8,37 @@ use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::Duration;
 
-use sx_window::Window;
 use sx_window::answers::{self, Answers};
+use sx_window::{Picture, Spot, Window};
 
 /// For what comes at once, but not on a computer that has much else to do.
 pub const LONG: Duration = Duration::from_secs(20);
+
+pub fn at(x: i32, y: i32) -> Spot {
+    Spot { x, y }
+}
+
+/// The colour of a pixel, as a letter.
+pub fn colour(picture: &Picture, spot: Spot) -> char {
+    let mut decoder = jpeg_decoder::Decoder::new(&*picture.jpeg);
+    let pixels = decoder.decode().unwrap();
+    let info = decoder.info().unwrap();
+    let size = (u32::from(info.width), u32::from(info.height));
+    assert_eq!(size, (picture.width, picture.height));
+    let (x, y) = (spot.x + picture.corner.x, spot.y + picture.corner.y);
+    let first = (y as usize * usize::from(info.width) + x as usize) * 3;
+    match pixels[first..first + 3]
+        .iter()
+        .map(|part| *part > 128)
+        .collect::<Vec<_>>()[..]
+    {
+        [true, false, false] => 'r',
+        [false, true, false] => 'g',
+        [false, false, true] => 'b',
+        [true, true, true] => 'w',
+        _ => '?',
+    }
+}
 
 pub struct Sample {
     program: Child,

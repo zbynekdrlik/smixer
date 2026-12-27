@@ -9,9 +9,12 @@ use crate::compare::{CompareKeys, SavedLine};
 use crate::engine::Engine;
 use crate::link::{Entry, Link};
 use crate::listen::{Hearing, ListenKey, ListenLine};
-use crate::logic::input::told;
+use crate::logic::input::{Aim, told};
+use crate::logic::mix::is_silent;
 use crate::logic::{headline, heard};
 use crate::map::Map;
+use crate::master::{LearnsLine, Master};
+use crate::mix::Mix;
 use crate::source::Source;
 use crate::window::{Opened, PluginWindow};
 
@@ -20,11 +23,15 @@ const VERSION: &str = concat!("v", env!("CARGO_PKG_VERSION"));
 /// What is shown.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum View {
-    /// Every sound's way.
+    /// The desk that a service is run from.
     #[default]
+    Mix,
+    /// Every sound's way.
     Map,
     /// The way of the strip with this id.
     Source(String),
+    /// The mastering of a group.
+    Master,
     /// The program itself, and what is wrong.
     Engine,
 }
@@ -42,7 +49,13 @@ pub enum Step {
 #[derive(Clone, Copy)]
 pub struct Place {
     pub view: RwSignal<View>,
+    /// The view of all sounds that was looked at last: the way back leads there.
+    pub from: RwSignal<View>,
+    /// What the stream is held to.
+    pub aim: RwSignal<Aim>,
     pub step: RwSignal<Step>,
+    /// The group whose mastering was looked at last.
+    pub group: RwSignal<Option<String>>,
     /// The window of a plug-in that is open over it.
     pub window: RwSignal<Option<Opened>>,
 }
@@ -53,6 +66,17 @@ impl Place {
         self.step.set(step);
         self.view.set(View::Source(id.to_owned()));
     }
+
+    /// Goes to the view of all sounds that it came from.
+    pub fn back(self) {
+        self.view.set(self.from.get_untracked());
+    }
+
+    /// Goes to the mastering of the submaster `id`.
+    pub fn master(self, id: &str) {
+        self.group.set(Some(id.to_owned()));
+        self.view.set(View::Master);
+    }
 }
 
 #[component]
@@ -61,7 +85,10 @@ pub fn App() -> impl IntoView {
     provide_context(link);
     provide_context(Place {
         view: RwSignal::default(),
+        from: RwSignal::default(),
+        aim: RwSignal::default(),
         step: RwSignal::default(),
+        group: RwSignal::default(),
         window: RwSignal::default(),
     });
     move || match link.entry.get() {
@@ -85,6 +112,8 @@ fn Desk() -> impl IntoView {
     let link = expect_context::<Link>();
     let place = expect_context::<Place>();
     provide_context(Hearing::new());
+    // Whoever goes to where they are finds everything as it was.
+    let view = Memo::new(move |_| place.view.get());
     let refused = move || {
         let why = link.refused.get()?;
         let close = move |_| link.refused.set(None);
@@ -95,7 +124,7 @@ fn Desk() -> impl IntoView {
             if place.window.with_untracked(Option::is_some) {
                 place.window.set(None);
             } else {
-                place.view.set(View::Map);
+                place.back();
             }
         }
     });
@@ -108,13 +137,16 @@ fn Desk() -> impl IntoView {
         <main class="app">
             <Top />
             <SavedLine />
+            <LearnsLine />
             <ListenLine />
             <Show when=move || !link.there.get()>
                 <div class="gone" role="alert">"The server does not answer. Looking for it."</div>
             </Show>
-            {move || match place.view.get() {
+            {move || match view.get() {
+                View::Mix => view! { <Mix /> }.into_any(),
                 View::Map => view! { <Map /> }.into_any(),
                 View::Source(id) => view! { <Source id=id /> }.into_any(),
+                View::Master => view! { <Master /> }.into_any(),
                 View::Engine => view! { <Engine /> }.into_any(),
             }}
             {window}
@@ -137,7 +169,12 @@ fn Top() -> impl IntoView {
                 class="ws-key"
                 class:ws-on=on
                 aria-pressed=move || on.get().to_string()
-                on:click=move |_| place.view.set(view.clone())
+                on:click=move |_| {
+                    if matches!(view, View::Mix | View::Map) {
+                        place.from.set(view.clone());
+                    }
+                    place.view.set(view.clone());
+                }
             >
                 {name}
             </button>
@@ -149,7 +186,9 @@ fn Top() -> impl IntoView {
             <span class="brand">
                 "SMIXER"<small data-testid="version">{VERSION}</small>
             </span>
+            {key(View::Mix, "MIX")}
             {key(View::Map, "MAP")}
+            {key(View::Master, "MASTERING")}
             {key(View::Engine, "ENGINE")}
         }
         .into_any(),
@@ -166,14 +205,18 @@ fn Top() -> impl IntoView {
                 .with(|status| headline(server, status.as_ref(), off.get()))
         })
     });
-    // What is wrong is told there; an input is mended on the map.
+    // What is wrong is told there; an input is mended on the desk.
     let go = move |_| {
         let fine = link.status.with_untracked(|status| {
             status
                 .as_ref()
                 .is_some_and(|status| status.power && status.problems.is_empty())
         });
-        place.view.set(if fine { View::Map } else { View::Engine });
+        if fine {
+            place.back();
+        } else {
+            place.view.set(View::Engine);
+        }
     };
     view! {
         <header class="top">
@@ -235,7 +278,9 @@ fn Name(id: String) -> impl IntoView {
     let (name, group, about, (before, behind)) = of.unwrap_or_default();
     let go = move |id: String| move |_| place.open(&id, Step::Input);
     view! {
-        <button class="ws-key go" on:click=move |_| place.view.set(View::Map)>"← BACK TO MAP"</button>
+        <button class="ws-key go" on:click=move |_| place.back()>
+            {move || if place.from.get() == View::Map { "← BACK TO MAP" } else { "← BACK TO MIX" }}
+        </button>
         <h2 class=format!("pill c{}", group % 6)>{name}</h2>
         <span class="about">{about}</span>
         <button class="ws-key" on:click=go(before)>"PREVIOUS"</button>
@@ -249,12 +294,8 @@ fn inputs_off(link: Link) -> Memo<usize> {
         link.desk.with(|desk| {
             let strips = desk.strips.iter().enumerate();
             let off = strips.filter(|(nth, strip)| {
-                let muted = link.state.with(|state| {
-                    let group = state.submasters.get(&strip.submaster);
-                    state.strips.get(&strip.id).is_none_or(|set| set.muted)
-                        || group.is_some_and(|set| set.muted)
-                });
-                !muted && crate::gauge::strip_lately(link, *nth, strip).is_off()
+                let is_silent = link.state.with(|state| is_silent(state, strip));
+                !is_silent && crate::gauge::strip_lately(link, *nth, strip).is_off()
             });
             off.count()
         })

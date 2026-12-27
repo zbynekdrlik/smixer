@@ -10,7 +10,7 @@ use plughost::{ChainCanceller, ChainSlot, RealtimeStatus, Timeouts};
 use sx_window::Window;
 
 use crate::SavedState;
-use crate::chain::{Chain, HostError, whole};
+use crate::chain::{Chain, HostError, Knob, whole};
 use crate::events::{Event, Failure, Status};
 use crate::live::Shared;
 use crate::retries::Retries;
@@ -58,6 +58,9 @@ enum Command {
     Open(usize, Answer<Window>),
     Close(usize, Answer<()>),
     HasWindow(Answer<bool>),
+    Knobs(usize, Answer<Vec<Knob>>),
+    Words(usize, u64, f64, Answer<String>),
+    Turn(usize, u64, f64, Answer<()>),
     End,
 }
 
@@ -151,6 +154,15 @@ impl Keeper {
         self.shared.on.get()
     }
 
+    /// How much stronger the sound comes out of the plug-ins than it went in, in
+    /// dB, over the last moments and as the same sound is compared. There is no
+    /// number in silence, and while the dry sound is heard.
+    #[must_use]
+    pub fn gain(&self) -> Option<f64> {
+        let gain = f64::from_bits(self.shared.gain.load(Ordering::Relaxed));
+        (!gain.is_nan()).then_some(gain)
+    }
+
     /// The chain in numbers, a few hundredths of a second old.
     #[must_use]
     pub fn status(&self) -> Status {
@@ -211,6 +223,37 @@ impl Keeper {
     /// Fails while the plug-ins do not run: then none is.
     pub fn has_window(&self) -> Result<bool, HostError> {
         self.ask(Command::HasWindow)
+    }
+
+    /// The settings of the plug-in at `slot` as they are now.
+    ///
+    /// # Errors
+    ///
+    /// Fails while the plug-ins do not run.
+    pub fn knobs(&self, slot: usize) -> Result<Vec<Knob>, HostError> {
+        self.ask(|answer| Command::Knobs(slot, answer))
+    }
+
+    /// The plug-in's words for the value that lies at `at` in the range of the
+    /// setting `id`, 0 to 1.
+    ///
+    /// # Errors
+    ///
+    /// Fails while the plug-ins do not run, and when it has no words for it.
+    pub fn words(&self, slot: usize, id: u64, at: f64) -> Result<String, HostError> {
+        self.ask(|answer| Command::Words(slot, id, at, answer))
+    }
+
+    /// Changes the setting `id` of the plug-in at `slot` to `at`, 0 to 1, as a
+    /// hand in its window would. A process started again has the settings saved
+    /// last ([`save`](Self::save)), without it.
+    ///
+    /// # Errors
+    ///
+    /// Fails while the plug-ins do not run, and when the plug-in has no such
+    /// setting or lets nobody change it.
+    pub fn turn(&self, slot: usize, id: u64, at: f64) -> Result<(), HostError> {
+        self.ask(|answer| Command::Turn(slot, id, at, answer))
     }
 
     fn ask<T>(&self, command: impl FnOnce(Answer<T>) -> Command) -> Result<T, HostError> {
@@ -357,6 +400,18 @@ impl Watch {
                     }
                     Ok(false)
                 }));
+            }
+            Command::Knobs(slot, answer) => {
+                let knobs = |watch: &mut Self| watch.chain.knobs(slot);
+                let _ = answer.send(self.running().and_then(knobs));
+            }
+            Command::Words(slot, id, at, answer) => {
+                let words = |watch: &mut Self| watch.chain.words(slot, id, at);
+                let _ = answer.send(self.running().and_then(words));
+            }
+            Command::Turn(slot, id, at, answer) => {
+                let turn = |watch: &mut Self| watch.chain.set(slot, id, at);
+                let _ = answer.send(self.running().and_then(turn));
             }
             Command::End => {}
         }

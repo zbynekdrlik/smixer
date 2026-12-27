@@ -317,6 +317,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let fifty = sx_testplug::Settings {
         gain: 0.9,
         delay: 4_800,
+        ..sx_testplug::Settings::default()
     };
     std::fs::write(at.join("fifty"), fifty.to_state())?;
     let data = at.join("data");

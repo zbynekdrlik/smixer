@@ -10,10 +10,12 @@ use std::time::{Duration, Instant};
 
 use sx_engine::PluginsSite;
 use sx_host::{Event, Failure, HostError, Keeper, LiveChain, Plugin, SavedState, Setting};
-use sx_proto::{ChainState, ChainStatus, InsertId, WindowView};
+use sx_proto::{ChainState, ChainStatus, Change, InsertId, Learned, PluginStatus, WindowView};
+use sx_window::Window;
 use sx_window::answers::{self, Answers};
 
 use crate::keep::replace;
+use crate::lesson::{self, LOOKS, Lesson};
 use crate::running::{BLOCK, Places};
 use crate::seat::{Heard, Seat, Way};
 
@@ -33,16 +35,26 @@ const LONGEST: Duration = Duration::from_secs(60);
 const ANSWERS: Answers = Answers::Hand;
 /// Why nobody hears the saved settings.
 const DEAD: &str = "the plug-ins with the saved settings do not run";
+const NO_SWITCH: &str = "the plug-in has no switch with which it learns";
+
+/// Of a plug-in that set more than this anew, the first ones are told.
+const CHANGES: usize = 24;
 
 /// Answers whoever asked.
-pub type Answer = Box<dyn FnOnce(Result<(), String>) + Send>;
+pub type Answer<T = ()> = Box<dyn FnOnce(Result<T, String>) + Send>;
+
+/// What becomes of a plug-in's window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Wanted {
+    /// It is looked at, and nothing in it changes.
+    Looks,
+    /// Somebody works in it: what they change is kept.
+    Works,
+    Closed,
+}
 
 enum Ask {
-    Window {
-        plugin: usize,
-        open: bool,
-        answer: Answer,
-    },
+    Window(usize, Wanted, Answer),
     /// Keep the settings of now to compare with, as those of this time.
     Save(u64, Answer),
     /// All chains have kept theirs: they count.
@@ -51,8 +63,17 @@ enum Ask {
     Prepare(Answer),
     /// They are not needed any more.
     Release,
-    /// They, and their settings, take the place of those of now.
-    Adopt,
+    /// They, and their settings, take the place of those of now, and those
+    /// theirs.
+    Swap,
+    /// Have second plug-ins with the settings of now beside them, to learn.
+    Teach(Answer),
+    /// This one of them learns. The answer comes when it has.
+    Learn(usize, Answer<Vec<Change>>),
+    /// It has heard enough.
+    Enough,
+    /// It learns no more, and has not learned.
+    BreakOff,
 }
 
 /// What is known of a chain.
@@ -77,6 +98,9 @@ struct Known {
     failed: [bool; 2],
     problem: Option<String>,
     restarts: u64,
+    plugins: Vec<PluginStatus>,
+    /// By which the settings of each in the site file are known.
+    marks: Vec<String>,
 }
 
 fn lock(known: &Mutex<Known>) -> MutexGuard<'_, Known> {
@@ -166,7 +190,10 @@ pub fn open(
         now: None,
         saved: None,
         coming: None,
+        class: None,
         missed: 0,
+        works: false,
+        rests: Instant::now(),
         touched: None,
         known: Arc::clone(&known),
     };
@@ -205,12 +232,8 @@ impl Hand {
 
     /// Opens or closes a plug-in's window. The answer comes from another
     /// thread.
-    pub fn window(&self, plugin: usize, open: bool, answer: Answer) {
-        self.ask(Ask::Window {
-            plugin,
-            open,
-            answer,
-        });
+    pub fn window(&self, plugin: usize, wanted: Wanted, answer: Answer) {
+        self.ask(Ask::Window(plugin, wanted, answer));
     }
 
     /// Keeps the settings of now to compare with, saved at the time `at`: once
@@ -257,11 +280,54 @@ impl Hand {
         self.ask(Ask::Release);
     }
 
-    /// The saved settings, which are heard, become those of now.
-    pub fn adopt(&self) {
-        // As it will be in a moment.
-        lock(&self.known).differs = false;
-        self.ask(Ask::Adopt);
+    /// The saved settings, which are heard, become those of now, and those of
+    /// now, kept by [`Self::save`], the saved ones.
+    pub fn swap(&self) {
+        self.ask(Ask::Swap);
+    }
+
+    /// Has second plug-ins beside those of now, with the same settings, that
+    /// hear the same and are to learn. What they learn is what [`Self::save`]
+    /// keeps next.
+    pub fn teach(&self, answer: Answer) {
+        self.ask(Ask::Teach(answer));
+    }
+
+    /// Has one of them learn. The answer comes when it has, with what it has set
+    /// anew.
+    pub fn learn(&self, plugin: usize, answer: Answer<Vec<Change>>) {
+        self.ask(Ask::Learn(plugin, answer));
+    }
+
+    /// The one that learns has heard enough.
+    pub fn enough(&self) {
+        self.ask(Ask::Enough);
+    }
+
+    /// Whoever learns just now stops, without an answer. Those that have
+    /// learned keep it.
+    pub fn break_off(&self) {
+        self.ask(Ask::BreakOff);
+    }
+
+    /// The place of the plug-ins that are heard, and what they do to the sound
+    /// now, in dB. Nobody knows that in silence, or when they are off.
+    pub fn gain(&self) -> (usize, Option<f64>) {
+        let (known, place) = (lock(&self.known), self.heard.get());
+        let keeper = known.keepers[place].as_ref().filter(|_| known.on);
+        (place, keeper.and_then(|keeper| keeper.gain()))
+    }
+
+    /// Whether this plug-in is there and has a switch with which it learns.
+    pub fn can_learn(&self, plugin: usize) -> bool {
+        let known = lock(&self.known);
+        known.plugins.get(plugin).is_some_and(|it| it.can_learn)
+    }
+
+    /// By what the settings of a plug-in in the site file are known.
+    pub fn mark(&self, plugin: usize) -> String {
+        let known = lock(&self.known);
+        known.marks.get(plugin).cloned().unwrap_or_default()
     }
 
     /// Whether the saved settings are other ones than those of now.
@@ -276,7 +342,8 @@ impl Hand {
         }
     }
 
-    pub fn status(&self) -> ChainStatus {
+    /// How it goes with the chain. `learned` is what all plug-ins learned here.
+    pub fn status(&self, learned: &[Learned]) -> ChainStatus {
         let known = lock(&self.known);
         let state = if !known.on {
             ChainState::Off
@@ -295,6 +362,18 @@ impl Hand {
             restarts: known.restarts,
             missed: known.missed,
             window: known.window,
+            plugins: (known.plugins.iter().zip(&known.marks).enumerate())
+                .map(|(nth, (plugin, mark))| {
+                    let is_its = |learned: &&Learned| {
+                        let of = &learned.plugin;
+                        of.insert == self.id && of.plugin == nth && learned.from == *mark
+                    };
+                    PluginStatus {
+                        learned: learned.iter().find(is_its).cloned(),
+                        ..plugin.clone()
+                    }
+                })
+                .collect(),
         }
     }
 }
@@ -330,6 +409,47 @@ fn runs(keeper: &Keeper) -> bool {
     status.process.is_some() && !status.resting
 }
 
+/// What a plug-in that learns is at.
+enum Stage {
+    /// Its switch was on already, and is off for a moment.
+    Rests,
+    Learns,
+    /// The switch is off again, and what had to go back is on its way.
+    Settles,
+}
+
+/// A plug-in that learns.
+struct Pupil {
+    plugin: usize,
+    lesson: Lesson,
+    stage: Stage,
+    /// When it is looked at next.
+    next: Instant,
+    answer: Answer<Vec<Change>>,
+}
+
+/// Second plug-ins that are there to learn.
+struct Class {
+    /// The settings of those that have.
+    taught: Vec<Option<SavedState>>,
+    /// Nobody tried in vain: they are as these settings and those of now say.
+    is_whole: bool,
+    pupil: Option<Pupil>,
+}
+
+impl Class {
+    /// Whether they have the settings that were `kept`: what they learned, and
+    /// for the rest those they were `loaded` with. Somebody may have changed
+    /// these meanwhile in the plug-ins of now.
+    fn has(&self, loaded: &[Option<SavedState>], kept: &[Option<SavedState>]) -> bool {
+        let mut all = self.taught.iter().zip(loaded).zip(kept);
+        self.is_whole
+            && self.pupil.is_none()
+            && self.taught.iter().any(Option::is_some)
+            && all.all(|((taught, loaded), kept)| taught.is_some() || loaded == kept)
+    }
+}
+
 struct Watch {
     id: InsertId,
     site: PluginsSite,
@@ -348,12 +468,17 @@ struct Watch {
     /// With the settings of now. `None` until the plug-ins have started for the
     /// first time.
     now: Option<Side>,
-    /// With the saved ones, while somebody compares.
+    /// With the saved ones, while somebody compares, or those that learn.
     saved: Option<Side>,
     /// When the saved ones may be heard, and who waits for it.
     coming: Option<(Instant, Answer)>,
+    class: Option<Class>,
     /// What those missed that are gone.
     missed: u64,
+    /// Somebody works in the window that is open.
+    works: bool,
+    /// What was changed in it at the computer itself before that is saved.
+    rests: Instant,
     /// Since when a window may have changed something that is not saved.
     touched: Option<Instant>,
     known: Arc<Mutex<Known>>,
@@ -401,10 +526,12 @@ impl Watch {
                 Err(RecvTimeoutError::Disconnected) => break,
             }
             self.look();
+            self.look_at_window();
             self.way.clear();
             if let Some((_, answer)) = self.coming.take_if(|(at, _)| Instant::now() >= *at) {
                 answer(self.is_ready());
             }
+            self.watch_pupil();
             if self.touched.is_some_and(|since| since.elapsed() >= SAVE) {
                 self.keep();
             }
@@ -417,11 +544,7 @@ impl Watch {
 
     fn obey(&mut self, ask: Ask) {
         match ask {
-            Ask::Window {
-                plugin,
-                open,
-                answer,
-            } => answer(self.window(plugin, open)),
+            Ask::Window(plugin, wanted, answer) => answer(self.window(plugin, wanted)),
             Ask::Save(at, answer) => answer(self.save_to_compare(at)),
             Ask::Saved => self.saved(),
             Ask::Prepare(answer) => match self.prepare() {
@@ -430,11 +553,36 @@ impl Watch {
                 Err(problem) => answer(Err(problem)),
             },
             Ask::Release => {
+                self.class = None;
                 if let Some(saved) = self.saved.take() {
                     self.retire(saved);
                 }
             }
-            Ask::Adopt => self.adopt(),
+            Ask::Swap => self.swap(),
+            Ask::Teach(answer) => match self.teach() {
+                Ok(at) => self.coming = Some((at, answer)),
+                Err(problem) => answer(Err(problem)),
+            },
+            Ask::Learn(plugin, answer) => match self.begin(plugin) {
+                Ok((lesson, stage)) => self.goes_on(Pupil {
+                    plugin,
+                    lesson,
+                    stage,
+                    next: Instant::now(),
+                    answer,
+                }),
+                Err(problem) => answer(Err(problem)),
+            },
+            Ask::BreakOff => self.break_off(),
+            Ask::Enough => {
+                let pupil = self.class.as_mut().and_then(|class| {
+                    let is_open = |it: &mut Pupil| !matches!(it.stage, Stage::Settles);
+                    class.pupil.take_if(is_open)
+                });
+                if let Some(pupil) = pupil {
+                    self.end_lesson(pupil);
+                }
+            }
         }
     }
 
@@ -454,11 +602,28 @@ impl Watch {
             }
         };
         self.compared = files.iter().map(read).collect();
+        let mark = |file: &PathBuf| file.file_stem().map(|it| it.to_string_lossy().into());
+        lock(&self.known).marks = (files.iter())
+            .map(|file| mark(file).unwrap_or_default())
+            .collect();
         self.files = files;
         let settings = plugins.into_iter().map(|plugin| plugin.state).collect();
         // Nobody else is there.
         let place = lock(&self.known).now;
-        self.now = Some(self.load(place, settings)?);
+        let now = self.load(place, settings)?;
+        let can_learn = |plugin| match now.keeper.knobs(plugin) {
+            Ok(knobs) => lesson::switch(&knobs).is_some(),
+            Err(error) => {
+                tracing::warn!(chain = ?self.id, plugin, %error, "nobody knows whether it learns");
+                false
+            }
+        };
+        let plugins = (0..now.settings.len()).map(|plugin| PluginStatus {
+            can_learn: can_learn(plugin),
+            ..PluginStatus::default()
+        });
+        lock(&self.known).plugins = plugins.collect();
+        self.now = Some(now);
         self.tell_difference();
         Ok(())
     }
@@ -508,52 +673,84 @@ impl Watch {
         known.problem = Some(problem);
     }
 
-    fn window(&mut self, plugin: usize, open: bool) -> Result<(), String> {
-        let now = self
-            .now
-            .as_ref()
-            .ok_or_else(|| HostError::Down.to_string())?;
-        if open && self.way.heard().get() != now.place {
+    fn window(&mut self, plugin: usize, wanted: Wanted) -> Result<(), String> {
+        let error = |error: HostError| error.to_string();
+        let now = self.now.as_ref().ok_or_else(|| error(HostError::Down))?;
+        if wanted == Wanted::Works && self.way.heard().get() != now.place {
             return Err("the saved tuning is heard: what is changed now would not be".into());
         }
-        let done = match open {
-            true => now.keeper.open_window(plugin).map(Some),
-            false => now.keeper.close_window(plugin).map(|()| None),
-        };
-        match done.map_err(|error| error.to_string())? {
-            Some(window) => {
-                // Whoever sits at the computer is not disturbed.
-                if let Err(error) = window.to_the_back() {
-                    tracing::warn!(chain = ?self.id, %error, "a plug-in's window stays in front");
-                }
-                lock(&self.known).window = Some(WindowView {
-                    plugin,
-                    handle: window.handle,
-                    process: window.process,
-                });
-                self.touched = Some(Instant::now());
-                self.tell_difference();
+        if wanted == Wanted::Closed {
+            now.keeper.close_window(plugin).map_err(error)?;
+            let is_its = |window: &mut WindowView| window.plugin == plugin;
+            if lock(&self.known).window.take_if(is_its).is_some() {
+                self.works = false;
             }
             // One that went with its plug-in changes nothing any more.
-            None if self.touched.is_some() => self.keep(),
-            None => {}
+            if self.touched.is_some() {
+                self.keep();
+            }
+            return Ok(());
+        }
+        let is_its = |window: &WindowView| window.plugin == plugin;
+        let is_known = lock(&self.known).window.as_ref().is_some_and(is_its);
+        if !is_known || !now.keeper.has_window().unwrap_or(false) {
+            let window = now.keeper.open_window(plugin).map_err(error)?;
+            // Whoever sits at the computer is not disturbed.
+            if let Err(error) = window.to_the_back() {
+                tracing::warn!(chain = ?self.id, %error, "a plug-in's window stays in front");
+            }
+            self.rests = Instant::now();
+            lock(&self.known).window = Some(WindowView {
+                plugin,
+                handle: window.handle,
+                process: window.process,
+            });
+        }
+        self.works = wanted == Wanted::Works;
+        if self.works {
+            self.touched = Some(Instant::now());
+            self.tell_difference();
+        } else if self.touched.is_some() {
+            self.keep();
         }
         Ok(())
     }
 
-    /// Saves what was changed, and once more later if a window is still open or
-    /// this did not work.
+    /// Whoever sits at the computer can find the window behind the others, and
+    /// work in it without the page.
+    fn look_at_window(&mut self) {
+        let window = lock(&self.known).window;
+        let Some(window) = window.filter(|_| self.touched.is_none()) else {
+            return;
+        };
+        let window = Window {
+            handle: window.handle,
+            process: window.process,
+        };
+        // One that is gone is seen when it is asked for again.
+        if let Ok(Some(ago)) = window.worked_here()
+            && ago < self.rests.elapsed()
+        {
+            tracing::info!(chain = ?self.id, "somebody works in a window at the computer itself");
+            self.touched = Some(Instant::now());
+            self.tell_difference();
+        }
+    }
+
+    /// Saves what was changed, and once more later if somebody still works in a
+    /// window or this did not work.
     fn keep(&mut self) {
         // Asked first: what is changed after the save is changed in a window
         // that was open then. One that is gone was closed by its own cross, or
         // went with its process.
         let now = self.now.as_ref();
-        let open = now.is_some_and(|now| now.keeper.has_window().unwrap_or(false));
-        if !open {
+        if !now.is_some_and(|now| now.keeper.has_window().unwrap_or(false)) {
             lock(&self.known).window = None;
+            self.works = false;
         }
+        self.rests = Instant::now();
         let saved = self.save(true);
-        self.touched = (open || !saved).then(Instant::now);
+        self.touched = (self.works || !saved).then(Instant::now);
         self.tell_difference();
     }
 
@@ -599,6 +796,10 @@ impl Watch {
         let Some(side) = &mut self.now else {
             return true;
         };
+        if !all && side.settings.iter().all(Option::is_some) {
+            // Saying them is much work beside the sound.
+            return true;
+        }
         let now = match side.keeper.save() {
             Ok(now) => now,
             Err(error) => {
@@ -628,10 +829,19 @@ impl Watch {
 
     /// The settings do not tell whether something was changed: real plug-ins
     /// save other bytes each time, also when nobody touched them. So they are
-    /// read only when a window was open, and one that is open may change them at
-    /// any moment.
+    /// read only when somebody worked in a window, and whoever does may change
+    /// them at any moment.
     fn tell_difference(&self) {
-        lock(&self.known).differs = self.differs();
+        let differs = self.differs();
+        let mut known = lock(&self.known);
+        known.differs = differs;
+        if let Some(now) = &self.now {
+            let now = now.keeper.names().iter().zip(&now.settings);
+            for (plugin, (name, settings)) in known.plugins.iter_mut().zip(now) {
+                let bytes = settings.as_ref().map_or(0, |it| it.as_bytes().len());
+                plugin.has_learned = lesson::has_learned(name, bytes);
+            }
+        }
     }
 
     fn differs(&self) -> bool {
@@ -643,16 +853,25 @@ impl Watch {
         })
     }
 
-    /// Keeps the settings of now to compare with, for [`Self::saved`]. Plug-ins
-    /// that do not run just now have those they had last.
+    /// Keeps the settings of now to compare with, for [`Self::saved`], and of
+    /// plug-ins that learned what they learned. Those that do not run just now
+    /// have the settings they had last.
     fn save_to_compare(&mut self, at: u64) -> Result<(), String> {
         if self.touched.is_some() {
             self.keep();
         }
         // Those that began as they are made: the plug-in itself says how that is.
         self.save(false);
-        let settings = match &self.now {
-            Some(now) => now.settings.clone(),
+        let settings: Vec<_> = match &self.now {
+            Some(now) => {
+                let taught = self
+                    .class
+                    .iter()
+                    .flat_map(|class| class.taught.iter().cloned());
+                let taught = taught.chain(std::iter::repeat(None));
+                let both = taught.zip(now.settings.iter().cloned());
+                both.map(|(taught, now)| taught.or(now)).collect()
+            }
             None => {
                 let plugins = plugins(&self.id, &self.site, &self.places.plugins)?;
                 let (files, plugins): (Vec<_>, Vec<_>) = plugins.into_iter().unzip();
@@ -675,13 +894,23 @@ impl Watch {
         let Some((at, settings)) = self.kept.take() else {
             return;
         };
+        // They have the settings that were saved before, unless it is they who
+        // learned, all of it.
+        let is_theirs = match (self.class.take(), &self.saved) {
+            (Some(class), Some(pupils)) => class.has(&pupils.settings, &settings),
+            _ => false,
+        };
+        self.compare_with(at, settings);
+        if let Some(saved) = self.saved.take_if(|it| !is_theirs || !runs(&it.keeper)) {
+            self.retire(saved);
+        }
+    }
+
+    /// These settings, which are in their files, are the ones to compare with.
+    fn compare_with(&mut self, at: u64, settings: Vec<Option<SavedState>>) {
         self.compared = settings;
         self.compared_at = Some(at);
         self.tell_difference();
-        // They have the settings that were saved before.
-        if let Some(saved) = self.saved.take() {
-            self.retire(saved);
-        }
         for file in &self.files {
             if let Err(error) = forget_others(file, at) {
                 tracing::warn!(chain = ?self.id, %error, "old settings are still there");
@@ -748,17 +977,28 @@ impl Watch {
     }
 
     /// The plug-ins with the saved settings, ready after [`Self::prepare`],
-    /// become those of now.
-    fn adopt(&mut self) {
+    /// become those of now, and those of now, kept by [`Self::save_to_compare`],
+    /// the ones to compare with.
+    fn swap(&mut self) {
         let mut settings = self.saved_settings();
+        let kept = self.kept.take();
         if self.saved.is_none() && self.now.is_some() {
             // Nothing differs, or only since a moment ago: that is a change after
             // it.
-            self.tell_difference();
+            if let Some((at, before)) = kept {
+                self.compare_with(at, before);
+            }
             return;
         }
-        // What was done in the window of the others goes with them.
+        // Nobody works in the plug-ins to compare with.
+        self.works = false;
         self.touched = None;
+        let window = lock(&self.known).window.take();
+        if let (Some(window), Some(now)) = (window, &self.now)
+            && let Err(error) = now.keeper.close_window(window.plugin)
+        {
+            tracing::warn!(chain = ?self.id, %error, "a plug-in's window stays open");
+        }
         for (settings, file) in settings.iter_mut().zip(&self.files) {
             if let Some(state) = settings
                 && let Err(error) = replace(file, state.as_bytes())
@@ -772,18 +1012,184 @@ impl Watch {
         // Without any plug-ins until now they are there at the next start.
         if let Some(mut saved) = self.saved.take() {
             saved.settings = settings;
-            {
-                let mut known = lock(&self.known);
-                known.now = saved.place;
-                // It goes with its process.
-                known.window = None;
-            }
+            lock(&self.known).now = saved.place;
             self.way.heard().set(saved.place, 0);
-            if let Some(old) = self.now.replace(saved) {
-                self.retire(old);
+            // They are ready for whoever wants them back.
+            self.saved = self.now.replace(saved);
+        }
+        match kept {
+            Some((at, before)) => self.compare_with(at, before),
+            None => self.tell_difference(),
+        }
+    }
+
+    /// Has second plug-ins with the settings of now, and says from when on they
+    /// hear the sound.
+    fn teach(&mut self) -> Result<Instant, String> {
+        if self.touched.is_some() {
+            self.keep();
+        }
+        // Those that began as they are made.
+        self.save(false);
+        self.class = None;
+        if let Some(saved) = self.saved.take() {
+            self.retire(saved);
+        }
+        let now = self.now.as_ref();
+        let now = now.ok_or_else(|| HostError::Down.to_string())?;
+        let (place, settings) = (1 - now.place, now.settings.clone());
+        let taught = vec![None; settings.len()];
+        let pupils = self.load(place, settings)?;
+        let delay = pupils.keeper.status().latency as f64 / f64::from(self.setting.rate);
+        self.saved = Some(pupils);
+        self.class = Some(Class {
+            taught,
+            is_whole: true,
+            pupil: None,
+        });
+        Ok(Instant::now() + Duration::from_secs_f64(delay) + WARM)
+    }
+
+    fn pupils(&self) -> Result<&Keeper, String> {
+        let pupils = self.saved.as_ref().filter(|_| self.class.is_some());
+        let pupils = pupils.ok_or("nobody is there to learn")?;
+        Ok(&pupils.keeper)
+    }
+
+    /// Has one of the second plug-ins learn.
+    fn begin(&mut self, plugin: usize) -> Result<(Lesson, Stage), String> {
+        let pupils = self.pupils()?;
+        let knobs = pupils.knobs(plugin).map_err(|error| error.to_string())?;
+        let is_on = |switch: u64| knobs.iter().any(|it| it.id == switch && it.at >= 0.5);
+        let is_on = lesson::switch(&knobs).is_some_and(is_on);
+        let lesson = Lesson::of(knobs).ok_or(NO_SWITCH)?;
+        let (stage, at) = if is_on {
+            (Stage::Rests, 0.0)
+        } else {
+            (Stage::Learns, 1.0)
+        };
+        let turned = pupils.turn(plugin, lesson.switch(), at);
+        turned.map_err(|error| error.to_string())?;
+        Ok((lesson, stage))
+    }
+
+    /// It is looked at again in a moment.
+    fn goes_on(&mut self, mut pupil: Pupil) {
+        pupil.next = Instant::now() + Duration::from_secs(1) / LOOKS;
+        if let Some(class) = &mut self.class {
+            class.pupil = Some(pupil);
+        }
+    }
+
+    /// Whoever learns just now has not, and nobody waits for it.
+    fn break_off(&mut self) {
+        if let Some(class) = &mut self.class
+            && class.pupil.take().is_some()
+        {
+            class.is_whole = false;
+        }
+    }
+
+    fn gives_up(&mut self, pupil: Pupil, problem: String) {
+        if let Some(class) = &mut self.class {
+            class.is_whole = false;
+        }
+        (pupil.answer)(Err(problem));
+    }
+
+    /// Goes on with the plug-in that learns, if it is time.
+    fn watch_pupil(&mut self) {
+        let is_due = |it: &mut Pupil| Instant::now() >= it.next;
+        let pupil = self.class.as_mut();
+        let Some(mut pupil) = pupil.and_then(|class| class.pupil.take_if(is_due)) else {
+            return;
+        };
+        match self.go_on(&mut pupil) {
+            Ok(false) => self.goes_on(pupil),
+            Ok(true) if matches!(pupil.stage, Stage::Learns) => self.end_lesson(pupil),
+            Ok(true) => {
+                let changes = self.changes(&pupil);
+                (pupil.answer)(Ok(changes));
+            }
+            Err(problem) => self.gives_up(pupil, problem),
+        }
+    }
+
+    /// What a plug-in that has learned has set anew, in its words.
+    fn changes(&self, pupil: &Pupil) -> Vec<Change> {
+        let changes = self.pupils().and_then(|pupils| {
+            let plugin = pupil.plugin;
+            let error = |error: HostError| error.to_string();
+            let knobs = pupils.knobs(plugin).map_err(error)?;
+            let changes = pupil.lesson.changes(&knobs).into_iter().take(CHANGES);
+            let changes = changes.map(|(knob, from)| {
+                let words = |at| pupils.words(plugin, knob.id, at).map_err(error);
+                Ok(Change {
+                    title: knob.title.clone(),
+                    from: words(from)?,
+                    to: words(knob.at)?,
+                })
+            });
+            changes.collect()
+        });
+        changes.unwrap_or_else(|why: String| {
+            // It has learned all the same.
+            tracing::warn!(chain = ?self.id, why, "nobody knows what a plug-in has set anew");
+            Vec::new()
+        })
+    }
+
+    /// Whether it is through with what it was at.
+    fn go_on(&mut self, pupil: &mut Pupil) -> Result<bool, String> {
+        let plugin = pupil.plugin;
+        // One that was started again has learned nothing.
+        self.is_ready()?;
+        let pupils = self.pupils()?;
+        match pupil.stage {
+            Stage::Rests => {
+                let turned = pupils.turn(plugin, pupil.lesson.switch(), 1.0);
+                turned.map_err(|error| error.to_string())?;
+                pupil.stage = Stage::Learns;
+                Ok(false)
+            }
+            Stage::Learns => {
+                let knobs = pupils.knobs(plugin).map_err(|error| error.to_string())?;
+                Ok(pupil.lesson.look(&knobs))
+            }
+            Stage::Settles => {
+                let settings = pupils.save().map_err(|error| error.to_string())?;
+                let name = pupils.names().get(plugin).cloned().unwrap_or_default();
+                let settings = settings.into_iter().nth(plugin).flatten();
+                let bytes = settings.as_ref().map_or(0, |it| it.as_bytes().len());
+                if lesson::has_learned(&name, bytes) == Some(false) {
+                    return Err(format!("{name} heard the sound and learned nothing"));
+                }
+                let class = self.class.as_mut();
+                if let Some(taught) = class.and_then(|it| it.taught.get_mut(plugin)) {
+                    *taught = settings;
+                }
+                Ok(true)
             }
         }
-        self.tell_difference();
+    }
+
+    /// Turns the switch off and back what is not the plug-in's to choose.
+    fn end_lesson(&mut self, mut pupil: Pupil) {
+        let turned = self.pupils().and_then(|pupils| {
+            let error = |error: HostError| error.to_string();
+            let knobs = pupils.knobs(pupil.plugin).map_err(error)?;
+            for (id, at) in pupil.lesson.after(&knobs) {
+                pupils.turn(pupil.plugin, id, at).map_err(error)?;
+            }
+            Ok(())
+        });
+        match turned {
+            Ok(()) => {
+                pupil.stage = Stage::Settles;
+                self.goes_on(pupil);
+            }
+            Err(problem) => self.gives_up(pupil, problem),
+        }
     }
 }
 
@@ -791,6 +1197,26 @@ impl Watch {
 mod tests {
     use super::*;
     use sx_proto::Place;
+
+    #[test]
+    fn those_that_learned_are_compared_with_only_as_what_was_kept() {
+        let state = |text: &str| Some(SavedState::raw(text.as_bytes().to_vec()));
+        let class = |taught: &[Option<SavedState>], is_whole| Class {
+            taught: taught.to_vec(),
+            is_whole,
+            pupil: None,
+        };
+        let loaded = [state("a"), state("b")];
+        let one = class(&[state("new"), None], true);
+        assert!(one.has(&loaded, &[state("new"), state("b")]));
+        // Somebody worked in the window of the other one while it learned.
+        assert!(!one.has(&loaded, &[state("new"), state("c")]));
+        let both = class(&[state("new"), state("newer")], true);
+        assert!(both.has(&loaded, &[state("new"), state("newer")]));
+        assert!(!class(&[None, None], true).has(&loaded, &loaded));
+        // One of them tried in vain, and is as nobody knows.
+        assert!(!class(&[state("new"), None], false).has(&loaded, &[state("new"), state("b")]));
+    }
 
     #[test]
     fn changed_settings_belong_to_one_plug_in_and_to_the_settings_they_come_from() {

@@ -197,14 +197,20 @@ fn a_recording_is_played_once_to_its_end() {
     let name = unique("player");
     let sources = ["A", "B"].map(|label| format!("{label}@{name}"));
     let recorder = recorder(folder.path(), &sources, "");
-    let mut player = player(folder.path(), &name, &from, &[]);
-    assert!(player.ended().success());
     let one = folder.path().join("one");
+    let mut played = 0;
+    // Who gets no answer to the first request for a channel asks again after
+    // nine seconds: by then all of it was played.
+    until("A came in", || {
+        assert!(player(folder.path(), &name, &from, &[]).ended().success());
+        played += 1;
+        sound(&one).1[0] > 0
+    });
     let heard = heard(&one, &recorder.stop().unwrap());
     let last = heard.iter().filter_map(|[a, _]| *a).next_back();
     assert_eq!(last, Some(CODED - 1));
     let beginnings = heard.iter().filter(|[a, _]| *a == Some(0));
-    assert!(beginnings.count() <= 1);
+    assert!(beginnings.count() <= played);
 }
 
 /// Ctrl-C, and what a service manager sends.

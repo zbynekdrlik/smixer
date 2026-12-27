@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use crate::answers::{Answers, COUNTS};
 use crate::input::{Desktop, Post};
@@ -14,6 +15,10 @@ pub(crate) fn area(_: Window) -> Result<Area, WindowError> {
 }
 
 pub(crate) fn to_the_back(_: Window) -> Result<(), WindowError> {
+    Err(WindowError::System)
+}
+
+pub(crate) fn worked_here(_: Window) -> Result<Option<Duration>, WindowError> {
     Err(WindowError::System)
 }
 
@@ -45,6 +50,10 @@ impl Source for Pixels {
 
     fn parts(&mut self) -> Result<Vec<(Area, Raster)>, WindowError> {
         Err(WindowError::System)
+    }
+
+    fn account(&self) -> String {
+        WindowError::System.to_string()
     }
 }
 

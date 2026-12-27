@@ -3,6 +3,7 @@
 
 use sx_proto::{Command, Desk, Fader, State};
 
+use super::mix::SAME_DB;
 use super::{chain, device};
 
 /// Changes of the same thing with less time between them are one, in
@@ -33,6 +34,10 @@ pub fn back(
             let set = state.submasters.get(id);
             set.map(|set| (set.muted, set.point_lufs))
         }
+    };
+    let fader_db = |of: &Fader| match of {
+        Fader::Strip(id) => state.strips.get(id).map(|set| set.fader_db),
+        Fader::Submaster(id) => state.submasters.get(id).map(|set| set.fader_db),
     };
     Some(match command {
         Command::Mute { of: fader, .. } => Command::Mute {
@@ -75,24 +80,44 @@ pub fn back(
                 on,
             }
         }
-        // Faders and pans are moved in fohmixer.
-        Command::Fader { .. }
-        | Command::Pan { .. }
+        Command::Fader { of: fader, .. } => Command::Fader {
+            of: fader.clone(),
+            db: fader_db(fader)?,
+        },
+        // Pans are moved in fohmixer.
+        Command::Pan { .. }
         | Command::Listen { .. }
         | Command::MeasureAgain
         | Command::SaveTuning
         | Command::Compare { .. }
         | Command::UseSaved
+        | Command::Learn { .. }
+        | Command::EndLearning { .. }
         | Command::Window { .. }
         | Command::Power { .. }
         | Command::End => return None,
     })
 }
 
+/// Whether what `set` brought about is still so. Only what several people work
+/// at is looked at: a trim or a delay also changes when AUTO takes it over, and
+/// is taken back all the same.
+#[must_use]
+pub fn is_left(desk: &Desk, state: &State, set: &Command) -> bool {
+    match (set, back(desk, state, None, set)) {
+        (Command::Fader { db, .. }, Some(Command::Fader { db: now, .. })) => {
+            (db - now).abs() < SAME_DB
+        }
+        (Command::Mute { .. } | Command::Choose { .. }, Some(now)) => *set == now,
+        _ => true,
+    }
+}
+
 /// Whether two changes are about the same thing.
 fn same(one: &Command, other: &Command) -> bool {
     match (one, other) {
-        (Command::Point { of: a, .. }, Command::Point { of: b, .. }) => a == b,
+        (Command::Point { of: a, .. }, Command::Point { of: b, .. })
+        | (Command::Fader { of: a, .. }, Command::Fader { of: b, .. }) => a == b,
         (
             Command::Trim {
                 strip: a,
@@ -130,10 +155,21 @@ fn same(one: &Command, other: &Command) -> bool {
     }
 }
 
+/// A change that was made here.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Change {
+    /// What it was.
+    pub set: Command,
+    /// What takes it back.
+    pub back: Command,
+}
+
 /// The changes made here, the newest last.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Undo {
-    back: Vec<(Command, f64)>,
+    changes: Vec<(Change, f64)>,
+    /// So many are to be taken back already, and wait for their turn.
+    asked: usize,
     /// The start of the engine they were made in, and how often the saved tuning
     /// had taken the place of the one of now by then.
     of: Option<(String, u64)>,
@@ -150,39 +186,47 @@ impl Undo {
             return;
         }
         if was.is_some() {
-            self.back.clear();
+            self.changes.clear();
         }
         self.of = Some((run.to_owned(), used));
     }
 
-    /// Something was changed at `now`, in milliseconds; `back` takes it back.
-    pub fn did(&mut self, back: Command, now: f64) {
-        if let Some((last, at)) = self.back.last_mut()
+    /// Something was changed at `now`, in milliseconds.
+    pub fn did(&mut self, change: Change, now: f64) {
+        if let Some((last, at)) = self.changes.last_mut()
             && now - *at < ONE_MOVE
-            && same(last, &back)
+            && same(&last.back, &change.back)
         {
+            last.set = change.set;
             *at = now;
             return;
         }
-        if self.back.len() == KEPT {
-            self.back.remove(0);
+        if self.changes.len() == KEPT {
+            self.changes.remove(0);
         }
-        self.back.push((back, now));
+        self.changes.push((change, now));
     }
 
+    /// Whether there is nothing to ask for any more.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.back.is_empty()
+        self.changes.len() <= self.asked
     }
 
-    /// What takes the last change back; it is no longer among them then.
-    pub fn take(&mut self) -> Option<Command> {
-        self.back.pop().map(|(back, _)| back)
+    /// The last change is to be taken back, as soon as it can be.
+    pub fn ask(&mut self) {
+        self.asked += 1;
     }
 
-    /// Taking back failed: `back` can be tried again.
-    pub fn keep(&mut self, back: Command) {
-        self.back.push((back, f64::NEG_INFINITY));
+    /// The last change, which was asked for; it is no longer among them then.
+    pub fn take(&mut self) -> Option<Change> {
+        self.asked = self.asked.saturating_sub(1);
+        self.changes.pop().map(|(change, _)| change)
+    }
+
+    /// Taking it back failed: it can be tried again.
+    pub fn keep(&mut self, change: Change) {
+        self.changes.push((change, f64::NEG_INFINITY));
     }
 }
 
@@ -196,6 +240,10 @@ mod tests {
 
     fn strip() -> Fader {
         Fader::Strip("voice".into())
+    }
+
+    fn fader(of: &Fader, db: f64) -> Command {
+        Command::Fader { of: of.clone(), db }
     }
 
     fn trim(source: &str, db: f64) -> Command {
@@ -212,6 +260,69 @@ mod tests {
             source: source.into(),
             ms,
         }
+    }
+
+    /// A change that `back` takes back, whatever it was.
+    fn from(back: Command) -> Change {
+        Change {
+            set: Command::MeasureAgain,
+            back,
+        }
+    }
+
+    /// All that is taken back, the newest first.
+    fn taken(undo: &mut Undo) -> Vec<Command> {
+        let changes = std::iter::from_fn(|| undo.take());
+        changes.map(|change| change.back).collect()
+    }
+
+    #[test]
+    fn what_somebody_else_changed_since_is_not_left() {
+        let (desk, mut state) = (desk(), state());
+        let set = |state: &mut State, db, muted, source: &str| {
+            let strip = state.strips.get_mut("voice").unwrap();
+            (strip.fader_db, strip.muted) = (db, muted);
+            strip.source = source.into();
+        };
+        let mute = Command::Mute {
+            of: strip(),
+            muted: true,
+        };
+        let choose = Command::Choose {
+            strip: "voice".into(),
+            source: "cable".into(),
+        };
+        let ours = [fader(&strip(), -3.1), mute, choose, trim("cable", 40.0)];
+        let left = |state: &State| ours.each_ref().map(|set| is_left(&desk, state, set));
+        set(&mut state, -3.1, true, "cable");
+        assert_eq!(left(&state), [true; 4]);
+        // Live gives it with fewer digits.
+        set(&mut state, -3.08, true, "cable");
+        assert_eq!(left(&state), [true; 4]);
+        set(&mut state, -3.2, false, "radio");
+        assert_eq!(left(&state), [false, false, false, true]);
+        // As much as is shown as another number.
+        set(&mut state, SAME_DB, false, "cable");
+        assert!(!is_left(&desk, &state, &fader(&strip(), 0.0)));
+        // The strip is gone: the mixer says so.
+        assert!(is_left(&desk, &State::default(), &ours[0]));
+    }
+
+    #[test]
+    fn a_move_is_left_where_it_ended() {
+        let mut undo = Undo::default();
+        for (from, to) in [(0.0, -1.0), (-1.0, -2.0)] {
+            let change = Change {
+                set: fader(&strip(), to),
+                back: fader(&strip(), from),
+            };
+            undo.did(change, 0.0);
+        }
+        let whole = Change {
+            set: fader(&strip(), -2.0),
+            back: fader(&strip(), 0.0),
+        };
+        assert_eq!(undo.take(), Some(whole));
     }
 
     #[test]
@@ -234,6 +345,7 @@ mod tests {
         state.submasters.insert("speech".into(), set);
 
         let mute = |of: Fader, muted| Command::Mute { of, muted };
+        let level = state.strips["voice"].fader_db;
         let point = |of: Fader, lufs| Command::Point { of, lufs };
         let choose = |source: &str| Command::Choose {
             strip: "voice".into(),
@@ -259,6 +371,8 @@ mod tests {
         for (change, wanted) in [
             (mute(strip(), true), mute(strip(), false)),
             (mute(group.clone(), false), mute(group.clone(), true)),
+            (fader(&strip(), 3.0), fader(&strip(), level)),
+            (fader(&group, 3.0), fader(&group, -2.0)),
             (point(strip(), Some(-20.0)), point(strip(), None)),
             (point(group.clone(), None), point(group, Some(-19.0))),
             (choose("cable"), choose("radio")),
@@ -272,10 +386,7 @@ mod tests {
         }
         for change in [
             Command::MeasureAgain,
-            Command::Fader {
-                of: strip(),
-                db: 0.0,
-            },
+            fader(&Fader::Strip("gone".into()), 0.0),
             Command::Listen { to: Listen::Stream },
             Command::End,
             trim("gone", 0.0),
@@ -289,17 +400,17 @@ mod tests {
     fn a_slider_on_its_way_is_one_change() {
         let mut undo = Undo::default();
         assert!(undo.is_empty());
-        undo.did(trim("radio", 1.0), 0.0);
-        undo.did(trim("radio", 2.0), 1_400.0);
-        undo.did(trim("radio", 3.0), 2_800.0);
+        undo.did(from(trim("radio", 1.0)), 0.0);
+        undo.did(from(trim("radio", 2.0)), 1_400.0);
+        undo.did(from(trim("radio", 3.0)), 2_800.0);
         // After a rest, and of another source, it is another one.
-        undo.did(trim("radio", 4.0), 4_300.0);
-        undo.did(trim("cable", 5.0), 4_400.0);
-        undo.did(late("cable", 5.0), 4_400.0);
-        undo.did(late("cable", 6.0), 4_400.0);
-        undo.did(late("radio", 6.0), 4_400.0);
+        undo.did(from(trim("radio", 4.0)), 4_300.0);
+        undo.did(from(trim("cable", 5.0)), 4_400.0);
+        undo.did(from(late("cable", 5.0)), 4_400.0);
+        undo.did(from(late("cable", 6.0)), 4_400.0);
+        undo.did(from(late("radio", 6.0)), 4_400.0);
         assert!(!undo.is_empty());
-        let taken: Vec<_> = std::iter::from_fn(|| undo.take()).collect();
+        let taken: Vec<_> = taken(&mut undo);
         let wanted = [
             late("radio", 6.0),
             late("cable", 5.0),
@@ -334,9 +445,9 @@ mod tests {
             device(true, -8.0),
             device(false, -8.0),
         ] {
-            undo.did(change, 0.0);
+            undo.did(from(change), 0.0);
         }
-        let taken: Vec<_> = std::iter::from_fn(|| undo.take()).collect();
+        let taken: Vec<_> = taken(&mut undo);
         let wanted = [
             device(false, -8.0),
             device(true, -9.0),
@@ -347,7 +458,7 @@ mod tests {
     }
 
     #[test]
-    fn points_move_as_one_too() {
+    fn points_and_faders_move_as_one_too() {
         let group = Fader::Submaster("speech".into());
         let point = |of: &Fader, lufs| Command::Point {
             of: of.clone(),
@@ -358,24 +469,33 @@ mod tests {
             point(&strip(), -1.0),
             point(&strip(), -2.0),
             point(&group, -3.0),
+            fader(&strip(), -4.0),
+            fader(&strip(), -5.0),
+            fader(&group, -6.0),
         ] {
-            undo.did(change, 0.0);
+            undo.did(from(change), 0.0);
         }
-        let taken: Vec<_> = std::iter::from_fn(|| undo.take()).collect();
-        assert_eq!(taken, [point(&group, -3.0), point(&strip(), -1.0)]);
+        let taken: Vec<_> = taken(&mut undo);
+        let left = [
+            fader(&group, -6.0),
+            fader(&strip(), -4.0),
+            point(&group, -3.0),
+            point(&strip(), -1.0),
+        ];
+        assert_eq!(taken, left);
     }
 
     #[test]
     fn nothing_from_before_another_tuning_is_taken_back() {
         let mut undo = Undo::default();
-        undo.did(trim("cable", 1.0), 0.0);
+        undo.did(from(trim("cable", 1.0)), 0.0);
         // The first word of the engine is about what is there.
         undo.follow("one", 2);
         undo.follow("one", 2);
         assert!(!undo.is_empty());
         undo.follow("one", 3);
         assert!(undo.is_empty());
-        undo.did(trim("cable", 1.0), 0.0);
+        undo.did(from(trim("cable", 1.0)), 0.0);
         // Nobody knows what happened before this start.
         undo.follow("two", 3);
         assert!(undo.is_empty());
@@ -384,22 +504,45 @@ mod tests {
     #[test]
     fn what_could_not_be_taken_back_stays() {
         let mut undo = Undo::default();
-        undo.did(trim("radio", 1.0), 0.0);
+        undo.did(from(trim("radio", 1.0)), 0.0);
         let back = undo.take().unwrap();
         undo.keep(back);
         // It is a change of its own, whatever comes next.
-        undo.did(trim("radio", 2.0), 0.0);
-        assert_eq!(undo.take(), Some(trim("radio", 2.0)));
-        assert_eq!(undo.take(), Some(trim("radio", 1.0)));
+        undo.did(from(trim("radio", 2.0)), 0.0);
+        assert_eq!(taken(&mut undo), [trim("radio", 2.0), trim("radio", 1.0)]);
+    }
+
+    #[test]
+    fn what_was_asked_for_cannot_be_asked_for_again() {
+        let mut undo = Undo::default();
+        undo.did(from(trim("radio", 1.0)), 0.0);
+        undo.did(from(trim("cable", 1.0)), 0.0);
+        undo.ask();
+        assert!(!undo.is_empty());
+        undo.ask();
+        assert!(undo.is_empty());
+        assert_eq!(undo.take(), Some(from(trim("cable", 1.0))));
+        assert!(undo.is_empty());
+        // Changed meanwhile: that is there to be asked for.
+        undo.did(from(late("cable", 1.0)), 0.0);
+        assert!(!undo.is_empty());
+        assert_eq!(undo.take(), Some(from(late("cable", 1.0))));
+        assert!(!undo.is_empty());
+        undo.ask();
+        assert_eq!(undo.take(), Some(from(trim("radio", 1.0))));
+        assert!(undo.is_empty());
     }
 
     #[test]
     fn the_oldest_is_forgotten() {
         let mut undo = Undo::default();
         for nth in 0..101 {
-            undo.did(trim("radio", f64::from(nth)), f64::from(nth) * 2_000.0);
+            undo.did(
+                from(trim("radio", f64::from(nth))),
+                f64::from(nth) * 2_000.0,
+            );
         }
-        let taken: Vec<_> = std::iter::from_fn(|| undo.take()).collect();
+        let taken: Vec<_> = taken(&mut undo);
         assert_eq!(taken.len(), 100);
         assert_eq!(taken.last(), Some(&trim("radio", 1.0)));
     }

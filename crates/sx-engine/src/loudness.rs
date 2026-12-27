@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use astack_loudness::LoudnessWindow;
+use astack_spectrum::{BANDS, Spectrum};
 use ebur128::{EbuR128, Mode};
 use rtrb::Consumer;
 
@@ -52,6 +53,9 @@ pub struct Loudness {
     strips: usize,
     submasters: usize,
     windows: Vec<LoudnessWindow>,
+    /// Of the submasters whose sound is worked on: as it comes to the inserts,
+    /// and behind them.
+    spectra: Vec<Option<[Spectrum; 2]>>,
     /// The stream since the start or the last [`Loudness::begin_again`].
     programme: EbuR128,
     left: Vec<f32>,
@@ -101,21 +105,28 @@ fn loud(window: &LoudnessWindow) -> Loud {
 }
 
 impl Loudness {
+    /// `submasters` says of each whether it has inserts.
     pub(crate) fn new(
         rate: u32,
         strips: usize,
-        submasters: usize,
+        submasters: &[bool],
         sound: Consumer<f32>,
         shared: Arc<Shared>,
     ) -> Result<Self, ebur128::Error> {
-        let sounds = measured(strips, submasters);
+        let sounds = measured(strips, submasters.len());
+        let spectra = submasters.iter().map(|has_inserts| {
+            // Nothing is shown at a rate that no spectrum is made for.
+            let spectrum = || Spectrum::new(rate).ok();
+            has_inserts.then(|| Some([spectrum()?, spectrum()?]))?
+        });
         let whole = Mode::I | Mode::TRUE_PEAK | Mode::HISTOGRAM;
         Ok(Self {
             sound,
             shared,
             strips,
-            submasters,
+            submasters: submasters.len(),
             windows: (0..sounds).map(|_| LoudnessWindow::new(rate)).collect(),
+            spectra: spectra.collect(),
             programme: EbuR128::new(2, rate, whole)?,
             left: Vec::with_capacity(CHUNK),
             right: Vec::with_capacity(CHUNK),
@@ -148,6 +159,16 @@ impl Loudness {
                     }
                 }
                 window.feed(&self.left, &self.right);
+                // The submasters behind their inserts come after the strips, and
+                // both once more as they come to them.
+                let behind = place.checked_sub(self.strips);
+                let before = place.checked_sub(2 * self.strips + self.submasters);
+                for (side, of) in [before, behind].into_iter().enumerate() {
+                    let spectra = of.and_then(|of| self.spectra.get_mut(of)?.as_mut());
+                    if let Some(spectrum) = spectra.and_then(|spectra| spectra.get_mut(side)) {
+                        spectrum.feed(&self.left, &self.right);
+                    }
+                }
             }
             // The stream is the last one, so its sound still stands there.
             self.programme
@@ -170,6 +191,16 @@ impl Loudness {
                 integrated: real(self.programme.loudness_global()),
                 true_peak: real(Ok(20.0 * peaks[0].max(peaks[1]).log10())),
             },
+        })
+    }
+
+    /// How strong the sound of each submaster with inserts is by frequency, in
+    /// dB: as it comes to them, and behind them.
+    pub fn spectra(&self) -> impl Iterator<Item = (usize, [&[f64; BANDS]; 2])> {
+        let spectra = self.spectra.iter().enumerate();
+        spectra.filter_map(|(of, spectra)| {
+            let [before, behind] = spectra.as_ref()?;
+            Some((of, [before.bands(), behind.bands()]))
         })
     }
 
@@ -197,7 +228,7 @@ mod tests {
         let (mut sound, taken) = ring(48_000, sounds);
         assert_eq!(sound.slots(), 24_000 * 7 * 2);
         let shared = Arc::new(Shared::default());
-        let mut loudness = Loudness::new(48_000, 2, 1, taken, shared).unwrap();
+        let mut loudness = Loudness::new(48_000, 2, &[false], taken, shared).unwrap();
         for _ in 0..3 * sounds * 2 {
             sound.push(0.0).unwrap();
         }
@@ -208,6 +239,49 @@ mod tests {
             (2, 1)
         );
         assert_eq!(sound.slots(), 24_000 * 7 * 2, "even three frames are taken");
+    }
+
+    /// The page draws it by this.
+    #[test]
+    fn the_bands_lie_where_the_page_looks_for_them() {
+        for band in [0, 30, 36, BANDS - 1] {
+            let octaves = (band as f64 - sx_proto::BAND_1_KHZ) / sx_proto::BANDS_AN_OCTAVE;
+            let middle = 1_000.0 * octaves.exp2();
+            assert!((astack_spectrum::middle(band) / middle - 1.0).abs() < 1e-9);
+        }
+    }
+
+    #[test]
+    fn a_submaster_with_inserts_has_a_spectrum_before_them_and_behind() {
+        const RATE: u32 = 48_000;
+        let (mut sound, taken) = ring(RATE, measured(1, 2));
+        let shared = Arc::new(Shared::default());
+        let mut loudness = Loudness::new(RATE, 1, &[false, true], taken, shared).unwrap();
+        // A strip and two submasters, once behind their inserts and once before
+        // them, and the stream: each has a tone of its own.
+        let tones: [f64; 7] = [125.0, 250.0, 500.0, 1_000.0, 2_000.0, 4_000.0, 8_000.0];
+        for frame in 0..RATE {
+            for tone in tones {
+                let turn = f64::from(frame) / f64::from(RATE) * tone;
+                let level = (turn * std::f64::consts::TAU).sin() as f32;
+                sound.push(level).unwrap();
+                sound.push(level).unwrap();
+            }
+            if frame % 1_000 == 0 {
+                loudness.update().unwrap();
+            }
+        }
+        loudness.update().unwrap();
+        let spectra: Vec<_> = loudness.spectra().collect();
+        assert_eq!(spectra.len(), 1);
+        let (of, sides) = spectra[0];
+        assert_eq!(of, 1);
+        let loudest = sides.map(|bands| {
+            let bands = bands.iter().enumerate();
+            bands.max_by(|a, b| a.1.total_cmp(b.1)).unwrap().0
+        });
+        // 4 kHz comes to them, and 500 Hz leaves them.
+        assert_eq!(loudest, [42, 24]);
     }
 
     #[test]
@@ -232,7 +306,7 @@ mod tests {
         let (mut sound, taken) = ring(48_000, measured(2, 1));
         let whole = sound.slots();
         let shared = Arc::new(Shared::default());
-        let mut loudness = Loudness::new(48_000, 2, 1, taken, shared).unwrap();
+        let mut loudness = Loudness::new(48_000, 2, &[false], taken, shared).unwrap();
         let mut came = 0;
         let mut fill = |sound: &mut rtrb::Producer<f32>| {
             while sound.push(0.0).is_ok() {

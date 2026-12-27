@@ -12,19 +12,22 @@ mod menu;
 mod pixels;
 
 use std::ffi::c_void;
+use std::time::Duration;
 
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{ClientToScreen, ScreenToClient};
+use windows::Win32::System::SystemInformation::GetTickCount;
 use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
     GetWindowDpiAwarenessContext, SetThreadDpiAwarenessContext,
 };
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
 use windows::Win32::UI::WindowsAndMessaging::{
     CWP_SKIPDISABLED, CWP_SKIPINVISIBLE, CWP_SKIPTRANSPARENT, ChildWindowFromPointEx,
     EnumThreadWindows, GA_ROOT, GUITHREADINFO, GWL_EXSTYLE, GWL_STYLE, GetAncestor, GetClientRect,
-    GetGUIThreadInfo, GetWindowLongW, GetWindowRect, GetWindowThreadProcessId, HWND_BOTTOM,
-    IsIconic, IsWindowVisible, PostMessageW, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE,
-    SWP_NOSIZE, SetWindowPos, WS_CAPTION, WS_EX_TRANSPARENT, WS_POPUP,
+    GetForegroundWindow, GetGUIThreadInfo, GetWindowLongW, GetWindowRect, GetWindowThreadProcessId,
+    HWND_BOTTOM, IsIconic, IsWindowVisible, PostMessageW, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE,
+    SWP_NOMOVE, SWP_NOSIZE, SetWindowPos, WS_CAPTION, WS_EX_TRANSPARENT, WS_POPUP,
 };
 use windows::core::BOOL;
 
@@ -45,6 +48,28 @@ pub(crate) fn to_the_back(window: Window) -> Result<(), WindowError> {
     let how = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS;
     // SAFETY: a plain call; without waiting for the window's own thread.
     unsafe { SetWindowPos(window, Some(HWND_BOTTOM), 0, 0, 0, 0, how) }.map_err(refused)
+}
+
+pub(crate) fn worked_here(window: Window) -> Result<Option<Duration>, WindowError> {
+    found(window)?;
+    let mut process = 0;
+    let mut last = LASTINPUTINFO {
+        cbSize: size_of::<LASTINPUTINFO>() as u32,
+        dwTime: 0,
+    };
+    // SAFETY: plain questions; Windows fills the number and the structure, whose
+    // size it is told.
+    let now = unsafe {
+        GetWindowThreadProcessId(GetForegroundWindow(), Some(&raw mut process));
+        if process != window.process {
+            return Ok(None);
+        }
+        GetLastInputInfo(&raw mut last).ok().map_err(refused)?;
+        GetTickCount()
+    };
+    // Both begin anew after 49 days.
+    let ago = now.wrapping_sub(last.dwTime);
+    Ok(Some(Duration::from_millis(ago.into())))
 }
 
 pub(crate) fn menus(window: Window) -> Result<Vec<Area>, WindowError> {

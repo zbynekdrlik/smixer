@@ -9,7 +9,7 @@ use crate::app::{Place, Step, stream_loud};
 use crate::control::{Upright, listening};
 use crate::gauge::{Arriving, Mend, Spring, is_fine, strip_input};
 use crate::link::Link;
-use crate::logic::input::{TARGET_LUFS, now, number, on_target};
+use crate::logic::input::{now, number, on_target};
 use crate::logic::map::{Block, Group, Row, line, map, times};
 use crate::logic::{Doing, arrives, ms, told, words};
 
@@ -357,6 +357,7 @@ fn view_block<O: Fn(leptos::ev::MouseEvent) + 'static>(
 #[component]
 fn Stream() -> impl IntoView {
     let link = expect_context::<Link>();
+    let place = expect_context::<Place>();
     let (on, listen) = listening(Listen::Stream);
     let side = move |nth: usize| {
         Signal::derive(move || {
@@ -375,13 +376,13 @@ fn Stream() -> impl IntoView {
             <b>"STREAM"</b>
             <span
                 class="lufs"
-                class:fine=move || stream_loud(link).is_some_and(on_target)
+                class:fine=move || stream_loud(link).is_some_and(|loud| on_target(loud, place.aim.get()))
                 data-testid="stream"
             >
                 {move || stream_loud(link).map_or("\u{2212}\u{221e}".into(), number)}
             </span>
             <small title=words::TARGET>
-                "LUFS za 3 s" <br /> {format!("cieľ \u{2212}{}", TARGET_LUFS.abs())}
+                "LUFS za 3 s" <br /> {move || format!("cieľ \u{2212}{}", place.aim.get().lufs().abs())}
             </small>
             <span class="tall">
                 <Upright peak=side(0) />

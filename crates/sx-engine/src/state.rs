@@ -3,11 +3,11 @@
 use std::collections::BTreeMap;
 
 use sx_proto::{
-    DeviceSet, FADER_MAX_DB, FADER_MIN_DB, LATE_MS, Listen, POINT_LUFS, SourceState, State,
-    StripState, SubmasterState, TRIM_DB,
+    DeviceSet, FADER_MAX_DB, FADER_MIN_DB, LATE_MS, Learned, Listen, POINT_LUFS, SourceState,
+    State, StripState, SubmasterState, TRIM_DB,
 };
 
-use crate::site::{Site, SiteError, SourceSite, StripSite, within};
+use crate::site::{InsertSite, Site, SiteError, SourceSite, StripSite, within};
 
 /// The gain of a fader at `db`.
 #[must_use]
@@ -34,6 +34,37 @@ pub(crate) fn as_set(source: &SourceSite, strip: Option<&StripState>) -> (f64, f
         set.trim_db.unwrap_or(source.trim_db),
         set.late_ms.unwrap_or(source.late_ms),
     )
+}
+
+/// What [`Control::trim_by`](crate::Control::trim_by) did to the source of a
+/// strip.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Trimmed {
+    pub strip: String,
+    pub source: String,
+    /// The trim before it and after it, as [`SourceState`] has it.
+    pub before: Option<f64>,
+    pub after: Option<f64>,
+}
+
+impl Trimmed {
+    /// Takes it back in what is set. False: it has another trim by now.
+    pub fn back_in(&self, state: &mut State) -> bool {
+        let Some(strip) = state.strips.get_mut(&self.strip) else {
+            return false;
+        };
+        let mut set = strip.sources.get(&self.source).copied().unwrap_or_default();
+        if set.trim_db != self.after {
+            return false;
+        }
+        set.trim_db = self.before;
+        if set == SourceState::default() {
+            strip.sources.remove(&self.source);
+        } else {
+            strip.sources.insert(self.source.clone(), set);
+        }
+        true
+    }
 }
 
 /// A point that was saved, when it is a possible one.
@@ -71,6 +102,19 @@ fn devices(site: &Site, saved: &State) -> Vec<DeviceSet> {
         fits.then(|| saved.clone())
     });
     devices.collect()
+}
+
+/// What was saved of the plug-ins the site has.
+fn learned(site: &Site, saved: &State) -> Vec<Learned> {
+    let is_there = |learned: &&Learned| {
+        let of = &learned.plugin;
+        let mut inserts = site.inserts();
+        inserts.any(|(id, insert)| match insert {
+            InsertSite::Plugins(chain) => id == of.insert && of.plugin < chain.plugins.len(),
+            _ => false,
+        })
+    };
+    saved.learned.iter().filter(is_there).cloned().collect()
 }
 
 /// The state a mixer of `site` starts with: what `saved` says about the
@@ -133,16 +177,17 @@ pub fn state_for(site: &Site, saved: &State) -> State {
             Listen::Stream
         },
         devices: devices(site, saved),
+        learned: learned(site, saved),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use sx_proto::{CompressorSettings, DeviceSettings};
-    use sx_proto::{InsertId, Place};
+    use sx_proto::{InsertId, Place, PluginId};
 
     use super::*;
-    use crate::site::{InsertSite, PluginsSite, SubmasterSite};
+    use crate::site::{PluginSite, PluginsSite, SubmasterSite};
 
     fn site() -> Site {
         let source = |id: &str| SourceSite {
@@ -319,6 +364,46 @@ mod tests {
             saved.devices = vec![wrong];
             assert_eq!(state_for(&site, &saved).devices, []);
         }
+    }
+
+    #[test]
+    fn what_a_plug_in_learned_is_known_while_it_is_there() {
+        let plugin = PluginSite {
+            file: "a.vst3".into(),
+            settings: None,
+        };
+        let mut site = site();
+        site.strips[0].inserts = vec![InsertSite::Plugins(PluginsSite {
+            plugins: vec![plugin.clone(), plugin],
+        })];
+        let learned = |strip: &str, nth, plugin| Learned {
+            plugin: PluginId {
+                insert: InsertId {
+                    at: Place::Strip(strip.into()),
+                    nth,
+                },
+                plugin,
+            },
+            from: "00ff".into(),
+            at: 1_798_000_000,
+            lufs: (plugin == 1).then_some(-23.4),
+        };
+        let there = [learned("voice", 0, 0), learned("voice", 0, 1)];
+        let gone = [
+            learned("voice", 0, 2),
+            learned("voice", 1, 0),
+            learned("gone", 0, 0),
+        ];
+        let saved = State {
+            learned: [&there[..], &gone[..]].concat(),
+            ..State::default()
+        };
+        let text = serde_json::to_string(&saved).unwrap();
+        let read = serde_json::from_str(&text).unwrap();
+        assert_eq!(saved, read);
+        assert_eq!(state_for(&site, &read).learned, there);
+        site.strips[0].inserts = Vec::new();
+        assert_eq!(state_for(&site, &read).learned, []);
     }
 
     #[test]

@@ -1,7 +1,9 @@
 //! A plug-in for the tests: the real ones need a licence and cannot run in CI.
 //!
 //! It is a stereo effect with a gain and a delay that it really adds and
-//! reports, both kept in its state. What a test needs it to do in the middle of
+//! reports, both kept in its state. It learns as the real ones do: once its
+//! switch is on and [`LEARNS`] frames of sound have come, its other settings are
+//! others, and the switch stays on. What a test needs it to do in the middle of
 //! the sound, it does at a sample of a level that no sound has: [`CRASH`],
 //! [`HANG`], [`SPOIL`], [`LONGER`], [`RESTLESS`], [`stall`]. So the test knows the exact frame, and the
 //! host needs no switch that only a test would throw.
@@ -34,10 +36,19 @@ const STALL: f64 = 5000.0;
 /// So long the plug-in takes to say its settings.
 const SAYS: Duration = Duration::from_millis(20);
 
+/// From so many frames of sound the plug-in learns.
+pub const LEARNS: usize = 24_000;
+/// What it has learned then: the cut that suits every sound, and the gain that a
+/// limiter chooses who wants it as loud as it goes.
+pub const LEARNED: (f64, f64) = (0.5, 1.0);
+
 /// With this variable in its environment, whatever it says, the plug-in has a
-/// window on Windows, 200 pixels wide: a slider for the gain. Then a host may
-/// also change the gain.
+/// window on Windows, 200 pixels wide: a slider for the gain.
 pub const WINDOW: &str = "SX_TESTPLUG_WINDOW";
+
+/// The variable with the file in which the plug-in notes the number of its
+/// process whenever it says its settings.
+pub const SAID: &str = "SX_TESTPLUG_SAID";
 
 /// A sample at which the plug-in takes `milliseconds` longer, up to 999.
 #[must_use]
@@ -59,6 +70,11 @@ pub struct Settings {
     pub gain: f64,
     /// Frames.
     pub delay: u32,
+    /// The share of the sound that it takes away.
+    pub cut: f64,
+    /// It lets no more than this level in: what is louder is cut off there, as a
+    /// limiter does it that knows no better.
+    pub most: f64,
 }
 
 impl Default for Settings {
@@ -66,12 +82,14 @@ impl Default for Settings {
         Self {
             gain: 0.5,
             delay: 480,
+            cut: 0.0,
+            most: f64::INFINITY,
         }
     }
 }
 
 const MAGIC: [u8; 4] = *b"sxtp";
-const STATE_BYTES: usize = 16;
+const STATE_BYTES: usize = 32;
 
 impl Settings {
     /// A state with these settings. The plug-in itself puts something behind it
@@ -81,6 +99,8 @@ impl Settings {
         let mut state = MAGIC.to_vec();
         state.extend_from_slice(&self.delay.to_le_bytes());
         state.extend_from_slice(&self.gain.to_le_bytes());
+        state.extend_from_slice(&self.cut.to_le_bytes());
+        state.extend_from_slice(&self.most.to_le_bytes());
         state
     }
 
@@ -88,10 +108,14 @@ impl Settings {
     #[must_use]
     pub fn from_state(state: &[u8]) -> Option<Self> {
         let settings = state.strip_prefix(&MAGIC)?;
-        let (delay, gain) = settings.split_first_chunk()?;
+        let (delay, settings) = settings.split_first_chunk()?;
+        let (gain, settings) = settings.split_first_chunk()?;
+        let (cut, most) = settings.split_first_chunk()?;
         Some(Self {
-            gain: f64::from_le_bytes(*gain.first_chunk()?),
+            gain: f64::from_le_bytes(*gain),
             delay: u32::from_le_bytes(*delay),
+            cut: f64::from_le_bytes(*cut),
+            most: f64::from_le_bytes(*most.first_chunk()?),
         })
     }
 }
@@ -144,6 +168,8 @@ mod tests {
         let settings = Settings {
             gain: 0.3,
             delay: 6144,
+            cut: 0.2,
+            most: 0.7,
         };
         assert_eq!(Settings::from_state(&settings.to_state()), Some(settings));
         assert_eq!(settings.to_state().len(), STATE_BYTES);
@@ -161,7 +187,7 @@ mod tests {
     fn other_bytes_are_no_state() {
         let state = Settings::default().to_state();
         assert_eq!(Settings::from_state(&state[..STATE_BYTES - 1]), None);
-        assert_eq!(Settings::from_state(b"sxtq then twelve"), None);
+        assert_eq!(Settings::from_state(b"sxtq then twenty bytes "), None);
         assert_eq!(Settings::from_state(b""), None);
     }
 }

@@ -13,6 +13,7 @@ use plughost::{
 
 use crate::chain::{Chain, HostError, Plugin, Sound};
 use crate::cover::Cover;
+use crate::gain::Gain;
 use crate::gather::{Gather, Quantum, Single, is_sound, to_single};
 use crate::keeper::{self, Keeper};
 use crate::room::Room;
@@ -43,6 +44,9 @@ pub(crate) struct Shared {
     pub(crate) latency: AtomicUsize,
     /// Quanta heard without the plug-ins although they were wanted.
     pub(crate) dry: AtomicU64,
+    /// How much stronger the sound comes out than it went in, in dB, as the bits
+    /// of the number; none in silence.
+    pub(crate) gain: AtomicU64,
 }
 
 /// Plug-ins in a row in a process of their own, in step with the sound: the half
@@ -136,12 +140,15 @@ impl LiveChain {
             unsettled: AtomicBool::new(false),
             latency: AtomicUsize::new(latency),
             dry: AtomicU64::new(0),
+            gain: AtomicU64::new(f64::NAN.to_bits()),
         });
         shared.on.set(true, 0);
         let player = Player {
             endpoint,
             shared: Arc::clone(&shared),
             cover: Cover::new(longest),
+            gain: Gain::default(),
+            rate: f64::from(rate),
             coming: [vec![0.0; quantum], vec![0.0; quantum]],
             played: [vec![0.0; quantum], vec![0.0; quantum]],
             events: Events::new(),
@@ -198,6 +205,8 @@ struct Player {
     endpoint: RealtimeEndpoint,
     shared: Arc<Shared>,
     cover: Cover,
+    gain: Gain,
+    rate: f64,
     coming: Single,
     played: Single,
     events: Events,
@@ -244,8 +253,10 @@ impl Player {
             self.shared.dry.fetch_add(1, Ordering::Relaxed);
         }
         let plugins = there.then_some(&self.played);
-        self.cover
-            .play(coming, plugins, self.wanted, self.latency, heard);
+        let energy = (self.cover).play(coming, plugins, self.wanted, self.latency, heard);
+        let gain = self.gain.add(energy, frames, self.rate);
+        let gain = gain.unwrap_or(f64::NAN).to_bits();
+        self.shared.gain.store(gain, Ordering::Relaxed);
     }
 
     /// Whether `played` holds sound of the plug-ins that can be heard.

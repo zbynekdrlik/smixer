@@ -141,6 +141,7 @@ fn told() -> Told {
                 version: String::new(),
                 run: String::new(),
             }),
+            ..ServerView::default()
         },
         desk: Some(desk()),
         state: Some(state()),

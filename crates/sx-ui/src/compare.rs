@@ -7,6 +7,7 @@ use web_sys::js_sys::Date;
 use wstack_look::page::Careful;
 
 use crate::link::Link;
+use crate::logic::master::learns;
 use crate::logic::words;
 
 /// How it is with the saved tuning, as every part of the page sees it.
@@ -18,6 +19,25 @@ pub fn tuning(link: Link) -> Memo<TuningStatus> {
                 status.and_then(|status| status.tuning.clone())
             })
             .unwrap_or_default()
+    })
+}
+
+/// A time in seconds since 1970, as it is here, in words.
+pub fn at_time(seconds: u64) -> String {
+    let at = Date::new(&(seconds as f64 * 1_000.0).into());
+    words::when(
+        at.get_date(),
+        at.get_month() + 1,
+        at.get_hours(),
+        at.get_minutes(),
+    )
+}
+
+/// Whether plug-ins learn: until they have, nothing is saved or compared.
+pub fn learning(link: Link) -> Memo<bool> {
+    Memo::new(move |_| {
+        link.status
+            .with(|status| status.as_ref().is_some_and(|it| learns(&it.lessons)))
     })
 }
 
@@ -36,21 +56,26 @@ pub fn CompareKeys() -> impl IntoView {
     let link = expect_context::<Link>();
     let now = tuning(link);
     let can = can_tune(link);
+    let learning = learning(link);
     let busy = |now: &TuningStatus| now.is_saved || now.is_coming;
     // What is saved already is not saved again.
-    let no_save =
-        Memo::new(move |_| now.with(|now| busy(now) || (now.saved_at.is_some() && !now.differs)));
+    let no_save = Memo::new(move |_| {
+        let is_done = |now: &TuningStatus| now.saved_at.is_some() && !now.differs;
+        learning.get() || now.with(|now| busy(now) || is_done(now))
+    });
     // The first time there is nothing to lose.
     let over_old = Memo::new(move |_| !no_save.get() && now.with(|now| now.saved_at.is_some()));
-    let save = move || link.ask(Command::SaveTuning);
+    let save = move || link.ask_for_all(Command::SaveTuning);
     let saved = move || now.with(|now| now.is_saved);
     // While it is loaded, the key calls it off.
     let compare = move |_| {
-        link.ask(Command::Compare {
+        link.ask_for_all(Command::Compare {
             saved: !now.with_untracked(busy),
         });
     };
-    let no_compare = move || now.with(|now| !busy(now) && (now.saved_at.is_none() || !now.differs));
+    let no_compare = move || {
+        learning.get() || now.with(|now| !busy(now) && (now.saved_at.is_none() || !now.differs))
+    };
     view! {
         <Show when=move || can.get()>
             {move || match over_old.get() {
@@ -77,6 +102,7 @@ pub fn CompareKeys() -> impl IntoView {
             >
                 {move || now.with(|now| match (now.is_coming, now.is_saved) {
                     (true, _) => "COMPARE: LOADING",
+                    (false, true) if now.is_learned => "COMPARE: LEARNED",
                     (false, true) => "COMPARE: SAVED",
                     (false, false) => "COMPARE: NOW",
                 })}
@@ -93,7 +119,8 @@ pub fn SavedLine() -> impl IntoView {
     let now = tuning(link);
     let coming = Memo::new(move |_| now.with(|now| now.is_coming));
     let heard = Memo::new(move |_| now.with(|now| now.is_saved.then_some(now.saved_at).flatten()));
-    let back = move |_| link.ask(Command::Compare { saved: false });
+    let learned = Memo::new(move |_| now.with(|now| now.is_learned));
+    let back = move |_| link.ask_for_all(Command::Compare { saved: false });
     move || {
         if coming.get() {
             let line = view! {
@@ -101,22 +128,19 @@ pub fn SavedLine() -> impl IntoView {
             };
             return Some(line.into_any());
         }
-        let at = Date::new(&(heard.get()? as f64 * 1_000.0).into());
-        let at = words::when(
-            at.get_date(),
-            at.get_month() + 1,
-            at.get_hours(),
-            at.get_minutes(),
-        );
+        let at = at_time(heard.get()?);
+        let learned = learned.get();
         let line = view! {
             <div class="saved" data-testid="saved">
-                <p role="status">{words::hears_saved(&at)}</p>
+                <p role="status">{words::hears_saved(&at, learned)}</p>
                 <button class="ws-key go" on:click=back>"BACK TO NOW"</button>
-                <Careful
-                    label="USE THE SAVED ONE"
-                    sure="NOW IS FORGOTTEN: SURE?"
-                    press=move || link.ask(Command::UseSaved)
-                />
+                <button
+                    class="ws-key"
+                    title=words::USE
+                    on:click=move |_| link.ask_for_all(Command::UseSaved)
+                >
+                    {if learned { "USE WHAT THEY LEARNED" } else { "USE THE SAVED ONE" }}
+                </button>
             </div>
         };
         Some(line.into_any())

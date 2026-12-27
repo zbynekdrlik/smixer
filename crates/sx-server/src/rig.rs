@@ -377,6 +377,7 @@ mod tests {
             restarts: 0,
             missed: 0,
             window: None,
+            plugins: Vec::new(),
         };
         Told {
             server: ServerView {
@@ -385,6 +386,7 @@ mod tests {
                     version: "1.0.0".into(),
                     run: "x".into(),
                 }),
+                ..ServerView::default()
             },
             desk: Some(Desk {
                 total_ms: 500.0,

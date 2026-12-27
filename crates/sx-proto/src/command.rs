@@ -3,7 +3,7 @@
 use crate::DeviceSettings;
 use serde::{Deserialize, Serialize};
 
-use crate::desk::{Fader, InsertId};
+use crate::desk::{Fader, InsertId, PluginId};
 use crate::state::Listen;
 
 /// A change. It is made whole or not at all; the state sent after it says what
@@ -81,13 +81,28 @@ pub enum Command {
     Compare {
         saved: bool,
     },
-    /// The saved tuning, which is heard, becomes the one of now.
+    /// The saved tuning, which is heard, becomes the one of now, and that one
+    /// the saved one: a second time leads back.
     UseSaved,
+    /// Has these plug-ins learn from the sound that comes to them, each in a
+    /// second one beside it that nobody hears. What came of it becomes the saved
+    /// tuning.
+    Learn {
+        plugins: Vec<PluginId>,
+    },
+    /// Ends that early: what was learned by then is kept, or nothing.
+    EndLearning {
+        keep: bool,
+    },
     /// Opens a plug-in's window on the computer's screen, or closes it.
     Window {
         insert: InsertId,
         plugin: usize,
         open: bool,
+        /// It is only looked at: nothing in it changes until it is asked for
+        /// without this.
+        #[serde(default, skip_serializing_if = "is_not")]
+        looks: bool,
     },
     /// On, or off: no Dante device, no plug-ins, no sound. It outlives a
     /// restart.
@@ -97,6 +112,12 @@ pub enum Command {
     /// Ends the engine's program once everything that was set is saved: how a
     /// new version takes its place.
     End,
+}
+
+// serde wants it by reference.
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_not(it: &bool) -> bool {
+    !it
 }
 
 impl Command {
@@ -119,6 +140,8 @@ impl Command {
             | Self::SaveTuning
             | Self::Compare { .. }
             | Self::UseSaved
+            | Self::Learn { .. }
+            | Self::EndLearning { .. }
             | Self::Window { .. }
             | Self::Power { .. }
             | Self::End => false,
