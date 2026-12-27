@@ -393,14 +393,14 @@ async fn show_window(mut socket: WebSocket, shared: Shared, headers: HeaderMap, 
             () = shared.door.over(&headers, WHOSE) => Ok(Some(Ended::LoggedOut)),
         };
         if let Ok(Some(why)) = ended {
-            let _ = send(&mut socket, text(&FromWindow::Ended { why })).await;
+            end(socket, why).await;
         }
         return;
     }
     let view = match open_window(&mut socket, &shared, &who, &of).await {
         Ok(view) => view,
         Err(why) => {
-            let _ = send(&mut socket, text(&FromWindow::Ended { why })).await;
+            end(socket, why).await;
             return;
         }
     };
@@ -414,7 +414,7 @@ async fn show_window(mut socket: WebSocket, shared: Shared, headers: HeaderMap, 
             let why = view.why(why);
             tracing::info!(who, ?of, ?why, "a plug-in's window is not shown any more");
             // Before it is closed, which may take a while. The page may be gone.
-            let _ = send(&mut socket, text(&FromWindow::Ended { why })).await;
+            end(socket, why).await;
         }
         Ok(None) => tracing::info!(who, ?of, "a plug-in's window is left"),
         Err(error) => tracing::info!(who, ?of, %error, "a plug-in's window is left"),
@@ -424,6 +424,21 @@ async fn show_window(mut socket: WebSocket, shared: Shared, headers: HeaderMap, 
         shared.windows.keep(&of, &view, picture);
     }
     shared.windows.leave(&who, view).await;
+}
+
+/// Has the page read why there is nothing more to see, and lets it go. A
+/// connection that is dropped with something of the page still unread breaks off,
+/// and on Windows what was said last is lost with it.
+async fn end(mut socket: WebSocket, why: Ended) {
+    let last = [text(&FromWindow::Ended { why }), Message::Close(None)];
+    for message in last {
+        if send(&mut socket, message).await.is_err() {
+            return;
+        }
+    }
+    let goes = async { while let Some(Ok(_)) = socket.recv().await {} };
+    // It may have gone without a word.
+    let _ = tokio::time::timeout(THERE, goes).await;
 }
 
 /// Opens it, however long that takes: the page hears meanwhile that somebody is
