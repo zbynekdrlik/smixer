@@ -466,11 +466,15 @@ test("a plug-in's own window is worked in the page @windows", async ({ page }) =
   await expect(window.getByRole('status')).toContainText('drží niekto iný');
   expect(await filled(picture)).toBeCloseTo(0.6, 1);
   await other.close();
-  await page.mouse.move(...at(0.6));
-  await page.mouse.down();
-  await page.mouse.move(...at(0.8), { steps: 5 });
-  await page.mouse.up();
-  await expect.poll(() => filled(picture)).toBeCloseTo(0.8, 1);
+  // The server hears a moment later that they are gone; until then a press is
+  // still refused, and whoever works here takes it once more.
+  await expect(async () => {
+    await page.mouse.move(...at(0.6));
+    await page.mouse.down();
+    await page.mouse.move(...at(0.8), { steps: 5 });
+    await page.mouse.up();
+    await expect.poll(() => filled(picture), { timeout: 2_000 }).toBeCloseTo(0.8, 1);
+  }).toPass();
 
   // It is the plug-in that changed, not the picture: a new look shows the same.
   await window.getByRole('button', { name: 'CLOSE' }).click();
