@@ -16,8 +16,8 @@ use crate::link::Link;
 use crate::logic::input::{Aim, FINE, Input, now, number, on_target, signed, told};
 use crate::logic::map::{Block, Group, map};
 use crate::logic::mix::{
-    Bay, FADER, LAW, MARKS, Sound, Strip, Trail, bays, fader_words, height, hint, is_away, is_long,
-    is_plain, is_silent, shown, stands,
+    Bay, FADER, LAW, MARKS, Sound, Strip, Trail, bays, beside, fader_words, height, hint, is_away,
+    is_long, is_plain, is_silent, shown, stands,
 };
 use crate::logic::{Doing, words};
 use crate::map::lowers;
@@ -38,12 +38,7 @@ pub fn Mix() -> impl IntoView {
     });
     let chosen = RwSignal::new(None::<Strip>);
     let mix = Memo::new(move |_| link.server.with(|server| server.mix.clone()));
-    let leads = Memo::new(move |_| {
-        link.server.with(|server| {
-            let leads = server.live.is_some_and(|live| live.leads);
-            leads.then_some(server.engine.is_none())
-        })
-    });
+    let live = Memo::new(move |_| link.server.with(beside));
     // Everything is made anew only when the mixer has another shape.
     let bays = Memo::new(move |_| link.desk.with(|desk| bays(desk, &mix.get())));
     let desk = move || {
@@ -60,10 +55,9 @@ pub fn Mix() -> impl IntoView {
     };
     view! {
         {move || {
-            leads
+            live
                 .get()
-                .map(|alone| {
-                    let words = if alone { words::LIVE_ALONE } else { words::LIVE_LEADS };
+                .map(|words| {
                     view! { <div class="live" role="status" data-testid="live">{words}</div> }
                 })
         }}

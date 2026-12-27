@@ -170,7 +170,7 @@ test('the stream is held to speech or to music @phone', async ({ page }) => {
 });
 
 test('the page says when its faders move Live', async ({ page }) => {
-  let live: { leads: boolean } | null = { leads: false };
+  let live = { leads: false, gone: false };
   let gone = false;
   await hear(page, (said) => {
     if (said.type !== 'server') return;
@@ -180,7 +180,7 @@ test('the page says when its faders move Live', async ({ page }) => {
   await enter(page);
   const line = page.getByTestId('live');
   await expect(line).toBeHidden();
-  live = { leads: true };
+  live = { leads: true, gone: false };
   await page.reload();
   await expect(line).toContainText('riadia Ableton');
   await expect(fader(page, 'HAND 1')).toBeVisible();
@@ -191,6 +191,12 @@ test('the page says when its faders move Live', async ({ page }) => {
   await expect(line).toContainText('Smixer nehrá');
   await expect(page.getByTestId('state')).toHaveText('ENGINE DOES NOT RUN');
   await expect(fader(page, 'HAND 1')).toBeVisible();
+  live = { leads: false, gone: true };
+  await page.reload();
+  await expect(line).toContainText('smixer ani Ableton');
+  gone = false;
+  await page.reload();
+  await expect(line).toContainText('Ableton neodpovedá');
 });
 
 /// The mixer changes, as when somebody works on another page of it.
