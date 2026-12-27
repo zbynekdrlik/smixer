@@ -437,6 +437,9 @@ fn while_a_window_takes_long_to_open_the_page_hears_that_somebody_is_there() {
         _ => None,
     });
     assert_eq!(why, Ended::NotOpened);
+    // Else what was said last can be lost on the way.
+    let last = page.socket.read();
+    assert!(matches!(last, Ok(Message::Close(_))), "{last:?}");
 }
 
 #[test]
