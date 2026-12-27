@@ -197,7 +197,7 @@ pub fn hint(loud: Option<f64>, aim: f64) -> String {
     if off.abs() <= FINE {
         "v cieli".into()
     } else {
-        let side = if off < 0.0 { "pod" } else { "nad" };
+        let side = if off.is_sign_negative() { "pod" } else { "nad" };
         format!("o {} {side} cieľom", number(off.abs()))
     }
 }
@@ -267,6 +267,9 @@ mod tests {
             assert!((LAW.part(db) - part).abs() < 0.001, "{db}");
         }
         assert_eq!(FADER.at(0.0), FADER_MIN_DB);
+        // What is written beside it goes from its top down.
+        assert!(MARKS.is_sorted_by(|a, b| a > b), "{MARKS:?}");
+        assert_eq!((MARKS[0], LAW.part(MARKS[0])), (6.0, 1.0));
         assert_eq!((FADER.at(0.85), FADER.at(1.0)), (0.0, 6.0));
         let words = [-90.0, -89.9, -6.25, 0.0, 3.0].map(fader_words);
         assert_eq!(
