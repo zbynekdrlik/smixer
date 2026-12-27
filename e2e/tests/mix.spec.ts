@@ -20,6 +20,17 @@ async function pull(page: Page, name: string, from: number, to: number) {
   await page.mouse.up();
 }
 
+/// Two taps, 50 to 250 ms apart, which bring a fader to 0 dB.
+async function tap(page: Page, name: string) {
+  const box = (await fader(page, name).boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  for (let nth = 0; nth < 2; nth++) {
+    await page.mouse.down();
+    await page.mouse.up();
+    await page.waitForTimeout(80);
+  }
+}
+
 /// Changes what the server says of itself and of the state on its way here.
 async function hear(page: Page, change: (said: Record<string, any>) => void) {
   await page.routeWebSocket('**/ws', (socket) => {
@@ -256,6 +267,8 @@ test('a group that is muted or lowered elsewhere shows its own fader', async ({ 
 
 test('what somebody else changed since is not undone', async ({ page }) => {
   await enter(page);
+  const way = fader(page, 'HAND 1');
+  let there = '';
   await mute(page, 'HAND 2').click();
   await expect(mute(page, 'HAND 2')).toHaveAttribute('aria-pressed', 'true');
   await elsewhere(page, async (other) => {
@@ -268,21 +281,21 @@ test('what somebody else changed since is not undone', async ({ page }) => {
     await expect(mute(page, 'HAND 2')).toHaveAttribute('aria-pressed', 'false');
     await pull(page, 'HAND 1', 0.85, 0.6);
     await pull(other, 'HAND 1', 0.6, 0.2);
+    // Where the other page let go of it, not a value on the way there.
+    await expect(async () => {
+      there = (await fader(other, 'HAND 1').getAttribute('aria-valuetext'))!;
+      expect(there).toMatch(/^-[2-5]\d\.\d dB$/);
+      await expect(way).toHaveAttribute('aria-valuetext', there, { timeout: 1000 });
+      await page.waitForTimeout(300);
+      await expect(way).toHaveAttribute('aria-valuetext', there, { timeout: 100 });
+    }).toPass();
   });
-  const way = fader(page, 'HAND 1');
-  await expect(way).toHaveAttribute('aria-valuetext', /^-[2-5]\d\.\d dB$/);
-  const there = (await way.getAttribute('aria-valuetext'))!;
   await undo(page).click();
   await expect(page.getByRole('alert')).toContainText('medzitým');
   await expect(way).toHaveAttribute('aria-valuetext', there);
   await expect(undo(page)).toBeDisabled();
-  // Two taps, 50 to 250 ms apart, bring it to 0 dB.
-  await expect(async () => {
-    await way.click();
-    await page.waitForTimeout(80);
-    await way.click();
-    await expect(way).toHaveAttribute('aria-valuetext', '0.0 dB', { timeout: 2000 });
-  }).toPass();
+  await tap(page, 'HAND 1');
+  await expect(way).toHaveAttribute('aria-valuetext', '0.0 dB');
 });
 
 test('what is pressed twice does nothing else the second time', async ({ page }) => {
