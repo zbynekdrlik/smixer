@@ -531,7 +531,7 @@ fn an_engine_that_is_gone_is_started_within_a_second() {
     };
     let command = format!("[{shell}\"mkdir\", '{}']", mark.display());
     let _server = Server::start(free_port(), &format!("start_engine = {command}"));
-    let listens = std::time::Instant::now();
+    let listens = Instant::now();
     until("it is started", || mark.exists().then_some(()));
     let took = listens.elapsed();
     assert!(took < Duration::from_millis(1_200), "{took:?}");

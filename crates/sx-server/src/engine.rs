@@ -25,6 +25,9 @@ use crate::regular::Regular;
 
 /// Between two tries to connect.
 const AGAIN: Duration = Duration::from_millis(500);
+/// How long a connection may take. One that is refused takes two seconds on
+/// Windows, which tries again by itself, and a crashed engine waits as long.
+const CONNECTS: Duration = Duration::from_millis(500);
 /// The engine tells values 15 times a second: after this it is not there.
 const SILENT: Duration = Duration::from_secs(5);
 /// From this loudness on something is heard, in LUFS, as fohmixer has it.
@@ -347,7 +350,7 @@ impl Engine {
         let mut starting: Option<JoinHandle<()>> = None;
         let mut last = String::new();
         loop {
-            match TcpStream::connect((Ipv4Addr::LOCALHOST, port)).await {
+            match connect(port).await {
                 Ok(stream) => {
                     started = None;
                     let ended = self.talk(stream).await;
@@ -518,6 +521,13 @@ async fn read(reader: &mut (impl AsyncReadExt + Unpin)) -> Result<Option<FromEng
     Ok(serde_json::from_slice(&body)
         .inspect_err(|error| tracing::debug!(%error, "a message this server does not know"))
         .ok())
+}
+
+/// A connection to what listens on `port` of this computer.
+async fn connect(port: u16) -> std::io::Result<TcpStream> {
+    tokio::time::timeout(CONNECTS, TcpStream::connect((Ipv4Addr::LOCALHOST, port)))
+        .await
+        .unwrap_or_else(|_| Err(std::io::ErrorKind::TimedOut.into()))
 }
 
 /// Windows opens no console window for the command.

@@ -23,10 +23,10 @@ The stream mixer that takes the place of Ableton Live on the MBC computer. Assig
 
 ## Tests on the MBC computer
 
-It carries the sound of the stream. Tell fohmixer and dasio on a ticket before a test there, and change nothing of Live, its set or the network.
+It carries the sound of the stream, alone: Ableton Live is closed since 27.12.2026, 22:36 CET (owner, #9), so the stream has no other source, and a stop of the engine is silence. Before one, dcontroller is told on a ticket. Live's set stays untouched on the disk. What is in smixer only for Live's sake goes with #48.
 
-- CPUs 0-1 are everyone's, 2-3 are dasio's, 4-11 are Live's: start whatever runs there without sound with `/affinity 3`. **What makes sound in time runs on 4-11** (`/affinity FF0`, the engine by `[computer]` in its site file; its plug-ins on 0, 1, 4-11 below normal): a program that finds no CPU for 4 s, as any does at low priority on the full CPUs 0-1, is lifted by Windows to the level of our sound threads for a moment, and they slept up to 60 ms (dasio#24, 26.12.2026). `sx-probe` opens no sound card and no network.
-- `sx-probe live` needs `/normal`: at idle priority its clock starves whenever anything else runs, and it proves nothing. It makes Live's blocks a little longer (dasio's `overruns`), so a long run has a guard that ends it when dasio's `late` or `missed` grows.
+- CPUs 0-1 are everyone's, 2-3 are dasio's, 4-11 are the sound's: start whatever runs there without sound with `/affinity 3`. **What makes sound in time runs on 4-11** (`/affinity FF0`, the engine by `[computer]` in its site file; its plug-ins on 0, 1, 4-11 below normal): a program that finds no CPU for 4 s, as any does at low priority on the full CPUs 0-1, is lifted by Windows to the level of our sound threads for a moment, and they slept up to 60 ms (dasio#24, 26.12.2026). `sx-probe` opens no sound card and no network.
+- `sx-probe live` needs `/normal`: at idle priority its clock starves whenever anything else runs, and it proves nothing.
 - Nothing over 1 MB leaves it through the gateway: the end of such a reply stops its receive side for 1 to 4 ms and packets are lost (dasio#24). Send it with `curl.exe -T` to a receiver on the dev box. The way there has no such limit.
-- By day copy single files there and unpack nothing: unpacking a release lost packets of the network card (dasio#24). End `sx-record` with Ctrl-Break, never by a kill: Live lost three blocks when it was killed.
-- Loading smart:comp 2 or smart:deess rewrites the plug-in's own `default` preset in the user's documents, as Live's start does.
+- By day copy single files there and unpack nothing: unpacking a release lost packets of the network card (dasio#24). End `sx-record` with Ctrl-Break, never by a kill: a sound card there lost three blocks when it was killed.
+- Loading smart:comp 2 or smart:deess rewrites the plug-in's own `default` preset in the user's documents.
