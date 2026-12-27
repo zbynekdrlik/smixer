@@ -9,16 +9,15 @@ use std::time::{Duration, Instant};
 use axum::extract::ws::Utf8Bytes;
 use iem_engine_proto::{FrameError, MAX_FRAME, negotiate, write_frame};
 use sx_proto::{
-    Command, Desk, EngineView, Fader, FromEngine, HallView, History, KNOWS_ALONE, LiveView, PROTO,
+    Command, Desk, EngineView, Fader, FromEngine, HallView, History, KNOWS_ALONE, PROTO,
     ServerView, SourceId, State, Status, ToEngine, ToPage, Values,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
-use tokio::sync::{broadcast, mpsc, oneshot, watch};
+use tokio::sync::{broadcast, mpsc, oneshot};
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
-use crate::last::Last;
 use crate::lately::Lately;
 use crate::lock;
 use crate::regular::Regular;
@@ -95,40 +94,28 @@ pub struct Engine {
     told: Mutex<Told>,
     news: broadcast::Sender<News>,
     asks: Mutex<Option<mpsc::Sender<Word>>>,
-    mixes: watch::Sender<bool>,
     regular: Mutex<Regular>,
     lately: Mutex<Lately>,
 }
 
 impl Engine {
-    /// `mix`: the faders a service is run with. `last`: how the mixer was, for
-    /// as long as no engine tells how it is.
-    pub fn new(mix: Vec<Fader>, last: Option<Last>) -> Arc<Self> {
-        let (desk, state) = last.map(|last| (last.desk, last.state)).unzip();
+    /// `mix`: the faders a service is run with.
+    pub fn new(mix: Vec<Fader>) -> Arc<Self> {
         let told = Told {
             server: ServerView {
                 version: env!("CARGO_PKG_VERSION").into(),
                 mix,
                 ..ServerView::default()
             },
-            desk,
-            state,
             ..Told::default()
         };
         Arc::new(Self {
             told: Mutex::new(told),
             news: broadcast::channel(WAITING).0,
             asks: Mutex::default(),
-            mixes: watch::Sender::new(false),
             regular: Mutex::default(),
             lately: Mutex::default(),
         })
-    }
-
-    /// Whether the engine mixes. Only while it does, it takes changes of the
-    /// mix.
-    pub fn mixes(&self) -> watch::Receiver<bool> {
-        self.mixes.subscribe()
     }
 
     pub fn told(&self) -> Told {
@@ -177,15 +164,6 @@ impl Engine {
         read(&lock(&self.told))
     }
 
-    /// The mixer as it is, or was last.
-    pub fn last(&self) -> Option<Last> {
-        let told = lock(&self.told);
-        Some(Last {
-            desk: told.desk.clone()?,
-            state: told.state.clone()?,
-        })
-    }
-
     /// Everything as it is now, and whatever is new from now on.
     pub fn listen(&self) -> (Vec<News>, broadcast::Receiver<News>) {
         let told = lock(&self.told);
@@ -229,37 +207,13 @@ impl Engine {
             answer,
         };
         asks.send(Word::Do(asked)).await.map_err(|_| gone())?;
-        Ok(Pending {
-            answered,
-            patience,
-            whose: "the engine",
-        })
+        Ok(Pending { answered, patience })
     }
 
     fn tell(&self, message: ToPage) {
         if let Some(news) = News::new(message) {
             self.hand_on(&mut lock(&self.told), news);
         }
-    }
-
-    /// Says what the faders are while the engine does not mix, and cannot say it.
-    pub fn stand_in(&self, set: impl FnOnce(&mut State)) {
-        let mut told = lock(&self.told);
-        let Some(old) = told.state.as_ref().filter(|_| !*self.mixes.borrow()) else {
-            return;
-        };
-        let mut state = old.clone();
-        set(&mut state);
-        if *old != state
-            && let Some(news) = News::new(ToPage::State(state))
-        {
-            self.hand_on(&mut told, news);
-        }
-    }
-
-    /// Ableton Live is there beside the engine, or leads now, or is gone.
-    pub fn tell_live(&self, live: Option<LiveView>) {
-        self.tell_server(|server| server.live = live);
     }
 
     /// What goes on in the hall, and how the stream is to that.
@@ -294,7 +248,6 @@ impl Engine {
                     told.values = None;
                     lock(&self.regular).rest();
                 }
-                self.mixes_now(status.dante.is_some());
                 told.status = Some(status.clone());
             }
             ToPage::Values(values) => {
@@ -327,14 +280,8 @@ impl Engine {
         }
     }
 
-    fn mixes_now(&self, now: bool) {
-        self.mixes
-            .send_if_modified(|mixes| std::mem::replace(mixes, now) != now);
-    }
-
     fn tell_engine(&self, engine: Option<EngineView>) {
         if engine.is_none() {
-            self.mixes_now(false);
             lock(&self.regular).rest();
             let mut told = lock(&self.told);
             told.status = None;
@@ -462,11 +409,10 @@ impl Engine {
     }
 }
 
-/// A change that was handed to the engine, or to Live.
+/// A change that was handed to the engine.
 pub struct Pending {
     answered: oneshot::Receiver<Result<(), String>>,
     patience: Duration,
-    whose: &'static str,
 }
 
 /// How long the answer may take.
@@ -481,20 +427,11 @@ fn patience(command: &Command) -> Duration {
 }
 
 impl Pending {
-    /// A change that Ableton Live was given instead.
-    pub fn of_live(answered: oneshot::Receiver<Result<(), String>>) -> Self {
-        Self {
-            answered,
-            patience: ANSWER,
-            whose: "Ableton Live",
-        }
-    }
-
     pub async fn wait(self) -> Result<(), String> {
         match timeout(self.patience, self.answered).await {
             Ok(Ok(result)) => result,
-            Ok(Err(_)) => Err(format!("{} ended before it answered", self.whose)),
-            Err(_) => Err(format!("{} did not answer", self.whose)),
+            Ok(Err(_)) => Err("the engine ended before it answered".into()),
+            Err(_) => Err("the engine did not answer".into()),
         }
     }
 }
@@ -556,7 +493,7 @@ mod tests {
 
     #[test]
     fn the_stream_is_as_loud_as_it_was_told_lately() {
-        let engine = Engine::new(Vec::new(), None);
+        let engine = Engine::new(Vec::new());
         let now = Instant::now();
         assert_eq!(engine.stream_loud(now), None);
         let mut values = Values::default();
@@ -571,7 +508,7 @@ mod tests {
 
     #[test]
     fn a_strip_sounds_until_it_is_known_that_it_does_not() {
-        let engine = Engine::new(Vec::new(), None);
+        let engine = Engine::new(Vec::new());
         let now = Instant::now();
         let asked = |ids: &[&str], ms| {
             let ids: Vec<_> = ids.iter().map(|id| (*id).to_owned()).collect();

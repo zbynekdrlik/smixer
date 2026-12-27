@@ -144,7 +144,7 @@ pub fn far_off(kind: HallKind, off_db: i32) -> String {
         HallKind::Music => ("Hudba", "kapele"),
     };
     let db = off_db.abs();
-    if off_db < 0 {
+    if off_db.is_negative() {
         format!("{what} je v streame už dlhšie príliš hlasná: uber asi {db} dB {who}.")
     } else {
         format!("{what} je v streame už dlhšie príliš tichá: pridaj asi {db} dB {who}.")
@@ -155,12 +155,6 @@ pub const STRENGTH: &str =
     "Sila na vstupe oproti bodu, na ktorý sú vyladené efekty. Keď je mimo, stlačenie ju opraví.";
 /// What a group's devices add.
 pub const CHANGE: &str = "O koľko je skupina za svojimi efektmi hlasnejšia než pred nimi.";
-/// The faders move Live now.
-pub const LIVE_LEADS: &str = "Fadre a mute teraz riadia Ableton a smixer ide podľa neho. Ak hrá stream zo zálohy, pokračuj tu ako predtým.";
-pub const LIVE_ALONE: &str = "Smixer nehrá. Stream ide zo zálohy (Ableton) a tieto fadre a mute ju riadia, pokračuj tu. Úrovne a efekty sa vrátia so smixerom.";
-/// A way back that is not there now.
-pub const LIVE_GONE: &str = "Ableton neodpovedá, záloha teraz nie je. Fadre a mute platia v smixeri a Ableton ich dostane, keď sa vráti.";
-pub const BOTH_GONE: &str = "Neodpovedá smixer ani Ableton: fadre a mute teraz nič nemenia.";
 /// UNDO leaves alone what somebody else has set since.
 pub const NOT_UNDONE: &str = "Nevrátené: medzitým to zmenil niekto iný.";
 /// What the safety limiter is for.
@@ -302,7 +296,7 @@ pub fn lag(told: &Compared) -> String {
     let comes = if by == "0.0" {
         format!("To isté sem prichádza naraz s {name}")
     } else {
-        let how = if found.later_ms < 0.0 {
+        let how = if found.later_ms.is_sign_negative() {
             "skôr"
         } else {
             "neskôr"

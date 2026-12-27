@@ -32,7 +32,7 @@ p { color: var(--soft); }
 .gone { background: rgba(255, 107, 120, .18); color: var(--red); border-radius: 10px; padding: 10px 14px; }
 
 /* The desk that a service is run from */
-.live { padding: 10px 14px; border-radius: 10px; background: #3a2a0c; color: #ffd98a; box-shadow: inset 4px 0 0 var(--yellow); }
+.notice { padding: 10px 14px; border-radius: 10px; background: #3a2a0c; color: #ffd98a; box-shadow: inset 4px 0 0 var(--yellow); }
 .desk { flex: 1; min-height: 0; display: flex; gap: 8px; overflow: auto hidden; }
 .bay { flex: var(--n) 1 0; min-width: calc(var(--n) * 78px + 6px); max-width: calc(var(--n) * 220px); display: flex; flex-direction: column; background: var(--bar); border-radius: 12px; overflow: hidden; }
 .bay:has(.more) { min-width: calc(var(--n) * 78px + 44px); } .bay.none { flex: 0 0 60px; min-width: 0; max-width: none; } .bay.mut .strip { opacity: .55; } .bay.mut .strip:last-of-type { opacity: 1; }

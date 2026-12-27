@@ -86,7 +86,8 @@ impl Found {
     /// Whether it is set as it was found.
     #[must_use]
     pub fn is_set(&self) -> bool {
-        (self.right_ms - self.set_ms).abs() < 0.5 / STEPS
+        let [right, set] = [self.right_ms, self.set_ms].map(|ms| (ms * STEPS).round());
+        right == set
     }
 
     /// What sets it so; nothing when it is so already, cannot be, or does not
