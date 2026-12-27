@@ -135,10 +135,9 @@ impl Hold {
         if !self.is_moving {
             return false;
         }
-        let is_far = off.abs() > AUTO_DB;
-        let speed = if is_far && off < 0.0 && self.offset_db > AUTO_DB {
+        let speed = if off < -AUTO_DB && self.offset_db > AUTO_DB {
             BACK
-        } else if is_far && self.is_alone() {
+        } else if off.abs() > AUTO_DB && self.is_alone() {
             FAST
         } else {
             SPEED
@@ -351,9 +350,9 @@ mod tests {
                 let step = before - auto.offset_db();
                 assert!(step <= BACK * 0.1 + 1e-12, "{step} dB at once");
                 seconds += 0.1;
+                // Two until it is heard, and three on the way.
+                assert!(seconds < 5.2, "{seconds}");
             }
-            // Two until it is heard, and three on the way.
-            assert!(seconds < 5.2, "{seconds}");
         }
         // Little more than there should be is no such thing.
         let mut auto = Hold::default();
@@ -370,6 +369,37 @@ mod tests {
         hold(&mut auto, Some(POINT - 5.0), 0.0, 60.0);
         is(&auto, 5.0);
         assert_eq!(hold(&mut auto, Some(POINT + 5.0), 0.0, 3.0), None);
+    }
+
+    /// One that adds `offset_db` and has heard this.
+    fn after<const N: usize>(offset_db: f64, heard: [f64; N]) -> Hold {
+        Hold {
+            offset_db,
+            heard: heard.into(),
+            ..Hold::default()
+        }
+    }
+
+    #[test]
+    fn only_what_was_added_for_something_softer_is_far_too_much() {
+        // What is more than 6 dB softer than what comes now does not count any
+        // more, and there are three values at once.
+        let mut auto = after(15.0, [POINT - 7.0, POINT - 6.0, POINT - 5.5]);
+        assert!(auto.hear(EVERY, Some(POINT + 15.0), [0.0, 15.0], POINT));
+        assert_eq!(auto.heard, [POINT - 5.5, POINT, POINT]);
+        // As much as it may add for everybody is not beyond that.
+        let mut auto = after(AUTO_DB, [POINT - 9.0; 3]);
+        assert!(auto.hear(EVERY, Some(POINT + 9.0), [0.0, AUTO_DB], POINT));
+        assert_eq!(auto.heard.len(), 4);
+        for (offset, aim, speed) in [
+            (AUTO_DB, -0.5, SPEED),
+            (AUTO_DB + 0.5, 0.5, SPEED),
+            (AUTO_DB + 0.5, 0.0, BACK),
+        ] {
+            let mut auto = after(offset, [POINT - aim; 3]);
+            assert!(auto.go(1.0, 0.0, POINT));
+            is(&auto, offset - speed);
+        }
     }
 
     #[test]
