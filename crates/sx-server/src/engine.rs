@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use axum::extract::ws::Utf8Bytes;
 use iem_engine_proto::{FrameError, MAX_FRAME, negotiate, write_frame};
 use sx_proto::{
-    Command, Desk, EngineView, Fader, FromEngine, History, KNOWS_ALONE, LiveView, PROTO,
+    Command, Desk, EngineView, Fader, FromEngine, HallView, History, KNOWS_ALONE, LiveView, PROTO,
     ServerView, SourceId, State, Status, ToEngine, ToPage, Values,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt, BufReader};
@@ -257,6 +257,11 @@ impl Engine {
     /// Ableton Live is there beside the engine, or leads now, or is gone.
     pub fn tell_live(&self, live: Option<LiveView>) {
         self.tell_server(|server| server.live = live);
+    }
+
+    /// What goes on in the hall, and how the stream is to that.
+    pub fn tell_hall(&self, hall: HallView) {
+        self.tell_server(|server| server.hall = Some(hall));
     }
 
     fn tell_server(&self, set: impl FnOnce(&mut ServerView)) {

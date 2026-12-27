@@ -61,13 +61,12 @@ impl Lag {
         let told = &mut self.told;
         (told.seconds, told.agree) = (found.seconds, found.agree);
         told.is_over = now >= self.until || found.agree >= SURE;
-        let is_first = told.later_ms.is_none();
         if let Some(ms) = found.later_ms {
             // What the network adds is not later where it comes from.
             told.later_ms = Some(ms - self.longer_ms);
         }
-        if let Some(ms) = told.later_ms
-            && (is_first || told.is_over)
+        if told.is_over
+            && let Some(ms) = told.later_ms
         {
             let (of, after, agree) = (&told.of, &told.after, told.agree);
             tracing::info!(?of, ?after, ms, agree, "it hears the same so much later");

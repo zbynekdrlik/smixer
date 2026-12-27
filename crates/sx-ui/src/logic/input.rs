@@ -3,7 +3,8 @@
 use std::collections::VecDeque;
 
 use sx_proto::{
-    ALONE_DB, AUTO_DB, HEARD_S, HISTORY_S, POINT_LUFS, SILENCE_DB, SPILL_LU, TRIM_DB, Values,
+    ALONE_DB, AUTO_DB, HEARD_S, HISTORY_S, HallKind, POINT_LUFS, SILENCE_DB, SPILL_LU, TRIM_DB,
+    Values,
 };
 
 /// So near to its point a sound is as it should be, in LU, as in fohmixer.
@@ -15,6 +16,15 @@ pub enum Aim {
     #[default]
     Speech,
     Music,
+}
+
+impl From<HallKind> for Aim {
+    fn from(kind: HallKind) -> Self {
+        match kind {
+            HallKind::Speech => Self::Speech,
+            HallKind::Music => Self::Music,
+        }
+    }
 }
 
 impl Aim {
@@ -494,6 +504,12 @@ mod tests {
             assert_eq!(on_target(loud, Aim::Music), on, "{loud}");
             // Speech is five units softer.
             assert_eq!(on_target(loud - 5.0, Aim::Speech), on, "{loud}");
+        }
+        for (kind, aim) in [
+            (HallKind::Speech, Aim::Speech),
+            (HallKind::Music, Aim::Music),
+        ] {
+            assert_eq!(Aim::from(kind), aim);
         }
     }
 

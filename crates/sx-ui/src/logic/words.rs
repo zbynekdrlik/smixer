@@ -3,8 +3,8 @@
 //! fohmixer.
 
 use sx_proto::{
-    ChainState, ChainStatus, Ended, InsertView, LessonState, LessonStatus, Missed, NO_SOUND,
-    POINT_LUFS, Place, PluginStatus, Unheard,
+    ChainState, ChainStatus, Ended, HallKind, InsertView, LessonState, LessonStatus, Missed,
+    NO_SOUND, POINT_LUFS, Place, PluginStatus, Unheard,
 };
 use wstack_listen::rules::Phase;
 
@@ -133,7 +133,23 @@ const LISTENS: &str = "Počuješ to isté, čo hrá v slúchadlách pri mixéri,
 pub const TARGET: &str = "Pri programe má byť hlasitosť pri cieli, vtedy je číslo zelené. \
     Stĺpce ukazujú špičky: tie smú ísť až k vrchu.";
 /// Which of the two aims it is held to now.
-pub const AIM: &str = "Cieľ hlasitosti streamu: pri reči \u{2212}19, pri hudbe \u{2212}14 LUFS. Mení len to, čo stránka ukazuje.";
+pub const AIM: &str = "Cieľ hlasitosti streamu: pri reči \u{2212}19, pri hudbe \u{2212}14 LUFS. Mení len to, čo stránka ukazuje. Keď je počuť, čo sa deje v hale, prepne sa podľa toho sám.";
+
+/// The stream is far from its aim for long: by so many dB it should be louder,
+/// or softer.
+#[must_use]
+pub fn far_off(kind: HallKind, off_db: i32) -> String {
+    let (what, who) = match kind {
+        HallKind::Speech => ("Reč", "tomu, kto hovorí"),
+        HallKind::Music => ("Hudba", "kapele"),
+    };
+    let db = off_db.abs();
+    if off_db < 0 {
+        format!("{what} je v streame už dlhšie príliš hlasná: uber asi {db} dB {who}.")
+    } else {
+        format!("{what} je v streame už dlhšie príliš tichá: pridaj asi {db} dB {who}.")
+    }
+}
 /// What the strength at a strip of the desk says.
 pub const STRENGTH: &str =
     "Sila na vstupe oproti bodu, na ktorý sú vyladené efekty. Keď je mimo, stlačenie ju opraví.";

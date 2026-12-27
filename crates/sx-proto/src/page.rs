@@ -40,6 +40,26 @@ pub struct ServerView {
     pub mix: Vec<Fader>,
     /// Nothing when no Ableton Live is meant to have the same faders.
     pub live: Option<LiveView>,
+    /// Nothing when nobody tells what goes on in the hall.
+    pub hall: Option<HallView>,
+}
+
+/// What goes on in the hall, and how the stream is to that.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HallView {
+    /// Kept in a short pause; nothing in a long one, and while nobody knows.
+    pub kind: Option<HallKind>,
+    /// So many dB louder the stream should be, or softer: only when it has been
+    /// far from where such a sound belongs for long.
+    pub off_db: Option<i32>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum HallKind {
+    Speech,
+    Music,
 }
 
 /// Ableton Live beside smixer, with the same faders.

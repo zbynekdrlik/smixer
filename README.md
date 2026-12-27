@@ -224,8 +224,10 @@ With the microphones AUTO knows which one speaks alone (above). None does while 
 band plays or one of the strips under `played` sounds: every open microphone hears
 the loudspeakers. The log says why there is none. Besides, astack's
 rider is asked once a second where it would bring the stream, and that is only
-written into the log and told in `/api/status`: it moves nothing. `[hall.rider]`
-sets where speech and music belong for it. After five seconds without a word of
+written into the log and told in `/api/status`: it moves nothing. When it would add
+or take 4 dB or more for a minute of speech or music, the page says so over the
+faders, with how much (`off_db` in the status). `[hall.rider]` sets where speech and
+music belong for it. The page's aim, SPEECH or MUSIC, goes with the hall too. After five seconds without a word of
 the hub nobody knows what goes on, and nothing is guessed.
 
 ## In the place of Ableton Live, for fohmixer

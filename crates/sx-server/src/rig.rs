@@ -280,6 +280,7 @@ fn hall_of(hall: &Hall, now: Instant, would: Would) -> Value {
         "kind": said.map(|said| said.kind),
         "why_unknown": hall.fault.as_ref().filter(|_| said.is_none()),
         "rider_db": (would.gain_db * 10.0).round() / 10.0,
+        "off_db": would.view.off_db,
     })
 }
 
