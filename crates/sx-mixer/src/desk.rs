@@ -1270,6 +1270,9 @@ impl Mixer {
 
     fn tell_status(&mut self, now: Instant) {
         let status = self.status(now);
+        if let Phase::On(running) = &mut self.phase {
+            running.note_losses(now, &self.desk, &self.keep.saved.state, &status);
+        }
         self.send(&FromEngine::Status(status));
     }
 

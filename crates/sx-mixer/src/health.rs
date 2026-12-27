@@ -152,7 +152,10 @@ fn device(dante: &DanteStatus, say: &mut impl FnMut(Health, String)) {
 }
 
 /// The strips that should be heard: open, and their submaster too.
-fn open<'a>(desk: &'a Desk, state: &'a State) -> impl Iterator<Item = (usize, usize)> + 'a {
+pub(crate) fn open<'a>(
+    desk: &'a Desk,
+    state: &'a State,
+) -> impl Iterator<Item = (usize, usize)> + 'a {
     desk.strips.iter().enumerate().filter_map(|(place, strip)| {
         let set = state.strips.get(&strip.id)?;
         let submaster = state.submasters.get(&strip.submaster)?;

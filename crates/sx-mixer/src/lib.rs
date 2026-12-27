@@ -15,6 +15,7 @@ mod health;
 mod keep;
 mod learn;
 mod lesson;
+mod losses;
 mod moves;
 pub mod phones;
 pub mod render;
