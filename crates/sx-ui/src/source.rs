@@ -4,8 +4,8 @@
 
 use leptos::prelude::*;
 use sx_proto::{
-    ChainState, Command, Desk, Fader as Of, InsertId, InsertView, LATE_MS, Listen, POINT_LUFS,
-    Place as At, SourceView, StripView, SubmasterView, TRIM_DB,
+    ChainState, Command, Desk, FINDS_LAG, Fader as Of, InsertId, InsertView, LATE_MS, Listen,
+    POINT_LUFS, Place as At, SourceId, SourceView, StripView, SubmasterView, TRIM_DB,
 };
 use wstack_look::page::{Asked, Fader, Stepper};
 use wstack_look::{Scale, Setting, Unit};
@@ -19,6 +19,7 @@ use crate::link::Link;
 use crate::logic::input::{
     ABOVE, BELOW, FINE, Input, as_point, down, is_silent, lines, now, number, signed,
 };
+use crate::logic::lag::{self, Compared, Other};
 use crate::logic::{Way, arrives, brief, chain, device, inside, short, takes_ms, way, words};
 use crate::map::{level, lowers};
 use crate::window::Opened;
@@ -101,7 +102,7 @@ fn view_one(desk: &Desk, one: &One) -> impl IntoView + use<> {
         let step = place.step.get();
         shown.with_value(|(desk, one)| match step {
             Step::Input => view_input(one, input).into_any(),
-            Step::Sync => view_sync(one, source.get(), way).into_any(),
+            Step::Sync => view_sync(desk, one, source.get(), way).into_any(),
             Step::Device(id) => view_insert(desk, one, id).into_any(),
         })
     };
@@ -586,7 +587,7 @@ fn Picture(
 }
 
 /// When the source comes, and how long it waits for the others.
-fn view_sync(one: &One, nth: usize, way: Memo<Option<Way>>) -> impl IntoView + use<> {
+fn view_sync(desk: &Desk, one: &One, nth: usize, way: Memo<Option<Way>>) -> impl IntoView + use<> {
     let late = held(
         &one.strip,
         nth,
@@ -615,6 +616,123 @@ fn view_sync(one: &One, nth: usize, way: Memo<Option<Way>>) -> impl IntoView + u
                     </div>
                 }
             })}
+        {view_lag(desk, one, nth)}
+    }
+}
+
+/// How late the source is by its sound: with which others it can be compared,
+/// what has come of it, and a key that sets it so. An engine from before cannot.
+fn view_lag(desk: &Desk, one: &One, nth: usize) -> Option<impl IntoView + use<>> {
+    let link = expect_context::<Link>();
+    let place = one.nth;
+    let of = SourceId {
+        strip: one.strip.id.clone(),
+        source: one.strip.sources.get(nth)?.id.clone(),
+    };
+    let can = Memo::new(move |_| {
+        link.server.with(|server| {
+            let engine = server.engine.as_ref();
+            engine.is_some_and(|engine| engine.is_from(FINDS_LAG))
+        })
+    });
+    let desk = StoredValue::new(desk.clone());
+    let others = Memo::new(move |_| {
+        desk.with_value(|desk| {
+            link.state
+                .with(|state| lag::others(desk, state, place, nth))
+        })
+    });
+    let told = {
+        let of = of.clone();
+        Memo::new(move |_| {
+            desk.with_value(|desk| {
+                link.state.with(|state| {
+                    link.status
+                        .with(|status| lag::compared(desk, state, status.as_ref()?, &of))
+                })
+            })
+        })
+    };
+    let says = move || told.with(|told| told.as_ref().map_or(words::LAG.into(), words::lag));
+    let take = {
+        let of = of.clone();
+        Memo::new(move |_| told.with(|told| told.as_ref()?.found?.take(&of)))
+    };
+    let takes = move || {
+        let Command::Late { ms, .. } = take.get()? else {
+            return None;
+        };
+        let set = move |_| {
+            if let Some(command) = take.get_untracked() {
+                link.ask(command);
+            }
+        };
+        Some(view! {
+            <button class="ws-key go" on:click=set>{format!("TAKE {} MS", number(ms))}</button>
+        })
+    };
+    let of = StoredValue::new(of);
+    let keys = move || {
+        let others = others.get().into_iter();
+        others
+            .map(|other| view_other(link, other, of, told))
+            .collect_view()
+    };
+    Some(view! {
+        <Show when=move || can.get()>
+            <div class="says lag">
+                <span role="status">{says}</span>
+                {takes}
+            </div>
+            <div class="others" role="group" aria-label="Measure against">{keys}</div>
+        </Show>
+    })
+}
+
+/// A source that this one can be compared with.
+fn view_other(
+    link: Link,
+    other: Other,
+    of: StoredValue<SourceId>,
+    told: Memo<Option<Compared>>,
+) -> impl IntoView + use<> {
+    let (strip, source) = other.place;
+    let peak = Signal::derive(move || {
+        let peak = link
+            .values
+            .with(|values| values.strips.get(strip)?.sources.get(source).copied());
+        peak.unwrap_or([sx_proto::SILENCE_DB; 2])
+    });
+    let after = other.id;
+    let on = {
+        let after = after.clone();
+        Memo::new(move |_| {
+            told.with(|told| {
+                told.as_ref()
+                    .is_some_and(|it| !it.is_over && it.after == after)
+            })
+        })
+    };
+    let press = move |_| {
+        link.ask(if on.get_untracked() {
+            Command::EndLag
+        } else {
+            Command::FindLag {
+                of: of.get_value(),
+                after: after.clone(),
+            }
+        });
+    };
+    view! {
+        <button
+            class="ws-key from"
+            class:ws-on=on
+            aria-pressed=move || on.get().to_string()
+            on:click=press
+        >
+            <span>{other.name}</span>
+            <Upright peak=peak />
+        </button>
     }
 }
 

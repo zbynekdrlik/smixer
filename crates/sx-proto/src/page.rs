@@ -65,6 +65,19 @@ pub struct EngineView {
     pub run: String,
 }
 
+impl EngineView {
+    /// Whether it is of this version, its first two numbers, or a later one, and
+    /// understands what came with it.
+    #[must_use]
+    pub fn is_from(&self, since: (u32, u32)) -> bool {
+        let mut parts = self.version.split('.').map(str::parse::<u32>);
+        let (Some(Ok(major)), Some(Ok(minor))) = (parts.next(), parts.next()) else {
+            return false;
+        };
+        (major, minor) >= since
+    }
+}
+
 /// How loud the strips' and the submasters' sounds came to their inserts in the
 /// last [`HISTORY_S`] of play, in LUFS without the pauses of a voice; nothing
 /// for silence. The oldest comes first.
@@ -143,6 +156,25 @@ mod tests {
         assert_eq!(ends(&history.strips[0]), (Some(1.0), Some(300.0)));
         assert_eq!(ends(&history.submasters[0]), (Some(-1.0), Some(-300.0)));
         assert!(history.strips[1].iter().all(Option::is_none));
+    }
+
+    #[test]
+    fn an_engine_understands_what_came_with_it_or_before() {
+        for (version, wanted) in [
+            ("0.17.9", false),
+            ("0.18.0", true),
+            ("0.20.1", true),
+            ("1.0.0", true),
+            ("", false),
+            ("x.18", false),
+            ("0", false),
+        ] {
+            let engine = EngineView {
+                version: version.into(),
+                run: String::new(),
+            };
+            assert_eq!(engine.is_from((0, 18)), wanted, "{version}");
+        }
     }
 
     /// The server hands the engine's messages on without looking into them.

@@ -6,6 +6,9 @@ use serde::{Deserialize, Serialize};
 use crate::desk::{Fader, InsertId, PluginId, SourceId};
 use crate::state::Listen;
 
+/// The first version of the engine that understands [`Command::FindLag`].
+pub const FINDS_LAG: (u32, u32) = (0, 19);
+
 /// A change. It is made whole or not at all; the state sent after it says what
 /// came of it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

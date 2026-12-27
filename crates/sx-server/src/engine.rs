@@ -85,15 +85,6 @@ enum Word {
     Alone(Vec<SourceId>),
 }
 
-/// Whether an engine of this version understands [`ToEngine::Alone`].
-fn knows_alone(version: &str) -> bool {
-    let mut parts = version.split('.').map(str::parse::<u32>);
-    let (Some(Ok(major)), Some(Ok(minor))) = (parts.next(), parts.next()) else {
-        return false;
-    };
-    (major, minor) >= KNOWS_ALONE
-}
-
 /// The engine, for everyone in the server.
 pub struct Engine {
     /// Behind one lock with the sending of news, so that whoever begins to
@@ -148,7 +139,7 @@ impl Engine {
         let knows = {
             let told = lock(&self.told);
             let engine = told.server.engine.as_ref();
-            engine.is_some_and(|engine| knows_alone(&engine.version))
+            engine.is_some_and(|engine| engine.is_from(KNOWS_ALONE))
         };
         if let Some(asks) = lock(&self.asks).as_ref().filter(|_| knows) {
             let _ = asks.try_send(Word::Alone(sources));
@@ -176,6 +167,11 @@ impl Engine {
         let mut asked = there.filter(|(strip, _)| strips.contains(&strip.id));
         (is_old && !strips.is_empty())
             || asked.any(|(_, it)| it.sound.input.momentary.is_some_and(|loud| loud >= SOUNDS))
+    }
+
+    /// Has `read` look at it, where a copy would be too much.
+    pub fn look<T>(&self, read: impl FnOnce(&Told) -> T) -> T {
+        read(&lock(&self.told))
     }
 
     /// The mixer as it is, or was last.
@@ -542,21 +538,6 @@ async fn run(command: Vec<String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn only_an_engine_that_understands_it_is_told_who_speaks() {
-        for (version, wanted) in [
-            ("0.17.9", false),
-            ("0.18.0", true),
-            ("0.20.1", true),
-            ("1.0.0", true),
-            ("", false),
-            ("x.18", false),
-            ("0", false),
-        ] {
-            assert_eq!(knows_alone(version), wanted, "{version}");
-        }
-    }
 
     #[test]
     fn the_stream_is_as_loud_as_it_was_told_lately() {

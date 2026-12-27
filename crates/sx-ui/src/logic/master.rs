@@ -143,13 +143,6 @@ pub fn progress(lessons: &[LessonStatus]) -> f64 {
     done.sum::<f64>() / lessons.len().max(1) as f64 * 100.0
 }
 
-/// The chain that a page may show small windows of: those of one chain cannot
-/// be open together, so only its first plug-in has a picture.
-#[must_use]
-pub fn has_picture(card: &Card) -> bool {
-    card.plugin.plugin == 0
-}
-
 /// What was seen in the last while, each with its time in seconds.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Times<T>(VecDeque<(f64, T)>);
@@ -305,8 +298,6 @@ mod tests {
         );
         let places: Vec<_> = cards.iter().map(|it| (it.nth, it.plugin.plugin)).collect();
         assert_eq!(places, [(0, 0), (1, 0), (2, 0), (2, 1)]);
-        let pictures = cards.iter().map(has_picture);
-        assert_eq!(pictures.collect::<Vec<_>>(), [true, true, true, false]);
         assert_eq!(super::cards(&desk, 1), []);
         assert_eq!(super::cards(&desk, 2), []);
     }

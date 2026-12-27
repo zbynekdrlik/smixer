@@ -548,9 +548,22 @@ test("a plug-in's own window is worked in the page @windows", async ({ page }) =
   await expect.poll(() => filled(picture)).toBeCloseTo(0.9, 1);
 });
 
-// The windows of all plug-ins of a group are seen small, all the time; only who
-// opens one large works in it.
+// The windows of all plug-ins of a group are seen small; only who opens one large
+// works in it. An open window costs as much as many plug-ins, so there is only
+// ever one for the small pictures, and none once they are there.
 test('the plug-ins of a group are seen as they are @windows', async ({ page }) => {
+  // One window after the other, and all of them twice.
+  test.setTimeout(120_000);
+  let [open, most] = [0, 0];
+  page.on('websocket', (socket) => {
+    if (!socket.url().endsWith('/ws')) return;
+    socket.on('framereceived', ({ payload }) => {
+      const { chains } = JSON.parse(String(payload));
+      if (!chains) return;
+      open = chains.filter((chain: { window?: object }) => chain.window).length;
+      most = Math.max(most, open);
+    });
+  });
   await enter(page);
   await save(page);
   const compare = page.getByRole('button', { name: 'COMPARE: NOW' });
@@ -558,10 +571,11 @@ test('the plug-ins of a group are seen as they are @windows', async ({ page }) =
   const shots = page.getByRole('button', { name: /^Open the window of/ });
   await expect(shots).toHaveCount(3);
   const small = shots.nth(0).locator('img');
-  await expect(small).toBeVisible();
-  // The two of the group share a chain, which has one window at a time.
-  await expect(shots.nth(1).locator('img')).toBeVisible();
-  await expect(shots.nth(2).locator('img')).toHaveCount(0);
+  for (let nth = 0; nth < 3; nth++) {
+    await expect(shots.nth(nth).locator('img')).toBeVisible({ timeout: 30_000 });
+  }
+  await expect.poll(() => open).toBe(0);
+  expect(most).toBe(1);
 
   await shots.nth(0).click();
   const large = page.getByRole('dialog', { name: /^The window of/ });
@@ -570,12 +584,11 @@ test('the plug-ins of a group are seen as they are @windows', async ({ page }) =
   await expect(large).toBeHidden();
   await expect(small).toBeVisible();
 
-  // The other one of the chain is opened instead of its neighbour, whose picture
-  // comes back once that is closed.
+  // Another one, and the picture of its neighbour stays.
   await shots.nth(2).click();
   await expect(large.getByRole('img')).toBeVisible();
   await large.getByRole('button', { name: 'CLOSE' }).click();
-  await expect(shots.nth(1).locator('img')).toBeVisible({ timeout: 30_000 });
+  await expect(shots.nth(1).locator('img')).toBeVisible();
   // Nobody has changed anything by looking.
   await expect(page.getByRole('alert')).toBeHidden();
   await expect(compare).toBeDisabled();
@@ -597,7 +610,7 @@ test('the plug-ins of a group are seen as they are @windows', async ({ page }) =
   // And now there is something to compare, and to go back to.
   await compare.click();
   await page.getByRole('button', { name: 'USE THE SAVED ONE' }).click();
-  await expect.poll(() => filled(small)).toBeCloseTo(0.9, 1);
+  await expect.poll(() => filled(small), { timeout: 30_000 }).toBeCloseTo(0.9, 1);
 });
 
 test('of an engine from before the mastering page only what it knows is shown', async ({ page }) => {
@@ -618,6 +631,48 @@ test('of an engine from before the mastering page only what it knows is shown', 
   await expect(page.getByRole('button', { name: 'LEARN ALL' })).toBeDisabled();
   await expect(page.getByTestId('loudness').getByTestId('behind')).toHaveAttribute('d', /^M[\d.,]+ L/);
   await expect(page.getByTestId('spectrum')).toBeHidden();
+});
+
+// Both microphones of the moderator hear the same hiss, the second one 169 ms
+// later: as late as both of them are set.
+test('how late a source arrives is measured against another one that hears the same @phone', async ({ page }) => {
+  test.setTimeout(150_000);
+  await enter(page);
+  await open(page, 'MODERATOR');
+  await step(page, /^SYNC/).click();
+  const late = page.getByLabel('Arrives late by', { exact: true });
+  await expect(late).toHaveValue('30.0 ms');
+  const others = page.getByRole('group', { name: 'Measure against' });
+  // The other one of the same person comes first, then one of each strip.
+  await expect(others.getByRole('button').first()).toHaveText('MODERATOR: wi-fi');
+  await expect(others.getByRole('button')).toHaveCount(7);
+  const said = page.locator('.lag').getByRole('status');
+  await expect(said).toContainText('Smixer to vie zmerať');
+
+  // Pressed again, it is called off.
+  const against = others.getByRole('button', { name: 'MODERATOR: wi-fi' });
+  await against.click();
+  await expect(against).toHaveAttribute('aria-pressed', 'true');
+  await expect(said).toContainText('Počúvam tento zdroj aj MODERATOR: wi-fi');
+  await against.click();
+  await expect(against).toHaveAttribute('aria-pressed', 'false');
+  await expect(said).toContainText('Smixer to vie zmerať');
+
+  await against.click();
+  await expect(said).toContainText(
+    'o 169.0 ms skôr než do MODERATOR: wi-fi. Meškanie 30.0 ms je teda nastavené správne.',
+    { timeout: 60_000 },
+  );
+  const take = page.getByRole('button', { name: /^TAKE/ });
+  await expect(take).toBeHidden();
+  await late.fill('100');
+  await late.press('Enter');
+  await expect(said).toContainText('Meškanie má teda byť 30.0 ms, nastavené je 100.0 ms.');
+  const wide = () => page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+  expect(await wide()).toBeLessThanOrEqual(0);
+  await take.click();
+  await expect(late).toHaveValue('30.0 ms');
+  await expect(take).toBeHidden();
 });
 
 test('what was saved is heard beside what is set now @phone', async ({ page }) => {
@@ -676,13 +731,14 @@ test('the mastering of a group is on one page, and its plug-ins learn beside the
   const master = page.getByRole('region', { name: 'Mastering of HAND MICS' });
   await expect(master.getByTestId('input')).toHaveCount(4);
   await expect(master.getByTestId('input').nth(2)).toContainText('mešká 30.0 ms');
-  // The plug-in of the one voice comes before the two of the group, and those
-  // share a chain, so that one of them has no picture.
+  // The plug-in of the one voice comes before the two of the group, which share
+  // a chain. Each of the three has the picture of its window taken.
   const cards = master.getByRole('article');
   await expect(cards).toHaveCount(3);
   await expect(cards.nth(0)).toContainText('HAND 1');
   await expect(cards.nth(1)).toContainText('Stišujú spolu');
-  await expect(cards.nth(2)).toContainText('Ťuknutím otvoríš jeho okno');
+  await expect(cards.nth(2)).toContainText('Stišujú spolu');
+  await expect(cards.getByText('Ťuknutím otvoríš jeho okno')).toHaveCount(0);
   const wide = () => page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
   expect(await wide()).toBeLessThanOrEqual(0);
   // How loud it came and left is a line that grows.

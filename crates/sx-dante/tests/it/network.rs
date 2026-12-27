@@ -7,10 +7,11 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use dstack::flows::client::Client;
 use dstack::flows::control::FlowRequest;
+use dstack::info::{AppLosses, client};
 use dstack::media::packet;
-use sx_dante::{Block, Process, Section, start};
+use sx_dante::{Block, Lost, Process, Section, start};
 
-use crate::{RATE, WRAP, decode, hold, sender, site, unique, until};
+use crate::{BOUND, RATE, WRAP, decode, hold, sender, site, unique, until};
 
 /// Copies its inputs to its outputs, and notes how long after a block's start
 /// it gets the block, in frames.
@@ -173,4 +174,29 @@ fn the_network_time_is_what_the_sound_takes_from_stamp_to_stamp() {
     for device in [mixer, near_device, far_device] {
         device.stop().unwrap();
     }
+}
+
+#[test]
+fn what_the_program_lost_can_be_asked_for_on_the_network() {
+    let _one = hold();
+    let folder = tempfile::tempdir().unwrap();
+    let device = sender(folder.path(), &unique("lost"), "");
+    let socket = client::unicast_socket(Ipv4Addr::LOCALHOST).unwrap();
+    let app = || {
+        let figures = client::loss_figures(&socket, Ipv4Addr::LOCALHOST, None, BOUND);
+        figures.unwrap().app
+    };
+    assert_eq!(app(), None, "it has not said anything yet");
+    device.tell_lost(Lost {
+        begins: 1,
+        missed: 2,
+        late: 3,
+    });
+    let told = AppLosses {
+        missed: 2,
+        late: 3,
+        startup_missed: 1,
+    };
+    assert_eq!(app(), Some(told));
+    device.stop().unwrap();
 }

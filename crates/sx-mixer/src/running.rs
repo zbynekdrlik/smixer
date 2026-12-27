@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 use std::io;
 use std::path::PathBuf;
+use std::time::Instant;
 
 use astack_core::Insert;
 use sx_dante::{Device, NetworkTime};
@@ -10,12 +11,13 @@ use sx_engine::{
     BuildError, Control, InsertSite, Loudness, PluginsSite, State, Surroundings, build,
 };
 use sx_host::{QUANTUM, Setting};
-use sx_proto::{AUTO_DB, InsertId, SourceId};
+use sx_proto::{AUTO_DB, Desk, InsertId, SourceId, Status};
 
 use crate::alike::Alike;
 use crate::hand::{self, Hand};
 use crate::health::Cut;
 use crate::lag::{Compares, Found};
+use crate::losses::{Loss, Losses};
 use crate::phones::{Hearing, Phones};
 use crate::site::SiteFile;
 use crate::turns::Turns;
@@ -63,6 +65,7 @@ pub struct Running {
     _hearing: Option<Hearing>,
     compares: Option<Compares>,
     network: Option<NetworkTime>,
+    losses: Losses,
 }
 
 /// The chains of plug-ins, in the order of the site. Those that are there when
@@ -148,6 +151,7 @@ impl Running {
             _hearing: hearing,
             compares,
             network: None,
+            losses: Losses::default(),
         })
     }
 
@@ -188,6 +192,27 @@ impl Running {
             later_ms: found.later_ms.map(|ms| ms - longer_ms),
             ..found
         }
+    }
+
+    /// Writes down what was lost since the last `status`, and tells the network.
+    pub fn note_losses(&mut self, now: Instant, desk: &Desk, state: &State, status: &Status) {
+        for loss in self.losses.count(now, desk, state, status) {
+            match loss {
+                Loss::Blocks(blocks) => {
+                    tracing::warn!(blocks, "sound of the stream was lost: not made in time");
+                }
+                Loss::Broken(blocks) => {
+                    tracing::warn!(blocks, "sound was lost: an insert gave it back broken");
+                }
+                Loss::Skipped(frames) => {
+                    tracing::warn!(frames, "sound was lost: the device's time jumped");
+                }
+                Loss::Input(input, frames) => {
+                    tracing::warn!(input, frames, "sound did not come from the network");
+                }
+            }
+        }
+        self.device.tell_lost(self.losses.lost());
     }
 
     /// Writes down what AUTO does, by whole decibels.

@@ -556,11 +556,8 @@ fn view_card(card: Card, is_seen: Memo<bool>) -> impl IntoView {
         Memo::new(move |_| matches!(state.get(), Some(ChainState::Running | ChainState::Off)));
     let picture = {
         let opened = opened.clone();
-        let has_picture = card.with_value(crate::logic::master::has_picture);
         move || {
-            if !has_picture {
-                view! { <span>{words::NO_PICTURE}</span> }.into_any()
-            } else if usable.get() && known.with(Option::is_none) {
+            if usable.get() && known.with(Option::is_none) {
                 // An engine that does not tell of it would take a look at the
                 // window for work in it.
                 view! { <span>{words::NO_PICTURE}</span> }.into_any()

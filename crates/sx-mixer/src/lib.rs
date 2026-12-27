@@ -16,6 +16,7 @@ mod keep;
 mod lag;
 mod learn;
 mod lesson;
+mod losses;
 mod moves;
 pub mod phones;
 pub mod render;

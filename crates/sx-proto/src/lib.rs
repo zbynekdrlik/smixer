@@ -24,7 +24,7 @@ mod window;
 
 pub use astack_dynamics::{CompressorSettings, GateSettings};
 pub use astack_eq::settings::{BandSettings, EqualiserSettings, Shape};
-pub use command::Command;
+pub use command::{Command, FINDS_LAG};
 pub use desk::{
     Desk, Fader, InsertId, InsertView, Place, PluginId, SourceId, SourceView, StripView,
     SubmasterView,

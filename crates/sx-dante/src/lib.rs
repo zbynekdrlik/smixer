@@ -17,7 +17,7 @@ pub mod play;
 pub mod record;
 pub mod site;
 
-pub use device::{Device, NetworkTime, StartError, Status, start};
+pub use device::{Device, Lost, NetworkTime, StartError, Status, start};
 pub use dlink::{Block, Process};
 pub use site::{Section, SectionError};
 

@@ -9,6 +9,7 @@ use sx_proto::{
 use wstack_listen::rules::Phase;
 
 use super::input::{Auto, Input, number, signed};
+use super::lag::Compared;
 use super::master::{Kind, NEAR};
 use super::window::Over;
 use super::{Way, short};
@@ -27,6 +28,10 @@ pub const SYNC: [&str; 2] = [
     "Každý zdroj prichádza inokedy: kábel hneď, Wi-Fi neskôr, hotový mix z iného počítača ešte neskôr. Skoršie počkajú na najneskorší, aby v streame zazneli spolu.",
     "Smixer si čakanie počíta sám. Zadáva sa len to, o koľko zdroj mešká.",
 ];
+
+/// How the lateness of a source is measured, before that is done.
+pub const LAG: &str = "Smixer to vie zmerať. Ťukni na zdroj, v ktorom práve počuť to isté ako v \
+    tomto, napríklad toho istého rečníka. Zvuk v streame sa tým nezmení.";
 
 /// What a plug-in's window in the page is.
 pub const WINDOW: &str =
@@ -259,6 +264,44 @@ pub fn sync(way: &Way) -> String {
     }
 }
 
+/// What the comparison with another source has come to.
+#[must_use]
+pub fn lag(told: &Compared) -> String {
+    let name = &told.name;
+    let Some(found) = told.found else {
+        return if told.is_over {
+            format!(
+                "Za dve minúty sa nenašlo nič, čo by bolo počuť tu aj v {name}. Skús to, keď v \
+                 oboch znie to isté."
+            )
+        } else {
+            format!(
+                "Počúvam tento zdroj aj {name}, {} s. Treba aspoň 17 s, v ktorých v oboch znie \
+                 to isté.",
+                told.seconds
+            )
+        };
+    };
+    let by = number(found.later_ms.abs());
+    let comes = if by == "0.0" {
+        format!("To isté sem prichádza naraz s {name}")
+    } else {
+        let how = if found.later_ms < 0.0 {
+            "skôr"
+        } else {
+            "neskôr"
+        };
+        format!("To isté sem prichádza o {by} ms {how} než do {name}")
+    };
+    let right = number(found.right_ms);
+    if found.is_set() {
+        format!("{comes}. Meškanie {right} ms je teda nastavené správne.")
+    } else {
+        let set = number(found.set_ms);
+        format!("{comes}. Meškanie má teda byť {right} ms, nastavené je {set} ms.")
+    }
+}
+
 /// What an insert does and why it is there. `key` are the names of the groups
 /// that steer it.
 #[must_use]
@@ -342,7 +385,7 @@ pub const NOTHING_LEARNED: &str = "Zatvorí túto správu. Vstupy už majú silu
 pub const LEARNS_NOW: &str = "Pluginy sa práve učia. SAVE a COMPARE pôjdu, keď skončia.";
 /// Of a plug-in without a switch for it.
 pub const LEARNS_INSIDE: &str = "Učí sa tlačidlom vo svojom okne.";
-/// Of one whose chain has one window at a time.
+/// Of one whose window an older engine opens only for work in it.
 pub const NO_PICTURE: &str = "Ťuknutím otvoríš jeho okno";
 /// What stands where the picture of a window will be.
 pub const PICTURE_COMES: &str = "Obrázok okna sa pripravuje…";
@@ -520,7 +563,9 @@ pub fn health(chain: &ChainStatus) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sx_proto::InsertId;
+    use sx_proto::{InsertId, SourceId};
+
+    use super::super::lag::Found;
 
     #[test]
     fn how_it_stands_with_the_sound_in_the_browser_is_said() {
@@ -673,6 +718,43 @@ mod tests {
         assert!(sync(&way(-5.0, 1.0)).contains("o 5.0 ms skôr, než"));
         assert!(sync(&way(0.04, 1.0)).contains("načas"));
         assert!(sync(&way(0.05, 1.0)).contains("o 0.1 ms neskôr"));
+    }
+
+    #[test]
+    fn what_was_measured_is_said_beside_what_is_set() {
+        let told = |found: Option<(f64, f64, f64)>, is_over| {
+            lag(&Compared {
+                after: SourceId {
+                    strip: "voice".into(),
+                    source: "radio".into(),
+                },
+                name: "VOICE".into(),
+                seconds: 9,
+                is_over,
+                found: found.map(|(later_ms, right_ms, set_ms)| Found {
+                    later_ms,
+                    right_ms,
+                    set_ms,
+                }),
+            })
+        };
+        assert!(told(None, false).starts_with("Počúvam tento zdroj aj VOICE, 9 s."));
+        assert!(told(None, true).starts_with("Za dve minúty sa nenašlo nič"));
+        for is_over in [false, true] {
+            assert_eq!(
+                told(Some((5.4, 205.4, 0.0)), is_over),
+                "To isté sem prichádza o 5.4 ms neskôr než do VOICE. Meškanie má teda byť \
+                 205.4 ms, nastavené je 0.0 ms."
+            );
+        }
+        assert_eq!(
+            told(Some((-5.4, 24.6, 24.6)), true),
+            "To isté sem prichádza o 5.4 ms skôr než do VOICE. Meškanie 24.6 ms je teda nastavené \
+             správne."
+        );
+        assert!(
+            told(Some((-0.04, 0.0, 1.0)), true).starts_with("To isté sem prichádza naraz s VOICE.")
+        );
     }
 
     #[test]
