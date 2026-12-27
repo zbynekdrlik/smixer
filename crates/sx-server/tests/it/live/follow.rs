@@ -358,7 +358,7 @@ fn live_goes_with_smixer_while_a_hub_is_here() {
     is(&server, "on");
     let mut live = script.greet("12.2.5");
     live.answer(&stands(0.85, 0.0, false));
-    let done = [fader(0.0), pan(0.0), mute(false)];
+    let mut done = vec![fader(0.0), pan(0.0), mute(false)];
     asked(&engine, &done);
 
     // Somebody at smixer's own page. Live is given it when the hub comes.
@@ -387,16 +387,15 @@ fn live_goes_with_smixer_while_a_hub_is_here() {
     live.takes(&[(HAND_PAN, "value", json!(0.25))]);
     asked(&engine, &done);
 
-    // The hub is at Live again.
+    // The hub is at Live again: that gets the mix people worked with until now,
+    // and from then on what is done there counts.
     drop(hub);
-    until("Live leads", || {
-        live.tell(&json!([{ "key": format!("{HAND_VOLUME}.value"), "value": 0.6 }]));
-        live.settled();
-        (asked_by_live(&engine).len() > done.len()).then_some(())
-    });
-    // It may have said so more than once until it counted.
-    let told = asked_by_live(&engine).split_off(done.len());
-    assert!(told.iter().all(|it| *it == fader(-10.0)), "{told:?}");
+    live.takes(&[(HAND, "mute", json!(true))]);
+    done.push(mute(true));
+    asked(&engine, &done);
+    live.tell(&json!([{ "key": format!("{HAND_VOLUME}.value"), "value": 0.6 }]));
+    done.push(fader(-10.0));
+    asked(&engine, &done);
 }
 
 #[test]
@@ -475,6 +474,17 @@ impl Page {
         })
     }
 
+    /// Waits until both were done. Those of two faders wait for nobody.
+    fn hears_both(&mut self, mut asked: [u64; 2]) {
+        self.wait(|message| {
+            if let ToPage::Done { id, error } = message {
+                assert_eq!(error, None);
+                asked = asked.map(|it| if it == id { 0 } else { it });
+            }
+            (asked == [0, 0]).then_some(())
+        });
+    }
+
     /// Waits for a state of which this is true.
     fn sees(&mut self, is: impl Fn(&State) -> bool) {
         self.wait(|message| match message {
@@ -518,7 +528,7 @@ fn a_page_moves_the_faders_of_live_while_live_leads() {
     page.ask(3, mute(true));
     live.takes(&[(HAND_PAN, "value", json!(0.5))]);
     live.takes(&[(HAND, "mute", json!(true))]);
-    assert_eq!((page.answer(2), page.answer(3)), (None, None));
+    page.hears_both([2, 3]);
     // The engine went with it, and heard nothing of the page itself.
     done.extend([pan(0.5), mute(true)]);
     asked(&engine, &done);
@@ -628,7 +638,7 @@ fn an_engine_that_hangs_holds_up_nothing_for_live() {
     // What Live has taken, the page is told: its next value is for Live, too.
     page.ask(2, mute(true));
     live.takes(&[(HAND, "mute", json!(true))]);
-    assert_eq!((page.answer(1), page.answer(2)), (None, None));
+    page.hears_both([1, 2]);
     page.ask(3, fader(-6.0));
     live.takes(&[(HAND_VOLUME, "value", json!(0.7))]);
     assert_eq!(page.answer(3), None);
@@ -694,4 +704,170 @@ fn what_the_hub_moves_on_is_not_taken_back_by_an_older_move() {
     live.takes(&[(HAND_VOLUME, "value", json!(0.7))]);
     assert_eq!(hub.get(HAND_VOLUME, "value"), 0.7);
     asked(&engine, &done);
+}
+
+#[test]
+fn a_press_on_the_page_always_has_its_effect_in_both() {
+    let (script, port) = Script::start();
+    let (engine, server, hubs) = begin(&format!("follow = {port}"));
+    is(&server, "on");
+    let mut live = script.greet("12.2.5");
+    live.answer(&stands(0.85, 0.0, false));
+    let mut done = vec![fader(0.0), pan(0.0), mute(false)];
+    asked(&engine, &done);
+    let mut page = page(&server);
+    let (mut hub, _) = Hub::there(hubs);
+    page.hears_of(FOLLOWS);
+    hub.set(HAND, "mute", json!(true));
+    page.sees(|state| state.strips["hand-1"].muted);
+    live.takes(&[(HAND, "mute", json!(true))]);
+    live.tell(&json!([{ "key": format!("{HAND}.mute"), "value": false }]));
+    live.settled();
+    // Live does not even take it back when the hub goes.
+    drop(hub);
+    assert_eq!(live.given(), [(HAND.into(), "mute".into(), json!(true))]);
+    let no = json!({ "ok": false, "error": "live error", "errorType": "RuntimeError" });
+    live.say(&json!({ "event": "result", "uuid": live.1, "data": [no] }));
+    asked(&engine, &done);
+
+    // It is open there and muted here, and the page shows what is here.
+    page.ask(1, mute(false));
+    live.takes(&[(HAND, "mute", json!(false))]);
+    page.sees(|state| !state.strips["hand-1"].muted);
+    assert_eq!(page.answer(1), None);
+    done.push(mute(false));
+    asked(&engine, &done);
+}
+
+#[test]
+fn live_gets_the_last_mix_when_the_engine_ends_under_the_hub() {
+    let (script, port) = Script::start();
+    let (engine, server, hubs) = begin(&format!("follow = {port}"));
+    is(&server, "on");
+    let mut live = script.greet("12.2.5");
+    live.answer(&stands(0.85, 0.0, false));
+    let done = [fader(0.0), pan(0.0), mute(false)];
+    asked(&engine, &done);
+    let mut page = page(&server);
+    let (mut hub, _) = Hub::there(hubs);
+    page.hears_of(FOLLOWS);
+    hub.set(HAND_PAN, "value", json!(0.5));
+    let given = live.given();
+    // While Live is busy with that, a microphone is closed, and the engine goes.
+    hub.set(HAND, "mute", json!(true));
+    engine.cut();
+    let of_the_hub = live.1.clone();
+    assert_eq!(
+        live.given(),
+        [(HAND_PAN.into(), "value".into(), json!(0.5))]
+    );
+    let again = std::mem::replace(&mut live.1, of_the_hub);
+    live.take(&given);
+    live.1 = again;
+    live.take(&given);
+    live.takes(&[(HAND, "mute", json!(true))]);
+    // An engine that is there again gets it from Live, and never an open one.
+    page.hears_of(LEADS);
+    page.sees(|state| state.strips["hand-1"].muted);
+    until("the engine is told", || {
+        (asked_by_live(&engine).len() >= done.len() + 3).then_some(())
+    });
+    let told = asked_by_live(&engine).split_off(done.len());
+    assert!(!told.contains(&mute(false)), "{told:?}");
+    assert!(!told.contains(&pan(0.0)), "{told:?}");
+    assert!(told.contains(&mute(true)), "{told:?}");
+    // From now on Live counts.
+    live.tell(&json!([{ "key": format!("{HAND}.mute"), "value": false }]));
+    until("the engine follows Live", || {
+        (asked_by_live(&engine).last() == Some(&mute(false))).then_some(())
+    });
+}
+
+#[test]
+fn an_engine_switched_off_and_on_under_the_hub_keeps_the_mix_of_the_hub() {
+    let (script, port) = Script::start();
+    let (engine, server, hubs) = begin(&format!("follow = {port}"));
+    is(&server, "on");
+    let mut live = script.greet("12.2.5");
+    live.answer(&stands(0.85, 0.0, false));
+    let done = [fader(0.0), pan(0.0), mute(false)];
+    asked(&engine, &done);
+    let (mut hub, _) = Hub::there(hubs);
+    hub.set(HAND, "mute", json!(true));
+    live.takes(&[(HAND, "mute", json!(true))]);
+    // Somebody opens it in Live, which does not count now.
+    live.tell(&json!([{ "key": format!("{HAND}.mute"), "value": false }]));
+    live.settled();
+    // So quickly that the hub may not even notice.
+    engine.change(|now| now.power = false);
+    engine.change(|now| now.power = true);
+    until("the engine is told", || {
+        (asked_by_live(&engine).len() >= done.len() + 3).then_some(())
+    });
+    let told = asked_by_live(&engine).split_off(done.len());
+    assert!(told.contains(&mute(true)), "{told:?}");
+    assert!(!told.contains(&mute(false)), "{told:?}");
+}
+
+#[test]
+fn an_older_echo_of_live_does_not_undo_what_it_is_handed() {
+    let (script, port) = Script::start();
+    let (engine, server, hubs) = begin(&format!("follow = {port}"));
+    is(&server, "on");
+    let mut live = script.greet("12.2.5");
+    live.answer(&stands(0.85, 0.0, false));
+    let mut done = vec![fader(0.0), pan(0.0), mute(false)];
+    asked(&engine, &done);
+    let (mut hub, _) = Hub::there(hubs);
+    hub.set(HAND_VOLUME, "value", json!(0.6));
+    let older = live.given();
+    let of_the_hub = live.1.clone();
+    hub.set(HAND_VOLUME, "value", json!(0.7));
+    drop(hub);
+    let newer = live.given();
+    assert_eq!(newer, [(HAND_VOLUME.into(), "value".into(), json!(0.7))]);
+    let handed = std::mem::replace(&mut live.1, of_the_hub);
+    live.take(&older);
+    live.settled();
+    live.1 = handed;
+    live.take(&newer);
+    live.settled();
+    done.push(fader(-6.0));
+    asked(&engine, &done);
+}
+
+#[test]
+fn moves_of_two_faders_at_once_are_done_once_each() {
+    let (script, port) = Script::start();
+    let (engine, server, _) = begin(&format!("follow = {port}"));
+    is(&server, "on");
+    let mut live = script.greet("12.2.5");
+    live.answer(&stands(0.85, 0.0, false));
+    let mut done = vec![fader(0.0), pan(0.0), mute(false)];
+    asked(&engine, &done);
+    let mut page = page(&server);
+    page.hears_of(LEADS);
+    page.ask(1, fader(-10.0));
+    page.ask(2, pan(0.5));
+    // Live takes both in one tick, and tells both at its end.
+    for _ in 0..2 {
+        assert_eq!(live.given().len(), 1);
+        live.say(&json!({ "event": "result", "uuid": live.1, "data": [{ "ok": true }] }));
+    }
+    live.tell(&json!([
+        { "key": format!("{HAND_VOLUME}.value"), "value": 0.6_f32 },
+        { "key": format!("{HAND_PAN}.value"), "value": 0.5 },
+    ]));
+    page.hears_both([1, 2]);
+    done.extend([fader(-10.0), pan(0.5)]);
+    asked(&engine, &done);
+    // Somebody moves one of them in Live, back to where it was before.
+    live.tell(&json!([{ "key": format!("{HAND_VOLUME}.value"), "value": 0.85 }]));
+    live.tell(&json!([{ "key": format!("{HAND_VOLUME}.value"), "value": 0.6_f32 }]));
+    let last = until("the engine follows Live", || {
+        let asked = asked_by_live(&engine);
+        (asked.len() >= done.len() + 2).then_some(asked)
+    });
+    assert_eq!(last.len(), done.len() + 2);
+    assert_eq!(last[done.len()], fader(0.0));
 }
