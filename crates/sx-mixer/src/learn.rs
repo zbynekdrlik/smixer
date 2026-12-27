@@ -149,7 +149,7 @@ impl Course {
 
     /// Nobody of it learns any more.
     fn fail(&mut self, problem: &str) {
-        while let Some(lesson) = open(&mut self.lessons) {
+        for lesson in self.lessons.iter_mut().filter(|lesson| is_open(lesson)) {
             lesson.state = LessonState::Failed;
             lesson.problem = Some(problem.into());
         }

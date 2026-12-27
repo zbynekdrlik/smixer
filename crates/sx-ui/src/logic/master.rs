@@ -333,6 +333,8 @@ mod tests {
     fn the_last_half_minute_is_a_line_with_gaps() {
         let mut lately = Lately::default();
         assert_eq!((lately.line(0), lately.peak()), (String::new(), None));
+        lately.add(8.0, [None; 2], EDGES.0);
+        assert_eq!(lately.peak(), None);
         lately.add(9.0, [Some(-10.0); 2], -1.0);
         lately.add(10.0, [Some(-30.0), Some(-24.0)], -80.0);
         lately.add(25.0, [None, None], -70.0);
