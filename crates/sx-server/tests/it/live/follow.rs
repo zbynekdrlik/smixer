@@ -981,9 +981,11 @@ fn a_server_that_starts_without_an_engine_knows_the_last_mix() {
     let (script, port) = Script::start();
     let (engine, mut server, _) = begin(&format!("follow = {port}"));
     is(&server, "on");
-    engine.change(|now| now.state.strips.get_mut("hand-1").unwrap().fader_db = -7.5);
+    let mut live = script.greet("12.2.5");
+    live.answer(&stands(0.6625, 0.0, false));
     let file = server.data().join("last.json");
     until("the mix is on the disk", || {
+        live.say(&json!({ "event": "heartbeat", "data": { "main_tick_age_ms": 1.0 } }));
         let kept = std::fs::read_to_string(&file).ok()?;
         kept.contains("-7.5").then_some(())
     });
@@ -1016,4 +1018,28 @@ fn a_server_that_starts_without_an_engine_knows_the_last_mix() {
         matches!(message, ToPage::Done { .. }).then_some(())
     });
     assert!(!known);
+}
+
+#[test]
+fn what_the_engine_has_not_done_yet_is_not_undone_in_live() {
+    let (script, port) = Script::start();
+    let (engine, server, hubs) = begin(&format!("follow = {port}"));
+    is(&server, "on");
+    let mut live = script.greet("12.2.5");
+    live.answer(&stands(0.85, 0.0, false));
+    asked(&engine, &[fader(0.0), pan(0.0), mute(false)]);
+    let mut page = page(&server);
+    page.hears_of(LEADS);
+    // Live has closed a microphone, and the engine does not get to it.
+    engine.change(|now| now.deaf = true);
+    page.ask(1, mute(true));
+    live.takes(&[(HAND, "mute", json!(true))]);
+    assert_eq!(page.answer(1), None);
+    let (_hub, _) = Hub::there(hubs);
+    page.hears_of(FOLLOWS);
+    let stream = live.0.get_ref();
+    let long = Some(Duration::from_millis(500));
+    stream.set_read_timeout(long).unwrap();
+    let given = live.0.read();
+    assert!(given.is_err(), "{given:?}");
 }
