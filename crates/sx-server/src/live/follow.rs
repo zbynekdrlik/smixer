@@ -27,7 +27,7 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::{WebSocketStream, client_async};
 
 use super::Live;
-use super::moment::{change, place};
+use super::moment::{change, place, stands};
 use super::set::Is;
 use super::site::{Section, Track};
 use crate::engine::{Answer, Pending};
@@ -153,6 +153,8 @@ struct Given {
     by: String,
     nth: usize,
     value: Value,
+    /// What it was here when Live was given it.
+    was: Value,
     answer: Answer,
 }
 
@@ -189,6 +191,7 @@ impl Follows {
             by: by.to_owned(),
             nth,
             value,
+            was: Value::Null,
             answer,
         };
         there.give.send(given).ok()?;
@@ -343,12 +346,10 @@ async fn listen(live: &Live, port: u16) -> Result<std::convert::Infallible, Ende
                     faders.tell_all().await;
                 }
             }
-            Some(given) = given.recv() => {
-                if live.is_asked() {
-                    // Since it was asked the hub came here, and Live goes with us.
-                    let _ = given.answer.send(Err("smixer leads again just now: once more".into()));
-                    continue;
-                }
+            // Also when a hub has come here since it was asked: that is seen when
+            // Live has taken it.
+            Some(mut given) = given.recv() => {
+                given.was = faders.here(given.nth);
                 let (it, by, value) = (&followed[given.nth], &given.by, &given.value);
                 tracing::info!(by, target = it.target, %value, "a page moves a fader of Live");
                 let ask = json!({ "uuid": PAGE, "commands": [it.set(value)] }).to_string();
@@ -426,10 +427,20 @@ impl Faders<'_> {
     /// Live took a value from a page: the page hears of it when it is so here too.
     async fn take(&mut self, given: Given) {
         let Given {
-            nth, value, answer, ..
+            nth,
+            value,
+            was,
+            answer,
+            ..
         } = given;
         self.theirs[nth] = value.clone();
-        let told = self.tell(nth).await;
+        if let Some(given) = &mut self.given {
+            given[nth] = value.clone();
+        }
+        // A hub that has come here meanwhile may have moved it on. That is newer,
+        // and Live is given it.
+        let moved_on = self.live.is_asked() && is_another(&was, &self.here(nth));
+        let told = if moved_on { None } else { self.tell(nth).await };
         self.taken = Some((nth, value));
         self.live.engine.stand_in(|state| self.show(state));
         tokio::spawn(async move {
@@ -440,6 +451,13 @@ impl Faders<'_> {
             // The page may be gone.
             let _ = answer.send(Ok(()));
         });
+    }
+
+    /// What it is here; nothing when the engine has no such thing.
+    fn here(&self, nth: usize) -> Value {
+        let state = self.live.engine.told().state.unwrap_or_default();
+        let written = lock(&self.live.written);
+        stands(&state, &written, &self.followed[nth].is).unwrap_or_default()
     }
 
     /// Has `state` say what Live says: what the faders are as long as nobody
@@ -514,15 +532,13 @@ impl Faders<'_> {
             }
             return Vec::new();
         }
-        let Some((set, moment)) = self.live.now() else {
-            return Vec::new();
-        };
+        let state = self.live.engine.told().state.unwrap_or_default();
         let begins = self.given.is_none();
         let given = self.given.get_or_insert_with(|| self.theirs.clone());
         let written = lock(&self.live.written);
         let mut news = Vec::new();
         for (it, given) in self.followed.iter().zip(given) {
-            let ours = moment.read(&set, &written, &it.is);
+            let ours = stands(&state, &written, &it.is).unwrap_or_default();
             if is_another(given, &ours) {
                 news.push(it.set(&ours));
                 *given = ours;
