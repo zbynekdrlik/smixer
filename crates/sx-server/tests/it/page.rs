@@ -389,6 +389,20 @@ fn an_engine_too_old_to_be_heard_is_told() {
     until("a packet", || heard(&mut page).ok());
 }
 
+/// The chain with its plug-ins running, and a window of theirs.
+fn running(window: Option<WindowView>) -> ChainStatus {
+    ChainStatus {
+        insert: chain(),
+        state: ChainState::Running,
+        latency_ms: 0.0,
+        problem: None,
+        restarts: 0,
+        missed: 0,
+        window,
+        plugins: Vec::new(),
+    }
+}
+
 #[test]
 fn while_a_window_takes_long_to_open_the_page_hears_that_somebody_is_there() {
     let engine = Engine::start(0);
@@ -398,6 +412,7 @@ fn while_a_window_takes_long_to_open_the_page_hears_that_somebody_is_there() {
         let status = get(server.address, "/api/status").json();
         (status["health"] == "ok").then_some(())
     });
+    engine.change(|now| now.chains = vec![running(None)]);
     engine.change(|now| now.deaf = true);
     let mut page = Page::open_at(server.address, "/ws/window", &[("cookie", &cookie)]).unwrap();
     let show = ToWindow::Show {
@@ -455,16 +470,6 @@ fn a_plug_ins_window_is_opened_for_who_looks_and_closed_after_them() {
     assert_eq!(engine.asked(), [asked(true), asked(false)]);
 
     // One that does not say where the window is closes it again.
-    let running = |window| ChainStatus {
-        insert: chain(),
-        state: ChainState::Running,
-        latency_ms: 0.0,
-        problem: None,
-        restarts: 0,
-        missed: 0,
-        window,
-        plugins: Vec::new(),
-    };
     engine.change(|now| now.chains = vec![running(None)]);
     assert_eq!(window(&server, &cookie, 1), Ended::Older);
     assert_eq!(engine.asked()[2..], [asked(true), asked(false)]);
