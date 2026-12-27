@@ -12,7 +12,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::net::Ipv4Addr;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use fohmixer_proto::path::escape_name;
@@ -21,6 +21,7 @@ use serde_json::{Value, json};
 use sx_proto::{Command, Fader, LiveView, State};
 use tokio::net::TcpStream;
 use tokio::sync::{mpsc, oneshot};
+use tokio::task::JoinHandle;
 use tokio::time::{Instant, MissedTickBehavior, interval, timeout, timeout_at};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::{WebSocketStream, client_async};
@@ -42,6 +43,10 @@ const PAGE: &str = "page";
 const SILENT: Duration = Duration::from_secs(5);
 /// How often Live is given what is new, at most.
 const PACE: Duration = Duration::from_millis(100);
+/// A page whose move Live has taken hears of it once it is done here too, and
+/// after so long in any case: its next value is for Live as well, and an engine
+/// that hangs must not hold it up.
+const HERE_TOO: Duration = Duration::from_secs(1);
 /// A volume that is no further away is the same: 0.02 dB. The place of a fader
 /// that somebody moved on smixer's page is worked out of its dB.
 const HAIR: f64 = 0.0005;
@@ -277,6 +282,7 @@ async fn listen(live: &Live, port: u16) -> Result<std::convert::Infallible, Ende
         theirs,
         given: None,
         taken: None,
+        telling: Arc::default(),
     };
     let (give, mut given) = mpsc::unbounded_channel::<Given>();
     let has = faders.theirs.iter().map(|value| !value.is_null()).collect();
@@ -308,12 +314,12 @@ async fn listen(live: &Live, port: u16) -> Result<std::convert::Infallible, Ende
                     if message["uuid"] != PAGE {
                         owes = None;
                     } else if let Some((_, given)) = asked.pop_front() {
-                        let done = refused.first().map_or(Ok(()), |why| Err((*why).to_owned()));
-                        if done.is_ok() {
-                            faders.take(given.nth, given.value).await;
+                        if let Some(why) = refused.first() {
+                            // The page may be gone.
+                            let _ = given.answer.send(Err((*why).to_owned()));
+                        } else {
+                            faders.take(given).await;
                         }
-                        // The page may be gone.
-                        let _ = given.answer.send(done);
                     }
                 }
                 if message["event"] != "values" {
@@ -363,6 +369,9 @@ async fn listen(live: &Live, port: u16) -> Result<std::convert::Infallible, Ende
                     }
                     continue;
                 }
+                if !faders.is_told() {
+                    continue;
+                }
                 let news = faders.news(mixing && live.is_asked());
                 if !news.is_empty() {
                     let news = json!({ "uuid": "lead", "commands": news }).to_string();
@@ -395,6 +404,8 @@ struct Faders<'a> {
     given: Option<Vec<Value>>,
     /// What Live took from a page last, and has not told yet.
     taken: Option<(usize, Value)>,
+    /// Held by everything that the engine was told and has not answered yet.
+    telling: Arc<()>,
 }
 
 impl Faders<'_> {
@@ -413,13 +424,22 @@ impl Faders<'_> {
     }
 
     /// Live took a value from a page: the page hears of it when it is so here too.
-    async fn take(&mut self, nth: usize, value: Value) {
-        // It may have been told already.
-        if is_another(&self.theirs[nth], &value) {
-            self.hear(nth, &value).await;
-            self.taken = Some((nth, value));
-        }
+    async fn take(&mut self, given: Given) {
+        let Given {
+            nth, value, answer, ..
+        } = given;
+        self.theirs[nth] = value.clone();
+        let told = self.tell(nth).await;
+        self.taken = Some((nth, value));
         self.live.engine.stand_in(|state| self.show(state));
+        tokio::spawn(async move {
+            if let Some(told) = told {
+                // What came of it, it has said itself.
+                let _ = timeout(HERE_TOO, told).await;
+            }
+            // The page may be gone.
+            let _ = answer.send(Ok(()));
+        });
     }
 
     /// Has `state` say what Live says: what the faders are as long as nobody
@@ -444,27 +464,44 @@ impl Faders<'_> {
     }
 
     /// Has the engine do what was done in Live. While it does not mix it would
-    /// refuse it; it is told when it does.
-    async fn tell(&self, nth: usize) {
+    /// refuse it; it is told when it does. What it is told one after the other
+    /// it does one after the other; its answers are waited for elsewhere.
+    async fn tell(&self, nth: usize) -> Option<JoinHandle<()>> {
         let (it, value) = (&self.followed[nth], &self.theirs[nth]);
         let change = match change(it.property, &it.is, value) {
             Ok(change) => change,
             Err(why) => {
                 tracing::error!(target = it.target, %value, %why, "Live says something unknown");
-                return;
+                return None;
             }
         };
         let engine = &self.live.engine;
         if !*engine.mixes().borrow() {
-            return;
+            return None;
         }
         if let Some((fader, volume, db)) = change.volume {
             // So that the fader has the very place it has in Live.
             lock(&self.live.written).remember(fader, volume, db);
         }
-        if let Err(why) = engine.ask(WHO, change.command).await {
-            tracing::error!(target = it.target, %value, why, "the engine does not follow Live");
-        }
+        let pending = engine.begin(WHO, change.command).await;
+        let (target, value) = (it.target.clone(), value.clone());
+        let telling = Arc::clone(&self.telling);
+        Some(tokio::spawn(async move {
+            let done = match pending {
+                Ok(pending) => pending.wait().await,
+                Err(why) => Err(why),
+            };
+            if let Err(why) = done {
+                tracing::error!(target, %value, why, "the engine does not follow Live");
+            }
+            drop(telling);
+        }))
+    }
+
+    /// Whether the engine has done all that it was told: only then it says what
+    /// counts here.
+    fn is_told(&self) -> bool {
+        Arc::strong_count(&self.telling) == 1
     }
 
     /// The commands that give Live what is new here; none while Live leads.
