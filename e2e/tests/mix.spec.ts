@@ -226,18 +226,22 @@ test('the desk stays as it is while the server is gone for a moment', async ({ p
 
 test('a group that is muted or lowered elsewhere shows its own fader', async ({ page }) => {
   await enter(page);
-  const group = page.getByRole('region', { name: 'HAND MICS', exact: true });
-  const all = strip(page, 'ALL HAND MICS');
+  // The one of the hand mics is there for good, as its fader is one of those a
+  // service is run with.
+  await expect(strip(page, 'HAND MICS')).toBeVisible();
+  await expect(strip(page, 'ALL HAND MICS')).toHaveCount(0);
+  const group = page.getByRole('region', { name: 'ALREADY MASTERED', exact: true });
+  const all = strip(page, 'ALL ALREADY MASTERED');
   await expect(all).toBeHidden();
   await elsewhere(page, async (other) => {
     await other.getByRole('button', { name: 'MAP', exact: true }).click();
-    await other.getByRole('button', { name: 'Mute HAND MICS', exact: true }).click();
+    await other.getByRole('button', { name: 'Mute ALREADY MASTERED', exact: true }).click();
     await expect(all).toBeVisible();
   });
   await expect(all).toContainText('MUTED');
   await expect(group).toHaveClass(/\bmut\b/);
   // It is mended right there, and is out of the way again a little later.
-  await mute(page, 'ALL HAND MICS').click();
+  await mute(page, 'ALL ALREADY MASTERED').click();
   await expect(all).not.toContainText('MUTED');
   await expect(group).not.toHaveClass(/\bmut\b/);
   await expect(all).toBeVisible();
@@ -266,8 +270,13 @@ test('what somebody else changed since is not undone', async ({ page }) => {
   await expect(page.getByRole('alert')).toContainText('medzitým');
   await expect(way).toHaveAttribute('aria-valuetext', there);
   await expect(undo(page)).toBeDisabled();
-  await way.dblclick();
-  await expect(way).toHaveAttribute('aria-valuetext', '0.0 dB');
+  // Two taps, 50 to 250 ms apart, bring it to 0 dB.
+  await expect(async () => {
+    await way.click();
+    await page.waitForTimeout(80);
+    await way.click();
+    await expect(way).toHaveAttribute('aria-valuetext', '0.0 dB', { timeout: 2000 });
+  }).toPass();
 });
 
 test('what is pressed twice does nothing else the second time', async ({ page }) => {

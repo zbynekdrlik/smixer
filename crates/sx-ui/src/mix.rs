@@ -6,7 +6,7 @@
 use std::time::Duration;
 
 use leptos::prelude::*;
-use sx_proto::{Command, Desk, Fader as Of, Listen, SubmasterView};
+use sx_proto::{Command, Desk, Fader as Of, Listen, State, SubmasterView};
 use wstack_look::page::{Fader, Level};
 
 use crate::app::{Place, Step, stream_loud};
@@ -16,8 +16,8 @@ use crate::link::Link;
 use crate::logic::input::{Aim, FINE, Input, now, number, on_target, signed, told};
 use crate::logic::map::{Block, Group, map};
 use crate::logic::mix::{
-    Bay, FADER, LAW, MARKS, Sound, Strip, Trail, bays, fader_words, height, hint, is_away, shown,
-    stands,
+    Bay, FADER, LAW, MARKS, Sound, Strip, Trail, bays, fader_words, height, hint, is_away, is_long,
+    is_plain, is_silent, shown, stands,
 };
 use crate::logic::{Doing, words};
 use crate::map::lowers;
@@ -85,17 +85,31 @@ fn view_bay(
     let folded: Vec<_> = bay
         .strips
         .iter()
-        .map(|strip| folded(link, &strip.of))
+        .map(|strip| folded(link, &strip.of, is_away))
         .collect();
+    // The fader of the whole group is there when it keeps something back: who
+    // looks for a sound that is missing finds it beside it.
+    let whole = bay.whole.clone();
+    let plain = whole
+        .as_ref()
+        .map(|whole| crate::mix::folded(link, &whole.of, is_plain));
+    let whole = whole
+        .zip(plain)
+        .map(|(whole, plain)| view_strip(desk, &whole, plain.into(), chosen));
+    let group = Of::Submaster(desk.submasters[nth].id.clone());
+    let is_muted = Memo::new(move |_| link.state.with(|state| stands(state, &group).1));
     let views = bay.strips.iter().zip(&folded).map(|(strip, folded)| {
         let folded = *folded;
         let hidden = Memo::new(move |_| folded.get() && !is_open.get());
-        view_strip(desk, strip, hidden, chosen)
+        view_strip(desk, strip, hidden.into(), chosen)
     });
     let views = views.collect_view();
     let all = folded.len();
     let away = Memo::new(move |_| folded.iter().filter(|folded| folded.get()).count());
-    let shown = move || if is_open.get() { all } else { all - away.get() };
+    let shown = move || {
+        let whole = usize::from(plain.is_some_and(|plain| !plain.get()));
+        whole + if is_open.get() { all } else { all - away.get() }
+    };
     let more = move || {
         (away.get() > 0).then(|| {
             view! {
@@ -115,18 +129,19 @@ fn view_bay(
             class=format!("bay c{}", nth % 6)
             class:single=move || shown() == 1
             class:none=move || shown() == 0
+            class:mut=is_muted
             style=("--n", move || shown().to_string())
             aria-label=desk.submasters[nth].name.clone()
         >
             {view_head(desk, nth, &desk.submasters[nth], groups)}
-            <div class="strips">{views}{more}</div>
+            <div class="strips">{views}{whole}{more}</div>
         </section>
     }
 }
 
-/// Whether a strip is out of the way because it is of no use now. One that has
-/// just been closed stays a while: it may still be under a finger.
-fn folded(link: Link, of: &Of) -> RwSignal<bool> {
+/// Whether a strip is out of the way because it `is_away`. One that has only just
+/// become so stays a while: it may still be under a finger.
+fn folded(link: Link, of: &Of, is_away: fn(&State, &Of) -> bool) -> RwSignal<bool> {
     let of = of.clone();
     let away = Memo::new(move |_| link.state.with(|state| is_away(state, &of)));
     let folded = RwSignal::new(away.get_untracked());
@@ -235,7 +250,7 @@ fn view_chip(block: &Block, nth: Option<usize>) -> impl IntoView + use<> {
 fn view_strip(
     desk: &Desk,
     strip: &Strip,
-    hidden: Memo<bool>,
+    hidden: Signal<bool>,
     chosen: RwSignal<Option<Strip>>,
 ) -> impl IntoView + use<> {
     let link = expect_context::<Link>();
@@ -280,6 +295,7 @@ fn view_strip(
         >
             <button
                 class="name"
+                class:long=is_long(&name)
                 aria-pressed=move || muted.get().to_string()
                 aria-label=format!("Mute {name}")
                 on:click=mute
@@ -314,7 +330,8 @@ fn view_strip(
 }
 
 /// How strongly the sound comes against its point. A press mends it, or leads to
-/// where a point is set.
+/// where a point is set. What comes to a muted strip is nobody's voice: it is
+/// not mended by that.
 fn view_strength(desk: &Desk, strip: &Strip) -> impl IntoView + use<> {
     let link = expect_context::<Link>();
     let place = expect_context::<Place>();
@@ -347,7 +364,9 @@ fn view_strength(desk: &Desk, strip: &Strip) -> impl IntoView + use<> {
             let of = desk.strips[nth].clone();
             let id = of.id.clone();
             let input = strip_input(link, nth, &of);
-            let (by, mend) = mending(link, of, input);
+            let (by, mend) = mending(link, of.clone(), input);
+            let is_silent = Memo::new(move |_| link.state.with(|state| is_silent(state, &of)));
+            let by = Signal::derive(move || by.get().filter(|_| !is_silent.get()));
             let press = move || {
                 if by.get_untracked().is_some() {
                     mend();
@@ -355,14 +374,16 @@ fn view_strength(desk: &Desk, strip: &Strip) -> impl IntoView + use<> {
                     place.open(&id, Step::Input);
                 }
             };
-            view(input, by.into(), Box::new(press)).into_any()
+            view(input, by, Box::new(press)).into_any()
         }
         Sound::Submaster(nth) => {
             let id = desk.submasters[nth].id.clone();
             let input = group_input(link, nth, id.clone());
             // All of it has no gain of its own: its inputs are over there.
             let off = move || input.with(|input| input.off().filter(|off| off.abs() > FINE));
-            let by = Signal::derive(move || off().map(|off| -off));
+            let of = strip.of.clone();
+            let is_muted = Memo::new(move |_| link.state.with(|state| stands(state, &of).1));
+            let by = Signal::derive(move || off().filter(|_| !is_muted.get()).map(|off| -off));
             view(input, by, Box::new(move || place.master(&id))).into_any()
         }
     }

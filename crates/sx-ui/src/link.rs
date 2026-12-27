@@ -14,7 +14,8 @@ use wasm_bindgen_futures::spawn_local;
 use wstack_login::{Tried, page};
 
 use crate::logic::moves::Moves;
-use crate::logic::undo::{Undo, back};
+use crate::logic::undo::{Change, Undo, back, is_left};
+use crate::logic::words;
 
 /// How long the page waits before it looks for a lost server again.
 const AGAIN_MS: u32 = 1_000;
@@ -191,7 +192,12 @@ impl Link {
     /// The server is gone, and with it every answer that was to come.
     fn gone(self) {
         self.there.set(false);
-        self.server.set(ServerView::default());
+        // Which faders there are does not change by that: they stay under the
+        // finger where they are.
+        self.server.update(|server| {
+            server.engine = None;
+            server.live = None;
+        });
         self.silent();
         let open = self.open.try_update_value(std::mem::take);
         for then in open.into_iter().flat_map(|open| open.waiting.into_values()) {
@@ -238,26 +244,35 @@ impl Link {
                     .with_untracked(|status| back(desk, state, status.as_ref(), &command))
             })
         });
+        let set = command.clone();
         self.send(command, move |done| {
             if let Some(back) = back.filter(|_| done) {
-                self.undo.update(|undo| undo.did(back, now()));
+                self.undo
+                    .update(|undo| undo.did(Change { set, back }, now()));
             }
             then();
         });
     }
 
-    /// Takes the last change of this page back.
+    /// Takes the last change of this page back, unless somebody else has
+    /// changed the same since: that one is theirs.
     pub fn take_back(self) {
         self.after_moves(move || {
-            let back = self.undo.try_update(Undo::take).flatten();
-            if let Some(back) = back {
-                let again = back.clone();
-                self.send(back, move |done| {
-                    if !done {
-                        self.undo.update(|undo| undo.keep(again));
-                    }
-                });
+            let Some(change) = self.undo.try_update(Undo::take).flatten() else {
+                return;
+            };
+            let is_left = self.desk.with_untracked(|desk| {
+                self.state
+                    .with_untracked(|state| is_left(desk, state, &change.set))
+            });
+            if !is_left {
+                return self.refused.set(Some(words::NOT_UNDONE.into()));
             }
+            self.send(change.back.clone(), move |done| {
+                if !done {
+                    self.undo.update(|undo| undo.keep(change));
+                }
+            });
         });
     }
 
