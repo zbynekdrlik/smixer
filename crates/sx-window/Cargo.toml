@@ -19,6 +19,9 @@ tracing = "0.1"
 [dev-dependencies]
 jpeg-decoder = { version = "0.3", default-features = false }
 
+[target.'cfg(windows)'.dev-dependencies]
+windows = { version = "0.62", features = ["Win32_Devices_Display"] }
+
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", features = [
     "Foundation",

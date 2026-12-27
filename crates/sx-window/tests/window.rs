@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use sx_window::WindowError;
 use sx_window::answers::{self, Answers};
-use sx_window::{Area, Hand, Input, Key, NOTCH, Picture, Pictures, Settings, Spot, Window};
+use sx_window::{Area, Hand, Input, Key, NOTCH, Picture, Pictures, Settings, Window};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_MOVE, MOUSEINPUT, SendInput,
@@ -24,11 +24,7 @@ use windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow;
 
 mod sample;
 
-use sample::{LONG, Sample, sample_file};
-
-fn at(x: i32, y: i32) -> Spot {
-    Spot { x, y }
-}
+use sample::{LONG, Sample, at, colour, sample_file};
 
 /// Slowly: Windows has time to say that its own pointer is elsewhere.
 fn act(hand: &mut Hand, inputs: impl IntoIterator<Item = Input>) {
@@ -268,28 +264,6 @@ fn a_file_that_is_not_the_plug_in_is_left_alone() {
     let silent = Sample::new();
     let error = answers::report(silent.window.process).unwrap_err();
     assert!(error.to_string().contains("does not answer"), "{error}");
-}
-
-/// The colour of a pixel, as a letter.
-fn colour(picture: &Picture, spot: Spot) -> char {
-    let mut decoder = jpeg_decoder::Decoder::new(&*picture.jpeg);
-    let pixels = decoder.decode().unwrap();
-    let info = decoder.info().unwrap();
-    let size = (u32::from(info.width), u32::from(info.height));
-    assert_eq!(size, (picture.width, picture.height));
-    let (x, y) = (spot.x + picture.corner.x, spot.y + picture.corner.y);
-    let first = (y as usize * usize::from(info.width) + x as usize) * 3;
-    match pixels[first..first + 3]
-        .iter()
-        .map(|part| *part > 128)
-        .collect::<Vec<_>>()[..]
-    {
-        [true, false, false] => 'r',
-        [false, true, false] => 'g',
-        [false, false, true] => 'b',
-        [true, true, true] => 'w',
-        _ => '?',
-    }
 }
 
 #[test]
