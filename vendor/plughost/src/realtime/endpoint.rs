@@ -111,6 +111,8 @@ pub struct RealtimeEndpoint {
     slot_events: Vec<Events>,
     /// Room to read one quantum's events, and to set aside this call's output's.
     scratch: Events,
+    /// Asked again and again while the output to play is not there: whether to wait for it.
+    wait: Option<Box<dyn FnMut() -> bool + Send>>,
 }
 
 impl std::fmt::Debug for RealtimeEndpoint {
@@ -190,7 +192,15 @@ impl RealtimeEndpoint {
             missed_len: 0,
             late: Events::for_block(),
             scratch: Events::for_block(),
+            wait: None,
         }
+    }
+
+    /// Has every further callback wait for the output it is to play, as long as `wait` says so,
+    /// which is asked again and again and may sleep. It is not asked any more once the endpoint
+    /// is stopped or resynchronizes. For a thread that hands quanta on and may wait.
+    pub fn wait_while(&mut self, wait: impl FnMut() -> bool + Send + 'static) {
+        self.wait = Some(Box::new(wait));
     }
 
     /// The ring, for a test to play the helper's part in it.
@@ -444,6 +454,13 @@ impl RealtimeEndpoint {
         self.sequence = sequence;
         if sequence <= self.latency {
             return Ok(self.fallback(output, FallbackReason::Priming));
+        }
+        if let Some(wait) = &mut self.wait {
+            let control = self.ring.control();
+            while control.progress().1 < sequence - self.latency
+                && !self.state.halted(generation)
+                && wait()
+            {}
         }
         let read = self.ring.read(
             generation,

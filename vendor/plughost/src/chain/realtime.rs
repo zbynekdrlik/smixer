@@ -79,7 +79,7 @@ impl Chain {
         if config.quantum == 0 || config.quantum > chain.max_block_size {
             return Err(invalid(InputError::RealtimeQuantum));
         }
-        if !(1..=MAX_LANES - 2).contains(&config.latency) {
+        if !(0..=MAX_LANES - 2).contains(&config.latency) {
             return Err(invalid(InputError::RealtimeLatency));
         }
         let dry = config.fallback == Fallback::Dry;
@@ -120,7 +120,11 @@ impl Chain {
         self.config.as_ref().ok_or(Error::NotPrepared)?;
         self.turn_mpe(config.mpe)?;
         let chain = self.config.as_ref().ok_or(Error::NotPrepared)?;
-        let lanes = config.latency + 2;
+        // Without a latency the callback waits, and the lanes are for the quanta it gave up.
+        let lanes = match config.latency {
+            0 => MAX_LANES,
+            latency => latency + 2,
+        };
         let first = self.generation + 1;
         self.generation = first + lanes as u64;
         let descriptor = RingDescriptor {
@@ -174,7 +178,7 @@ impl Chain {
         let config = self.config.as_ref().ok_or(Error::NotPrepared)?;
         let generation = realtime.state.generation() + 1;
         let quantum_seconds =
-            (realtime.config.latency * realtime.config.quantum) as f64 / config.sample_rate;
+            (realtime.config.latency.max(1) * realtime.config.quantum) as f64 / config.sample_rate;
         // A chain prepared at a vanishing sample rate has quanta longer than a `Duration`.
         let deadline =
             clock::ticks(Duration::try_from_secs_f64(quantum_seconds).unwrap_or(Duration::MAX));

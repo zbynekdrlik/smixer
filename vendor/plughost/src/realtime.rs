@@ -40,7 +40,8 @@ pub struct RealtimeConfig {
     /// callback is one quantum; a callback of another size makes the endpoint resynchronize.
     pub quantum: usize,
     /// Quanta between submitting a quantum and playing its output: 1, 2 or 3. The endpoint adds
-    /// `latency * quantum` frames to the chain's latency.
+    /// `latency * quantum` frames to the chain's latency. With 0 every callback waits for its own
+    /// output ([`crate::RealtimeEndpoint::wait_while`]): not for an audio callback.
     pub latency: usize,
     /// What plays while the helper's output is missing.
     pub fallback: Fallback,
