@@ -510,9 +510,20 @@ test("a plug-in's own window is worked in the page @windows", async ({ page }) =
   await expect.poll(() => filled(picture)).toBeCloseTo(0.9, 1);
 });
 
-// The windows of all plug-ins of a group are seen small, all the time; only who
-// opens one large works in it.
+// The windows of all plug-ins of a group are seen small; only who opens one large
+// works in it. An open window costs as much as many plug-ins, so there is only
+// ever one for the small pictures, and none once they are there.
 test('the plug-ins of a group are seen as they are @windows', async ({ page }) => {
+  let [open, most] = [0, 0];
+  page.on('websocket', (socket) => {
+    if (!socket.url().endsWith('/ws')) return;
+    socket.on('framereceived', ({ payload }) => {
+      const { chains } = JSON.parse(String(payload));
+      if (!chains) return;
+      open = chains.filter((chain: { window?: object }) => chain.window).length;
+      most = Math.max(most, open);
+    });
+  });
   await enter(page);
   await save(page);
   const compare = page.getByRole('button', { name: 'COMPARE: NOW' });
@@ -520,10 +531,11 @@ test('the plug-ins of a group are seen as they are @windows', async ({ page }) =
   const shots = page.getByRole('button', { name: /^Open the window of/ });
   await expect(shots).toHaveCount(3);
   const small = shots.nth(0).locator('img');
-  await expect(small).toBeVisible();
-  // The two of the group share a chain, which has one window at a time.
-  await expect(shots.nth(1).locator('img')).toBeVisible();
-  await expect(shots.nth(2).locator('img')).toHaveCount(0);
+  for (let nth = 0; nth < 3; nth++) {
+    await expect(shots.nth(nth).locator('img')).toBeVisible({ timeout: 30_000 });
+  }
+  await expect.poll(() => open).toBe(0);
+  expect(most).toBe(1);
 
   await shots.nth(0).click();
   const large = page.getByRole('dialog', { name: /^The window of/ });
@@ -532,12 +544,11 @@ test('the plug-ins of a group are seen as they are @windows', async ({ page }) =
   await expect(large).toBeHidden();
   await expect(small).toBeVisible();
 
-  // The other one of the chain is opened instead of its neighbour, whose picture
-  // comes back once that is closed.
+  // Another one, and the picture of its neighbour stays.
   await shots.nth(2).click();
   await expect(large.getByRole('img')).toBeVisible();
   await large.getByRole('button', { name: 'CLOSE' }).click();
-  await expect(shots.nth(1).locator('img')).toBeVisible({ timeout: 30_000 });
+  await expect(shots.nth(1).locator('img')).toBeVisible();
   // Nobody has changed anything by looking.
   await expect(page.getByRole('alert')).toBeHidden();
   await expect(compare).toBeDisabled();
@@ -559,7 +570,7 @@ test('the plug-ins of a group are seen as they are @windows', async ({ page }) =
   // And now there is something to compare, and to go back to.
   await compare.click();
   await page.getByRole('button', { name: 'USE THE SAVED ONE' }).click();
-  await expect.poll(() => filled(small)).toBeCloseTo(0.9, 1);
+  await expect.poll(() => filled(small), { timeout: 30_000 }).toBeCloseTo(0.9, 1);
 });
 
 test('of an engine from before the mastering page only what it knows is shown', async ({ page }) => {
