@@ -36,7 +36,8 @@ jobs:
         # The mixer's tests run whole mixers in real time, as long as all others together.
         part: [mixer, others]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
+    # Without a cache, as after a merge, Windows took up to 24:39.
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
