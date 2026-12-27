@@ -104,7 +104,9 @@ the point. The gain that was set stays as it is; when AUTO is switched off, what
 it added becomes part of that gain. For a microphone of which the hall says that
 somebody speaks into it and into no other one, it goes up to 20 dB, by one decibel
 in a second while it is more than 6 dB off: that brings back a microphone that was
-exchanged, or whose gain was changed. The page and the log then say so.
+exchanged, or whose gain was changed, as long as its sound is not under -40 LUFS,
+where a pause begins. The page and the log then say so. When it turns out to be far
+too much, it is taken back by three decibels in a second.
 
 SAVE remembers how the sound is tuned: the gains and points at the inputs, how
 late the sources are, our own devices and what is set in the plug-ins. COMPARE
@@ -199,6 +201,8 @@ server listens to it:
 hub = "foh:8480"               # its name or address, and the port
 token_file = "hall-token"      # beside this file
 
+played = ["lyrics"]            # strips the loudspeakers play too, of which the hub says nothing
+
 [[hall.microphone]]            # a microphone of the hall, and where it comes here
 instance = "pa"
 label = "HAND 1"
@@ -206,7 +210,9 @@ strip = "hand-1"
 source = "cable"
 ```
 
-With the microphones AUTO knows which one speaks alone (above). Besides, astack's
+With the microphones AUTO knows which one speaks alone (above). None does while the
+band plays or one of the strips under `played` sounds: every open microphone hears
+the loudspeakers. The log says why there is none. Besides, astack's
 rider is asked once a second where it would bring the stream, and that is only
 written into the log and told in `/api/status`: it moves nothing. `[hall.rider]`
 sets where speech and music belong for it. After five seconds without a word of

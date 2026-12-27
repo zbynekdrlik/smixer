@@ -635,9 +635,10 @@ impl Control {
 
     /// AUTO goes on as it was when `auto` was taken.
     pub fn put_auto(&mut self, auto: Auto) {
-        self.holds = auto.0;
         let holds = self.holds.iter_mut().flatten();
-        holds.for_each(Hold::changed);
+        for (hold, then) in holds.zip(auto.0.into_iter().flatten()) {
+            hold.go_back(then);
+        }
         self.tell();
     }
 
