@@ -665,6 +665,21 @@ mod tests {
         }
     }
 
+    /// Somebody asks and somebody else answers for long.
+    #[test]
+    fn every_answer_in_an_interview_is_as_loud_as_speech_is() {
+        let mut stream = Stream::new(0.0);
+        let mut turn = Turn::default();
+        let mut soft = 0;
+        for second in 0..1_200 {
+            let is_host = second % 200 < 20;
+            stream.is_another = turn.second(Some(&at(if is_host { "A" } else { "B" })));
+            let all = stream.run(1, SPEECH, if is_host { -19.0 } else { -29.0 });
+            soft += u32::from(all[0].loud < -21.0);
+        }
+        assert!(soft < 120, "{soft} s");
+    }
+
     /// After an event nobody knows what goes on any more.
     #[test]
     fn what_was_given_long_ago_does_not_come_back_without_the_hub() {
