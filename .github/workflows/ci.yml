@@ -162,8 +162,6 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
-      WINE: 12.0-rc2
-      WINE_SHA256: f4b0b25f0814bbef17e272bca8bb689629540927802cfaef94675b9395233421
       WINEDEBUG: -all
       # Neither .NET nor a browser: Wine would want to fetch them.
       WINEDLLOVERRIDES: mscoree=;mshtml=
@@ -179,15 +177,10 @@ jobs:
       - name: Wine
         run: |
           set -euo pipefail
-          name="wine-$WINE-amd64-wow64"
-          mkdir "$RUNNER_TEMP/wine"
-          cd "$RUNNER_TEMP/wine"
-          curl -fsSL --retry 3 -o wine.tar.xz "https://github.com/Kron4ek/Wine-Builds/releases/download/$WINE/$name.tar.xz"
-          echo "$WINE_SHA256  wine.tar.xz" | sha256sum --check
-          tar xf wine.tar.xz
-          "$name/bin/wineboot" --init
-          "$name/bin/wineserver" --wait
-          echo "SMIXER_TEST_WINE=$PWD/$name/bin/wine" >> "$GITHUB_ENV"
+          wine="$(RATE=100M installer/linux/get-wine.sh "$RUNNER_TEMP/wine")"
+          "$wine/bin/wineboot" --init
+          "$wine/bin/wineserver" --wait
+          echo "SMIXER_TEST_WINE=$wine/bin/wine" >> "$GITHUB_ENV"
       - run: |
           cargo build --locked --target x86_64-pc-windows-gnu -p sx-window --example window
           cargo build --locked --target x86_64-pc-windows-gnu -p sx-host -p sx-mixer -p sx-testplug
@@ -260,11 +253,64 @@ jobs:
             smixer-windows-*.zip
             SHA256SUMS
           if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: test-plug-in
+          path: target/release/sx_testplug.dll
+          if-no-files-found: error
+
+  # What is installed on a computer with Linux: the plug-ins are in racks there,
+  # which are the program for Windows, under Wine.
+  linux:
+    needs: [page, programs]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Its scripts
+        run: shellcheck installer/linux/*.sh installer/linux/tests/*.sh
+      - name: Rust toolchain (rust-toolchain.toml)
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: page
+          path: crates/sx-ui/dist
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: smixer-windows
+          path: windows
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: test-plug-in
+          path: plug-in
+      - run: cargo build --locked --release -p sx-host -p sx-dante -p sx-mixer -p sx-server --bins
+      - name: The package
+        run: |
+          set -euo pipefail
+          version="$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)"
+          mkdir package
+          for name in smixer-engine smixer-server sx-probe sx-record sx-render; do
+            cp "target/release/$name" package
+          done
+          unzip -q "windows/smixer-windows-$version.zip" smixer-engine.exe sx-probe.exe -d package/windows
+          cp installer/linux/*.sh installer/linux/*.service installer/linux/*.timer package
+          echo "$version" > package/version.txt
+          tar -C package --owner=0 --group=0 -czf "smixer-linux-$version.tar.gz" .
+      - name: It installs, comes back when it is killed, changes its version, and goes back from a broken one
+        run: sudo installer/linux/tests/test-install.sh package plug-in/sx_testplug.dll
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: smixer-linux
+          path: smixer-linux-*.tar.gz
+          if-no-files-found: error
 
   # What is on main is a release: the computer looks for it by itself.
   release:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [fmt, test, page, windows, fohmixer, wine, programs, coverage, speed]
+    needs: [fmt, test, page, windows, fohmixer, wine, programs, linux, coverage, speed]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -273,6 +319,9 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: smixer-windows
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: smixer-linux
       - name: Publish it
         env:
           GH_TOKEN: ${{ github.token }}
@@ -282,7 +331,9 @@ jobs:
           sha256sum --check SHA256SUMS
           zip="$(ls smixer-windows-*.zip)"
           version="${zip#smixer-windows-}"; version="${version%.zip}"
-          gh release create "v$version" --target "$GITHUB_SHA" --title "smixer $version" --generate-notes "$zip" SHA256SUMS
+          linux="smixer-linux-$version.tar.gz"
+          sha256sum "$linux" >> SHA256SUMS
+          gh release create "v$version" --target "$GITHUB_SHA" --title "smixer $version" --generate-notes "$zip" "$linux" SHA256SUMS
 
   version:
     if: github.event_name == 'pull_request'

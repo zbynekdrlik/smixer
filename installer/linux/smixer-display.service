@@ -1,0 +1,23 @@
+# A display in memory: the plug-ins' windows are on it, and nobody else's. The
+# engine and the server share this unit's /tmp, where its socket is.
+
+[Unit]
+Description=smixer: the display with the plug-ins' windows
+
+[Service]
+User=smixer
+Group=smixer
+# X makes this folder only as root.
+ExecStartPre=/usr/bin/mkdir -p -m 1777 /tmp/.X11-unix
+# A display that was killed leaves its lock.
+ExecStartPre=/usr/bin/rm -f /tmp/.X20-lock /tmp/.X11-unix/X20
+ExecStart=/usr/bin/Xvfb :20 -screen 0 3840x2160x24 -nolisten tcp -nolisten local
+Restart=always
+RestartSec=1
+PrivateTmp=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+
+[Install]
+WantedBy=multi-user.target

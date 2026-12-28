@@ -1,0 +1,26 @@
+# The page. It finds the engine by itself, so neither waits for the other.
+
+[Unit]
+Description=smixer: the server with the page
+Wants=network-online.target smixer-display.service
+After=network-online.target smixer-display.service
+JoinsNamespaceOf=smixer-display.service
+StartLimitIntervalSec=0
+
+[Service]
+User=smixer
+Group=smixer
+WorkingDirectory=/opt/smixer/current
+ExecStart=/opt/smixer/current/smixer-server run --site /var/lib/smixer/site/site.toml --data /var/lib/smixer/data --log /var/lib/smixer/logs
+Environment=DISPLAY=:20
+Restart=always
+RestartSec=1
+TimeoutStopSec=20
+PrivateTmp=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/smixer
+
+[Install]
+WantedBy=multi-user.target
