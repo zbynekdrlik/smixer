@@ -298,7 +298,7 @@ fn view_strip(
         >
             <button
                 class="name"
-                style=format!("--letters: {}", letters(&name))
+                style=format!("--letters: {:.2}", letters(&name))
                 aria-pressed=move || muted.get().to_string()
                 aria-label=format!("Mute {name}")
                 on:click=mute

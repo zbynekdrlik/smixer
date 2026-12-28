@@ -50,7 +50,7 @@ p { color: var(--soft); }
 .strip { flex: 1 1 0; display: flex; flex-direction: column; container-type: inline-size; border: 1px solid transparent; border-radius: 9px; background: var(--panel); }
 .strip[hidden] { display: none; }
 .strip.mut { background: none; } .strip.calls { border-color: var(--mute); } .strip.sel { border-color: var(--accent); }
-/* A letter is .74 of its size wide at most: the longest word of a name is as large as its strip lets it be. */
+/* A capital letter is .74 of its size wide at most: the longest word of a name is as large as its strip lets it be. */
 .name { flex: none; height: 48px; padding: 0 2px; border: 0; border-left: 3px solid var(--c); border-radius: 8px 8px 0 0; background: var(--hi); font: 700 11px/1.05 var(--display); font-size: clamp(9px, (100cqw - 8px) / (var(--letters) * .74), 17px); overflow: hidden; }
 .name small { display: block; margin-top: 3px; font: 700 11.5px/1 var(--display); letter-spacing: .4px; color: var(--mute); }
 .strip.mut .name { background: none; color: var(--faint); } .strip.calls .name { background: var(--mute); color: #fff; } .strip.calls .name small { color: #fff; }
