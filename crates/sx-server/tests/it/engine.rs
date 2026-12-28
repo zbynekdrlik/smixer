@@ -36,7 +36,6 @@ fn desk() -> Desk {
             name: "Speech".into(),
             ..SubmasterView::default()
         }],
-        ..Desk::default()
     }
 }
 

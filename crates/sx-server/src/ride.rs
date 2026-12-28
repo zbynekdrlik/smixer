@@ -382,7 +382,7 @@ mod tests {
                     kind,
                     is_known: self.is_known,
                     loud: 10.0 * (power(loud) + power(self.others)).log10(),
-                    group: Some(group).filter(|_| self.is_there),
+                    group: self.is_there.then_some(group),
                 });
                 self.gave.push(would.lead_db.unwrap_or(lead(1)));
                 all.push(would);
