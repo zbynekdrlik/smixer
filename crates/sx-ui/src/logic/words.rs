@@ -692,6 +692,7 @@ mod tests {
 
     #[test]
     fn what_the_hall_leads_is_told_without_a_must() {
+        // What its plug-ins were taught may be something else than the point.
         let led = |lately| {
             strength(&Input {
                 lately: Some(lately),
@@ -703,10 +704,10 @@ mod tests {
         let minus = '\u{2212}';
         assert_eq!(
             led(-29.4),
-            format!("LUFS, o 6.4 dB slabšie, než na čo sú efekty vyladené ({minus}23.0).")
+            format!("LUFS, o 6.4 dB slabšie než nastavený bod ({minus}23.0).")
         );
-        assert!(led(-19.0).contains("o 4.0 dB silnejšie"));
-        assert!(led(-23.5).contains("na vyladenom bode"));
+        assert!(led(-19.0).contains("o 4.0 dB silnejšie než"));
+        assert_eq!(led(-23.5), format!("LUFS, na nastavenom bode ({minus}23.0)."));
     }
 
     #[test]

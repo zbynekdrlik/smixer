@@ -403,7 +403,7 @@ mod tests {
         let said = of(speech, Some(9)).unwrap();
         assert!(said.starts_with("Reč ") && said.contains("tichá"), "{said}");
         assert!(
-            said.ends_with("pridaj asi 9 dB tomu, kto hovorí."),
+            said.ends_with("pridaj asi 9 dB celej skupine mikrofónov, nie jednému z nich."),
             "{said}"
         );
         let said = of(music, Some(-5)).unwrap();

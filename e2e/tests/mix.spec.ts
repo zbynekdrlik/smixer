@@ -165,16 +165,17 @@ test('where the hall sets the strength, nothing takes it back and nobody is aske
   await expect(input).toHaveText('INPUTHALL');
   await input.click();
   await expect(why).toBeVisible();
+  await expect(page.getByText('vráti sa na svoj bod')).toHaveCount(0);
   await expect(page.getByRole('button', { name: /^AUTO:/ })).toHaveCount(0);
   const strength = page.getByTestId('strength');
   await page.getByRole('button', { name: 'THIS IS THE POINT' }).click();
-  await expect(strength).toContainText('na vyladenom bode');
+  await expect(strength).toContainText('na nastavenom bode');
   // By hand its gain can be set all the same.
   const gain = page.getByLabel('Input gain');
   await gain.focus();
   for (let nth = 0; nth < 60; nth++) await gain.press('ArrowUp');
   await expect(gain).toHaveAttribute('aria-valuetext', '6.0 dB');
-  await expect(strength).toContainText('silnejšie, než na čo sú efekty vyladené');
+  await expect(strength).toContainText('silnejšie než nastavený bod');
   await expect(page.getByRole('button', { name: /^Set the input of/ })).toHaveCount(0);
   await page.waitForTimeout(1_600);
   await page.getByRole('button', { name: 'BACK TO MIX' }).click();
@@ -185,6 +186,7 @@ test('where the hall sets the strength, nothing takes it back and nobody is aske
   await page.getByRole('button', { name: 'Input of HAND 1' }).click();
   await expect(strength).toBeVisible();
   await expect(why).toHaveCount(0);
+  await expect(page.getByText('vráti sa na svoj bod')).toBeVisible();
 });
 
 test('the stream is held to speech or to music @phone', async ({ page }) => {
@@ -240,7 +242,7 @@ test('a stream far from its aim is told, and the aim goes with the hall @phone',
   await expect(aim('SPEECH')).toHaveAttribute('aria-pressed', 'true');
   hall = { kind: 'speech', off_db: 9 };
   await page.reload();
-  await expect(far).toHaveText('Reč je v streame už dlhšie príliš tichá: pridaj asi 9 dB tomu, kto hovorí.');
+  await expect(far).toHaveText('Reč je v streame už dlhšie príliš tichá: pridaj asi 9 dB celej skupine mikrofónov, nie jednému z nich.');
   await expect(aim('SPEECH')).toHaveAttribute('aria-pressed', 'true');
   expect(await wide(page)).toBeLessThanOrEqual(0);
 });
