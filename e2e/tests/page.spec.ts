@@ -286,12 +286,20 @@ test('a move is taken back as a whole, also when its end has not arrived yet', a
   await expect(mute).toHaveAttribute('aria-pressed', 'true');
   await mute.click();
   await expect(mute).toHaveAttribute('aria-pressed', 'false');
+  // The first is seen for the time of one answer, too short to be looked for.
+  const seen = await mute.evaluateHandle((button) => {
+    const pressed = () => button.getAttribute('aria-pressed');
+    const seen = [pressed()];
+    new MutationObserver(() => {
+      if (pressed() !== seen.at(-1)) seen.push(pressed());
+    }).observe(button, { attributeFilter: ['aria-pressed'] });
+    return seen;
+  });
   await undo.click();
   await undo.click();
   // Both are asked for: there is no third one, also before the answers are here.
   expect(await undo.isDisabled()).toBe(true);
-  await expect(mute).toHaveAttribute('aria-pressed', 'true');
-  await expect(mute).toHaveAttribute('aria-pressed', 'false');
+  await expect.poll(() => seen.jsonValue()).toEqual(['false', 'true', 'false']);
   await expect(undo).toBeDisabled();
   await expect(page.getByRole('alert')).toBeHidden();
 });
