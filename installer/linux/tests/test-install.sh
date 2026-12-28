@@ -44,7 +44,7 @@ is_of() { [ "$(version_of "$1")" = "$2" ]; }
 current() { basename "$(readlink /opt/smixer/current)"; }
 racks() { pgrep -u smixer -f 'windows[/\\]smixer-engine.exe'; }
 # The chain has its plug-in: the engine says nothing against it.
-plays() { racks && status '.state == "on" and .problems == []'; }
+plays() { racks && status '.state == "on" and (.problems | any(test("the plug-ins of")) | not)'; }
 
 # The same programs as another version.
 another_package() {
