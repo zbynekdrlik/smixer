@@ -204,7 +204,7 @@ pub fn far_off(server: &ServerView, hold: Option<Hold>) -> Option<String> {
 /// Whether a word of the name wants smaller letters to fit on a narrow strip.
 #[must_use]
 pub fn is_long(name: &str) -> bool {
-    name.split(' ').any(|word| word.chars().count() > 8)
+    name.split(' ').any(|word| word.chars().count() > 7)
 }
 
 /// Whether nobody hears a strip, because it or its submaster is muted.
@@ -555,11 +555,11 @@ mod tests {
         for (name, is) in [
             ("BAND", false),
             ("ALL HAND MICS", false),
-            ("NEARLY12", false),
+            ("NEARLY7", false),
         ] {
             assert_eq!(is_long(name), is, "{name}");
         }
-        assert!(is_long("MODERATOR"));
+        assert!(is_long("AMBIENCE") && is_long("MODERATOR"));
         assert!(is_long("ALL MODERATOR"));
     }
 
