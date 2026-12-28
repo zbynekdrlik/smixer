@@ -71,6 +71,7 @@ pub(crate) fn start_with<P: Process + 'static>(
         Place::Address(ip) => (dlink::Place::Ip(*ip), dlink::Clock::Linked),
     };
     let known = arrivals.clone();
+    let slot = section.slot;
     let kept = Kept::spawn(place, move |place| {
         let media = Arc::new(OnceLock::new());
         let shell = Shell {
@@ -81,7 +82,7 @@ pub(crate) fn start_with<P: Process + 'static>(
             arrivals: known.clone(),
             holes: vec![0; map.rx.len()],
         };
-        let config = with_free_ports(config.clone(), place);
+        let config = with_free_ports(config.clone(), place, slot);
         let link = Link::start_on(&config, place, map.clone(), shell, clock)?;
         // Set once, just here.
         let _ = media.set(Arc::clone(link.media()));
@@ -95,19 +96,40 @@ pub(crate) fn start_with<P: Process + 'static>(
     })
 }
 
-/// `config` with the first control ports free on the device's address: other
-/// Dante devices run on the same computer (dstack's slots).
-fn with_free_ports(config: dlink::Config, place: &dlink::Place) -> dlink::Config {
-    let address = match place {
-        dlink::Place::Ip(_) => Some(place.clone()),
+/// `config` with control ports that are free on the device's address, where
+/// other Dante devices run too (dstack's slots): those of its own `slot`, or
+/// the first free ones. A program whose ports are fixed finds them taken by
+/// whoever took the first free ones before it, so each has its own (#7).
+fn with_free_ports(
+    config: dlink::Config,
+    place: &dlink::Place,
+    slot: Option<u16>,
+) -> dlink::Config {
+    let ip = match place {
+        dlink::Place::Ip(ip) => Some(*ip),
         dlink::Place::Iface(_) => dstack::host::interfaces()
             .ok()
             .and_then(|all| dstack::daemon::find_interface(place, &all).ok().flatten())
-            .map(|found| dlink::Place::Ip(found.ip)),
+            .map(|found| found.ip),
     };
     // Without an address the start fails and says why.
-    match address.map(|address| slots::pick(&address, None, None)) {
-        Some((Some(ports), Some(id))) => config.ports(ports).process_id(id),
+    let Some(ip) = ip else {
+        return config;
+    };
+    if let Some(own) = slot {
+        let (ports, id) = slots::slot(own);
+        if slots::binds(ip, &ports) {
+            return config.ports(ports).process_id(id);
+        }
+        // Sound on other ports is better than none: receivers find a device
+        // by its name.
+        tracing::warn!(
+            slot = own,
+            "another program has the device's own control ports"
+        );
+    }
+    match slots::pick(&dlink::Place::Ip(ip), None, None) {
+        (Some(ports), Some(id)) => config.ports(ports).process_id(id),
         _ => config,
     }
 }

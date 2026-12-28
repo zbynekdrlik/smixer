@@ -254,7 +254,10 @@ fn in_slot_13(name: &str, folder: &Path) -> Device {
 fn a_device_has_the_ports_of_its_slot_and_runs_on_others_when_they_are_taken() {
     let folder = tempfile::tempdir().unwrap();
     let ports = slots::slot(13).0;
-    assert!(slots::binds(Ipv4Addr::LOCALHOST, &ports), "a test needs them");
+    assert!(
+        slots::binds(Ipv4Addr::LOCALHOST, &ports),
+        "a test needs them"
+    );
     let first = in_slot_13("unit-a", folder.path());
     assert!(!slots::binds(Ipv4Addr::LOCALHOST, &ports));
     let second = in_slot_13("unit-b", folder.path());
@@ -310,7 +313,7 @@ fn the_sound_thread_of_a_recorder_allocates_nothing() {
         rx: vec![0, 1],
         tx: vec![0],
     };
-    let config = with_free_ports(section.config(), &place);
+    let config = with_free_ports(section.config(), &place, None);
     let link = Link::start_on(&config, &place, map, counted, dlink::Clock::System).unwrap();
     assert!(media.set(Arc::clone(link.media())).is_ok());
     let started = Instant::now();

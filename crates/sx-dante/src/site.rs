@@ -6,6 +6,7 @@ use std::fmt;
 use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 
+use dlink::slots::SLOTS;
 use serde::{Deserialize, Serialize};
 
 /// The rate of the site's Dante network, Hz, unless the section says another.
@@ -18,6 +19,8 @@ pub const RATE: u32 = 96_000;
 /// name = "mixer-a"               # the device's name on the network
 /// interface = "eth1"             # or: address = "192.0.2.10"
 /// state = "mixer-a-state.toml"   # what Dante Controller sets; beside the site file
+/// # slot = 3                     # its own control ports beside other Dante devices of
+///                                # this computer: ARC 4440 + 3, CMC 8800 + 3 (dstack's slots)
 /// # rate = 96000
 /// # network_latency_ns = 1000000 # the latency terms, dlink's defaults unless set
 /// # receive_buffer_ns = 8000000
@@ -34,6 +37,9 @@ pub const RATE: u32 = 96_000;
 pub struct Section {
     pub name: String,
     pub place: Place,
+    /// The slot whose control ports it takes when they are free, before any
+    /// others (`dlink::slots`).
+    pub slot: Option<u16>,
     /// Where the device keeps what Dante Controller sets on it.
     pub state: PathBuf,
     pub rate: u32,
@@ -138,6 +144,7 @@ struct Written {
     name: String,
     interface: Option<String>,
     address: Option<Ipv4Addr>,
+    slot: Option<u16>,
     state: PathBuf,
     rate: Option<u32>,
     network_latency_ns: Option<u64>,
@@ -186,6 +193,9 @@ impl Section {
                 None
             }
         };
+        if let Some(slot) = written.slot.filter(|slot| *slot >= SLOTS) {
+            problems.push(format!("slot {slot}: there are 0 to {}", SLOTS - 1));
+        }
         if written.receive.is_empty() && written.transmit.is_empty() {
             problems.push("no channel: neither `receive` nor `transmit`".to_string());
         }
@@ -206,6 +216,7 @@ impl Section {
             name: written.name,
             // The stand-in is never used: without a place there is a problem.
             place: place.unwrap_or(Place::Address(Ipv4Addr::UNSPECIFIED)),
+            slot: written.slot,
             state: folder.join(written.state),
             rate: written.rate.unwrap_or(RATE),
             receive,
@@ -268,6 +279,7 @@ name = "mixer-a"
 interface = "eth1"
 state = "mixer-a-state.toml"
 receive_buffer_ns = 9000000
+slot = 14
 
 [[dante.receive]]
 label = "Speech 1"
@@ -295,6 +307,7 @@ label = "Mix L"
             Section {
                 name: "mixer-a".into(),
                 place: Place::Interface("eth1".into()),
+                slot: Some(14),
                 state: Path::new("/site").join("mixer-a-state.toml"),
                 rate: 96_000,
                 receive: vec![
@@ -363,6 +376,7 @@ label = "Mix L"
 name = "not a device name!"
 state = "s.toml"
 receive_buffer_ns = 1000
+slot = 15
 
 [[dante.receive]]
 label = "Speech 1"
@@ -378,6 +392,7 @@ label = "speech 1"
             "RX channel 2: the same name as channel 1",
             "device name",
             "receive_buffer_ns",
+            "slot 15: there are 0 to 14",
         ] {
             assert!(told.contains(part), "{part:?} is not in {told}");
         }
