@@ -50,13 +50,12 @@ fn a_file_that_is_no_plug_in_gets_another_reason_than_a_missing_one() {
 }
 
 #[test]
-fn settings_that_are_cut_off_are_refused_before_anything_is_loaded() {
+fn settings_that_are_missing_are_named_before_anything_is_loaded() {
     let folder = tempfile::tempdir().expect("a folder");
-    let state = folder.path().join("cut.bin");
-    std::fs::write(&state, b"VstW\0\0\0\x08\0\0\0\x01\0\0\0\0CcnK\0\0\0\x09abc").expect("written");
+    let state = folder.path().join("gone.bin");
     let said = failure(&["load", &format!("some.vst3={}", text(&state))]);
-    assert!(said.contains("cut.bin"), "{said}");
-    assert!(said.contains("27 bytes long, its header says 33"), "{said}");
+    assert!(said.contains("gone.bin"), "{said}");
+    assert!(!said.contains("some.vst3"), "{said}");
 }
 
 #[test]
