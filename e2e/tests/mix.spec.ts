@@ -244,7 +244,16 @@ test('a stream far from its aim is told, and the aim goes with the hall @phone',
   await page.reload();
   await expect(far).toHaveText('Reč je v streame už dlhšie príliš tichá: pridaj asi 9 dB celej skupine mikrofónov, nie jednému z nich.');
   await expect(aim('SPEECH')).toHaveAttribute('aria-pressed', 'true');
+  // The fader that it asks for is there, also in a group whose own is out of
+  // the way otherwise.
+  const all = strip(page, 'ALL ALREADY MASTERED');
+  await expect(all).toBeVisible();
   expect(await wide(page)).toBeLessThanOrEqual(0);
+  hall = { kind: 'speech', off_db: null };
+  await page.reload();
+  await expect(aim('SPEECH')).toHaveAttribute('aria-pressed', 'true');
+  await expect(far).toBeHidden();
+  await expect(all).toBeHidden();
 });
 
 /// The mixer changes, as when somebody works on another page of it.

@@ -234,10 +234,15 @@ fn against_the_point(input: &Input) -> String {
     };
     let point = number(point);
     match input.off() {
-        None => format!(
-            "LUFS, vyladené na {point}. Teraz tu nie je nič silnejšie než {}.",
-            number(POINT_LUFS.0)
-        ),
+        None => {
+            let tuned = if input.led_by_hall {
+                "nastavený bod"
+            } else {
+                "vyladené na"
+            };
+            let least = number(POINT_LUFS.0);
+            format!("LUFS, {tuned} {point}. Teraz tu nie je nič silnejšie než {least}.")
+        }
         // What its plug-ins learned from may have been another strength.
         Some(off) if input.led_by_hall && off.abs() > FINE => {
             let how = weaker(off);
@@ -503,7 +508,7 @@ pub fn learned(
 pub fn lesson(lesson: &LessonStatus) -> String {
     match lesson.state {
         LessonState::Loads => "Pripravuje sa vedľa zvuku…".into(),
-        LessonState::Waits => "Čaká na zvuk a na jeho správnu silu…".into(),
+        LessonState::Waits => "Čaká na zvuk, a kde treba, aj na jeho správnu silu…".into(),
         LessonState::Learns => "Učí sa, počúva zvuk…".into(),
         LessonState::Learned => {
             let from = lesson
@@ -695,9 +700,9 @@ mod tests {
 
     #[test]
     fn what_the_hall_leads_is_told_without_a_must() {
-        let led = |lately| {
+        let led = |lately: Option<f64>| {
             strength(&Input {
-                lately: Some(lately),
+                lately,
                 point: Some(-23.0),
                 led_by_hall: true,
                 ..Input::default()
@@ -705,14 +710,17 @@ mod tests {
         };
         let minus = '\u{2212}';
         assert_eq!(
-            led(-29.4),
+            led(Some(-29.4)),
             format!("LUFS, o 6.4 dB slabšie než nastavený bod ({minus}23.0).")
         );
-        assert!(led(-19.0).contains("o 4.0 dB silnejšie než"));
+        assert!(led(Some(-19.0)).contains("o 4.0 dB silnejšie než"));
         assert_eq!(
-            led(-23.5),
+            led(Some(-23.5)),
             format!("LUFS, na nastavenom bode ({minus}23.0).")
         );
+        // Whoever is not heard now is not held against it either.
+        let silent = led(None);
+        assert!(silent.starts_with(&format!("LUFS, nastavený bod {minus}23.0. Teraz")));
     }
 
     #[test]

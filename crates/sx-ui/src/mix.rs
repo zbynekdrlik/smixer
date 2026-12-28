@@ -45,7 +45,7 @@ pub fn Mix() -> impl IntoView {
         let mut all: Vec<AnyView> = link.desk.with_untracked(|desk| {
             bays.with(|bays| {
                 let bays = bays.iter();
-                bays.map(|bay| view_bay(desk, bay, groups, chosen).into_any())
+                bays.map(|bay| view_bay(desk, bay, groups, far, chosen).into_any())
                     .collect()
             })
         });
@@ -70,6 +70,7 @@ fn view_bay(
     desk: &Desk,
     bay: &Bay,
     groups: Memo<Vec<Group>>,
+    far: Memo<Option<String>>,
     chosen: RwSignal<Option<Strip>>,
 ) -> impl IntoView + use<> {
     let link = expect_context::<Link>();
@@ -81,11 +82,14 @@ fn view_bay(
         .map(|strip| folded(link, &strip.of, is_away))
         .collect();
     // The fader of the whole group is there when it keeps something back: who
-    // looks for a sound that is missing finds it beside it.
+    // looks for a sound that is missing finds it beside it. And when the stream
+    // is far off, which asks for it.
     let whole = bay.whole.clone();
-    let plain = whole
-        .as_ref()
-        .map(|whole| crate::mix::folded(link, &whole.of, is_plain));
+    let plain = whole.as_ref().map(|whole| {
+        crate::mix::folded(link, &whole.of, move |state, of| {
+            far.with(Option::is_none) && is_plain(state, of)
+        })
+    });
     let whole = whole
         .zip(plain)
         .map(|(whole, plain)| view_strip(desk, &whole, plain.into(), chosen));
@@ -134,7 +138,11 @@ fn view_bay(
 
 /// Whether a strip is out of the way because it `is_away`. One that has only just
 /// become so stays a while: it may still be under a finger.
-fn folded(link: Link, of: &Of, is_away: fn(&State, &Of) -> bool) -> RwSignal<bool> {
+fn folded(
+    link: Link,
+    of: &Of,
+    is_away: impl Fn(&State, &Of) -> bool + Send + Sync + 'static,
+) -> RwSignal<bool> {
     let of = of.clone();
     let away = Memo::new(move |_| link.state.with(|state| is_away(state, &of)));
     let folded = RwSignal::new(away.get_untracked());
