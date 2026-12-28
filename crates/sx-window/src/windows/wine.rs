@@ -5,7 +5,7 @@ use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::S_OK;
-use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIFactory1};
+use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIFactory1, IDXGIOutput_Vtbl};
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows::Win32::System::Memory::{PAGE_PROTECTION_FLAGS, PAGE_READWRITE, VirtualProtect};
 use windows::core::{HRESULT, Interface, s, w};
@@ -35,7 +35,8 @@ pub fn mend() -> Result<(), WindowError> {
         let factory: IDXGIFactory1 = CreateDXGIFactory1().map_err(refused)?;
         let adapter = factory.EnumAdapters(0).map_err(refused)?;
         let display = adapter.EnumOutputs(0).map_err(refused)?;
-        let table = std::ptr::from_ref(display.vtable()).cast_mut();
+        // The first thing in it is the place of its table.
+        let table = *display.as_raw().cast::<*mut IDXGIOutput_Vtbl>();
         let place = &raw mut (*table).WaitForVBlank;
         let mut before = PAGE_PROTECTION_FLAGS::default();
         let size = size_of_val(&(*table).WaitForVBlank);
