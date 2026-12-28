@@ -227,8 +227,8 @@ Three services run then as the user `smixer`: `smixer-engine`, `smixer-server`, 
 `smixer-display`, a display of X in memory for the plug-ins' windows. It is smixer's
 alone: whoever works a window in the page moves its pointer. Without a display the
 plug-ins play all the same, but their windows cannot be opened. What ends is started
-again. The disk C: of the plug-ins is `/var/lib/smixer/wine/drive_c`. Newer releases
-come at night, with the rule of Windows: the engine that runs is left alone, a version
+again. The disk C: of the plug-ins is `/var/lib/smixer/wine/drive_c`, and the site
+file names each by its place below it. Newer releases come at night, with the rule of Windows: the engine that runs is left alone, a version
 that does not answer is taken back, and `/var/lib/smixer/update.off` stops them.
 A file of a plug-in that runs there is never written over, as Windows would forbid:
 the new one is written beside it and takes its name.
