@@ -223,9 +223,6 @@ impl Ride {
         let Some(kind) = heard.kind else {
             return self.lacks_db;
         };
-        if self.kind.is_some_and(|last| last != kind) {
-            self.louds.clear();
-        }
         self.louds.truncate(LATELY - 1);
         self.louds.push_front(10_f64.powf(heard.loud / 10.0));
         let lately = self.louds.iter().sum::<f64>() / self.louds.len() as f64;
