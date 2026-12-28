@@ -146,7 +146,8 @@ pub const AIM: &str = "Cieľ hlasitosti streamu: pri reči \u{2212}19, pri hudbe
 #[must_use]
 pub fn far_off(kind: HallKind, off_db: i32) -> String {
     let (what, who) = match kind {
-        HallKind::Speech => ("Reč", "tomu, kto hovorí"),
+        // One of them alone is its engineer's in the hall.
+        HallKind::Speech => ("Reč", "celej skupine mikrofónov, nie jednému z nich"),
         HallKind::Music => ("Hudba", "kapele"),
     };
     let db = off_db.abs();
@@ -237,11 +238,13 @@ fn against_the_point(input: &Input) -> String {
             "LUFS, vyladené na {point}. Teraz tu nie je nič silnejšie než {}.",
             number(POINT_LUFS.0)
         ),
+        // What its plug-ins learned from may have been another strength.
         Some(off) if input.led_by_hall && off.abs() > FINE => {
             let how = weaker(off);
             let by = number(off.abs());
-            format!("LUFS, o {by} dB {how}, než na čo sú efekty vyladené ({point}).")
+            format!("LUFS, o {by} dB {how} než nastavený bod ({point}).")
         }
+        Some(_) if input.led_by_hall => format!("LUFS, na nastavenom bode ({point})."),
         Some(_) if !input.is_off() => {
             let held = input.auto.map_or("", |_| " AUTO ho tu drží.");
             format!("LUFS, na vyladenom bode {point}. Efekty dostávajú, čo majú.{held}")
@@ -402,11 +405,11 @@ pub fn kind(kind: Kind) -> &'static str {
 /// What LEARN ALL does.
 pub const LEARN_ALL: &str = "Pluginy tejto skupiny sa naučia zo zvuku, ktorý práve ide. Učia sa \
      vedľa streamu a výsledok si najprv vypočuješ. V streame počuť len to, že vstupy, ktoré sú \
-     mimo svojho bodu, naň najprv dorovná.";
+     mimo svojho bodu, naň najprv dorovná. Tie, ktorým silu nastavuje sála, nechá tak.";
 /// What LEARN does.
 pub const LEARN: &str = "Naučí sa zo zvuku, ktorý práve ide. Učí sa vedľa streamu a výsledok si \
      najprv vypočuješ. V streame počuť len to, že vstup, ktorý je mimo svojho bodu, naň najprv \
-     dorovná.";
+     dorovná. Ak mu silu nastavuje sála, nechá ho tak.";
 /// What CANCEL does with those who learn.
 pub const CANCEL: &str = "Učenie skončí bez výsledku a vstupy sa vrátia na silu, akú mali predtým.";
 /// What becomes of what they learned when nobody takes it.
@@ -533,7 +536,7 @@ pub fn lessons(all: &[LessonStatus], loses: bool) -> String {
         };
         return format!(
             "Pluginy sa učia zo zvuku, ktorý práve ide. V streame sa mení len sila vstupov, ktoré \
-             boli mimo svojho bodu.{more}"
+             boli mimo svojho bodu a nenastavuje ju sála.{more}"
         );
     }
     match (count(LessonState::Learned), count(LessonState::Failed)) {
@@ -692,7 +695,6 @@ mod tests {
 
     #[test]
     fn what_the_hall_leads_is_told_without_a_must() {
-        // What its plug-ins were taught may be something else than the point.
         let led = |lately| {
             strength(&Input {
                 lately: Some(lately),
@@ -707,7 +709,10 @@ mod tests {
             format!("LUFS, o 6.4 dB slabšie než nastavený bod ({minus}23.0).")
         );
         assert!(led(-19.0).contains("o 4.0 dB silnejšie než"));
-        assert_eq!(led(-23.5), format!("LUFS, na nastavenom bode ({minus}23.0)."));
+        assert_eq!(
+            led(-23.5),
+            format!("LUFS, na nastavenom bode ({minus}23.0).")
+        );
     }
 
     #[test]

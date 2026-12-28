@@ -903,7 +903,10 @@ fn view_why(desk: &Desk, one: &One, step: &Step) -> impl IntoView + use<> {
     let mut said: Vec<String> = Vec::new();
     match step {
         Step::Input => {
-            said.extend(words::INPUT.map(Into::into));
+            // What to do about it is nobody's here where the hall leads it.
+            let [why, how] = words::INPUT;
+            said.push(why.into());
+            said.extend((!one.strip.led_by_hall).then(|| how.into()));
             said.extend(about(&one.group.about));
         }
         Step::Sync => said.extend(words::SYNC.map(Into::into)),

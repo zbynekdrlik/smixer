@@ -122,7 +122,7 @@ A strip with `led_by_hall = true` in the site file has no AUTO. Its sound comes 
 the fader of whoever mixes in the hall, and how strong it is belongs to the event: held
 on a point, it would lose just that. The page says HALL at its input and why, and asks
 nobody to bring it to its point; its gain can still be set by hand. A lesson takes it as
-it comes, and what the plug-ins heard becomes their point. An engine older than 0.25 does
+it comes. A submaster with such a strip in it is treated the same. An engine older than 0.25 does
 not start with that line: install first, and take the line out before going back.
 
 How late a source arrives is set at its SYNC, and measured there too: a press on
@@ -158,7 +158,8 @@ chain share that number, their window and their switch.
 
 LEARN has a plug-in learn from the sound that comes, if it has a switch for that.
 It happens in a second one beside the first, once the sound is at its point. An
-input that is off its point is brought there first, which the stream hears;
+input that is off its point is brought there first, which the stream hears (not one
+that is `led_by_hall`);
 nothing else changes in it. What was learned takes the place of the saved tuning,
 to be heard with COMPARE and taken over or left; the loudness it learned from
 becomes the point of its strip or group where there was none. When it is left, or
