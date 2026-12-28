@@ -34,6 +34,9 @@ const LONGEST: usize = 65_536;
 const PATH: &str = "/api/happening";
 /// Somebody who is the only one to be heard for so many seconds has the word.
 const TURN: u32 = 3;
+/// Whoever had it no more seconds ago has it still: a sermon with an interpreter,
+/// a host and a guest.
+const STILL: u32 = 60;
 
 /// Where the hub of the hall is, and what a rider would be set to that hears it.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -144,31 +147,35 @@ impl Hall {
 /// Whose turn it is to speak.
 #[derive(Debug, Default)]
 pub struct Turn {
-    /// The microphone, as the hub names it.
-    has: Option<HappeningSource>,
+    /// The microphones that had the word, as the hub names them, and for how many
+    /// seconds each was not the only one to be heard since.
+    had: Vec<(HappeningSource, u32)>,
     /// Another one that is heard now, and for how many seconds.
     next: Option<HappeningSource>,
     lasts: u32,
 }
 
 impl Turn {
-    /// Once a second, with the only microphone that is heard. Whether it is
-    /// another one's turn from now on. A word from elsewhere in between, and a
-    /// second in which none is heard or several are, change nothing.
+    /// Once a second, with the only microphone that is heard. Whether somebody
+    /// else has the word from now on, who did not have it lately. A word from
+    /// elsewhere in between, and a second in which none is heard or several are,
+    /// change nothing.
     pub fn second(&mut self, heard: Option<&HappeningSource>) -> bool {
+        for (_, since) in &mut self.had {
+            *since = since.saturating_add(1);
+        }
         let Some(heard) = heard else {
             return false;
         };
-        let is = |one: &Option<HappeningSource>| {
-            let is_it =
-                |it: &HappeningSource| (&it.instance, &it.label) == (&heard.instance, &heard.label);
-            one.as_ref().is_some_and(is_it)
-        };
-        if is(&self.has) {
+        let is =
+            |one: &HappeningSource| (&one.instance, &one.label) == (&heard.instance, &heard.label);
+        let mut lately = self.had.iter_mut().filter(|(_, since)| *since <= STILL);
+        if let Some((_, since)) = lately.find(|(one, _)| is(one)) {
+            *since = 0;
             self.next = None;
             return false;
         }
-        if !is(&self.next) {
+        if !self.next.as_ref().is_some_and(is) {
             self.next = Some(heard.clone());
             self.lasts = 0;
         }
@@ -176,8 +183,12 @@ impl Turn {
         if self.lasts < TURN {
             return false;
         }
+        self.next = None;
         // The first one takes it from nobody.
-        std::mem::replace(&mut self.has, self.next.take()).is_some()
+        let is_another = !self.had.is_empty();
+        self.had.retain(|(one, _)| !is(one));
+        self.had.push((heard.clone(), 0));
+        is_another
     }
 }
 
@@ -532,10 +543,17 @@ mod tests {
             ("AAABBCBB", "........"),
             // Gaps between the words do not count.
             ("AAA-B-B--B-B", ".........!.."),
-            ("AAABBBAAA", ".....!..!"),
             ("AAABBBCCC", ".....!..!"),
+            // Whoever had it lately has it still.
+            ("AAABBBAAABBBCCCABC", ".....!........!..."),
         ] {
             assert_eq!(turns(heard), is, "{heard}");
+        }
+        for (between, is) in [(STILL, "..."), (STILL + 1, "..!")] {
+            let heard = format!("AAA{}AAA", "B".repeat(between as usize - 1));
+            assert_eq!(turns(&heard)[heard.len() - 3..], *is, "{between}");
+            let heard = format!("AAA{}AAA", "-".repeat(between as usize - 1));
+            assert_eq!(turns(&heard)[heard.len() - 3..], *is, "{between}");
         }
         // Two mixers may have one of the same name.
         let mut turn = Turn::default();

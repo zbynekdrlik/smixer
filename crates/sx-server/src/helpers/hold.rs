@@ -134,15 +134,16 @@ impl Hold {
     /// Once a second. Gives what the group should get, in dB.
     pub fn second(&mut self, voice: Voice, is_held: bool) -> f64 {
         let [_, second, third, last] = self.leads_db;
-        let speaks = matches!(voice, Voice::Speaks(_));
-        if is_held && !self.was_held || speaks && self.nobody >= REST {
+        let is_heard = !matches!(voice, Voice::Nobody);
+        if is_held && !self.was_held || is_heard && self.nobody >= REST {
             self.begin();
         }
         self.was_held = is_held;
-        self.nobody = match voice {
-            Voice::Nobody => self.nobody.saturating_add(1),
-            // Without the hub it may be somebody who speaks.
-            Voice::Speaks(_) | Voice::Unknown(_) => 0,
+        // Without the hub it may be somebody who speaks.
+        self.nobody = if is_heard {
+            0
+        } else {
+            self.nobody.saturating_add(1)
         };
         let lead = if is_held && self.nobody < REST {
             self.follow(voice, last)

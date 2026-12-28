@@ -298,15 +298,17 @@ with astack's rider, and has the engine make all of it louder or softer, by at m
 - It goes slowly: 1 dB a second in the first 15 seconds of a speaker, then 0.2 up
   and 0.3 down. What the hall's engineer does within a phrase is heard as it is,
   and half of what lasts for some minutes too (`mood` under `[hall.rider]`).
-- Another speaker is led to -19 at once, by 1 dB a second: after 5 seconds without
-  a word, when another microphone is the only one that is heard for 3 seconds, and
+- Another speaker is led to -19 at once, by 1 dB a second: after a pause of 7
+  seconds, when another microphone is the only one that is heard for 3 seconds, and
   when somebody is 6 dB louder for some seconds than the last minutes were. A
   microphone that is handed on faster than that to somebody much softer looks like
-  the same one in a prayer: that takes minutes. All of them share one gain: of two
-  who speak in turn, each for a few seconds, the softer one stays under -19 and the
-  louder one over it.
+  the same one in a prayer: that takes minutes.
+- All of them share one gain. Of two who speak in turn, a sermon with an
+  interpreter, the softer one stays under -19 and the louder one over it: a
+  microphone that was heard within the last minute is no other speaker, or the gain
+  would swing from one to the other, always a turn too late.
 - Long applause or laughter that is louder than speech in an open microphone of the
-  group takes something away, too; it is back within 40 seconds.
+  group takes something away, too; it is back within a minute.
 - It goes by the submaster behind its devices and before its fader. So a band under
   somebody who speaks does not count, and the fader of the submaster stays the
   operator's. What somebody does at the fader of one microphone it makes up for
