@@ -1,6 +1,6 @@
 # smixer
 
-The stream mixer that takes the place of Ableton Live on the MBC computer. Assignment and state: #1. Design: `docs/superpowers/specs/2026-12-24-smixer-design.md` (approved 24.12.2026).
+The stream mixer on the MBC computer, in the place of Ableton Live. Assignment and state: #1. Design, what is still to go and the form of every helper: `docs/design.md`.
 
 - The first version runs on Windows with the plug-ins in use today. Linux and other plug-ins come after the change-over, one dependency at a time (owner, 24.12.2026).
 - Public repository: no names of tracks or people from the set, no addresses, no `.als` files or plug-in settings. Site data lives in `~/.config/smixer/site/` on the dev box.

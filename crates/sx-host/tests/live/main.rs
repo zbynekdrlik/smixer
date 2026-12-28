@@ -136,7 +136,7 @@ fn plugins(home: &Home, folder: &Path, settings: &[Settings]) -> Vec<Plugin> {
         .iter()
         .map(|settings| Plugin {
             file: file.clone(),
-            state: Some(SavedState::raw(settings.to_state())),
+            state: Some(SavedState::new(settings.to_state())),
         })
         .collect()
 }

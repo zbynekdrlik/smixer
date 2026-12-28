@@ -79,7 +79,7 @@ fn plugin(argument: &str) -> Result<Plugin, Box<dyn Error>> {
     let state = match state {
         Some(path) => {
             let bytes = std::fs::read(path).map_err(|e| format!("{path}: {e}"))?;
-            Some(SavedState::new(bytes).map_err(|e| format!("{path}: {e}"))?)
+            Some(SavedState::new(bytes))
         }
         None => None,
     };

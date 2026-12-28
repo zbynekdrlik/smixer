@@ -60,7 +60,7 @@ pub fn run(args: &SameArgs) -> Result<(), Box<dyn Error>> {
     let again = states(&mut chain, count)?;
     drop(chain);
     for (plugin, state) in plugins.iter_mut().zip(&first) {
-        plugin.state = Some(SavedState::raw(state.clone()));
+        plugin.state = Some(SavedState::new(state.clone()));
     }
     let mut other = args.chain.start(&plugins)?;
     let anew = states(&mut other, count)?;

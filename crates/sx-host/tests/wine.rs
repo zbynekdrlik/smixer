@@ -29,7 +29,7 @@ fn rack(file: PathBuf, gain: f64) -> (LiveChain, Keeper) {
     };
     let plugin = Plugin {
         file,
-        state: Some(SavedState::raw(settings.to_state())),
+        state: Some(SavedState::new(settings.to_state())),
     };
     let program = windows.join("sx-probe.exe");
     let setting = Setting {
