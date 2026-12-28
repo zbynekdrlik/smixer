@@ -548,6 +548,62 @@ mod tests {
         assert!(asked(&["soft"], 5_000));
     }
 
+    /// Whether it was opened meanwhile nobody knows.
+    #[test]
+    fn after_a_new_connection_a_closed_strip_may_have_been_closed_just_now() {
+        let engine = Engine::new(Vec::new());
+        let desk = Desk {
+            total_ms: 500.0,
+            strips: vec![sx_proto::StripView {
+                id: "voice".into(),
+                submaster: "all".into(),
+                ..Default::default()
+            }],
+            ..Desk::default()
+        };
+        let closed = sx_proto::SubmasterState {
+            fader_db: 0.0,
+            muted: true,
+            point_lufs: None,
+        };
+        let voice = sx_proto::StripState {
+            fader_db: 0.0,
+            pan: 0.0,
+            muted: false,
+            source: String::new(),
+            sources: Default::default(),
+            auto: false,
+            point_lufs: None,
+        };
+        let state = State {
+            strips: [("voice".to_owned(), voice)].into(),
+            submasters: [("all".to_owned(), closed)].into(),
+            ..State::default()
+        };
+        let status = Status {
+            dante: Some(sx_proto::DanteStatus {
+                state: sx_proto::DeviceState::Running,
+                clock: true,
+                ..Default::default()
+            }),
+            ..Status::default()
+        };
+        let connect = || {
+            engine.tell(ToPage::Desk(desk.clone()));
+            engine.tell(ToPage::State(state.clone()));
+            engine.tell(ToPage::Status(status.clone()));
+        };
+        let heard = |at| engine.look(|told| told.heard(at).map(|heard| heard.len()));
+        connect();
+        let gone = Instant::now() + Duration::from_millis(600);
+        assert_eq!(heard(gone), Some(0));
+        engine.tell_engine(None);
+        assert_eq!(heard(gone), None);
+        std::thread::sleep(Duration::from_millis(5));
+        connect();
+        assert_eq!(heard(gone), Some(1));
+    }
+
     #[test]
     fn whoever_loads_plug_ins_is_waited_for_longer() {
         // As long as the engine's own bound for a start, and what follows it.
