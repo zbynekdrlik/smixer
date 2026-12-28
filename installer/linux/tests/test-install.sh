@@ -133,7 +133,7 @@ comes 'the new server has the engine' plays
 rack="$(racks | sort -n | head -1)"
 kill -KILL "$rack"
 comes 'a rack it starts now' plays
-is 'is of its own version' grep -q "^/opt/smixer/app/$version\$" <(readlink "/proc/$(racks | sort -n | head -1)/cwd")
+is 'is of its own version' grep -qF "/opt/smixer/app/$version/windows/" "/proc/$(racks | sort -n | head -1)/maps"
 kill -KILL "$engine"
 comes 'the next engine is of the new version' is_of engine 99.0.0
 comes 'and plays' plays
