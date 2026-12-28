@@ -11,6 +11,7 @@ use wstack_listen::rules::Phase;
 use super::input::{Auto, FINE, Input, number, signed};
 use super::lag::Compared;
 use super::master::{Kind, NEAR};
+use super::mix::Hold;
 use super::window::Over;
 use super::{Way, short};
 
@@ -24,7 +25,7 @@ pub const INPUT: [&str; 2] = [
 pub const AUTO: &str = "Smixer drží vstup na jeho bode sám: pomaly a najviac o 6 dB. Keď zo sály vie, že hovorí len tento mikrofón, dorovná aj 20 dB. V pauzách a pri stlmenom zdroji nerobí nič. Potrebuje určený bod.";
 
 /// Why there is no such thing where the hall sets the strength.
-pub const LED_BY_HALL: &str = "Silu tu nastavuje zvukár v sále svojím fadrom, podľa toho, čo sa deje. Smixer ju preto sám nevyrovnáva.";
+pub const LED_BY_HALL: &str = "Silu tu nastavuje zvukár v sále svojím fadrom, podľa toho, čo sa deje. Smixer mu do nej nezasahuje: HOLD drží len priemer reči, pre všetky mikrofóny naraz.";
 
 /// Why the sounds wait for each other.
 pub const SYNC: [&str; 2] = [
@@ -142,13 +143,22 @@ pub const TARGET: &str = "Pri programe má byť hlasitosť pri cieli, vtedy je �
 pub const AIM: &str = "Cieľ hlasitosti streamu: pri reči \u{2212}19, pri hudbe \u{2212}14 LUFS. Mení len to, čo stránka ukazuje. Keď je počuť, čo sa deje v hale, prepne sa podľa toho sám.";
 
 /// The stream is far from its aim for long: by so many dB it should be louder,
-/// or softer.
+/// or softer; `hold` is what HOLD does with speech.
 #[must_use]
-pub fn far_off(kind: HallKind, off_db: i32) -> String {
-    let (what, who) = match kind {
+pub fn far_off(kind: HallKind, off_db: i32, hold: Option<Hold>) -> String {
+    let (what, who) = match (kind, hold) {
         // One of them alone is its engineer's in the hall.
-        HallKind::Speech => ("Reč", "celej skupine mikrofónov, nie jednému z nich"),
-        HallKind::Music => ("Hudba", "kapele"),
+        (HallKind::Speech, None | Some(Hold::AtEnd)) => {
+            ("Reč", "celej skupine mikrofónov, nie jednému z nich")
+        }
+        (HallKind::Speech, Some(Hold::Off)) => {
+            ("Reč", "celej skupine mikrofónov, alebo zapni HOLD SPEECH")
+        }
+        // HOLD would do it if it came through the group.
+        (HallKind::Speech, Some(Hold::On)) => {
+            ("Reč", "tam, kadiaľ ide: cez hand mikrofóny neprichádza")
+        }
+        (HallKind::Music, _) => ("Hudba", "kapele"),
     };
     let db = off_db.abs();
     if off_db.is_negative() {
@@ -157,6 +167,16 @@ pub fn far_off(kind: HallKind, off_db: i32) -> String {
         format!("{what} je v streame už dlhšie príliš tichá: pridaj asi {db} dB {who}.")
     }
 }
+
+/// The key that keeps speech at its loudness.
+pub const HOLD: &str = "Drží reč v streame pri \u{2212}19 LUFS, nech hovorí ktokoľvek: pomaly \
+    pridáva alebo uberá všetkým hand mikrofónom spolu, ešte pred ich efektmi. Číslo je to, čo \
+    práve pridáva. Kým hrá hudba alebo nikto nehovorí, nemení nič. Stlačenie to vypne a \
+    pridané sa pomaly stratí.";
+/// The same while it is off.
+pub const HOLD_OFF: &str = "Reč teraz nedrží nikto, len ruka na fadri. Stlačenie zapne HOLD: \
+    reč sa pomaly vráti k \u{2212}19 LUFS. Hodinu po poslednom slove sa zapne sám.";
+
 /// What the strength at a strip of the desk says.
 pub const STRENGTH: &str =
     "Sila na vstupe oproti bodu, na ktorý sú vyladené efekty. Keď je mimo, stlačenie ju opraví.";

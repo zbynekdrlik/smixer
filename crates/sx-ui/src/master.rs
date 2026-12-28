@@ -11,7 +11,7 @@ use sx_proto::{
 use crate::app::{Place, Step, View, stream_loud};
 use crate::compare::{at_time, learning, tuning};
 use crate::control::{Headphones, listening};
-use crate::gauge::{Mend, Spring, auto_of, group_input, is_fine, strip_input};
+use crate::gauge::{Lead, Mend, Spring, auto_of, group_input, is_fine, strip_input};
 use crate::link::Link;
 use crate::logic::input::{Input, now as strength_now, number, on_target, signed, told};
 use crate::logic::master::{Card, Kind, Lately, cards, group, groups, height, lesson, progress};
@@ -253,6 +253,7 @@ fn view_all(nth: usize, group: &SubmasterView) -> impl IntoView + use<> {
                 <strong>"SPOLU"</strong>
                 <span class="late-by">"do efektov skupiny"</span>
                 <Strength input=input />
+                <span class="mend"><Lead nth=nth /></span>
             </div>
         }
     })

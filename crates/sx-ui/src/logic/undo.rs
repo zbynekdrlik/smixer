@@ -62,6 +62,10 @@ pub fn back(
             strip: strip.clone(),
             on: state.strips.get(strip)?.auto,
         },
+        Command::Hold { submaster, .. } => Command::Hold {
+            submaster: submaster.clone(),
+            on: !state.submasters.get(submaster)?.by_hand,
+        },
         Command::Late { strip, source, .. } => Command::Late {
             strip: strip.clone(),
             source: source.clone(),
@@ -110,7 +114,9 @@ pub fn is_left(desk: &Desk, state: &State, set: &Command) -> bool {
         (Command::Fader { db, .. }, Some(Command::Fader { db: now, .. })) => {
             (db - now).abs() < SAME_DB
         }
-        (Command::Mute { .. } | Command::Choose { .. }, Some(now)) => *set == now,
+        (Command::Mute { .. } | Command::Choose { .. } | Command::Hold { .. }, Some(now)) => {
+            *set == now
+        }
         _ => true,
     }
 }
@@ -354,6 +360,10 @@ mod tests {
             strip: "voice".into(),
             source: source.into(),
         };
+        let hold = |on| Command::Hold {
+            submaster: "speech".into(),
+            on,
+        };
         let insert = |nth| InsertId {
             at: Place::Submaster("speech".into()),
             nth,
@@ -378,6 +388,7 @@ mod tests {
             (fader(&group, 3.0), fader(&group, -2.0)),
             (point(strip(), Some(-20.0)), point(strip(), None)),
             (point(group.clone(), None), point(group, Some(-19.0))),
+            (hold(false), hold(true)),
             (choose("cable"), choose("radio")),
             (trim("radio", 9.0), trim("radio", -3.0)),
             (trim("cable", 9.0), trim("cable", 1.0)),

@@ -273,6 +273,7 @@ server listens to it:
 hub = "foh:8480"               # its name or address, and the port
 token_file = "hall-token"      # beside this file
 
+speech = "hands"               # the submaster of those who speak: HOLD (below)
 played = ["lyrics"]            # strips the loudspeakers play too, of which the hub says nothing
 
 [[hall.microphone]]            # a microphone of the hall, and where it comes here
@@ -285,13 +286,33 @@ source = "cable"
 With the microphones AUTO knows which one speaks alone (above). It makes no
 difference to those that are `led_by_hall`. No microphone speaks alone while the
 band plays or one of the strips under `played` sounds: every open microphone hears
-the loudspeakers. The log says why there is none. Besides, astack's
-rider is asked once a second where it would bring the stream, and that is only
-written into the log and told in `/api/status`: it moves nothing. When it would add
-or take 4 dB or more for a minute of speech or music, the page says so over the
-faders, with how much (`off_db` in the status). `[hall.rider]` sets where speech and
-music belong for it. The page's aim, SPEECH or MUSIC, goes with the hall too. After five seconds without a word of
-the hub nobody knows what goes on, and nothing is guessed.
+the loudspeakers. The log says why there is none. The page's aim, SPEECH or MUSIC,
+goes with the hall too. After five seconds without a word of the hub nobody knows
+what goes on, and nothing is guessed.
+
+**HOLD** keeps speech where it belongs in the stream, from -20 to -18 LUFS, whoever
+speaks. The server follows it with astack's rider and has the engine make the
+whole submaster under `speech` louder or softer, by at most 12 dB, before its
+devices, so that they get the strength they are tuned for:
+
+- It goes slowly: 1 dB a second in the first 15 seconds of a speaker, then 0.2 up
+  and 0.3 down. What the hall's engineer does within a phrase is heard as it is,
+  and half of what lasts for some minutes too (`mood` under `[hall.rider]`).
+- Only speech that comes through that submaster moves it: the submaster is at most
+  6 LU under the whole stream. In a song, a pause and while nobody knows what goes
+  on it stays. Ten minutes after the last word it goes back to nothing.
+- HOLD SPEECH on the first page tells what it adds, and switches it off. Then it
+  goes back to nothing by 0.3 dB a second. An hour after the last word it is on
+  again by itself, for the next event.
+- No fader moves for it. It is not saved: an engine that starts anew is told it
+  within a second, and a server that starts anew goes on from what the engine does.
+  When the server is gone it stays as it is.
+
+What is missing all the same is told: when the stream should be 4 dB or more
+louder or softer for a minute of speech or music, the page says so over the
+faders, with how much (`off_db` in `/api/status`; `hold_db` is what HOLD adds).
+Without `speech` that is all that is done. `[hall.rider]` sets where speech and
+music belong; whoever writes it writes all of it.
 
 ## In the place of Ableton Live, for fohmixer
 

@@ -103,6 +103,8 @@ struct Hold {
     leads_db: [f64; 4],
     /// For so many seconds nobody spoke through the group, as far as is known.
     nobody: u32,
+    /// Whether it was on.
+    was_held: bool,
 }
 
 impl Hold {
@@ -113,12 +115,26 @@ impl Hold {
             base_db: lead_db,
             leads_db: [lead_db; 4],
             nobody: 0,
+            was_held: true,
         })
+    }
+
+    /// Forgets whom it followed, and goes on from `lead_db`.
+    fn begin(&mut self, lead_db: f64) {
+        // The settings were good enough for the first one.
+        if let Ok(rider) = Rider::new(&self.settings) {
+            self.rider = rider;
+            self.base_db = lead_db;
+        }
     }
 
     /// Once a second. Gives what the group should get, and what it gets.
     fn second(&mut self, speaks: bool, heard: &Heard, is_held: bool) -> (f64, f64) {
         let [_, second, third, last] = self.leads_db;
+        if is_held && !self.was_held {
+            self.begin(last);
+        }
+        self.was_held = is_held;
         let lately = self.leads_db.iter().sum::<f64>() / self.leads_db.len() as f64;
         let kind = speaks.then_some(Kind::Speech);
         // The rider wants to know how loud it is without what it adds itself.
@@ -127,12 +143,8 @@ impl Hold {
             self.nobody = 0;
         } else if heard.is_known {
             self.nobody = self.nobody.saturating_add(1);
-            // The settings were good enough for the first one.
-            if self.nobody == REST
-                && let Ok(rider) = Rider::new(&self.settings)
-            {
-                self.rider = rider;
-                self.base_db = 0.0;
+            if self.nobody == REST {
+                self.begin(0.0);
             }
         }
         let wanted = self.base_db + self.rider.gain_db();
@@ -440,16 +452,24 @@ mod tests {
         near(off[99].gain_db, 6.0);
         assert_eq!(off[99].view.off_db, Some(6));
         stream.by_hand = false;
-        stream.run(3, SPEECH, -26.0);
-        near(stream.lead(), 3.0);
-        stream.run(3, SPEECH, -26.0);
-        near(stream.lead(), 6.0);
-        // While nobody speaks it takes its time.
+        let on = stream.run(30, SPEECH, -26.0);
+        assert!((5.7..6.1).contains(&stream.lead()), "{}", stream.lead());
+        // It begins where it is, with whoever speaks now.
+        assert_eq!(on[0].lead_db, Some(0.0));
+        assert!(on[12].lead_db.unwrap() > 5.0, "{:?}", on[12]);
+        assert!(on[29].view.off_db.is_none());
+        stream.by_hand = true;
+        stream.run(10, SPEECH, -26.0);
+        stream.by_hand = false;
+        let last = stream.lead();
+        let on = stream.run(20, SPEECH, -26.0);
+        assert!(last > 2.0 && on.iter().all(|it| it.lead_db.unwrap() >= last));
+        // And so it stays while nobody speaks.
         stream.by_hand = true;
         stream.run(100, None, -60.0);
         stream.by_hand = false;
-        stream.run(10, None, -60.0);
-        near(stream.lead(), 3.0);
+        stream.run(100, None, -60.0);
+        assert_eq!(stream.lead(), 0.0);
     }
 
     #[test]

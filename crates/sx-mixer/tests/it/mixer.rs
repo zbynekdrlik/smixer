@@ -194,6 +194,79 @@ fn a_voice_is_heard_in_the_stream_when_and_as_loud_as_it_was_set() {
 }
 
 #[test]
+fn the_group_of_those_who_speak_is_led_and_that_can_be_switched_off() {
+    let _one = hold();
+    let folder = tempfile::tempdir().unwrap();
+    let (mixer, stage) = (unique("mixer"), unique("stage"));
+    let site = write_site(folder.path(), &mixer, &stage, "");
+    let stage = Stage::start(folder.path(), &stage, &mixer);
+    let data = folder.path().join("data");
+    let engine = Engine::start(&site, &data);
+    let mut client = Client::listening(engine.address);
+    let ready = |client: &mut Client| {
+        client.status(|status| {
+            let dante = status.dante.as_ref();
+            dante.is_some_and(|d| d.receive[0].receiving)
+        });
+    };
+    ready(&mut client);
+    stage.hum(0.02);
+    client.ask(open(voice())).unwrap();
+    client.ask(open(Fader::Submaster("speech".into()))).unwrap();
+    // How loud the group comes to its devices, once its lead is so much.
+    let input = |client: &mut Client, lead_db: Option<f32>| {
+        let mut steady = 0;
+        client.wait(|message| match message {
+            FromEngine::Values(values) => {
+                let loud = values.submasters[0].input.short_term?;
+                steady = if values.leads_db.first().copied() == lead_db {
+                    steady + 1
+                } else {
+                    0
+                };
+                // Four seconds later nothing of before is in it.
+                (steady > 60).then_some(loud)
+            }
+            _ => None,
+        })
+    };
+    let before = input(&mut client, None);
+    let lead = |client: &mut Client, submaster: &str, db| {
+        let word = ToEngine::Lead {
+            submaster: submaster.into(),
+            db,
+        };
+        write_frame(&mut client.stream, &word).unwrap();
+    };
+    lead(&mut client, "speech", 8.0);
+    // What cannot be does no harm.
+    lead(&mut client, "speech", 12.5);
+    lead(&mut client, "nowhere", 1.0);
+    let led = input(&mut client, Some(8.0));
+    assert!((led - before - 8.0).abs() < 0.3, "{before} {led}");
+    let hold = |on| Command::Hold {
+        submaster: "speech".into(),
+        on,
+    };
+    client.ask(hold(false)).unwrap();
+    engine.stop();
+
+    // A new run knows that it is off, and nothing of what it was.
+    let engine = Engine::start(&site, &data);
+    let mut client = Client::listening(engine.address);
+    client.wait(|message| matches!(message, FromEngine::State(_)).then_some(()));
+    let is_off = |client: &Client| client.state.as_ref().unwrap().submasters["speech"].by_hand;
+    assert!(is_off(&client));
+    ready(&mut client);
+    client.ask(hold(true)).unwrap();
+    assert!(!is_off(&client));
+    let again = input(&mut client, None);
+    assert!((again - before).abs() < 0.3, "{before} {again}");
+    engine.stop();
+    stage.stop();
+}
+
+#[test]
 fn a_changed_microphone_is_brought_back_and_somebody_is_told_to_look_at_it() {
     let _one = hold();
     let folder = tempfile::tempdir().unwrap();

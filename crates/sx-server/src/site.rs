@@ -177,10 +177,12 @@ mod tests {
         assert_eq!(site("").unwrap().hall, None);
         let text = "[hall]\nhub = \"foh:8480\"\ntoken_file = \"token\"\n";
         let hall = site(text).unwrap().hall.unwrap();
-        assert_eq!(hall.hub, "foh:8480");
+        assert_eq!((hall.hub.as_str(), &hall.speech), ("foh:8480", &None));
         // Beside the site file.
         assert!(hall.token_file.is_absolute() && hall.token_file.ends_with("token"));
         assert_eq!(hall.rider.most_db, 20.0);
+        let led = site(&format!("{text}speech = \"hands\"\n")).unwrap();
+        assert_eq!(led.hall.unwrap().speech.as_deref(), Some("hands"));
         let rider = "[hall.rider]\nspeech = { from_lufs = -20, to_lufs = -18 }\n\
                      music = { from_lufs = -15, to_lufs = -13 }\nmost_db = 21\n";
         let error = site(&format!("{text}{rider}")).unwrap_err().to_string();

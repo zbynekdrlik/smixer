@@ -3,7 +3,8 @@
 
 use fohmixer_proto::volume::{value2db, volume_of};
 use sx_proto::{
-    Desk, FADER_MAX_DB, FADER_MIN_DB, Fader, HallView, ServerView, State, StripView, Values,
+    Desk, FADER_MAX_DB, FADER_MIN_DB, Fader, HallKind, HallView, KNOWS_LEAD, LEAD_DB, ServerView,
+    State, StripView, Values,
 };
 use wstack_look::{Scale, Setting, Unit};
 
@@ -142,11 +143,62 @@ pub fn is_plain(state: &State, of: &Fader) -> bool {
     known(state, of).is_none_or(|(db, muted)| !muted && db.abs() < SAME_DB)
 }
 
-/// What the stream lacks against its aim, when that is so for long.
+/// What HOLD does with those who speak.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hold {
+    /// It is switched off: they are led by hand alone.
+    Off,
+    On,
+    /// It does as much as it can.
+    AtEnd,
+}
+
+/// The submaster of those who speak, and what HOLD does there and adds, in dB;
+/// nothing when the site names none, and when the engine is too old for it.
 #[must_use]
-pub fn far_off(server: &ServerView) -> Option<String> {
+pub fn hold(server: &ServerView, desk: &Desk, state: &State, values: &Values) -> Option<Held> {
+    let id = server.held.clone()?;
+    if !server.engine.as_ref()?.is_from(KNOWS_LEAD) {
+        return None;
+    }
+    let nth = desk.submasters.iter().position(|group| group.id == id)?;
+    let adds = values.leads_db.get(nth).copied().unwrap_or_default().into();
+    let does = if state.submasters.get(&id)?.by_hand {
+        Hold::Off
+    } else if f64::abs(adds) >= LEAD_DB {
+        Hold::AtEnd
+    } else {
+        Hold::On
+    };
+    Some(Held {
+        id,
+        nth,
+        does,
+        adds,
+    })
+}
+
+/// See [`hold`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct Held {
+    pub id: String,
+    /// Its place among the submasters.
+    pub nth: usize,
+    pub does: Hold,
+    pub adds: f64,
+}
+
+/// What the stream lacks against its aim, when that is so for long, and what
+/// helps while `hold` is what HOLD does.
+#[must_use]
+pub fn far_off(server: &ServerView, hold: Option<Hold>) -> Option<String> {
     let HallView { kind, off_db } = server.hall?;
-    Some(words::far_off(kind?, off_db?))
+    let kind = kind?;
+    Some(words::far_off(
+        kind,
+        off_db?,
+        hold.filter(|_| kind == HallKind::Speech),
+    ))
 }
 
 /// Whether a word of the name wants smaller letters to fit on a narrow strip.
@@ -251,8 +303,8 @@ pub fn hint(loud: Option<f64>, aim: f64) -> String {
 mod tests {
     use super::*;
     use sx_proto::{
-        HallKind, Loud, SoundValues, StripState, StripValues, StripView, SubmasterState,
-        SubmasterView,
+        EngineView, HallKind, Loud, SoundValues, StripState, StripValues, StripView,
+        SubmasterState, SubmasterView,
     };
 
     fn desk() -> Desk {
@@ -394,12 +446,14 @@ mod tests {
 
     #[test]
     fn a_stream_far_from_its_aim_is_told_with_what_mends_it() {
-        let of = |kind, off_db| {
-            far_off(&ServerView {
+        let while_held = |kind, off_db, hold| {
+            let server = ServerView {
                 hall: Some(HallView { kind, off_db }),
                 ..ServerView::default()
-            })
+            };
+            far_off(&server, hold)
         };
+        let of = |kind, off_db| while_held(kind, off_db, None);
         let (speech, music) = (Some(HallKind::Speech), Some(HallKind::Music));
         let said = of(speech, Some(9)).unwrap();
         assert!(said.starts_with("Reč ") && said.contains("tichá"), "{said}");
@@ -416,7 +470,81 @@ mod tests {
         for nothing in [of(speech, None), of(None, Some(9)), of(None, None)] {
             assert_eq!(nothing, None);
         }
-        assert_eq!(far_off(&ServerView::default()), None);
+        assert_eq!(far_off(&ServerView::default(), None), None);
+        // What helps depends on what HOLD does, and only with speech.
+        for (hold, helps) in [
+            (
+                Hold::AtEnd,
+                "9 dB celej skupine mikrofónov, nie jednému z nich.",
+            ),
+            (Hold::Off, "alebo zapni HOLD SPEECH."),
+            (Hold::On, "cez hand mikrofóny neprichádza."),
+        ] {
+            let said = while_held(speech, Some(9), Some(hold)).unwrap();
+            assert!(said.ends_with(helps), "{said}");
+            let said = while_held(music, Some(9), Some(hold)).unwrap();
+            assert!(said.ends_with("9 dB kapele."), "{said}");
+        }
+    }
+
+    #[test]
+    fn what_hold_does_is_known_where_there_is_one() {
+        let state = state(0.0, false);
+        let desk = Desk {
+            submasters: ["music", "hall"]
+                .map(|id| SubmasterView {
+                    id: id.into(),
+                    ..SubmasterView::default()
+                })
+                .into(),
+            ..Desk::default()
+        };
+        let server = |held: Option<&str>, version: &str| ServerView {
+            held: held.map(str::to_owned),
+            engine: Some(EngineView {
+                version: version.into(),
+                ..EngineView::default()
+            }),
+            ..ServerView::default()
+        };
+        let values = |leads_db: &[f32]| Values {
+            leads_db: leads_db.into(),
+            ..Values::default()
+        };
+        let now = server(Some("hall"), "0.26.0");
+        let held = |does, adds| {
+            Some(Held {
+                id: "hall".into(),
+                nth: 1,
+                does,
+                adds,
+            })
+        };
+        for (leads, does, adds) in [
+            (&[][..], Hold::On, 0.0),
+            (&[3.0, 8.5], Hold::On, 8.5),
+            (&[0.0, -11.9], Hold::On, f64::from(-11.9_f32)),
+            (&[0.0, 12.0], Hold::AtEnd, 12.0),
+            (&[0.0, -12.0], Hold::AtEnd, -12.0),
+        ] {
+            assert_eq!(hold(&now, &desk, &state, &values(leads)), held(does, adds));
+        }
+        let mut by_hand = state.clone();
+        by_hand.submasters.get_mut("hall").unwrap().by_hand = true;
+        let off = hold(&now, &desk, &by_hand, &values(&[0.0, 12.0]));
+        assert_eq!(off, held(Hold::Off, 12.0));
+        // Nothing where there is none, or the engine does not know it.
+        for server in [
+            server(None, "0.26.0"),
+            server(Some("hall"), "0.25.9"),
+            server(Some("other"), "0.26.0"),
+            ServerView {
+                held: Some("hall".into()),
+                ..ServerView::default()
+            },
+        ] {
+            assert_eq!(hold(&server, &desk, &state, &values(&[])), None);
+        }
     }
 
     #[test]
