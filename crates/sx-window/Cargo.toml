@@ -11,10 +11,21 @@ publish = false
 [lints]
 workspace = true
 
+[features]
+# The test of windows under Wine, which needs one.
+wine = []
+
+[[test]]
+name = "wine"
+required-features = ["wine"]
+
 [dependencies]
 jpeg-encoder = { version = "0.7", features = ["simd"] }
 thiserror = "2"
 tracing = "0.1"
+
+[target.'cfg(not(windows))'.dependencies]
+x11rb = { version = "0.13", features = ["composite", "damage", "shape", "xtest"] }
 
 [dev-dependencies]
 jpeg-decoder = { version = "0.3", default-features = false }

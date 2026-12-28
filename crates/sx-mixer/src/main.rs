@@ -35,6 +35,10 @@ fn main() -> ExitCode {
     if let Err(error) = sx_window::answers::serve() {
         eprintln!("the plug-ins' windows can only be worked in part: {error}");
     }
+    #[cfg(windows)]
+    if let Err(error) = sx_window::wine::mend() {
+        eprintln!("the plug-ins' windows may stay open: {error}");
+    }
     if let Some(ended) = sx_host::run_if_helper() {
         return ended;
     }

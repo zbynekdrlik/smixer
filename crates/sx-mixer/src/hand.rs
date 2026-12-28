@@ -217,10 +217,11 @@ pub fn open(
 
 impl Hand {
     /// Waits until the plug-ins have started, or have failed to for the first
-    /// time.
-    pub fn wait(&self) {
+    /// time, but not longer than until `end`.
+    pub fn wait(&self, end: Instant) {
         // Nothing is ever sent; the other end goes away.
-        let _ = self.tried.recv();
+        let left = end.saturating_duration_since(Instant::now());
+        let _ = self.tried.recv_timeout(left);
     }
 
     /// Switches them on or off from the moment `at` of the stream on, 0 for at

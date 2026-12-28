@@ -200,6 +200,26 @@ From then on it looks for a newer release by itself and installs it between 3 an
 runs is never touched: its new version begins with its next start, which the page
 offers. A version that does not answer is taken back.
 
+### On Linux, with plug-ins for Windows
+
+It is on its way there (#50), and no release is made for it yet. The engine and the
+server are programs for Linux. Each chain of plug-ins is at home in a rack: the
+Windows program of the same smixer, which Wine runs. A rack that fails takes only
+its chain with it, and another one takes its place, as with a plug-in that fails.
+
+```toml
+[computer]
+rack = ["wine", "/opt/smixer/smixer-engine.exe"]
+```
+
+The plug-ins' windows are on the display of X that `DISPLAY` names to the engine and
+to the server. It is smixer's alone: whoever works a window in the page moves its
+pointer. A computer without a screen has one in memory, `Xvfb :7 -screen 0
+3840x2160x24 -nolisten tcp`. Without a display the plug-ins play all the same, but
+their windows cannot be opened. A file of a plug-in or of smixer that runs there is
+never written over, as Windows would forbid: the new one is written beside it and
+takes its name.
+
 ## What goes on in the hall
 
 fohmixer's hub in the hall says whether somebody speaks, the band plays, or

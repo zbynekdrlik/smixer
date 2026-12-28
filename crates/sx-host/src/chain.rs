@@ -9,11 +9,13 @@ use plughost::{
     ScanOutcome, Scanner, SpawnOptions, StatePurpose, Timeouts,
 };
 
+use serde::{Deserialize, Serialize};
+
 use crate::{Room, SavedState, room};
 
 /// A plug-in to load: the file it is installed in, and its settings. Without
 /// settings it starts as the maker delivers it.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Plugin {
     pub file: PathBuf,
     pub state: Option<SavedState>,
@@ -49,7 +51,7 @@ pub struct Parameter {
 }
 
 /// One setting as a number, without the plug-in's words for it.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Knob {
     pub id: u64,
     pub title: String,
@@ -82,7 +84,7 @@ pub struct Rendered {
     pub latency: u32,
 }
 
-#[derive(Debug, thiserror::Error)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
 pub enum HostError {
     #[error("no plug-in can be loaded from {}: {reason}", .file.display())]
     NoPlugin { file: PathBuf, reason: String },
@@ -95,11 +97,23 @@ pub enum HostError {
     #[error("the plug-ins delay the sound by {frames} frames, more than can be made up for")]
     TooLong { frames: usize },
     #[error("a thread does not start: {0}")]
-    Thread(std::io::Error),
+    Thread(String),
+    #[error("the rack of the plug-ins: {0}")]
+    Rack(String),
     #[error("the plug-ins do not run just now")]
     Down,
     #[error("{name} opened no window that this program knows of")]
     NoWindow { name: String },
+}
+
+impl HostError {
+    pub(crate) fn thread(error: impl std::fmt::Display) -> Self {
+        Self::Thread(error.to_string())
+    }
+
+    pub(crate) fn rack(problem: impl std::fmt::Display) -> Self {
+        Self::Rack(problem.to_string())
+    }
 }
 
 impl From<plughost::Error> for HostError {
@@ -157,7 +171,6 @@ fn nothing_found(scan: &BundleScan) -> HostError {
 /// Plug-ins in a row, the first one's output feeding the next one.
 pub struct Chain {
     pub(crate) inner: plughost::Chain,
-    pub(crate) sound: Sound,
     names: Vec<String>,
 }
 
@@ -192,17 +205,16 @@ impl Chain {
         Self::spawn(application, plugins, sound, &options)
     }
 
-    /// [`open_with`](Self::open_with), with the times the plug-ins have for an
-    /// answer, and where their process runs.
+    /// [`open_with`](Self::open_with), with the `options` of the start, and where
+    /// the plug-ins' process runs.
     pub(crate) fn start(
         application: &Path,
         plugins: &[Plugin],
         sound: Sound,
-        timeouts: &Timeouts,
+        mut options: SpawnOptions,
         room: &Room,
         variables: &[(OsString, OsString)],
     ) -> Result<Self, HostError> {
-        let mut options = SpawnOptions::new(HostIdentity::default(), *timeouts);
         options.environment = variables.to_vec();
         if !room.is_open() {
             let told = (room::VARIABLE.into(), room.to_variable().into());
@@ -249,11 +261,7 @@ impl Chain {
             config.mode = ProcessMode::Realtime;
         }
         inner.prepare_audio(&config)?;
-        Ok(Self {
-            inner,
-            sound,
-            names,
-        })
+        Ok(Self { inner, names })
     }
 
     /// The plug-ins' names and versions, in their order.

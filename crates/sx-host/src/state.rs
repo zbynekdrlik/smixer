@@ -6,6 +6,8 @@
 //! VST2 containers: a `VstW` header, then a `CcnK` chunk that names its own
 //! length. That length tells a whole state from one cut off on its way here.
 
+use serde::{Deserialize, Serialize};
+
 /// The `VstW` header: its name, its length after these two fields, a version
 /// and a bypass flag, four bytes each, big-endian.
 const WRAPPER: usize = 16;
@@ -20,7 +22,7 @@ const CODE: std::ops::Range<usize> = 32..36;
 const VST2_CLASS: &str = "565354";
 
 /// The settings of one plug-in.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SavedState(Vec<u8>);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]

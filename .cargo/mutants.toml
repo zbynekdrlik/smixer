@@ -15,8 +15,7 @@ exclude_globs = [
   # icon says is in view.rs.
   "crates/sx-tray/src/{main,icon}.rs",
   # What only a window of Windows shows; tests/window.rs looks at one there.
-  # What the other systems say is no more than that.
-  "crates/sx-window/src/{windows/**,elsewhere.rs}",
+  "crates/sx-window/src/windows/**",
 ]
 exclude_re = [
   # What only a running Dante device shows. Those tests take seconds each, in
@@ -40,9 +39,11 @@ exclude_re = [
   # e2e/ there, where a page that is closed lets go of what it held.
   "crates/sx-window/src/answers.rs.* replace serve ",
   "crates/sx-window/src/input.rs.* replace Hand::(act|let_go) ",
-  "crates/sx-server/src/window.rs.* replace (Shown::(leaves|pace)|View::act|Windows::(close|leave)) ",
+  "crates/sx-server/src/window.rs.* replace (Shown::(act|leaves|pace)|Windows::(close|leave)) ",
   "crates/sx-server/src/window.rs.* (in|replace) Windows::(act|begin_work|keep|show|small|take)\\b",
   "crates/sx-server/src/web.rs.* (in|replace) (show_window|show_small|open_window|work_window)\\b",
+  # No window of Linux has such a number; tests/wine.rs has a real one say it.
+  "crates/sx-window/src/lib.rs.* replace Window::number_on_x ",
   # Ten seconds to the nanosecond.
   "crates/sx-server/src/web.rs.* replace < with <= in Pulse::beat",
   "crates/sx-window/src/pictures.rs.* replace (<impl Drop for Pictures>::drop|Pictures::at_most) ",

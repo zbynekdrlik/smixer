@@ -386,5 +386,7 @@ mod tests {
     #[test]
     fn other_systems_have_nothing_to_answer() {
         assert_eq!(report(1), Err(WindowError::System));
+        let answer = system::answer(Answers::Input, Vec::new());
+        assert_eq!(answer, Err(WindowError::System));
     }
 }

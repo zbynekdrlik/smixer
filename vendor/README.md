@@ -23,3 +23,24 @@ knows of the scaling: Windows tells all of them the same places, and enlarges th
 window on the computer's own screen. `sx-window` counts places as that window
 does. `a_plug_in_and_its_window_know_nothing_of_a_scaled_screen` in `sx-host`
 notices when the change gets lost.
+
+## plughost 0.6.2
+
+From crates.io, of the same commit, `crates/plughost`, under the same licences.
+Its callback never waits, which is right for an audio callback. In a rack
+(#50) no audio callback calls it but a thread that hands on what the engine sent
+and has time until the engine looks for it. So there is a latency of 0 quanta,
+with which a callback plays its own output, and `RealtimeEndpoint::wait_while`,
+which says how long it may wait for that. Without latency there are no callbacks
+that play nothing after a new start, so `RealtimeEndpoint::generation` tells of it:
+
+- `src/realtime/endpoint.rs`: the field `wait`, the functions `wait_while` and
+  `generation`, and in `serve` the loop between handing a quantum over and reading
+  an output.
+- `src/chain/realtime.rs`: a latency of 0 is taken; it has all lanes, and its
+  deadline is its patience.
+- `src/realtime.rs`: `RealtimeConfig::patience` and the words about it.
+- `src/chain.rs`: `Chain::set_control_timeout`. A plug-in that starts may take
+  longer for an answer than one that runs, which nobody looks after meanwhile.
+
+The tests of a chain in a rack (`sx-host`, `tests/live`) notice when it gets lost.

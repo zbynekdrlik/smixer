@@ -5,7 +5,7 @@
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use sx_proto::{Command, Ended, InsertId, Missed, ToWindow, WindowKey};
 use sx_window::{Hand, Input, Key, NOTCH, Picture, Pictures, Settings, Spot, Window, WindowError};
@@ -99,6 +99,8 @@ impl Holder {
             }
             Err(WindowError::Nothing(_)) => Ok(Some(Missed::Nothing)),
             Err(WindowError::NoField) => Ok(Some(Missed::NoField)),
+            Err(WindowError::Held) => Ok(Some(Missed::Held)),
+            Err(WindowError::NoKey(_)) => Ok(Some(Missed::NoKey)),
             Err(error) => {
                 tracing::warn!(%error, "a plug-in's window cannot be worked any more");
                 Err(ended(&error))
@@ -125,6 +127,7 @@ impl Holder {
 struct Shown {
     /// What its pictures show; nothing: the plug-in did not run any more.
     mark: Option<Mark>,
+    since: Instant,
     look: watch::Receiver<Look>,
     hand: Mutex<(Hand, Holder)>,
     /// Another window takes its place.
@@ -147,6 +150,7 @@ impl Shown {
         })?;
         Ok(Self {
             mark,
+            since: Instant::now(),
             look,
             hand: Mutex::new((hand, Holder::default())),
             is_replaced: AtomicBool::new(false),
@@ -160,6 +164,16 @@ impl Shown {
         let settings = Settings::default();
         let per_second = if is_small { SMALL } else { settings.per_second };
         self.pictures.at_most(per_second);
+    }
+
+    /// Does what `who` did in the page, and says why not when it cannot be done.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the window cannot be worked any more.
+    fn act(&self, who: u64, input: &Input) -> Result<Option<Missed>, Ended> {
+        let (hand, holder) = &mut *lock(&self.hand);
+        holder.act(who, input, |input| hand.act(input))
     }
 
     /// `who` goes, and what they held is let go.
@@ -185,17 +199,6 @@ pub struct View {
 impl View {
     pub fn look(&self) -> watch::Receiver<Look> {
         self.shown.look.clone()
-    }
-
-    /// Does what somebody did in the page, and says why not when it cannot be
-    /// done.
-    ///
-    /// # Errors
-    ///
-    /// Fails when the window cannot be worked any more.
-    fn act(&self, input: &Input) -> Result<Option<Missed>, Ended> {
-        let (hand, holder) = &mut *lock(&self.shown.hand);
-        holder.act(self.who, input, |input| hand.act(input))
     }
 
     /// Why it ended, when nothing more is known of it than `why`.
@@ -365,9 +368,12 @@ impl Windows {
         Some(self.stills.kept(of, &mark))
     }
 
-    /// Takes the picture of a window that is open anyway.
+    /// Takes the picture of a window that is open anyway, once it is drawn.
     pub fn keep(&self, of: &Of, view: &View, picture: &Arc<Picture>) {
-        if let Some(mark) = &view.shown.mark {
+        let is_worked = view.works.load(Ordering::Relaxed);
+        if let Some(mark) = &view.shown.mark
+            && stills::is_drawn(view.shown.since.elapsed(), is_worked)
+        {
             self.stills.keep(of, mark.clone(), Arc::clone(picture));
         }
     }
@@ -512,7 +518,13 @@ impl Windows {
             }
             view.works.store(true, Ordering::Relaxed);
         }
-        view.act(input)
+        let (shown, page, input) = (Arc::clone(&view.shown), view.who, input.clone());
+        // The display of the plug-ins may take its time.
+        let done = spawn_blocking(move || shown.act(page, &input)).await;
+        done.unwrap_or_else(|error| {
+            tracing::error!(who, %error, "the hand in a plug-in's window broke");
+            Err(Ended::Gone)
+        })
     }
 
     /// Has the engine know that somebody works in the window. False: they cannot
@@ -532,8 +544,11 @@ impl Windows {
 
     /// The page of `who` does not look at it any more.
     pub async fn leave(&self, who: &str, view: View) {
+        let (shown, page) = (Arc::clone(&view.shown), view.who);
+        if spawn_blocking(move || shown.leaves(page)).await.is_err() {
+            tracing::error!(who, "the hand in a plug-in's window broke");
+        }
         let shown = view.shown;
-        shown.leaves(view.who);
         let mut open = self.open.lock().await;
         match open.leave(&shown, view.who) {
             Left::Closed(of) => self.close(who, &of).await,
@@ -620,6 +635,8 @@ mod tests {
         for (error, why) in [
             (WindowError::Nothing(HERE), Missed::Nothing),
             (WindowError::NoField, Missed::NoField),
+            (WindowError::NoKey('č'), Missed::NoKey),
+            (WindowError::Held, Missed::Held),
         ] {
             assert_eq!(holder.act(1, &press, |_| Err(error)), Ok(Some(why)));
             assert!(holder.lets(2));

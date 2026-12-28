@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 use std::io;
 use std::path::PathBuf;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use astack_core::Insert;
 use sx_dante::{Device, NetworkTime};
@@ -68,6 +68,11 @@ pub struct Running {
     losses: Losses,
 }
 
+/// How long the sound waits for plug-ins when the mixer starts. Under Wine they
+/// took up to 14 s to load (astack#16), on Windows less than 3. One that hangs
+/// as it loads does not hold up the others.
+const LOADS: Duration = Duration::from_secs(20);
+
 /// The chains of plug-ins, in the order of the site. Those that are there when
 /// the sound begins take turns with it.
 fn chains_of(site: &SiteFile) -> Vec<(InsertId, &PluginsSite, Setting)> {
@@ -86,6 +91,7 @@ fn chains_of(site: &SiteFile) -> Vec<(InsertId, &PluginsSite, Setting)> {
             turn: (place, of),
             room: site.computer.plugins.clone(),
             variables: Vec::new(),
+            home: site.computer.home.clone(),
         };
         (id, plugins, setting)
     });
@@ -108,9 +114,11 @@ impl Running {
             seats.push((id, seat));
             chains.push(hand);
         }
-        // They start at the same time: each takes seconds.
+        // They start at the same time: each takes seconds. The sound goes past
+        // those that are not there by then, until they are.
+        let end = Instant::now() + LOADS;
         for ((_, seat), hand) in seats.iter_mut().zip(&chains) {
-            hand.wait();
+            hand.wait(end);
             seat.take();
         }
         let inputs = site.inputs();
@@ -247,7 +255,7 @@ impl Running {
 
 #[cfg(test)]
 mod tests {
-    use sx_host::{Priority, Room};
+    use sx_host::{Home, Priority, Room};
     use sx_proto::Place;
 
     use super::*;
@@ -273,7 +281,8 @@ mod tests {
              [[mixer.submaster]]\nid = \"all\"\nname = \"All\"\n{}{strips}\
              [dante]\nname = \"mixer\"\nstate = \"mixer.toml\"\naddress = \"127.0.0.1\"\n\
              {receive}[[dante.transmit]]\nlabel = \"L\"\n[[dante.transmit]]\nlabel = \"R\"\n\
-             [computer]\nplugins = {{ processors = [0, 5], priority = \"below normal\" }}\n",
+             [computer]\nplugins = {{ processors = [0, 5], priority = \"below normal\" }}\n\
+             rack = [\"wine\", \"smixer-engine.exe\"]\n",
             plugins.replace("INSERT", "mixer.submaster.insert"),
         );
         let folder = tempfile::tempdir().unwrap();
@@ -291,6 +300,7 @@ mod tests {
                 turn: (place, 2),
                 room: Room::new(Some(&[0, 5]), Some(Priority::BelowNormal)).unwrap(),
                 variables: Vec::new(),
+                home: Home::Rack(vec!["wine".into(), "smixer-engine.exe".into()]),
             };
             (InsertId { at, nth }, setting)
         };

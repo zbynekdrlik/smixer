@@ -50,6 +50,10 @@ pub const WINDOW: &str = "SX_TESTPLUG_WINDOW";
 /// process whenever it says its settings.
 pub const SAID: &str = "SX_TESTPLUG_SAID";
 
+/// The variable with a file: as long as it is there, the plug-in says its
+/// settings to nobody and does not answer whoever asks for them.
+pub const SILENT: &str = "SX_TESTPLUG_SILENT";
+
 /// A sample at which the plug-in takes `milliseconds` longer, up to 999.
 #[must_use]
 pub fn stall(milliseconds: u16) -> f64 {

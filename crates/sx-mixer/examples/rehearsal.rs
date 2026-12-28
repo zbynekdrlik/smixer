@@ -15,6 +15,11 @@
 //! `DSTACK_TEST_LOOPBACK=1`, which `cargo run` sets: the devices of a rehearsal
 //! have nothing to do on a real network.
 //!
+//! With `SMIXER_TEST_WINE`, the program of Wine, and `SMIXER_TEST_WINDOWS`, the
+//! folder with what was built for Windows, the plug-ins are those for Windows, at
+//! home in racks. Then the page can show their windows too, on the display that
+//! `DISPLAY` names.
+//!
 //! The PIN is 2468. Everything it writes is in a folder that goes with it. The
 //! engine is started again whenever it ends, as on the real computer.
 
@@ -327,6 +332,21 @@ fn program(name: &str) -> Result<PathBuf, Box<dyn Error>> {
     }
 }
 
+/// Puts the test plug-in into `folder`, and says what the site file needs for it.
+fn install(folder: &Path) -> Result<String, Box<dyn Error>> {
+    let said = |name| std::env::var_os(name).map(PathBuf::from);
+    let (Some(wine), Some(windows)) = (said("SMIXER_TEST_WINE"), said("SMIXER_TEST_WINDOWS"))
+    else {
+        sx_testplug::install(folder)?;
+        return Ok(String::new());
+    };
+    let plugin = windows.join("sx_testplug.dll");
+    std::fs::copy(&plugin, folder.join("sx-testplug.vst3"))
+        .map_err(|error| format!("{}: {error}", plugin.display()))?;
+    let engine = windows.join("smixer-engine.exe");
+    Ok(format!("[computer]\nrack = [{wine:?}, {engine:?}]\n"))
+}
+
 fn main() -> Result<(), Box<dyn Error>> {
     if std::env::var_os("DSTACK_TEST_LOOPBACK").is_none() {
         return Err("a rehearsal is not for a real network: set DSTACK_TEST_LOOPBACK=1".into());
@@ -345,8 +365,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     let file = at.join("site.toml");
     let site = site(&name, &stage, port, engine_port)?;
-    std::fs::write(&file, site + &fohmixer)?;
-    sx_testplug::install(at)?;
+    std::fs::write(&file, site + &fohmixer + &install(at)?)?;
     let fifty = sx_testplug::Settings {
         gain: 0.9,
         delay: 4_800,

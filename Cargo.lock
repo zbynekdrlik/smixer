@@ -285,6 +285,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "atomic-polyfill"
+version = "1.0.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8cf2bce30dfe09ef0bfaef228b9d414faaf7e563035494d7fe092dba54b300f4"
+dependencies = [
+ "critical-section",
+]
+
+[[package]]
 name = "atomic-waker"
 version = "1.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -932,6 +941,12 @@ checksum = "fd9ae8fcb3ea71b0b26338b4ffb13006bb175de8fd07921089a906ce7e5e6945"
 dependencies = [
  "cfg-if",
 ]
+
+[[package]]
+name = "critical-section"
+version = "1.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "790eea4361631c5e7d22598ecd5723ff611904e3344ce8720784c93e3d83d40b"
 
 [[package]]
 name = "crossbeam-channel"
@@ -1875,6 +1890,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "17e2ac29387b1aa07a1e448f7bb4f35b500787971e965b02842b900afa5c8f6f"
 
 [[package]]
+name = "hash32"
+version = "0.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b0c35f58762feb77d74ebe43bdbc3210f09be9fe6742234d573bacc26ed92b67"
+dependencies = [
+ "byteorder",
+]
+
+[[package]]
 name = "hashbrown"
 version = "0.12.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1885,6 +1909,20 @@ name = "hashbrown"
 version = "0.17.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "735eaa21a6a5ffb2e84362faaeb90c05ba8e19797ca30428478cb6ea3a4921bc"
+
+[[package]]
+name = "heapless"
+version = "0.7.17"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cdc6457c0eb62c71aac4bc17216026d8410337c4126773b9c5daba343f17964f"
+dependencies = [
+ "atomic-polyfill",
+ "hash32",
+ "rustc_version",
+ "serde",
+ "spin",
+ "stable_deref_trait",
+]
 
 [[package]]
 name = "heck"
@@ -2772,6 +2810,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 
 [[package]]
+name = "memmap2"
+version = "0.9.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6b0ca1155a9ecc25aa12e8313a119f32edf0255fea2f44839c4ac0a12b2ac157"
+dependencies = [
+ "libc",
+]
+
+[[package]]
 name = "memoffset"
 version = "0.9.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3376,8 +3423,6 @@ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 [[package]]
 name = "plughost"
 version = "0.6.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "269f96c1974551b80ea5c77b5994583f09e1c0814068286614e1c8920a6d0b03"
 dependencies = [
  "base64 0.23.1",
  "hound",
@@ -3492,6 +3537,7 @@ dependencies = [
  "cobs",
  "embedded-io 0.4.0",
  "embedded-io 0.6.1",
+ "heapless",
  "serde",
 ]
 
@@ -4328,7 +4374,7 @@ checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 
 [[package]]
 name = "sx-conformance"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "fohmixer-proto",
  "serde_json",
@@ -4340,7 +4386,7 @@ dependencies = [
 
 [[package]]
 name = "sx-dante"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "assert_no_alloc",
  "chrono",
@@ -4365,7 +4411,7 @@ dependencies = [
 
 [[package]]
 name = "sx-engine"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "assert_no_alloc",
  "astack-core",
@@ -4388,15 +4434,20 @@ dependencies = [
 
 [[package]]
 name = "sx-host"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "assert_no_alloc",
  "astack-core",
  "astack-loudness",
  "clap",
+ "getrandom 0.4.4",
  "hound",
+ "jpeg-decoder",
+ "memmap2",
  "plughost",
  "plughost-helper",
+ "postcard",
+ "serde",
  "sx-testplug",
  "sx-window",
  "tempfile",
@@ -4406,7 +4457,7 @@ dependencies = [
 
 [[package]]
 name = "sx-log"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "tempfile",
  "tracing",
@@ -4416,7 +4467,7 @@ dependencies = [
 
 [[package]]
 name = "sx-mixer"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "astack-align",
  "astack-core",
@@ -4450,7 +4501,7 @@ dependencies = [
 
 [[package]]
 name = "sx-proto"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "astack-core",
  "astack-dynamics",
@@ -4461,7 +4512,7 @@ dependencies = [
 
 [[package]]
 name = "sx-server"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "astack-core",
  "astack-rider",
@@ -4497,7 +4548,7 @@ dependencies = [
 
 [[package]]
 name = "sx-testplug"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "vst3",
  "windows 0.62.2",
@@ -4505,7 +4556,7 @@ dependencies = [
 
 [[package]]
 name = "sx-tray"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "clap",
  "serde",
@@ -4518,7 +4569,7 @@ dependencies = [
 
 [[package]]
 name = "sx-ui"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "console_error_panic_hook",
  "fohmixer-proto",
@@ -4538,13 +4589,14 @@ dependencies = [
 
 [[package]]
 name = "sx-window"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "jpeg-decoder",
  "jpeg-encoder",
  "thiserror 2.0.24",
  "tracing",
  "windows 0.62.2",
+ "x11rb",
 ]
 
 [[package]]

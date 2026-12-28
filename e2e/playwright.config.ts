@@ -10,6 +10,8 @@ const PORT = Number(process.env.E2E_PORT ?? 18490);
 const BUILD = 'cargo build --locked -p sx-mixer -p sx-server --bins --example rehearsal';
 const TARGET = process.env.CARGO_TARGET_DIR ?? '../target';
 const WINDOWS = process.platform === 'win32';
+// The plug-ins for Windows, on Linux under Wine (the example says how).
+const WINE = !!process.env.SMIXER_TEST_WINE;
 // Without the shell in between, it is this program that is told to end.
 const RUN = WINDOWS
   ? `${TARGET}/debug/examples/rehearsal.exe`.replaceAll('/', '\\')
@@ -27,10 +29,10 @@ export default defineConfig({
     {
       name: 'desktop',
       use: { ...devices['Desktop Chrome'], viewport: { width: 1500, height: 1000 } },
-      // The windows of plug-ins are Windows'.
-      ...(WINDOWS ? { grep: /@windows/ } : { grepInvert: /@windows/ }),
+      // Only the plug-ins for Windows have windows.
+      ...(WINDOWS || WINE ? { grep: /@windows/ } : { grepInvert: /@windows/ }),
     },
-    ...(WINDOWS ? [] : [{ name: 'phone', use: { ...devices['Pixel 7'] }, grep: /@phone/ }]),
+    ...(WINDOWS || WINE ? [] : [{ name: 'phone', use: { ...devices['Pixel 7'] }, grep: /@phone/ }]),
   ],
   webServer: {
     // The last two are for fohmixer: with them it knows its tracks.

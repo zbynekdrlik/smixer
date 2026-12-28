@@ -86,8 +86,11 @@ pub enum Missed {
     Nothing,
     /// No field of the plug-in was pressed that takes text.
     NoField,
-    /// Somebody else holds something in the window.
+    /// Somebody else holds something in the window, or in another one that has
+    /// the same pointer.
     Held,
+    /// The keyboard of the plug-ins' display lacks this sign.
+    NoKey,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

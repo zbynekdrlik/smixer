@@ -1,8 +1,10 @@
 #![allow(unsafe_code)] // Windows' own functions.
 
 use std::cell::Cell;
+use std::time::Instant;
 
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIFactory1};
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, ClientToScreen, CreateSolidBrush, DeleteObject, EndPaint, FillRect, InvalidateRect,
     PAINTSTRUCT, ScreenToClient,
@@ -10,16 +12,17 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_UNAWARE, SetThreadDpiAwarenessContext};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent,
+    ReleaseCapture, SetCapture, SetFocus, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AdjustWindowRectEx, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
     EN_CHANGE, GetClientRect, GetForegroundWindow, GetMessagePos, GetMessageW, GetParent,
-    GetWindowTextW, GetWindowThreadProcessId, HMENU, MSG, PostQuitMessage, RegisterClassW,
-    SW_SHOWNOACTIVATE, SetTimer, ShowWindow, TranslateMessage, WINDOW_EX_STYLE, WINDOW_STYLE,
-    WM_COMMAND, WM_DESTROY, WM_ERASEBKGND, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
-    WM_MOUSEWHEEL, WM_PAINT, WM_TIMER, WNDCLASSW, WNDPROC, WS_CAPTION, WS_CHILD, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_SYSMENU, WS_VISIBLE, WindowFromPoint,
+    GetWindowTextW, GetWindowThreadProcessId, HMENU, MSG, PostMessageW, PostQuitMessage,
+    RegisterClassW, SW_SHOW, SW_SHOWNOACTIVATE, SetTimer, ShowWindow, TranslateMessage,
+    WINDOW_EX_STYLE, WINDOW_STYLE, WM_ACTIVATE, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_ERASEBKGND,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_TIMER, WNDCLASSW,
+    WNDPROC, WS_CAPTION, WS_CHILD, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    WS_SYSMENU, WS_VISIBLE, WindowFromPoint,
 };
 use windows::core::{PCWSTR, Result, w};
 
@@ -28,8 +31,11 @@ const SIZE: (i32, i32) = (320, 120);
 const SLIDER: Place = (20, 20, 200, 20);
 const FIELD: Place = (20, 60, 200, 24);
 const BUTTON: Place = (240, 20, 60, 20);
+const OPENER: Place = (240, 60, 60, 24);
 /// It sticks out to the left. Each of its three lines is 20 high.
 const MENU: Place = (-40, 30, 100, 60);
+/// It sticks out below.
+const POPUP: Place = (240, 100, 100, 24);
 
 type Place = (i32, i32, i32, i32);
 
@@ -47,6 +53,24 @@ thread_local! {
     static INSIDE: Cell<bool> = const { Cell::new(false) };
 }
 
+/// Waits for so many pictures of the display.
+const PICTURES: u32 = 30;
+
+pub fn wait_for_pictures() -> Result<()> {
+    // SAFETY: plain questions about the first display.
+    unsafe {
+        let factory: IDXGIFactory1 = CreateDXGIFactory1()?;
+        let display = factory.EnumAdapters(0)?.EnumOutputs(0)?;
+        let begun = Instant::now();
+        for _ in 0..PICTURES {
+            display.WaitForVBlank()?;
+        }
+        let long = begun.elapsed().as_millis();
+        println!("{PICTURES} pictures in {long} ms");
+    }
+    Ok(())
+}
+
 pub fn run(asks: bool) -> Result<()> {
     ASKS.set(asks);
     // SAFETY: the classes and the windows are ones of this thread, the texts are
@@ -58,6 +82,8 @@ pub fn run(asks: bool) -> Result<()> {
         class(w!("sample.slider"), Some(slider));
         class(w!("sample.button"), Some(button));
         class(w!("sample.menu"), Some(menu));
+        class(w!("sample.opener"), Some(opener));
+        class(w!("sample.popup"), Some(popup));
 
         let style = WS_CAPTION | WS_SYSMENU;
         let mut whole = RECT {
@@ -79,11 +105,20 @@ pub fn run(asks: bool) -> Result<()> {
             (w!("sample.slider"), SLIDER),
             (w!("EDIT"), FIELD),
             (w!("sample.button"), BUTTON),
+            (w!("sample.opener"), OPENER),
         ] {
             make(class, WINDOW_EX_STYLE(0), child, place, Some(outer))?;
         }
         let _ = ShowWindow(outer, SW_SHOWNOACTIVATE);
         println!("window {}", outer.0 as usize);
+        let own = sx_window::Window {
+            handle: outer.0 as u64,
+            process: GetCurrentProcessId(),
+        };
+        // Only Wine gives it one.
+        if let Some(number) = own.number_on_x() {
+            println!("on X {number}");
+        }
 
         let mut message = MSG::default();
         while GetMessageW(&raw mut message, None, 0, 0).0 > 0 {
@@ -181,15 +216,18 @@ fn paint(window: HWND, parts: &[(COLORREF, i32, i32)]) {
     }
 }
 
+fn text(field: HWND) -> String {
+    let mut text = [0; 64];
+    // SAFETY: the field is ours, and Windows knows the size of the text.
+    let length = unsafe { GetWindowTextW(field, &mut text) };
+    String::from_utf16_lossy(&text[..length as usize])
+}
+
 extern "system" fn window(window: HWND, kind: u32, first: WPARAM, second: LPARAM) -> LRESULT {
     match kind {
         WM_PAINT => paint(window, &[(WHITE, 0, i32::MAX)]),
         WM_COMMAND if (first.0 >> 16) as u32 == EN_CHANGE => {
-            let mut text = [0; 64];
-            // SAFETY: the field is ours, and Windows knows the size of the text.
-            let length = unsafe { GetWindowTextW(HWND(second.0 as _), &mut text) };
-            let text = String::from_utf16_lossy(&text[..length as usize]);
-            println!("text {text}");
+            println!("text {}", text(HWND(second.0 as _)));
         }
         // SAFETY: the end of this thread's messages.
         WM_DESTROY => unsafe { PostQuitMessage(0) },
@@ -316,6 +354,61 @@ extern "system" fn menu(window: HWND, kind: u32, first: WPARAM, second: LPARAM) 
                     println!("menu closed");
                 }
             }
+        }
+        // SAFETY: with what Windows gave.
+        _ => return unsafe { DefWindowProcW(window, kind, first, second) },
+    }
+    LRESULT(0)
+}
+
+/// Opens a field in a window of its own, which takes the keyboard.
+extern "system" fn opener(window: HWND, kind: u32, first: WPARAM, second: LPARAM) -> LRESULT {
+    match kind {
+        WM_PAINT => paint(window, &[(WHITE, 0, i32::MAX)]),
+        // On the release: the press belongs to this window yet.
+        WM_LBUTTONUP => {
+            // SAFETY: the windows are ours.
+            unsafe {
+                let mut corner = POINT {
+                    x: POPUP.0,
+                    y: POPUP.1,
+                };
+                if let Ok(outer) = GetParent(window) {
+                    let _ = ClientToScreen(outer, &raw mut corner);
+                }
+                let (more, inside) = (WS_EX_TOOLWINDOW | WS_EX_TOPMOST, (0, 0, POPUP.2, POPUP.3));
+                let place = (corner.x, corner.y, POPUP.2, POPUP.3);
+                if let Ok(popup) = make(w!("sample.popup"), more, WS_POPUP, place, None)
+                    && let Ok(field) = make(
+                        w!("EDIT"),
+                        WINDOW_EX_STYLE(0),
+                        WS_CHILD | WS_VISIBLE,
+                        inside,
+                        Some(popup),
+                    )
+                {
+                    let _ = ShowWindow(popup, SW_SHOW);
+                    let _ = SetFocus(Some(field));
+                    println!("field opened");
+                }
+            }
+        }
+        // SAFETY: with what Windows gave.
+        _ => return unsafe { DefWindowProcW(window, kind, first, second) },
+    }
+    LRESULT(0)
+}
+
+/// The window of that field: it goes when another one gets the keyboard.
+extern "system" fn popup(window: HWND, kind: u32, first: WPARAM, second: LPARAM) -> LRESULT {
+    match kind {
+        WM_COMMAND if (first.0 >> 16) as u32 == EN_CHANGE => {
+            println!("value {}", text(HWND(second.0 as _)));
+        }
+        WM_ACTIVATE if first.0 & 0xffff == 0 => {
+            println!("field closed");
+            // SAFETY: the window is ours.
+            let _ = unsafe { PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0)) };
         }
         // SAFETY: with what Windows gave.
         _ => return unsafe { DefWindowProcW(window, kind, first, second) },
