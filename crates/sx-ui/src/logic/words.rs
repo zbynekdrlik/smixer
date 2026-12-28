@@ -23,6 +23,9 @@ pub const INPUT: [&str; 2] = [
 /// What holds an input by itself.
 pub const AUTO: &str = "Smixer drží vstup na jeho bode sám: pomaly a najviac o 6 dB. Keď zo sály vie, že hovorí len tento mikrofón, dorovná aj 20 dB. V pauzách a pri stlmenom zdroji nerobí nič. Potrebuje určený bod.";
 
+/// Why there is no such thing where the hall sets the strength.
+pub const LED_BY_HALL: &str = "Silu tu nastavuje zvukár v sále svojím fadrom, podľa toho, čo sa deje. Smixer ju preto sám nevyrovnáva.";
+
 /// Why the sounds wait for each other.
 pub const SYNC: [&str; 2] = [
     "Každý zdroj prichádza inokedy: kábel hneď, Wi-Fi neskôr, hotový mix z iného počítača ešte neskôr. Skoršie počkajú na najneskorší, aby v streame zazneli spolu.",

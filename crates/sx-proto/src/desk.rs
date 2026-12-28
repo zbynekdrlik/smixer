@@ -35,6 +35,8 @@ pub struct StripView {
     pub name: String,
     /// The id of the submaster it goes to.
     pub submaster: String,
+    /// Whoever mixes in the hall sets how strong it is: it cannot have AUTO.
+    pub led_by_hall: bool,
     pub inserts: Vec<InsertView>,
     pub sources: Vec<SourceView>,
 }

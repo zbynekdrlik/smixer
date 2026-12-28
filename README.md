@@ -118,6 +118,11 @@ exchanged, or whose gain was changed, as long as its sound is not under -40 LUFS
 where a pause begins. The page and the log then say so. When it turns out to be far
 too much, it is taken back by three decibels in a second.
 
+A strip with `led_by_hall = true` in the site file has no AUTO. Its sound comes behind
+the fader of whoever mixes in the hall, and how strong it is belongs to the event: held
+on a point, it would lose just that. The page says so in the place of the key. By hand
+it can be brought to its point like any other.
+
 How late a source arrives is set at its SYNC, and measured there too: a press on
 another source that hears the same, such as the other microphone of the same
 person, compares the two as they come in, before gain and mute, and what is heard
@@ -274,7 +279,8 @@ strip = "hand-1"
 source = "cable"
 ```
 
-With the microphones AUTO knows which one speaks alone (above). None does while the
+With the microphones AUTO knows which one speaks alone (above); one that is
+`led_by_hall` needs no entry here. None does while the
 band plays or one of the strips under `played` sounds: every open microphone hears
 the loudspeakers. The log says why there is none. Besides, astack's
 rider is asked once a second where it would bring the stream, and that is only

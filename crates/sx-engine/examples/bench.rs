@@ -37,6 +37,7 @@ fn site() -> Site {
         id: format!("strip {place}"),
         name: String::new(),
         submaster: format!("group {}", place % 5),
+        led_by_hall: false,
         inserts: Vec::new(),
         sources: vec![source(place, 0), source(place, 1)],
     };

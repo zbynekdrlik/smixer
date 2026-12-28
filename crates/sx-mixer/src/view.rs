@@ -52,6 +52,7 @@ pub fn desk(site: &Site) -> Desk {
             id: strip.id.clone(),
             name: strip.name.clone(),
             submaster: strip.submaster.clone(),
+            led_by_hall: strip.led_by_hall,
             inserts: inserts(&strip.inserts),
             sources: sources.collect(),
         }
@@ -94,6 +95,7 @@ mod tests {
             id = "voice"
             name = "Voice"
             submaster = "speech"
+            led_by_hall = true
             [[strip.insert]]
             kind = "compressor"
             threshold_db = -20.0
@@ -116,6 +118,7 @@ mod tests {
         let (strip, submaster) = (&desk.strips[0], &desk.submasters[0]);
         assert_eq!((&*strip.name, &*submaster.name), ("Voice", "Speech"));
         assert_eq!(submaster.about, "Raw voices.");
+        assert!(strip.led_by_hall);
         assert!(matches!(strip.inserts[..], [InsertView::Compressor { .. }]));
         assert!(matches!(
             submaster.inserts[..],
