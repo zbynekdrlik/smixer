@@ -278,7 +278,7 @@ fn status_of(told: &Told, now: Instant) -> Map<String, Value> {
 }
 
 /// What goes on in the hall, and what a rider would do now that knows it.
-fn hall_of(hall: &Hall, now: Instant, would: &Would) -> Value {
+fn hall_of(hall: &Hall, now: Instant, would: Would) -> Value {
     let said = hall.at(now);
     json!({
         "kind": said.map(|said| said.kind),
@@ -299,7 +299,7 @@ impl Service for Rig {
         let now = Instant::now();
         let mut status = status_of(&self.engine.told(), now);
         if let Some(hall) = &self.hall {
-            let told = hall_of(&hall.borrow(), now, &self.would.borrow());
+            let told = hall_of(&hall.borrow(), now, *self.would.borrow());
             status.insert("hall".into(), told);
         }
         status

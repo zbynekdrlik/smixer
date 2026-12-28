@@ -16,16 +16,14 @@ use crate::link::Link;
 use crate::logic::input::{Aim, FINE, Input, now, number, on_target, signed, told};
 use crate::logic::map::{Block, Group, map};
 use crate::logic::mix::{
-    Bay, FADER, Far, LAW, MARKS, Ride, STEP_MS, Sound, Strip, Trail, bays, fader_words, far_off,
-    height, hint, is_away, is_long, is_plain, is_same, is_silent, shown, stands,
+    Bay, FADER, LAW, MARKS, Sound, Strip, Trail, bays, fader_words, far_off, height, hint, is_away,
+    is_long, is_plain, is_silent, shown, stands,
 };
 use crate::logic::{Doing, words};
 use crate::map::lowers;
 
 /// The stream's loudness is noted so often, in milliseconds.
 const NOTED_MS: f64 = 250.0;
-/// From one step of a fader that goes by itself to the next.
-const STEP: Duration = Duration::from_millis(STEP_MS);
 /// A strip of no use is folded away after this time.
 const FOLDED_AFTER: Duration = Duration::from_secs(5);
 
@@ -40,12 +38,7 @@ pub fn Mix() -> impl IntoView {
     });
     let chosen = RwSignal::new(None::<Strip>);
     let mix = Memo::new(move |_| link.server.with(|server| server.mix.clone()));
-    let far = Memo::new(move |_| {
-        link.desk.with(|desk| {
-            link.state
-                .with(|state| link.server.with(|server| far_off(desk, state, server)))
-        })
-    });
+    let far = Memo::new(move |_| link.server.with(far_off));
     // Everything is made anew only when the mixer has another shape.
     let bays = Memo::new(move |_| link.desk.with(|desk| bays(desk, &mix.get())));
     let desk = move || {
@@ -61,69 +54,15 @@ pub fn Mix() -> impl IntoView {
         all
     };
     view! {
-        <Notice far />
+        {move || {
+            far.get()
+                .map(|words| {
+                    view! { <div class="notice" role="status" data-testid="far">{words}</div> }
+                })
+        }}
         <section class="desk" aria-label="Mix">{desk}</section>
         {move || chosen.get().map(|strip| view_sheet(strip, groups, chosen))}
     }
-}
-
-/// What the stream lacks, with the key that does it, or the fader that goes.
-#[component]
-fn Notice(far: Memo<Option<Far>>) -> impl IntoView {
-    let link = expect_context::<Link>();
-    let place = expect_context::<Place>();
-    let says = Memo::new(move |_| match place.ride.get() {
-        Some(ride) => Some((words::goes(&ride), None)),
-        None => far.get().map(|far| (far.words, far.offer)),
-    });
-    let key = move |offer: Option<Ride>| match offer {
-        Some(ride) => {
-            let name = words::offer(&ride);
-            let go = move |_| set_out(link, place, ride.clone());
-            Some(view! { <button class="ws-key go" on:click=go>{name}</button> }.into_any())
-        }
-        None => place.ride.with(Option::is_some).then(|| {
-            view! { <button class="ws-key" on:click=move |_| place.ride.set(None)>"STOP"</button> }
-                .into_any()
-        }),
-    };
-    move || {
-        says.get().map(|(words, offer)| {
-            view! {
-                <div class="notice far" role="status" data-testid="far">
-                    <span>{words}</span>
-                    {key(offer)}
-                </div>
-            }
-        })
-    }
-}
-
-/// Has a fader go by itself.
-fn set_out(link: Link, place: Place, ride: Ride) {
-    let (db, _) = link.state.with_untracked(|state| stands(state, &ride.of));
-    place.ride.set(Some(ride.clone()));
-    go_on(link, place, ride, db);
-}
-
-/// The next step of the fader that goes, which it left at `db`. Whoever has
-/// moved it since has it now, and there it ends, as when nothing can be done.
-fn go_on(link: Link, place: Place, ride: Ride, db: f64) {
-    // It was stopped, and maybe another one set out.
-    if place.ride.with_untracked(|now| now.as_ref() != Some(&ride)) {
-        return;
-    }
-    let (is, _) = link.state.with_untracked(|state| stands(state, &ride.of));
-    let Some(next) = ride.next(db).filter(|_| is_same(is, db)) else {
-        return place.ride.set(None);
-    };
-    let command = Command::Fader {
-        of: ride.of.clone(),
-        db: next,
-    };
-    link.ask_in_move(command, move || {
-        set_timeout(move || go_on(link, place, ride, next), STEP);
-    });
 }
 
 /// A group: what its devices do, and its strips.
@@ -131,7 +70,7 @@ fn view_bay(
     desk: &Desk,
     bay: &Bay,
     groups: Memo<Vec<Group>>,
-    far: Memo<Option<Far>>,
+    far: Memo<Option<String>>,
     chosen: RwSignal<Option<Strip>>,
 ) -> impl IntoView + use<> {
     let link = expect_context::<Link>();
@@ -148,7 +87,7 @@ fn view_bay(
     let whole = bay.whole.clone();
     let plain = whole.as_ref().map(|whole| {
         crate::mix::folded(link, &whole.of, move |state, of| {
-            !far.with(|far| far.as_ref().is_some_and(|far| far.asks_for(of))) && is_plain(state, of)
+            far.with(Option::is_none) && is_plain(state, of)
         })
     });
     let whole = whole

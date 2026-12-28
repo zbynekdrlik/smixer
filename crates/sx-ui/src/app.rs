@@ -10,7 +10,7 @@ use crate::engine::Engine;
 use crate::link::{Entry, Link};
 use crate::listen::{Hearing, ListenKey, ListenLine};
 use crate::logic::input::{Aim, told};
-use crate::logic::mix::{Ride, is_silent};
+use crate::logic::mix::is_silent;
 use crate::logic::{headline, heard};
 use crate::map::Map;
 use crate::master::{LearnsLine, Master};
@@ -58,8 +58,6 @@ pub struct Place {
     pub group: RwSignal<Option<String>>,
     /// The window of a plug-in that is open over it.
     pub window: RwSignal<Option<Opened>>,
-    /// The fader that goes by itself, whatever is looked at meanwhile.
-    pub ride: RwSignal<Option<Ride>>,
 }
 
 impl Place {
@@ -92,7 +90,6 @@ pub fn App() -> impl IntoView {
         step: RwSignal::default(),
         group: RwSignal::default(),
         window: RwSignal::default(),
-        ride: RwSignal::default(),
     });
     move || match link.entry.get() {
         Entry::Unknown => ().into_any(),
@@ -118,7 +115,7 @@ fn Desk() -> impl IntoView {
     // The hall says when it is another one now; until then a press chooses.
     let kind = Memo::new(move |_| {
         link.server
-            .with(|server| server.hall.as_ref().and_then(|hall| hall.kind))
+            .with(|server| server.hall.and_then(|hall| hall.kind))
     });
     Effect::new(move |_| {
         if let Some(kind) = kind.get() {

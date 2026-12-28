@@ -43,10 +43,6 @@ pub struct Section {
     pub token_file: PathBuf,
     #[serde(default = "ride::usual")]
     pub rider: RiderSettings,
-    /// The submasters that those who speak and the band are in: the page offers
-    /// to move their faders when the stream is far off.
-    #[serde(default, rename = "group")]
-    pub groups: Groups,
     /// The microphones that both know.
     #[serde(default, rename = "microphone")]
     pub microphones: Vec<Microphone>,
@@ -55,14 +51,6 @@ pub struct Section {
     /// hears them.
     #[serde(default)]
     pub played: Vec<String>,
-}
-
-/// The submaster of each kind of sound.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct Groups {
-    pub speech: Option<String>,
-    pub music: Option<String>,
 }
 
 /// A microphone of the hall, and a source here that it comes to. One that comes

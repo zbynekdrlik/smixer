@@ -43,7 +43,7 @@ pub struct ServerView {
 }
 
 /// What goes on in the hall, and how the stream is to that.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct HallView {
     /// Kept in a short pause; nothing in a long one, and while nobody knows.
@@ -51,8 +51,6 @@ pub struct HallView {
     /// So many dB louder the stream should be, or softer: only when it has been
     /// far from where such a sound belongs for long.
     pub off_db: Option<i32>,
-    /// The submaster that is off then, as far as somebody said which it is.
-    pub group: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
