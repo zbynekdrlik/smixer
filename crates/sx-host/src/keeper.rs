@@ -473,7 +473,7 @@ impl Watch {
         self.snapshot = self.chain.inner.snapshot()?.slots;
         let state = |slot: &ChainSlot| {
             let state = slot.state.as_ref()?;
-            Some(SavedState::raw(state.component().to_vec()))
+            Some(SavedState::new(state.component().to_vec()))
         };
         Ok(self.snapshot.iter().map(state).collect())
     }
