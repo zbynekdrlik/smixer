@@ -2,6 +2,7 @@
 //! card. The clock hands out the blocks.
 
 use std::error::Error;
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant};
@@ -9,7 +10,7 @@ use std::time::{Duration, Instant};
 use astack_core::Insert;
 use clap::Args;
 use hound::{SampleFormat, WavReader};
-use sx_host::{Keeper, LiveChain, Plugin, QUANTUM, Room, Setting};
+use sx_host::{Home, Keeper, LiveChain, Plugin, QUANTUM, Room, Setting};
 
 /// The mixer's block, in frames.
 const BLOCK: usize = 128;
@@ -42,6 +43,11 @@ pub struct LiveArgs {
     /// Open the plug-ins' windows on the desktop
     #[arg(long)]
     windows: bool,
+    /// Have the plug-ins of each chain in a rack of its own, which this program
+    /// starts; given again for each argument of it. On Linux with plug-ins made
+    /// for Windows: Wine, and the sx-probe for Windows
+    #[arg(long, value_name = "PROGRAM", allow_hyphen_values = true)]
+    rack: Vec<OsString>,
 }
 
 /// Sound to play in a loop, left and right.
@@ -63,6 +69,10 @@ pub fn run(args: &LiveArgs) -> Result<(), Box<dyn Error>> {
         return Err("there is a chain without plug-ins".into());
     }
     let application = std::env::current_exe()?;
+    let home = match &args.rack[..] {
+        [] => Home::Here,
+        command => Home::Rack(command.to_vec()),
+    };
     let mut chains = Vec::new();
     let mut keepers = Vec::new();
     for (place, plugins) in given.iter().enumerate() {
@@ -72,6 +82,7 @@ pub fn run(args: &LiveArgs) -> Result<(), Box<dyn Error>> {
             turn: (place, given.len()),
             room: Room::default(),
             variables: Vec::new(),
+            home: home.clone(),
         };
         let (chain, keeper) = LiveChain::open(&application, plugins, &setting)?;
         println!("chain {}: {}", place + 1, keeper.names().join(", "));

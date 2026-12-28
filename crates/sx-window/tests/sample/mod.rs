@@ -79,9 +79,16 @@ impl Sample {
         });
         let first = lines.recv_timeout(LONG).unwrap();
         let handle = first.strip_prefix("window ").unwrap().parse().unwrap();
-        let window = Window {
-            handle,
-            process: program.id(),
+        let window = if cfg!(windows) {
+            Window {
+                handle,
+                process: program.id(),
+            }
+        } else {
+            // It runs under Wine.
+            let second = lines.recv_timeout(LONG).unwrap();
+            let number = second.strip_prefix("on X ").unwrap().parse().unwrap();
+            Window::numbered(number).unwrap()
         };
         Self {
             program,
@@ -92,11 +99,16 @@ impl Sample {
 
     /// Waits for `line`, and gives everything that was said up to it.
     pub fn says(&self, line: &str) -> Vec<String> {
-        let mut said = Vec::new();
-        while said.last().is_none_or(|last| last != line) {
+        self.says_that(line, |said| said == line)
+    }
+
+    /// Waits for a line that `is_it`, `what` in words.
+    pub fn says_that(&self, what: &str, is_it: impl Fn(&str) -> bool) -> Vec<String> {
+        let mut said: Vec<String> = Vec::new();
+        while !said.last().is_some_and(|last| is_it(last)) {
             match self.lines.recv_timeout(LONG) {
                 Ok(line) => said.push(line),
-                Err(error) => panic!("no `{line}` ({error}), only {said:?}"),
+                Err(error) => panic!("no `{what}` ({error}), only {said:?}"),
             }
         }
         said

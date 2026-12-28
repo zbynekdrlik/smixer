@@ -10,6 +10,7 @@ use std::collections::VecDeque;
 use std::ffi::{c_char, c_void};
 use std::fs::File;
 use std::io::Write;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -39,8 +40,8 @@ use vst3::Steinberg::{
 use vst3::{Class, ComPtr, ComRef, ComWrapper, uid};
 
 use crate::{
-    CRASH, HANG, LEARNED, LEARNS, LONGER, RESTLESS, SAID, SAYS, SPOIL, STATE_BYTES, Settings,
-    stalled,
+    CRASH, HANG, LEARNED, LEARNS, LONGER, RESTLESS, SAID, SAYS, SILENT, SPOIL, STATE_BYTES,
+    Settings, stalled,
 };
 
 const CLASS: TUID = uid(0x736D_6978, 0x6572_2074, 0x6573_7420, 0x706C_7567);
@@ -61,6 +62,11 @@ fn int(value: impl TryInto<i32>) -> i32 {
 
 /// Notes that the plug-in says its settings, if a test wants to know it.
 fn note_said() {
+    if let Some(file) = std::env::var_os(SILENT) {
+        while Path::new(&file).exists() {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
     if let Some(file) = std::env::var_os(SAID)
         && let Ok(mut file) = File::options().create(true).append(true).open(file)
     {

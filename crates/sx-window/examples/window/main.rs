@@ -1,5 +1,5 @@
-//! A small window to try the crate on: a slider, a field for a value and a
-//! button that opens a menu. It writes down what happens to it, a line for each
+//! A small window to try the crate on: a slider, a field for a value and two
+//! buttons, one that opens a menu and one that opens a field. It writes down what happens to it, a line for each
 //! thing. The tests start it; by itself it can be tried with the mouse.
 //!
 //! With `asks` it asks Windows for the pointer where JUCE does. Without it, it

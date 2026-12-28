@@ -6,35 +6,27 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use plughost::{ChainCanceller, ChainSlot, RealtimeStatus, Timeouts};
+use plughost::{ChainCanceller, ChainSlot, RealtimeStatus};
 use sx_window::Window;
 
 use crate::SavedState;
 use crate::chain::{Chain, HostError, Knob, whole};
 use crate::events::{Event, Failure, Status};
-use crate::live::Shared;
 use crate::retries::Retries;
+use crate::way::Shared;
 
 /// How often the process is looked at.
-const WATCH: Duration = Duration::from_millis(20);
+pub(crate) const WATCH: Duration = Duration::from_millis(20);
 /// How long a process with sound to work on may finish none of it before it
 /// counts as hung.
 const HANG: Duration = Duration::from_secs(1);
+/// How long a plug-in that runs may take for an answer.
+pub(crate) const ANSWERS: Duration = Duration::from_secs(10);
 /// How often the numbers are taken that need a while to mean something, and how
 /// often missed quanta are reported at most.
-const MEASURE: Duration = Duration::from_secs(1);
+pub(crate) const MEASURE: Duration = Duration::from_secs(1);
 /// So many events wait for somebody to ask for them; further ones are lost.
 const EVENTS: usize = 1024;
-
-/// How long a plug-in of a live chain may take to answer. Shorter than
-/// plughost's own times, because a chain that waits for an answer is not looked
-/// after.
-pub(crate) fn timeouts() -> Timeouts {
-    let mut timeouts = Timeouts::default();
-    timeouts.load = Duration::from_secs(60);
-    timeouts.control = Duration::from_secs(10);
-    timeouts
-}
 
 /// The half of a [`LiveChain`](crate::LiveChain) that looks after its process,
 /// on a thread of its own. It starts a process that crashed or hangs again with
@@ -44,7 +36,7 @@ pub(crate) fn timeouts() -> Timeouts {
 /// Dropping it ends the process. The other half goes on with the dry sound.
 pub struct Keeper {
     names: Vec<String>,
-    shared: Arc<Shared>,
+    pub(crate) shared: Arc<Shared>,
     commands: Sender<Command>,
     /// Behind a lock, so that the keeper can be shared between threads.
     events: Mutex<Receiver<Event>>,
@@ -53,9 +45,10 @@ pub struct Keeper {
     thread: Option<JoinHandle<()>>,
 }
 
-enum Command {
+/// What the keeper is asked for.
+pub(crate) enum Command {
     Save(Answer<Vec<Option<SavedState>>>),
-    Open(usize, Answer<Window>),
+    Open(usize, Answer<Opened>),
     Close(usize, Answer<()>),
     HasWindow(Answer<bool>),
     Knobs(usize, Answer<Vec<Knob>>),
@@ -64,64 +57,102 @@ enum Command {
     End,
 }
 
-type Answer<T> = SyncSender<Result<T, HostError>>;
+/// A window that was opened.
+pub(crate) enum Opened {
+    Here(Window),
+    /// Under Wine, by its number on the display there.
+    OnX(u32),
+}
+
+pub(crate) type Answer<T> = SyncSender<Result<T, HostError>>;
 
 /// The start of a process, so that the end does not have to wait for it.
 #[derive(Default)]
-struct Start {
-    ending: bool,
+pub(crate) struct Start {
+    pub(crate) ending: bool,
     running: Option<ChainCanceller>,
 }
 
-fn lock<T>(value: &Mutex<T>) -> MutexGuard<'_, T> {
+/// Where the keeper's thread tells what happens and how it goes.
+pub(crate) struct Tells {
+    pub(crate) tell: SyncSender<Event>,
+    pub(crate) status: Arc<Mutex<Status>>,
+}
+
+pub(crate) fn lock<T>(value: &Mutex<T>) -> MutexGuard<'_, T> {
     // What these locks guard is replaced as a whole, so it is never half done.
     value.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl Keeper {
+    /// Of a chain in a process of this one's. `added` is the delay that plughost
+    /// does not know of, `longest` the longest one the sound half can make up
+    /// for, both in frames. `patience` is for the answers of a plug-in that
+    /// starts.
     pub(crate) fn start(
         chain: Chain,
         snapshot: Vec<ChainSlot>,
         shared: Arc<Shared>,
+        added: usize,
         longest: usize,
+        patience: Duration,
+    ) -> Result<Self, HostError> {
+        let start = Arc::new(Mutex::new(Start::default()));
+        let names = chain.names().to_vec();
+        let (theirs, starts) = (Arc::clone(&shared), Arc::clone(&start));
+        Self::with(names, shared, start, move |Tells { tell, status }| {
+            let mut watch = Watch {
+                added,
+                measured: Measured::new(&chain),
+                chain,
+                snapshot,
+                longest,
+                patience,
+                shared: theirs,
+                status,
+                start: starts,
+                tell,
+                retries: Retries::default(),
+                again: None,
+                announced: Retries::default(),
+                quiet: Instant::now(),
+                overruns: Retries::default(),
+                overflows: 0,
+                resume: Instant::now(),
+                looked: Instant::now(),
+                stuck: Duration::ZERO,
+                done: 0,
+                unusable: 0,
+                missed: Missed::default(),
+            };
+            watch.tell(Event::Started {
+                process: watch.chain.process_id(),
+                latency: watch.shared.latency.load(Ordering::Relaxed),
+            });
+            watch.look();
+            move |orders| watch.run(&orders)
+        })
+    }
+
+    /// Has what `begin` makes run on a thread of its own until [`Command::End`],
+    /// or until nobody is left to give commands.
+    pub(crate) fn with<Run: FnOnce(Receiver<Command>) + Send + 'static>(
+        names: Vec<String>,
+        shared: Arc<Shared>,
+        start: Arc<Mutex<Start>>,
+        begin: impl FnOnce(Tells) -> Run,
     ) -> Result<Self, HostError> {
         let (commands, orders) = channel();
         let (tell, events) = sync_channel(EVENTS);
         let status = Arc::new(Mutex::new(Status::default()));
-        let start = Arc::new(Mutex::new(Start::default()));
-        let names = chain.names().to_vec();
-        let mut watch = Watch {
-            added: chain.sound.block,
-            measured: Measured::new(&chain),
-            chain,
-            snapshot,
-            longest,
-            shared: Arc::clone(&shared),
-            status: Arc::clone(&status),
-            start: Arc::clone(&start),
+        let run = begin(Tells {
             tell,
-            retries: Retries::default(),
-            again: None,
-            announced: Retries::default(),
-            quiet: Instant::now(),
-            overruns: Retries::default(),
-            overflows: 0,
-            resume: Instant::now(),
-            looked: Instant::now(),
-            stuck: Duration::ZERO,
-            done: 0,
-            unusable: 0,
-            missed: Missed::default(),
-        };
-        watch.tell(Event::Started {
-            process: watch.chain.process_id(),
-            latency: watch.shared.latency.load(Ordering::Relaxed),
+            status: Arc::clone(&status),
         });
-        watch.look();
         let thread = std::thread::Builder::new()
             .name("sx-keeper".into())
-            .spawn(move || watch.run(&orders))
-            .map_err(HostError::Thread)?;
+            .spawn(move || run(orders))
+            .map_err(HostError::thread)?;
         Ok(Self {
             names,
             shared,
@@ -203,7 +234,12 @@ impl Keeper {
     /// Fails while the plug-ins do not run, for a plug-in without a window, and
     /// where there is no desktop.
     pub fn open_window(&self, slot: usize) -> Result<Window, HostError> {
-        self.ask(|answer| Command::Open(slot, answer))
+        match self.ask(|answer| Command::Open(slot, answer))? {
+            Opened::Here(window) => Ok(window),
+            // Not in the thread that looks after the rack: a display that hangs
+            // would keep it.
+            Opened::OnX(number) => Window::numbered(number).map_err(HostError::rack),
+        }
     }
 
     /// Closes the window of the plug-in at `slot`, if it is open.
@@ -291,6 +327,8 @@ struct Watch {
     added: usize,
     /// The longest delay the sound half can make up for.
     longest: usize,
+    /// For the answers of a plug-in that starts, also from the beginning.
+    patience: Duration,
     shared: Arc<Shared>,
     status: Arc<Mutex<Status>>,
     start: Arc<Mutex<Start>>,
@@ -370,6 +408,13 @@ impl Watch {
     }
 
     fn obey(&mut self, order: Command) {
+        // Nobody looks after the process meanwhile.
+        self.chain.inner.set_control_timeout(ANSWERS);
+        self.answer(order);
+        self.chain.inner.set_control_timeout(self.patience);
+    }
+
+    fn answer(&mut self, order: Command) {
         // Who asked may be gone by the time of the answer.
         match order {
             Command::Save(answer) => {
@@ -381,10 +426,10 @@ impl Watch {
                     for other in (0..chain.names().len()).filter(|other| *other != slot) {
                         chain.close_window(other)?;
                     }
-                    Ok(Window {
+                    Ok(Opened::Here(Window {
                         handle: chain.open_window(slot)?,
                         process: chain.process_id(),
-                    })
+                    }))
                 }));
             }
             Command::Close(slot, answer) => {

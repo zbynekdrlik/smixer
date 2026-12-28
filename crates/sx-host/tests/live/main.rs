@@ -9,15 +9,18 @@
 
 #![allow(clippy::expect_used, clippy::panic)]
 
-use std::path::Path;
+#[cfg(target_os = "linux")]
+mod racks;
+
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use assert_no_alloc::{AllocDisabler, violation_count};
 use astack_core::Insert;
 use sx_host::{
-    Event, Failure, HostError, Keeper, Knob, LiveChain, Plugin, Room, SavedState, Setting, Status,
-    SteadyChain,
+    Event, Failure, Home, HostError, Keeper, Knob, LiveChain, Plugin, Room, SavedState, Setting,
+    Status, SteadyChain,
 };
 use sx_testplug::{CRASH, HANG, LEARNED, LONGER, RESTLESS, SPOIL, Settings, stall};
 
@@ -39,14 +42,68 @@ const ADDED: usize = 4 * QUANTUM;
 const BLOCK: usize = 128;
 const LONGEST_WAIT: Duration = Duration::from_secs(60);
 
+/// Runs each of these tests with the plug-ins in a process of this program's
+/// (`here`) and in a rack (`in_a_rack`).
+macro_rules! in_both_homes {
+    ($($(#[$meta:meta])* $test:ident,)*) => {
+        $($(#[$meta])* mod $test {
+            #[test]
+            fn here() {
+                super::$test(&sx_host::Home::Here);
+            }
+
+            #[test]
+            fn in_a_rack() {
+                super::$test(&super::rack());
+            }
+        })*
+    };
+}
+
+in_both_homes! {
+    a_live_chain_and_a_steady_one_give_the_same_samples_at_the_delay_they_tell,
+    sound_that_comes_in_a_burst_is_not_missed,
+    the_dry_sound_forgets_too,
+    a_crash_leaves_the_dry_sound_until_the_plug_in_is_back,
+    a_hang_leaves_the_dry_sound_until_the_plug_in_is_back,
+    a_sample_that_is_no_number_is_never_heard,
+    a_stall_too_long_is_covered_and_the_plug_in_plays_on,
+    the_settings_saved_last_come_back,
+    a_plug_in_that_plays_says_its_settings_and_is_turned,
+    a_new_delay_is_told_when_it_is_heard,
+    a_plug_in_that_keeps_announcing_its_delay_is_heard_all_the_same,
+    switched_off_and_on_the_sound_stays_in_its_place,
+    after_three_failures_the_next_start_waits,
+    a_process_that_does_not_start_is_tried_again,
+    a_delay_too_long_to_make_up_for_is_refused,
+    a_delay_that_becomes_too_long_ends_with_the_settings_saved_last,
+    a_chain_that_is_too_slow_again_and_again_is_left_out_for_a_while,
+    without_its_keeper_the_chain_goes_on_dry,
+    a_plug_in_without_a_window_says_so_and_plays_on,
+    #[cfg(windows)]
+    a_plug_in_and_its_window_know_nothing_of_a_scaled_screen,
+    #[cfg(windows)]
+    the_process_runs_where_it_is_told_after_a_crash_too,
+}
+
+/// A rack on this system. What it cannot say through its engine it writes to
+/// the standard error.
+fn rack() -> Home {
+    Home::Rack(match wine() {
+        Some([wine, windows]) => vec![wine.into(), windows.join("sx-probe.exe").into()],
+        None => vec![helper().into()],
+    })
+}
+
 /// A chain alone, that runs anywhere.
-fn setting() -> Setting {
+fn setting(home: &Home) -> Setting {
     Setting {
         rate: RATE,
         quantum: QUANTUM,
         turn: (0, 1),
         room: Room::default(),
         variables: Vec::new(),
+        home: home.clone(),
     }
 }
 
@@ -57,9 +114,24 @@ fn helper() -> &'static Path {
     Path::new(env!("CARGO_BIN_EXE_sx-probe"))
 }
 
-/// The test plug-in, once for each of `settings`.
-fn plugins(folder: &Path, settings: &[Settings]) -> Vec<Plugin> {
-    let file = sx_testplug::install(folder).expect("the test plug-in was built");
+/// Wine and the programs for Windows, when the racks of these tests are to be
+/// those under Wine.
+fn wine() -> Option<[PathBuf; 2]> {
+    let said = |name| std::env::var_os(name).map(PathBuf::from);
+    Some([said("SMIXER_TEST_WINE")?, said("SMIXER_TEST_WINDOWS")?])
+}
+
+/// The test plug-in, once for each of `settings`, for a chain that has its home
+/// there.
+fn plugins(home: &Home, folder: &Path, settings: &[Settings]) -> Vec<Plugin> {
+    let file = match wine().filter(|_| *home != Home::Here) {
+        Some([_, windows]) => {
+            let file = folder.join("sx-testplug-windows.vst3");
+            std::fs::copy(windows.join("sx_testplug.dll"), &file).expect("it was built");
+            file
+        }
+        None => sx_testplug::install(folder).expect("the test plug-in was built"),
+    };
     settings
         .iter()
         .map(|settings| Plugin {
@@ -146,14 +218,14 @@ struct Run {
 }
 
 impl Run {
-    fn open(settings: &[Settings]) -> Self {
-        Self::open_as(&setting(), settings)
+    fn open(home: &Home, settings: &[Settings]) -> Self {
+        Self::open_as(&setting(home), settings)
     }
 
     fn open_as(setting: &Setting, settings: &[Settings]) -> Self {
         let alone = ALONE.lock().unwrap_or_else(PoisonError::into_inner);
         let folder = tempfile::tempdir().expect("a folder");
-        let plugins = plugins(folder.path(), settings);
+        let plugins = plugins(&setting.home, folder.path(), settings);
         let (chain, keeper) =
             LiveChain::open(helper(), &plugins, setting).expect("the chain starts");
         let (place, of) = setting.turn;
@@ -396,8 +468,7 @@ const QUARTER: Settings = Settings {
     most: f64::INFINITY,
 };
 
-#[test]
-fn a_live_chain_and_a_steady_one_give_the_same_samples_at_the_delay_they_tell() {
+fn a_live_chain_and_a_steady_one_give_the_same_samples_at_the_delay_they_tell(home: &Home) {
     let settings = [
         QUARTER,
         Settings {
@@ -410,11 +481,12 @@ fn a_live_chain_and_a_steady_one_give_the_same_samples_at_the_delay_they_tell() 
     // One of the turns of several chains moves nothing in the sound.
     let third = Setting {
         turn: (3, 11),
-        ..setting()
+        ..setting(home)
     };
     let mut run = Run::open_as(&third, &settings);
-    let mut steady =
-        SteadyChain::open(helper(), &run.plugins, RATE, QUANTUM).expect("the chain starts");
+    let folder = tempfile::tempdir().expect("a folder");
+    let same = plugins(&Home::Here, folder.path(), &settings);
+    let mut steady = SteadyChain::open(helper(), &same, RATE, QUANTUM).expect("the chain starts");
     assert_eq!(run.chain.latency(), latency);
     assert_eq!(steady.latency(), latency);
 
@@ -470,9 +542,8 @@ fn a_live_chain_and_a_steady_one_give_the_same_samples_at_the_delay_they_tell() 
     assert_eq!((status.missed, status.dry), (0, 0), "{status:?}");
 }
 
-#[test]
-fn sound_that_comes_in_a_burst_is_not_missed() {
-    let mut run = Run::open(&[QUARTER]);
+fn sound_that_comes_in_a_burst_is_not_missed(home: &Home) {
+    let mut run = Run::open(home, &[QUARTER]);
     // What the mixer makes up for a hole, and all the room there is.
     for frames in [
         2048,
@@ -503,9 +574,8 @@ fn memory_taken_in_the_sound_thread_is_noticed() {
     assert_no_alloc(|| std::mem::forget(std::hint::black_box(vec![1_u8; 100])));
 }
 
-#[test]
-fn the_dry_sound_forgets_too() {
-    let mut run = Run::open(&[QUARTER]);
+fn the_dry_sound_forgets_too(home: &Home) {
+    let mut run = Run::open(home, &[QUARTER]);
     run.until_plugins();
     drop(run.keeper.take());
     for _ in 0..8 {
@@ -528,7 +598,7 @@ fn the_dry_sound_forgets_too() {
 
 /// The plug-ins are taken down by `sample` in the middle of a tone, and are
 /// missing from `missing` quanta later on.
-fn failure(sample: f64, how: Failure, missing: usize) {
+fn failure(home: &Home, sample: f64, how: Failure, missing: usize) {
     // The delay of the de-esser: as long as that, a plug-in that starts again
     // gives silence.
     let settings = Settings {
@@ -536,7 +606,7 @@ fn failure(sample: f64, how: Failure, missing: usize) {
         delay: 6144,
         ..Settings::default()
     };
-    let mut run = Run::open(&[settings]);
+    let mut run = Run::open(home, &[settings]);
     run.until_plugins();
     let before = run.keeper().status().process;
     let failed = run.fail(sample, 1);
@@ -578,10 +648,9 @@ fn saves(run: &Run) -> Settings {
     Settings::from_state(saved.as_bytes()).expect("its settings")
 }
 
-#[test]
-fn a_crash_leaves_the_dry_sound_until_the_plug_in_is_back() {
+fn a_crash_leaves_the_dry_sound_until_the_plug_in_is_back(home: &Home) {
     // The quantum with the crash in it is the first that is missing.
-    failure(CRASH, Failure::Crashed, 4);
+    failure(home, CRASH, Failure::Crashed, 4);
 }
 
 /// Where a process runs, as Windows itself says it: its processors, one bit
@@ -624,12 +693,11 @@ fn told_of_the_screen(window: sx_window::Window) -> [i32; 2] {
 /// each press hit something else (26.12.2026). Before that the two windows were
 /// told of different screens, and a part of the outer one was black.
 #[cfg(windows)]
-#[test]
-fn a_plug_in_and_its_window_know_nothing_of_a_scaled_screen() {
+fn a_plug_in_and_its_window_know_nothing_of_a_scaled_screen(home: &Home) {
     let variables = [(sx_testplug::WINDOW.into(), "1".into())];
     let setting = Setting {
         variables: variables.into(),
-        ..setting()
+        ..setting(home)
     };
     let run = Run::open_as(&setting, &[QUARTER]);
     let window = run.keeper().open_window(0).expect("it has a window");
@@ -637,12 +705,17 @@ fn a_plug_in_and_its_window_know_nothing_of_a_scaled_screen() {
 }
 
 #[cfg(windows)]
-#[test]
-fn the_process_runs_where_it_is_told_after_a_crash_too() {
+fn the_process_runs_where_it_is_told_after_a_crash_too(home: &Home) {
     use sx_host::Priority;
 
     let room = Room::new(Some(&[0]), Some(Priority::BelowNormal)).expect("it can be");
-    let mut run = Run::open_as(&Setting { room, ..setting() }, &[QUARTER]);
+    let mut run = Run::open_as(
+        &Setting {
+            room,
+            ..setting(home)
+        },
+        &[QUARTER],
+    );
     let first = run.keeper().status().process.expect("it runs");
     assert_eq!(runs_where(first), "1 BelowNormal");
     run.until_plugins();
@@ -653,20 +726,17 @@ fn the_process_runs_where_it_is_told_after_a_crash_too() {
     assert_eq!(runs_where(second), "1 BelowNormal");
 }
 
-#[test]
-fn a_hang_leaves_the_dry_sound_until_the_plug_in_is_back() {
-    failure(HANG, Failure::Hung, 4);
+fn a_hang_leaves_the_dry_sound_until_the_plug_in_is_back(home: &Home) {
+    failure(home, HANG, Failure::Hung, 4);
 }
 
-#[test]
-fn a_sample_that_is_no_number_is_never_heard() {
+fn a_sample_that_is_no_number_is_never_heard(home: &Home) {
     // It goes through the plug-in's own delay of six quanta first.
-    failure(SPOIL, Failure::Unusable, 4 + 6);
+    failure(home, SPOIL, Failure::Unusable, 4 + 6);
 }
 
-#[test]
-fn a_stall_too_long_is_covered_and_the_plug_in_plays_on() {
-    let mut run = Run::open(&[QUARTER]);
+fn a_stall_too_long_is_covered_and_the_plug_in_plays_on(home: &Home) {
+    let mut run = Run::open(home, &[QUARTER]);
     run.until_plugins();
     let process = run.keeper().status().process;
     let start = Instant::now();
@@ -695,9 +765,8 @@ fn a_stall_too_long_is_covered_and_the_plug_in_plays_on() {
     assert_eq!(run.keeper().status().process, process);
 }
 
-#[test]
-fn the_settings_saved_last_come_back() {
-    let mut run = Run::open(&[QUARTER]);
+fn the_settings_saved_last_come_back(home: &Home) {
+    let mut run = Run::open(home, &[QUARTER]);
     run.until_plugins();
     // The plug-in's own change of its settings, saved.
     let changed = Settings {
@@ -725,9 +794,8 @@ fn knob(run: &Run, title: &str) -> Knob {
     knob.expect("it has this setting")
 }
 
-#[test]
-fn a_plug_in_that_plays_says_its_settings_and_is_turned() {
-    let mut run = Run::open(&[QUARTER]);
+fn a_plug_in_that_plays_says_its_settings_and_is_turned(home: &Home) {
+    let mut run = Run::open(home, &[QUARTER]);
     run.until_plugins();
     let learn = knob(&run, "Learn On/Off");
     assert_eq!((learn.at, learn.steps, learn.automatic), (0.0, 1, true));
@@ -752,27 +820,27 @@ fn a_plug_in_that_plays_says_its_settings_and_is_turned() {
     run.keeper().knobs(1).expect_err("there is one plug-in");
 }
 
-#[test]
-fn a_new_delay_is_told_when_it_is_heard() {
-    let mut run = Run::open(&[QUARTER]);
+fn a_new_delay_is_told_when_it_is_heard(home: &Home) {
+    let mut run = Run::open(home, &[QUARTER]);
     run.until_plugins();
     assert!(run.latencies.iter().all(|&told| told == ADDED + 480));
     run.provoke(LONGER, "the delay is another", |run| {
         run.chain.latency() == ADDED + 960
     });
-    run.until_plugins();
-    // Every quantum was where the chain told at that moment.
-    run.verdict_as_reported();
     let changed = Event::LatencyChanged {
         frames: ADDED + 960,
     };
-    assert!(run.events.contains(&changed), "{:?}", run.events);
+    run.until("the new delay is reported", |run| {
+        run.events.contains(&changed)
+    });
+    run.until_plugins();
+    // Every quantum was where the chain told at that moment.
+    run.verdict_as_reported();
     assert!(run.failures().is_empty(), "{:?}", run.events);
 }
 
-#[test]
-fn a_plug_in_that_keeps_announcing_its_delay_is_heard_all_the_same() {
-    let mut run = Run::open(&[QUARTER]);
+fn a_plug_in_that_keeps_announcing_its_delay_is_heard_all_the_same(home: &Home) {
+    let mut run = Run::open(home, &[QUARTER]);
     run.until_plugins();
     let announced = |run: &Run| {
         let changed = |event: &&Event| matches!(event, Event::LatencyChanged { .. });
@@ -793,9 +861,8 @@ fn a_plug_in_that_keeps_announcing_its_delay_is_heard_all_the_same() {
     assert!(run.failures().is_empty(), "{:?}", run.events);
 }
 
-#[test]
-fn switched_off_and_on_the_sound_stays_in_its_place() {
-    let mut run = Run::open(&[QUARTER]);
+fn switched_off_and_on_the_sound_stays_in_its_place(home: &Home) {
+    let mut run = Run::open(home, &[QUARTER]);
     // Sound that starts late is no hang, and takes a while at first.
     std::thread::sleep(Duration::from_millis(1200));
     run.send(Some(stall(100)));
@@ -816,9 +883,8 @@ fn switched_off_and_on_the_sound_stays_in_its_place() {
     assert!(run.failures().is_empty(), "{:?}", run.events);
 }
 
-#[test]
-fn after_three_failures_the_next_start_waits() {
-    let mut run = Run::open(&[QUARTER]);
+fn after_three_failures_the_next_start_waits(home: &Home) {
+    let mut run = Run::open(home, &[QUARTER]);
     run.until_plugins();
     for times in 1..=3 {
         run.fail(CRASH, times);
@@ -835,9 +901,8 @@ fn after_three_failures_the_next_start_waits() {
     assert!(matches!(run.keeper().save(), Err(HostError::Down)));
 }
 
-#[test]
-fn a_process_that_does_not_start_is_tried_again() {
-    let mut run = Run::open(&[QUARTER]);
+fn a_process_that_does_not_start_is_tried_again(home: &Home) {
+    let mut run = Run::open(home, &[QUARTER]);
     run.until_plugins();
     // A library in use can be renamed on Windows too.
     let file = run.plugins[0].file.clone();
@@ -858,26 +923,24 @@ fn a_process_that_does_not_start_is_tried_again() {
     run.verdict_as_reported();
 }
 
-#[test]
-fn a_delay_too_long_to_make_up_for_is_refused() {
+fn a_delay_too_long_to_make_up_for_is_refused(home: &Home) {
     let folder = tempfile::tempdir().expect("a folder");
     let settings = Settings {
         delay: RATE + 1,
         ..QUARTER
     };
-    let plugins = plugins(folder.path(), &[settings]);
-    let opened = LiveChain::open(helper(), &plugins, &setting());
+    let plugins = plugins(home, folder.path(), &[settings]);
+    let opened = LiveChain::open(helper(), &plugins, &setting(home));
     let frames = ADDED + settings.delay as usize;
     assert!(matches!(opened, Err(HostError::TooLong { frames: told }) if told == frames));
 }
 
-#[test]
-fn a_delay_that_becomes_too_long_ends_with_the_settings_saved_last() {
+fn a_delay_that_becomes_too_long_ends_with_the_settings_saved_last(home: &Home) {
     let settings = Settings {
         delay: 60_000,
         ..QUARTER
     };
-    let mut run = Run::open(&[settings]);
+    let mut run = Run::open(home, &[settings]);
     run.until_plugins();
     run.fail(LONGER, 1);
     run.until_back(1);
@@ -891,9 +954,8 @@ fn a_delay_that_becomes_too_long_ends_with_the_settings_saved_last() {
     run.verdict_as_reported();
 }
 
-#[test]
-fn a_chain_that_is_too_slow_again_and_again_is_left_out_for_a_while() {
-    let mut run = Run::open(&[QUARTER]);
+fn a_chain_that_is_too_slow_again_and_again_is_left_out_for_a_while(home: &Home) {
+    let mut run = Run::open(home, &[QUARTER]);
     run.until_plugins();
     let process = run.keeper().status().process;
     let start = Instant::now();
@@ -928,9 +990,8 @@ fn a_chain_that_is_too_slow_again_and_again_is_left_out_for_a_while() {
     assert_eq!((status.process, status.resting), (process, false));
 }
 
-#[test]
-fn without_its_keeper_the_chain_goes_on_dry() {
-    let mut run = Run::open(&[QUARTER]);
+fn without_its_keeper_the_chain_goes_on_dry(home: &Home) {
+    let mut run = Run::open(home, &[QUARTER]);
     run.until_plugins();
     drop(run.keeper.take());
     for _ in 0..8 {
@@ -947,9 +1008,8 @@ fn a_keeper_can_be_shared_between_threads() {
     shared::<Keeper>();
 }
 
-#[test]
-fn a_plug_in_without_a_window_says_so_and_plays_on() {
-    let mut run = Run::open(&[QUARTER]);
+fn a_plug_in_without_a_window_says_so_and_plays_on(home: &Home) {
+    let mut run = Run::open(home, &[QUARTER]);
     run.until_plugins();
     let opened = run.keeper().open_window(0);
     assert!(matches!(opened, Err(HostError::Plugin(_))), "{opened:?}");
@@ -964,7 +1024,7 @@ fn a_plug_in_without_a_window_says_so_and_plays_on() {
 #[test]
 fn a_render_says_when_a_plug_in_failed_on_the_way() {
     let folder = tempfile::tempdir().expect("a folder");
-    let plugins = plugins(folder.path(), &[QUARTER]);
+    let plugins = plugins(&Home::Here, folder.path(), &[QUARTER]);
     for (sample, expected) in [
         (0.5, None),
         (CRASH, Some("the helper exited")),

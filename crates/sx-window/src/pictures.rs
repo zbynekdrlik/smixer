@@ -73,7 +73,7 @@ impl Pictures {
     ///
     /// # Errors
     ///
-    /// Fails when the window is gone, and on other systems than Windows.
+    /// Fails when the window is gone, and without a display.
     pub fn start(
         window: Window,
         settings: Settings,
@@ -208,7 +208,6 @@ impl Bell {
     }
 
     /// The window changed.
-    #[cfg_attr(not(windows), allow(dead_code))]
     pub(crate) fn change(&self) {
         self.rung().change = true;
         self.heard.notify_all();
@@ -498,17 +497,5 @@ mod tests {
         assert!(bell.rest(ms(20)));
         assert!(start.elapsed() >= ms(20));
         assert_eq!(bell.wait(ms(1)), Some(false));
-    }
-
-    #[cfg(not(windows))]
-    #[test]
-    fn other_systems_say_so_at_once() {
-        let window = Window {
-            handle: 1,
-            process: 1,
-        };
-        let told = |_| unreachable!("there is no picture");
-        let error = Pictures::start(window, Settings::default(), told).err();
-        assert_eq!(error, Some(WindowError::System));
     }
 }

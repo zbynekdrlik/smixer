@@ -80,7 +80,10 @@ pub fn missed(why: Missed) -> &'static str {
         Missed::NotNow => {
             "Teraz sa v okne nič nezmení: hrá uložený zvuk, alebo plugin práve nemá čas. Skús to o chvíľu."
         }
-        Missed::Held => "V okne práve niečo drží niekto iný. Skús to, keď to pustí.",
+        Missed::Held => "Práve niečo drží niekto iný. Skús to, keď to pustí.",
+        Missed::NoKey => {
+            "Tento znak sa do okna napísať nedá. Na slovenskej klávesnici sú číslice so Shiftom."
+        }
     }
 }
 
@@ -629,7 +632,14 @@ mod tests {
             Ended::LoggedOut,
         ];
         let ends = ends.map(Over::Ended).into_iter().chain([Over::Lost]);
-        let missed = [Missed::Nothing, Missed::NoField, Missed::Held].map(super::missed);
+        let missed = [
+            Missed::Nothing,
+            Missed::NoField,
+            Missed::NotNow,
+            Missed::Held,
+            Missed::NoKey,
+        ];
+        let missed = missed.map(super::missed);
         let mut said: Vec<_> = ends.map(over).chain(missed).collect();
         let all = said.len();
         said.sort_unstable();
