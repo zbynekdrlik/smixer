@@ -126,6 +126,32 @@ fn a_rack_that_says_nothing_is_replaced() {
     another_rack("-STOP", Failure::Hung, "silent for 5 s");
 }
 
+/// It finds quanta missing, because there is no room for all that came meanwhile.
+/// What the plug-ins still have from before them would be heard in the wrong
+/// place.
+#[test]
+fn a_rack_that_stood_still_for_a_moment_plays_on() {
+    let settings = Settings {
+        delay: 6144,
+        ..QUARTER
+    };
+    let mut run = Run::open(&rack(), &[settings]);
+    run.until_plugins();
+    let process = run.keeper().status().process;
+    let rack = my_rack();
+    signal(rack, "-STOP");
+    let from = run.latencies.len();
+    (0..30).for_each(|_| run.send(None));
+    signal(rack, "-CONT");
+    run.until_plugins();
+    let heard = run.verdict_as_reported();
+    let gone = &heard[from + 4..from + 30];
+    let is_dry = |heard: &Heard| matches!(heard, Heard::Fall | Heard::Dry);
+    assert!(gone.iter().all(is_dry), "{gone:?}");
+    assert!(run.failures().is_empty(), "{:?}", run.events);
+    assert_eq!(run.keeper().status().process, process);
+}
+
 #[test]
 fn nothing_is_left_of_a_rack_when_its_engine_is_gone() {
     let _alone = ALONE.lock().unwrap_or_else(PoisonError::into_inner);
