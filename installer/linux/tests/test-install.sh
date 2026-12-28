@@ -42,10 +42,14 @@ another() { runs "$1" && [ "$(main "$1")" != "$2" ]; }
 version_of() { basename "$(readlink "/proc/$(main "$1")/cwd")"; }
 is_of() { [ "$(version_of "$1")" = "$2" ]; }
 current() { basename "$(readlink /opt/smixer/current)"; }
-racks() { pgrep -u smixer -f 'windows[/\\]smixer-engine.exe'; }
+# The rack of the only chain. The plug-ins' own process has the same name and is
+# not the engine's child; it outlives a rack that is killed for a moment.
+rack() { pgrep -P "$(main engine)" -f 'smixer-engine\.exe'; }
 # The chain has its plug-in: the mixer runs, which has its device then, and says
-# nothing against it.
-plays() { racks && status '.dante_device != null and (.problems | any(test("the plug-ins of")) | not)'; }
+# nothing against it. It says so once a second, so one look may see what was.
+well() { rack && status '.dante_device != null and (.problems | any(test("the plug-ins of")) | not)'; }
+plays() { well && sleep 1.5 && well; }
+plays_in_another() { plays && [ "$(rack)" != "$1" ]; }
 
 # The same programs as another version.
 another_package() {
@@ -113,10 +117,9 @@ before="$(main engine)"
 kill -KILL "$before"
 comes 'there is another engine' another engine "$before"
 comes 'with the plug-in' plays
-before="$(racks | sort -n | head -1)"
+before="$(rack)"
 kill -KILL "$before"
-comes 'the rack that ended is gone' refused kill -0 "$before"
-comes 'there is another rack' plays
+comes 'the plug-in plays in another rack' plays_in_another "$before"
 before="$(main display)"
 kill -KILL "$before"
 comes 'there is another display' another display "$before"
@@ -131,10 +134,10 @@ is 'the server is a new one' another server "$server"
 is 'of the new version' is_of server 99.0.0
 is 'the engine is not' is_of engine "$version"
 comes 'the new server has the engine' plays
-rack="$(racks | sort -n | head -1)"
-kill -KILL "$rack"
-comes 'a rack it starts now' plays
-is 'is of its own version' grep -qF "/opt/smixer/app/$version/windows/" "/proc/$(racks | sort -n | head -1)/maps"
+before="$(rack)"
+kill -KILL "$before"
+comes 'the plug-in plays in a rack it starts now' plays_in_another "$before"
+is 'which is of its own version' grep -qF "/opt/smixer/app/$version/windows/" "/proc/$(rack)/maps"
 kill -KILL "$engine"
 comes 'the next engine is of the new version' is_of engine 99.0.0
 comes 'and plays' plays
