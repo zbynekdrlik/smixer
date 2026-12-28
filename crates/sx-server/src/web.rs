@@ -36,7 +36,7 @@ use crate::hall::{self, Hall};
 use crate::live::{self, Service};
 use crate::phones::{Heard, Phones};
 use crate::pin::{self, WHOSE};
-use crate::ride::{self, Would};
+use crate::ride::{self, Ride, Would};
 use crate::rig::Rig;
 use crate::stills::Sends;
 use crate::window::{self, Look, Of, View, Windows};
@@ -199,7 +199,8 @@ impl Server {
         if let Some((section, heard, would)) = self.hall {
             let rider = Rider::new(&section.rider).map_err(std::io::Error::other)?;
             let engine = Arc::clone(&self.engine);
-            hall.spawn(ride::along(engine, heard.subscribe(), rider, would));
+            let ride = Ride::new(rider, section.groups.clone());
+            hall.spawn(ride::along(engine, heard.subscribe(), ride, would));
             let microphones = section.microphones.clone();
             let engine = Arc::clone(&self.engine);
             let played = section.played.clone();

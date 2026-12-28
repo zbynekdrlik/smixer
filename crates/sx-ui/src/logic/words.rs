@@ -11,6 +11,7 @@ use wstack_listen::rules::Phase;
 use super::input::{Auto, FINE, Input, number, signed};
 use super::lag::Compared;
 use super::master::{Kind, NEAR};
+use super::mix::Ride;
 use super::window::Over;
 use super::{Way, short};
 
@@ -142,9 +143,9 @@ pub const TARGET: &str = "Pri programe má byť hlasitosť pri cieli, vtedy je �
 pub const AIM: &str = "Cieľ hlasitosti streamu: pri reči \u{2212}19, pri hudbe \u{2212}14 LUFS. Mení len to, čo stránka ukazuje. Keď je počuť, čo sa deje v hale, prepne sa podľa toho sám.";
 
 /// The stream is far from its aim for long: by so many dB it should be louder,
-/// or softer.
+/// or softer. The fader of the group may be at its end already.
 #[must_use]
-pub fn far_off(kind: HallKind, off_db: i32) -> String {
+pub fn far_off(kind: HallKind, off_db: i32, is_at_end: bool) -> String {
     let (what, who) = match kind {
         // One of them alone is its engineer's in the hall.
         HallKind::Speech => ("Reč", "celej skupine mikrofónov, nie jednému z nich"),
@@ -153,9 +154,33 @@ pub fn far_off(kind: HallKind, off_db: i32) -> String {
     let db = off_db.abs();
     if off_db.is_negative() {
         format!("{what} je v streame už dlhšie príliš hlasná: uber asi {db} dB {who}.")
+    } else if is_at_end {
+        format!(
+            "{what} je v streame už dlhšie príliš tichá, chýba asi {db} dB. Fader celej skupiny \
+             je už na konci."
+        )
     } else {
         format!("{what} je v streame už dlhšie príliš tichá: pridaj asi {db} dB {who}.")
     }
+}
+
+/// The key that has the fader of the whole group go by so much.
+#[must_use]
+pub fn offer(ride: &Ride) -> String {
+    let does = if ride.by.is_sign_negative() {
+        "LOWER"
+    } else {
+        "RAISE"
+    };
+    let db = ride.by.abs().round();
+    format!("{does} {} BY {db} DB", ride.name)
+}
+
+/// What is said while it goes.
+#[must_use]
+pub fn goes(ride: &Ride) -> String {
+    let to = number(ride.to);
+    format!("Fader celej skupiny {} ide pomaly na {to} dB.", ride.name)
 }
 /// What the strength at a strip of the desk says.
 pub const STRENGTH: &str =

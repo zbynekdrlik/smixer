@@ -11,7 +11,7 @@ use tokio::sync::watch;
 use tokio::time::{MissedTickBehavior, interval};
 
 use crate::engine::Engine;
-use crate::hall::Hall;
+use crate::hall::{Groups, Hall};
 
 /// So often, in seconds, it is written down while it goes on.
 const EVERY: u32 = 10;
@@ -42,7 +42,7 @@ pub fn usual() -> RiderSettings {
 }
 
 /// What it would do now.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Would {
     pub kind: Option<Kind>,
     /// How loud the stream is, in LUFS.
@@ -53,8 +53,9 @@ pub struct Would {
     pub view: HallView,
 }
 
-struct Ride {
+pub struct Ride {
     rider: Rider,
+    groups: Groups,
     kind: Option<Kind>,
     /// Since the last line, in seconds.
     since: u32,
@@ -63,17 +64,38 @@ struct Ride {
     paused: u32,
     /// For so many seconds of it the stream is far off.
     far: u32,
+    /// Where the fader of the group that is led stood last, in dB.
+    fader_db: Option<f64>,
 }
 
 impl Ride {
-    fn new(rider: Rider) -> Self {
+    pub fn new(rider: Rider, groups: Groups) -> Self {
         Self {
             rider,
+            groups,
             kind: None,
             since: 0,
             led: None,
             paused: 0,
             far: 0,
+            fader_db: None,
+        }
+    }
+
+    /// The submaster that what is led is in, `kind` being what goes on now.
+    fn group(&self, kind: Option<Kind>) -> Option<&String> {
+        match kind.or(self.led)? {
+            Kind::Speech => self.groups.speech.as_ref(),
+            Kind::Music => self.groups.music.as_ref(),
+        }
+    }
+
+    /// The fader of that group stands at `db`. What a move does to the stream is
+    /// heard only later, so it is judged anew: nothing is asked for twice.
+    fn stands(&mut self, db: Option<f64>) {
+        let Some(db) = db else { return };
+        if self.fader_db.replace(db).is_some_and(|before| before != db) {
+            self.far = 0;
         }
     }
 
@@ -98,12 +120,14 @@ impl Ride {
                 self.far = 0;
             }
         }
+        let is_far = self.far == LONG;
         HallView {
             kind: self.led.map(|kind| match kind {
                 Kind::Speech => HallKind::Speech,
                 Kind::Music => HallKind::Music,
             }),
-            off_db: (self.far == LONG).then(|| gain_db.round() as i32),
+            off_db: is_far.then(|| gain_db.round() as i32),
+            group: self.group(None).filter(|_| is_far).cloned(),
         }
     }
 
@@ -131,10 +155,9 @@ impl Ride {
 pub async fn along(
     engine: Arc<Engine>,
     hall: watch::Receiver<Hall>,
-    rider: Rider,
+    mut ride: Ride,
     would: watch::Sender<Would>,
 ) {
-    let mut ride = Ride::new(rider);
     let mut off = None;
     let mut second = interval(Duration::from_secs(1));
     second.set_missed_tick_behavior(MissedTickBehavior::Delay);
@@ -143,6 +166,10 @@ pub async fn along(
         let moment = Instant::now();
         let kind = hall.borrow().kind(moment);
         let loud = engine.stream_loud(moment).unwrap_or(SILENCE_DB);
+        let fader_db = ride.group(kind).and_then(|group| {
+            engine.look(|told| Some(told.state.as_ref()?.submasters.get(group)?.fader_db))
+        });
+        ride.stands(fader_db);
         let (now, is_told) = ride.second(kind, loud.into());
         if is_told {
             let Would { loud, gain_db, .. } = now;
@@ -161,7 +188,7 @@ pub async fn along(
                 None => tracing::info!("the stream is not far off any more"),
             }
         }
-        engine.tell_hall(now.view);
+        engine.tell_hall(now.view.clone());
         would.send_replace(now);
     }
 }
@@ -170,9 +197,17 @@ pub async fn along(
 mod tests {
     use super::*;
 
+    fn ride() -> Ride {
+        let groups = Groups {
+            speech: Some("hands".into()),
+            music: None,
+        };
+        Ride::new(Rider::new(&usual()).unwrap(), groups)
+    }
+
     #[test]
     fn a_quiet_speaker_would_be_led_to_where_speech_belongs() {
-        let mut ride = Ride::new(Rider::new(&usual()).unwrap());
+        let mut ride = ride();
         let mut told = Vec::new();
         let mut last = Would::default();
         for second in 0..60 {
@@ -198,7 +233,7 @@ mod tests {
 
     #[test]
     fn far_off_for_long_is_said_until_it_is_mended() {
-        let mut ride = Ride::new(Rider::new(&usual()).unwrap());
+        let mut ride = ride();
         let speech = Some(Kind::Speech);
         // Nobody says it of a minute that was fine once.
         for gains in [[4.0; 59], [3.9; 59], [-4.0; 59]] {
@@ -223,12 +258,13 @@ mod tests {
 
     #[test]
     fn a_short_pause_does_not_end_it_and_another_sound_begins_anew() {
-        let mut ride = Ride::new(Rider::new(&usual()).unwrap());
+        let mut ride = ride();
         assert_eq!(ride.view(None, 9.0), HallView::default());
-        let far = |ride: &mut Ride, kind| views(ride, Some(kind), &[9.0; 60])[59];
+        let far = |ride: &mut Ride, kind| views(ride, Some(kind), &[9.0; 60]).remove(59);
         let speech = HallView {
             kind: Some(HallKind::Speech),
             off_db: Some(9),
+            group: Some("hands".into()),
         };
         assert_eq!(far(&mut ride, Kind::Speech), speech);
         for _ in 0..2 {
@@ -238,11 +274,45 @@ mod tests {
             assert_eq!(ride.view(Some(Kind::Speech), 9.0), speech);
         }
         let music = ride.view(Some(Kind::Music), 9.0);
-        assert_eq!((music.kind, music.off_db), (Some(HallKind::Music), None));
-        assert_eq!(far(&mut ride, Kind::Music).off_db, Some(9));
+        assert_eq!(music.kind, Some(HallKind::Music));
+        assert_eq!((music.off_db, music.group), (None, None));
+        // Nobody said which group the band is in.
+        let music = far(&mut ride, Kind::Music);
+        assert_eq!((music.off_db, music.group), (Some(9), None));
         let pause = views(&mut ride, None, &[9.0; 31]);
         assert_eq!(pause[30], HallView::default());
         // Not even the same one goes on where it was.
         assert_eq!(ride.view(Some(Kind::Music), 9.0).off_db, None);
+    }
+
+    #[test]
+    fn a_fader_that_was_moved_is_heard_before_more_is_asked_for() {
+        let mut ride = ride();
+        let speech = Some(Kind::Speech);
+        ride.stands(Some(0.0));
+        let off = |ride: &mut Ride, seconds| {
+            let views = views(ride, speech, &vec![9.0; seconds]);
+            views.last().unwrap().off_db
+        };
+        assert_eq!(off(&mut ride, 60), Some(9));
+        // It stands where it was, also when the engine was away meanwhile.
+        for db in [Some(0.0), None, Some(0.0)] {
+            ride.stands(db);
+            assert_eq!(off(&mut ride, 1), Some(9));
+        }
+        ride.stands(Some(0.25));
+        assert_eq!(off(&mut ride, 59), None);
+        ride.stands(Some(0.25));
+        assert_eq!(off(&mut ride, 1), Some(9));
+    }
+
+    #[test]
+    fn a_group_is_that_of_what_goes_on_or_did_so_just_now() {
+        let mut ride = ride();
+        assert_eq!(ride.group(None), None);
+        assert_eq!(ride.group(Some(Kind::Speech)).unwrap(), "hands");
+        ride.view(Some(Kind::Speech), 0.0);
+        assert_eq!(ride.group(None).unwrap(), "hands");
+        assert_eq!(ride.group(Some(Kind::Music)), None);
     }
 }

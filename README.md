@@ -275,6 +275,10 @@ token_file = "hall-token"      # beside this file
 
 played = ["lyrics"]            # strips the loudspeakers play too, of which the hub says nothing
 
+[hall.group]                   # the submasters of those who speak and of the band
+speech = "hands"
+music = "band"
+
 [[hall.microphone]]            # a microphone of the hall, and where it comes here
 instance = "pa"
 label = "HAND 1"
@@ -289,7 +293,11 @@ the loudspeakers. The log says why there is none. Besides, astack's
 rider is asked once a second where it would bring the stream, and that is only
 written into the log and told in `/api/status`: it moves nothing. When it would add
 or take 4 dB or more for a minute of speech or music, the page says so over the
-faders, with how much (`off_db` in the status). `[hall.rider]` sets where speech and
+faders, with how much (`off_db` in the status). With `[hall.group]` a key beside it
+does it: the fader of that group goes there by itself, 1 dB a second, until STOP or
+until somebody else takes hold of it, and UNDO takes it back as one move. After any
+move of that fader the minute begins anew. A server older than 0.26.0 does not start
+with `[hall.group]` in the site file. `[hall.rider]` sets where speech and
 music belong for it. The page's aim, SPEECH or MUSIC, goes with the hall too. After five seconds without a word of
 the hub nobody knows what goes on, and nothing is guessed.
 

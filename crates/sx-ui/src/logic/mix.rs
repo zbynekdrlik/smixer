@@ -3,7 +3,7 @@
 
 use fohmixer_proto::volume::{value2db, volume_of};
 use sx_proto::{
-    Desk, FADER_MAX_DB, FADER_MIN_DB, Fader, HallView, ServerView, State, StripView, Values,
+    Desk, FADER_MAX_DB, FADER_MIN_DB, Fader, ServerView, State, StripView, SubmasterView, Values,
 };
 use wstack_look::{Scale, Setting, Unit};
 
@@ -22,6 +22,12 @@ pub const MARKS: &[f64] = &[6.0, 0.0, -6.0, -12.0, -18.0, -24.0, -30.0, -40.0, -
 const CALLS_LUFS: f32 = -50.0;
 /// Faders that are closer to each other, in dB, stand in the same place.
 pub const SAME_DB: f64 = 0.05;
+/// A fader that goes by itself does so many dB at once, and every so many
+/// milliseconds: 1 dB a second, as a careful hand.
+pub const STEP_DB: f64 = 0.25;
+pub const STEP_MS: u64 = 250;
+/// Less than so many dB is not worth a press.
+const LEAST_DB: f64 = 1.0;
 /// How far back the line of the stream goes, in seconds.
 pub const SHOWN_S: f64 = 60.0;
 /// What its picture shows, in LUFS.
@@ -142,11 +148,82 @@ pub fn is_plain(state: &State, of: &Fader) -> bool {
     known(state, of).is_none_or(|(db, muted)| !muted && db.abs() < SAME_DB)
 }
 
-/// What the stream lacks against its aim, when that is so for long.
+/// The stream is far from its aim, and has been for long.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Far {
+    pub words: String,
+    /// The group that is off, when somebody said which it is.
+    pub group: Option<Fader>,
+    /// What a press does about it.
+    pub offer: Option<Ride>,
+}
+
+impl Far {
+    /// Whether it is about this fader: as long as nobody said which group it is
+    /// about that of each.
+    #[must_use]
+    pub fn asks_for(&self, of: &Fader) -> bool {
+        self.group.as_ref().is_none_or(|group| group == of)
+    }
+}
+
+/// The way of a group's fader that goes by itself.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Ride {
+    pub of: Fader,
+    pub name: String,
+    /// By so much, in dB, and where it is then.
+    pub by: f64,
+    pub to: f64,
+}
+
+impl Ride {
+    /// By how much the stream lacks what it does, `off` dB, as far as the fader
+    /// goes. Nothing when that is next to nothing, or nobody hears the group.
+    fn new(group: &SubmasterView, state: &State, off: f64) -> Option<Self> {
+        let of = Fader::Submaster(group.id.clone());
+        let (db, muted) = known(state, &of)?;
+        let to = (db + off).clamp(FADER_MIN_DB, FADER_MAX_DB);
+        let is_heard = !muted && db > FADER_MIN_DB;
+        (is_heard && (to - db).abs() >= LEAST_DB).then(|| Self {
+            of,
+            name: group.name.clone(),
+            by: to - db,
+            to,
+        })
+    }
+
+    /// Where it goes next from `db`; nothing when it is there.
+    #[must_use]
+    pub fn next(&self, db: f64) -> Option<f64> {
+        let left = self.to - db;
+        (!is_same(self.to, db)).then(|| db + left.clamp(-STEP_DB, STEP_DB))
+    }
+}
+
+/// Whether two faders stand in the same place.
 #[must_use]
-pub fn far_off(server: &ServerView) -> Option<String> {
-    let HallView { kind, off_db } = server.hall?;
-    Some(words::far_off(kind?, off_db?))
+pub fn is_same(one: f64, other: f64) -> bool {
+    (one - other).abs() < SAME_DB
+}
+
+#[must_use]
+pub fn far_off(desk: &Desk, state: &State, server: &ServerView) -> Option<Far> {
+    let hall = server.hall.as_ref()?;
+    let (kind, off) = (hall.kind?, hall.off_db?);
+    let group = hall.group.as_ref();
+    let group = group.and_then(|id| desk.submasters.iter().find(|group| group.id == *id));
+    let offer = group.and_then(|group| Ride::new(group, state, off.into()));
+    let of = group.map(|group| Fader::Submaster(group.id.clone()));
+    let is_at_end = of.as_ref().is_some_and(|of| {
+        let (db, muted) = stands(state, of);
+        off > 0 && !muted && db > FADER_MAX_DB - LEAST_DB
+    });
+    Some(Far {
+        words: words::far_off(kind, off, is_at_end),
+        group: of,
+        offer,
+    })
 }
 
 /// Whether a word of the name wants smaller letters to fit on a narrow strip.
@@ -251,7 +328,7 @@ pub fn hint(loud: Option<f64>, aim: f64) -> String {
 mod tests {
     use super::*;
     use sx_proto::{
-        HallKind, Loud, SoundValues, StripState, StripValues, StripView, SubmasterState,
+        HallKind, HallView, Loud, SoundValues, StripState, StripValues, StripView, SubmasterState,
         SubmasterView,
     };
 
@@ -391,22 +468,59 @@ mod tests {
         assert!(is_plain(&State::default(), &hall));
     }
 
+    /// The stream is off by so much, the band's or the hands' fader being at `db`.
+    fn far(
+        kind: Option<HallKind>,
+        off_db: Option<i32>,
+        group: Option<&str>,
+        (db, muted): (f64, bool),
+    ) -> Option<Far> {
+        let desk = Desk {
+            submasters: ["hands", "band"]
+                .map(|id| SubmasterView {
+                    id: id.into(),
+                    name: id.to_uppercase(),
+                    ..SubmasterView::default()
+                })
+                .into(),
+            ..Desk::default()
+        };
+        let set = SubmasterState {
+            fader_db: db,
+            muted,
+            point_lufs: None,
+        };
+        let state = State {
+            submasters: [("hands".to_owned(), set)].into(),
+            ..State::default()
+        };
+        let group = group.map(Into::into);
+        let hall = Some(HallView {
+            kind,
+            off_db,
+            group,
+        });
+        far_off(
+            &desk,
+            &state,
+            &ServerView {
+                hall,
+                ..ServerView::default()
+            },
+        )
+    }
+
     #[test]
     fn a_stream_far_from_its_aim_is_told_with_what_mends_it() {
-        let of = |kind, off_db| {
-            far_off(&ServerView {
-                hall: Some(HallView { kind, off_db }),
-                ..ServerView::default()
-            })
-        };
+        let of = |kind, off_db| far(kind, off_db, None, (0.0, false));
         let (speech, music) = (Some(HallKind::Speech), Some(HallKind::Music));
-        let said = of(speech, Some(9)).unwrap();
+        let said = of(speech, Some(9)).unwrap().words;
         assert!(said.starts_with("Reč ") && said.contains("tichá"), "{said}");
         assert!(
             said.ends_with("pridaj asi 9 dB celej skupine mikrofónov, nie jednému z nich."),
             "{said}"
         );
-        let said = of(music, Some(-5)).unwrap();
+        let said = of(music, Some(-5)).unwrap().words;
         assert!(
             said.starts_with("Hudba ") && said.contains("hlasná"),
             "{said}"
@@ -415,7 +529,71 @@ mod tests {
         for nothing in [of(speech, None), of(None, Some(9)), of(None, None)] {
             assert_eq!(nothing, None);
         }
-        assert_eq!(far_off(&ServerView::default()), None);
+        let nobody = far_off(&Desk::default(), &State::default(), &ServerView::default());
+        assert_eq!(nobody, None);
+    }
+
+    #[test]
+    fn the_group_that_is_off_is_offered_its_fader_as_far_as_that_goes() {
+        let speech = Some(HallKind::Speech);
+        let hands = Fader::Submaster("hands".into());
+        let offer = |off, at| far(speech, Some(off), Some("hands"), at).unwrap();
+        for (off, db, to, key) in [
+            (9, 0.0, 6.0, "RAISE HANDS BY 6 DB"),
+            (4, -1.5, 2.5, "RAISE HANDS BY 4 DB"),
+            (-5, 2.0, -3.0, "LOWER HANDS BY 5 DB"),
+            (3, 5.0, 6.0, "RAISE HANDS BY 1 DB"),
+            (-5, -88.0, -90.0, "LOWER HANDS BY 2 DB"),
+        ] {
+            let far = offer(off, (db, false));
+            let ride = far.offer.unwrap();
+            assert_eq!((&ride.of, ride.to, ride.by), (&hands, to, to - db));
+            assert_eq!(words::offer(&ride), key);
+            assert!(!far.words.contains("na konci"), "{}", far.words);
+        }
+        // At its end, muted or closed there is nothing to offer.
+        for (off, at, is_at_end) in [
+            (9, (6.0, false), true),
+            (9, (5.1, false), true),
+            (9, (6.0, true), false),
+            (9, (FADER_MIN_DB, false), false),
+        ] {
+            let far = offer(off, at);
+            assert_eq!(far.offer, None, "{at:?}");
+            assert_eq!(far.words.contains("na konci"), is_at_end, "{at:?}");
+        }
+        assert!(!offer(-5, (6.0, false)).words.contains("na konci"));
+        // An engine that does not have it, or has not said where it stands.
+        for group in ["choir", "band"] {
+            let far = far(speech, Some(9), Some(group), (0.0, false)).unwrap();
+            assert_eq!(far.offer, None);
+        }
+    }
+
+    #[test]
+    fn the_fader_that_is_asked_for_is_that_of_the_group_or_of_each() {
+        let speech = Some(HallKind::Speech);
+        let [hands, band] = ["hands", "band"].map(|id| Fader::Submaster(id.into()));
+        let one = far(speech, Some(9), Some("hands"), (0.0, false)).unwrap();
+        assert!(one.asks_for(&hands) && !one.asks_for(&band));
+        let any = far(speech, Some(9), None, (0.0, false)).unwrap();
+        assert!(any.asks_for(&hands) && any.asks_for(&band));
+    }
+
+    #[test]
+    fn a_fader_that_goes_by_itself_arrives() {
+        for (by, steps) in [(6.0, 24), (-5.1, 21), (1.0, 4)] {
+            let ride = Ride {
+                of: Fader::Submaster("hands".into()),
+                name: String::new(),
+                by,
+                to: by,
+            };
+            let way: Vec<_> = std::iter::successors(ride.next(0.0), |db| ride.next(*db)).collect();
+            assert_eq!(way.len(), steps, "{way:?}");
+            assert!(way.windows(2).all(|two| (two[1] - two[0]).abs() <= STEP_DB));
+            assert!((way[steps - 1] - by).abs() < 1e-9);
+        }
     }
 
     #[test]

@@ -22,6 +22,7 @@ async function pull(page: Page, name: string, from: number, to: number) {
 
 /// Two taps, 50 to 250 ms apart, which bring a fader to 0 dB.
 async function tap(page: Page, name: string) {
+  await fader(page, name).scrollIntoViewIfNeeded();
   const box = (await fader(page, name).boundingBox())!;
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   for (let nth = 0; nth < 2; nth++) {
@@ -255,6 +256,72 @@ test('a stream far from its aim is told, and the aim goes with the hall @phone',
   await expect(strip(page, 'HAND 1')).toBeVisible();
   await expect(far).toBeHidden();
   await expect(all).toBeHidden();
+});
+
+test('a press brings the group that is off nearer, slowly, and is taken back as a whole @phone', async ({ page }) => {
+  // The server says it for as long as this test does.
+  let hall: object = { kind: 'speech', off_db: -4, group: 'hands' };
+  await hear(page, (said) => {
+    if (said.type === 'server') said.hall = hall;
+  });
+  await enter(page);
+  const far = page.getByTestId('far');
+  const stands = async (page: Page) =>
+    Number((await strip(page, 'HAND MICS').locator('.db').textContent())!.replace('\u2212', '-'));
+  const at = () => stands(page);
+  await expect(strip(page, 'HAND MICS')).toBeVisible();
+  // It is about this group alone.
+  await expect(strip(page, 'ALL ALREADY MASTERED')).toBeHidden();
+  const from = await at();
+  await far.getByRole('button', { name: 'LOWER HAND MICS BY 4 DB' }).click();
+  await expect(far).toContainText('ide pomaly na');
+  // It goes on whatever is looked at.
+  await page.getByRole('button', { name: 'MAP', exact: true }).click();
+  await expect(far).toBeHidden();
+  await page.getByRole('button', { name: 'MIX', exact: true }).click();
+  await expect(far).toContainText('ide pomaly na');
+  await expect.poll(at).toBeCloseTo(from - 4, 1);
+  await expect(far).toContainText('uber asi 4 dB');
+  await undo(page).click();
+  await expect.poll(at).toBeCloseTo(from, 1);
+
+  // It stops where it is when it is told to.
+  await far.getByRole('button', { name: 'LOWER HAND MICS BY 4 DB' }).click();
+  await expect.poll(at).toBeLessThan(from - 0.4);
+  await far.getByRole('button', { name: 'STOP' }).click();
+  const stopped = await at();
+  await page.waitForTimeout(1_000);
+  expect(Math.abs((await at()) - stopped)).toBeLessThan(0.6);
+  expect(await at()).toBeGreaterThan(from - 3);
+  await undo(page).click();
+  await expect.poll(at).toBeCloseTo(from, 1);
+
+  // And when somebody else takes hold of it, whose fader it is then.
+  await elsewhere(page, async (other) => {
+    await expect(fader(other, 'HAND MICS')).toBeVisible();
+    await far.getByRole('button', { name: 'LOWER HAND MICS BY 4 DB' }).click();
+    await expect.poll(() => stands(other)).toBeLessThan(from - 0.4);
+    await fader(other, 'HAND MICS').press('ArrowUp');
+    await expect(far).toContainText('uber asi 4 dB');
+  });
+  const theirs = await at();
+  expect(theirs).toBeGreaterThan(from - 3.5);
+  await page.waitForTimeout(1_000);
+  expect(await at()).toBe(theirs);
+
+  // What is missing may be more than the fader has left.
+  hall = { kind: 'speech', off_db: 12, group: 'hands' };
+  await page.reload();
+  await far.getByRole('button', { name: /^RAISE HAND MICS BY \d+ DB$/ }).click();
+  await expect(far).toContainText('je už na konci', { timeout: 20_000 });
+  await expect(far.getByRole('button')).toHaveCount(0);
+  await expect.poll(at).toBeCloseTo(6, 1);
+  expect(await wide(page)).toBeLessThanOrEqual(0);
+  // Two taps have to come quickly one after the other.
+  await expect(async () => {
+    await tap(page, 'HAND MICS');
+    await expect.poll(at, { timeout: 2_000 }).toBeCloseTo(0, 1);
+  }).toPass();
 });
 
 /// The mixer changes, as when somebody works on another page of it.
