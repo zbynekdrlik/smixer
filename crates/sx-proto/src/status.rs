@@ -152,6 +152,9 @@ pub struct DanteStatus {
     pub starts: u64,
     /// Why it does not run, or ended last.
     pub error: Option<String>,
+    /// Whether it has other control ports than its own, which another program
+    /// has.
+    pub other_ports: bool,
     /// Whether the network's clock is there.
     pub clock: bool,
     pub receive: Vec<Receiving>,

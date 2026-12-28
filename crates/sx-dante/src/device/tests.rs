@@ -1,8 +1,7 @@
-use std::net::Ipv4Addr;
-use std::path::Path;
+use std::net::{Ipv4Addr, UdpSocket};
 use std::sync::MutexGuard;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::time::{Duration, Instant};
+use std::sync::atomic::AtomicU64;
+use std::time::Instant;
 
 use assert_no_alloc::{assert_no_alloc, violation_count};
 use dlink::{KeptState, Phase};
@@ -127,6 +126,7 @@ fn a_device_that_does_not_run_tells_what_it_will_receive() {
                 state,
                 starts: 3,
                 error: Some("setup: no port".to_string()),
+                other_ports: false,
                 clock: None,
                 receive: vec![
                     receiving("In", section.receive[0].source.clone()),
@@ -272,8 +272,51 @@ fn a_device_has_the_ports_of_its_slot_and_runs_on_the_highest_when_they_are_take
     assert!(!slots::binds(Ipv4Addr::LOCALHOST, &ports));
     let second = in_slot_7("unit-b", folder.path());
     assert!(!slots::binds(Ipv4Addr::LOCALHOST, &highest));
-    assert_eq!(first.status().starts, 1);
-    assert_eq!(second.status().starts, 1);
+    let told = [&first, &second].map(|device| {
+        let status = device.status();
+        (status.starts, status.other_ports)
+    });
+    assert_eq!(told, [(1, false), (1, true)]);
+}
+
+/// The run before was still closing them, and a move would last until the next
+/// start.
+#[test]
+fn a_device_waits_a_moment_for_the_ports_of_its_slot() {
+    let _one = hold();
+    let ip = Ipv4Addr::LOCALHOST;
+    let before = UdpSocket::bind((ip, slots::slot(7).0.cmc)).unwrap();
+    let gone = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(700));
+        drop(before);
+    });
+    let state = Path::new("/none/state.toml");
+    let got = free_slot(&dlink::Place::Ip(ip), Some(7), state).unwrap();
+    assert_eq!(got.1, 7);
+    gone.join().unwrap();
+}
+
+#[test]
+fn a_device_without_a_slot_has_the_ports_it_had_last_time() {
+    let _one = hold();
+    let folder = tempfile::tempdir().unwrap();
+    let state = folder.path().join("state.toml");
+    let place = dlink::Place::Ip(Ipv4Addr::LOCALHOST);
+    let first = free_slot(&place, None, &state).unwrap().1;
+    // Lower ones are free by now.
+    let last = slots::SLOTS - 2;
+    assert_ne!(first, last);
+    std::fs::write(slots::kept_file(&state), last.to_string()).unwrap();
+    assert_eq!(free_slot(&place, None, &state).unwrap().1, last);
+}
+
+#[test]
+fn without_an_address_a_device_does_not_start_on_the_ports_of_others() {
+    let place = dlink::Place::Iface("no-such-interface".into());
+    for own in [None, Some(7)] {
+        let refused = free_slot(&place, own, Path::new("/none/state.toml"));
+        assert!(refused.unwrap_err().to_string().contains("no address"));
+    }
 }
 
 /// Runs the processor of a device and counts what it allocates.
@@ -325,7 +368,8 @@ fn the_sound_thread_of_a_recorder_allocates_nothing() {
         rx: vec![0, 1],
         tx: vec![0],
     };
-    let config = with_free_ports(section.config(), &place, None);
+    let (ports, id) = free_slot(&place, None, &section.state).unwrap();
+    let config = section.config().ports(ports).process_id(id);
     let link = Link::start_on(&config, &place, map, counted, dlink::Clock::System).unwrap();
     assert!(media.set(Arc::clone(link.media())).is_ok());
     let started = Instant::now();

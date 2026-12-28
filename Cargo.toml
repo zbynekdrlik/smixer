@@ -14,11 +14,11 @@ repository = "https://github.com/zbynekdrlik/smixer"
 [workspace.dependencies]
 # Our own audio crates, reused at a tag (design 5.1).
 # All of dstack from one tag.
-dlink = { git = "https://github.com/zbynekdrlik/dstack", tag = "v1.4.1" }
-dstack = { git = "https://github.com/zbynekdrlik/dstack", tag = "v1.4.1" }
-dstack-endpoint = { git = "https://github.com/zbynekdrlik/dstack", tag = "v1.4.1" }
-dstack-audio-io = { git = "https://github.com/zbynekdrlik/dstack", tag = "v1.4.1" }
-dstack-resample = { git = "https://github.com/zbynekdrlik/dstack", tag = "v1.4.1" }
+dlink = { git = "https://github.com/zbynekdrlik/dstack", tag = "v1.5.0" }
+dstack = { git = "https://github.com/zbynekdrlik/dstack", tag = "v1.5.0" }
+dstack-endpoint = { git = "https://github.com/zbynekdrlik/dstack", tag = "v1.5.0" }
+dstack-audio-io = { git = "https://github.com/zbynekdrlik/dstack", tag = "v1.5.0" }
+dstack-resample = { git = "https://github.com/zbynekdrlik/dstack", tag = "v1.5.0" }
 iem-engine-proto = { git = "https://github.com/zbynekdrlik/iemmixer", tag = "v3.3.12" }
 # What is done to the sound, all of astack from one tag.
 astack-align = { git = "https://github.com/zbynekdrlik/astack", tag = "v0.13.0" }

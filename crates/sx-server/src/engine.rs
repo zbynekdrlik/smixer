@@ -18,6 +18,7 @@ use tokio::sync::{broadcast, mpsc, oneshot};
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
+use crate::heard::Closed;
 use crate::lately::Lately;
 use crate::lock;
 use crate::regular::Regular;
@@ -50,6 +51,7 @@ pub struct Told {
     pub status: Option<Status>,
     /// The levels, and when they came. There are none while it is switched off.
     pub values: Option<(Instant, Values)>,
+    pub closed: Closed,
 }
 
 /// Something new, and the same as it goes to a page.
@@ -240,7 +242,9 @@ impl Engine {
             ToPage::State(state) => {
                 told.state = Some(state.clone());
                 if let Some(desk) = &told.desk {
-                    more = lock(&self.lately).set(Instant::now(), desk, state);
+                    let now = Instant::now();
+                    told.closed.set(now, desk, state);
+                    more = lock(&self.lately).set(now, desk, state);
                 }
             }
             ToPage::Status(status) => {
@@ -286,6 +290,7 @@ impl Engine {
             let mut told = lock(&self.told);
             told.status = None;
             told.values = None;
+            told.closed = Closed::default();
         }
         self.tell_server(|server| server.engine = engine);
     }

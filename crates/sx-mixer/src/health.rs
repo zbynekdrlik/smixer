@@ -149,6 +149,14 @@ fn device(dante: &DanteStatus, say: &mut impl FnMut(Health, String)) {
         ),
         DeviceState::Running => {}
     }
+    if dante.other_ports {
+        say(
+            Health::Warn,
+            "another program has the mixer's own control ports; the mixer runs on others, and a \
+             Dante program that starts now may find its own taken"
+                .into(),
+        );
+    }
 }
 
 /// The strips that should be heard: open, and their submaster too.
@@ -374,6 +382,13 @@ mod tests {
             "the Dante device does not start: the port is taken"
         );
         assert!(text(with(|dante| dante.clock = false)).starts_with("there is no clock"));
+    }
+
+    #[test]
+    fn ports_that_another_program_should_have_are_told() {
+        let (health, problems) = said(with(|dante| dante.other_ports = true));
+        assert_eq!((health, problems.len()), (Health::Warn, 1), "{problems:?}");
+        assert!(problems.first().unwrap().contains("control ports"));
     }
 
     #[test]

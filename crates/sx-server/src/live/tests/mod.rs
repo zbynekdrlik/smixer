@@ -153,6 +153,7 @@ fn told() -> Told {
             ..Status::default()
         }),
         values: Some((Instant::now(), values())),
+        ..Told::default()
     }
 }
 
