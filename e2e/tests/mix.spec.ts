@@ -252,6 +252,7 @@ test('a stream far from its aim is told, and the aim goes with the hall @phone',
   hall = { kind: 'speech', off_db: null };
   await page.reload();
   await expect(aim('SPEECH')).toHaveAttribute('aria-pressed', 'true');
+  await expect(strip(page, 'HAND 1')).toBeVisible();
   await expect(far).toBeHidden();
   await expect(all).toBeHidden();
 });
