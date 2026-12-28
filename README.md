@@ -297,19 +297,31 @@ with astack's rider, and has the engine make all of it louder or softer, by at m
 
 - It goes slowly: 1 dB a second in the first 15 seconds of a speaker, then 0.2 up
   and 0.3 down. What the hall's engineer does within a phrase is heard as it is,
-  and half of what lasts for some minutes too (`mood` under `[hall.rider]`). After
-  5 seconds without a word whoever speaks is taken for another one; so is somebody
-  who is 4 dB too loud for 6 seconds, and that one is led down by 1 dB a second. All
-  of them share one gain: of two who speak in turn without a pause, one much softer
-  than the other, the softer one stays under -19.
+  and half of what lasts for some minutes too (`mood` under `[hall.rider]`).
+- Another speaker is led to -19 at once, by 1 dB a second: after a pause of 7
+  seconds, when another microphone is the only one that is heard for 3 seconds, and
+  when somebody is 6 dB louder for some seconds than the last minutes were. A
+  microphone that is handed on faster than that to somebody much softer looks like
+  the same one in a prayer: that takes minutes.
+- All of them share one gain. Of two who speak in turn, a sermon with an
+  interpreter, the softer one stays under -19 and the louder one over it, or the
+  gain would swing from one to the other, always a turn too late: turns of up to a
+  minute, no more than a minute apart, are one conversation. When the two are 8 dB
+  apart or more, it still moves by some dB with every turn. Whoever spoke for
+  longer than a minute is led to -19 at once after anybody else had a word of 3
+  seconds, also in a prayer.
+- Long applause or laughter that is louder than speech in an open microphone of the
+  group takes something away, too; it is back within a minute.
 - It goes by the submaster behind its devices and before its fader. So a band under
   somebody who speaks does not count, and the fader of the submaster stays the
   operator's. What somebody does at the fader of one microphone it makes up for
   in time.
 - Only speech that comes through that submaster moves it: the submaster is at most
-  6 LU under the whole stream. In a song, a pause and while nobody knows what goes
-  on it stays. Ten minutes after the last word it goes back to nothing, without the
-  hub after ten minutes of silence.
+  6 LU under the whole stream, and over -40 LUFS without what HOLD adds. In a song
+  and a pause it stays. Ten minutes after the last word it goes back to nothing.
+- While nobody knows what goes on (the hub is away) it adds nothing, but takes away
+  what it had added when that is 4 dB too loud for 6 seconds. It goes back to
+  nothing after ten minutes of silence without a break: under -45 LUFS.
 - HOLD SPEECH on the first page tells what it adds, and switches it off. Then it
   goes back to nothing by 0.3 dB a second. After an hour in which nothing goes on in
   the hall it is on again by itself, for the next event.
@@ -322,9 +334,9 @@ with astack's rider, and has the engine make all of it louder or softer, by at m
   line lets go of what was led; one without `[hall]` leaves it to the engine's next
   start.
 
-What is missing all the same is told: when the stream should be 4 dB or more
-louder or softer for a minute of speech or music, the page says so over the
-faders, with how much (`off_db` in `/api/status`; `rider_db` is what is missing now, or was before a pause, `hold_db`
+What HOLD will not do is told: when the stream should be 4 dB or more louder or
+softer for a minute of speech or music, and not because HOLD is still on its way,
+the page says so over the faders, with how much (`off_db` in `/api/status`; `rider_db` is what is missing now, or was before a pause, `hold_db`
 what HOLD adds). Without `speech` that is all that is done. `[hall.rider]` sets where
 speech and music belong; whoever writes it writes all of it.
 
