@@ -230,6 +230,38 @@ fn a_device_dlink_refuses_does_not_start() {
     assert!(matches!(refused, StartError::Refused(_)), "{refused}");
 }
 
+/// A device that says it wants the control ports of slot 13, once it runs.
+fn in_slot_13(name: &str, folder: &Path) -> Device {
+    let mut section = section("slot = 13\n[[dante.transmit]]\nlabel = \"Out\"\n");
+    section.name = name.to_string();
+    section.state = folder.join(name);
+    let device = start(&section, Silence).unwrap();
+    let started = Instant::now();
+    while device.status().state != State::Running {
+        assert!(
+            started.elapsed() < Duration::from_secs(60),
+            "{:?}",
+            device.status().error
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    device
+}
+
+/// After a start of Windows the mixer was there before the headphones'
+/// program, whose ports are fixed, and took them (#7).
+#[test]
+fn a_device_has_the_ports_of_its_slot_and_runs_on_others_when_they_are_taken() {
+    let folder = tempfile::tempdir().unwrap();
+    let ports = slots::slot(13).0;
+    assert!(slots::binds(Ipv4Addr::LOCALHOST, &ports), "a test needs them");
+    let first = in_slot_13("unit-a", folder.path());
+    assert!(!slots::binds(Ipv4Addr::LOCALHOST, &ports));
+    let second = in_slot_13("unit-b", folder.path());
+    assert_eq!(first.status().starts, 1);
+    assert_eq!(second.status().starts, 1);
+}
+
 /// Runs the processor of a device and counts what it allocates.
 struct Counted<P> {
     inner: P,
