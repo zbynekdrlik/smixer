@@ -4,8 +4,9 @@
 //! tried with the mouse.
 //!
 //! With `asks` it asks Windows for the pointer where JUCE does. Without it, it
-//! believes the messages. With `waits` there is no window: it waits for the next
-//! picture of the display again and again, as JUCE 8 does, and says how long.
+//! believes the messages. With `waits` nobody sees a window: it waits for the next
+//! picture of the display again and again, as JUCE 8 does, and says how long. With
+//! `later` the window comes when it is told a line.
 
 #[cfg(windows)]
 mod sample;
@@ -18,6 +19,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if is_said("waits") {
         sample::wait_for_pictures()?;
     } else {
+        if is_said("later") {
+            sample::wait_without_a_window()?;
+        }
         sample::run(is_said("asks"))?;
     }
     Ok(())

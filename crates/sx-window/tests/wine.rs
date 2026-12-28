@@ -4,8 +4,9 @@
 //! CI's job `wine` runs it.
 #![allow(clippy::unwrap_used, clippy::panic)]
 
+use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::mpsc::channel;
 
 use sx_window::{Area, Hand, Input, Key, NOTCH, Picture, Pictures, Settings, Spot, WindowError};
@@ -39,6 +40,45 @@ fn a_plug_in_that_waits_for_the_display_goes_on() {
     let long: u32 = long.unwrap_or_else(|| panic!("{told}")).parse().unwrap();
     // 60 in a second, and not all at once.
     assert!(long > 450, "{long} ms");
+}
+
+/// The drivers of the graphics card take some 80 MB in every process that has
+/// them, and most plug-ins run for days without anybody looking at them (#50).
+#[test]
+fn the_graphics_come_with_the_first_window() {
+    let mut command = Command::new(said("SMIXER_TEST_WINE"));
+    command.arg(said("SMIXER_TEST_WINDOWS").join("examples/window.exe"));
+    command.arg("later");
+    command.stdin(Stdio::piped()).stdout(Stdio::piped());
+    let mut program = command.spawn().unwrap();
+    let mut lines = BufReader::new(program.stdout.take().unwrap()).lines();
+    // Wine is this process itself.
+    let maps = format!("/proc/{}/maps", program.id());
+    let drivers = || {
+        let maps = std::fs::read_to_string(&maps).unwrap();
+        let files = maps.lines().filter_map(|line| line.rsplit('/').next());
+        let is_one = |file: &&str| {
+            ["libEGL", "libGLX", "libvulkan"]
+                .iter()
+                .any(|start| file.starts_with(start))
+        };
+        let mut files: Vec<String> = files.filter(is_one).map(String::from).collect();
+        files.dedup();
+        files
+    };
+    assert_eq!(lines.next().unwrap().unwrap(), "nothing to see yet");
+    let before = drivers();
+    program.stdin.take().unwrap().write_all(b"now\n").unwrap();
+    let window = lines.next().unwrap().unwrap();
+    let after = drivers();
+    program.kill().unwrap();
+    program.wait().unwrap();
+    assert!(window.starts_with("window "), "{window}");
+    assert_eq!(before, Vec::<String>::new());
+    assert!(
+        !after.is_empty(),
+        "this computer has no graphics to look for"
+    );
 }
 
 /// All in one: the pointer of the display is there once.
