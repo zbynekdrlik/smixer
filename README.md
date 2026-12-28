@@ -208,7 +208,7 @@ is at home in a rack: the Windows program of the same smixer, which Wine runs. A
 that fails takes only its chain with it, and another one takes its place, as with a
 plug-in that fails.
 
-A release has `smixer-linux-<version>.tar.gz` for a computer with Debian or Ubuntu.
+A release has `smixer-linux-<version>.tar.gz` for a computer with Ubuntu 24.04 or newer.
 Unpacked there, with the site file at `/var/lib/smixer/site/site.toml`, as root:
 
 ```

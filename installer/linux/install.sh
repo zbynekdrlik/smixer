@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Installs smixer from the folder this script is in, or changes to its version.
-# As root, on Debian or Ubuntu, with the site file in its place:
+# As root, on Ubuntu 24.04 or newer, with the site file in its place:
 #
 #   /opt/smixer/app/<version>  the programs of a version
 #   /opt/smixer/current        the version that is started next
