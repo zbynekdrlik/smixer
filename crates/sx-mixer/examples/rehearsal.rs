@@ -148,7 +148,7 @@ const STRIPS: [(&str, &str, &str, &[Source]); 7] = [
 ];
 
 /// The one that comes behind the fader of the hall's desk.
-const LED_BY_HALL: &str = "hand-2";
+const LED_BY_HALL: &str = "moderator";
 
 /// What fohmixer knows: a strip or a submaster, the track's name, and its
 /// marker. AMBIENCE has none.
@@ -236,10 +236,11 @@ fn stage_section(stage: &str) -> Result<String, std::fmt::Error> {
     Ok(text)
 }
 
-/// The same person is heard by both microphones of the moderator, as soft as the
-/// hiss of a room, on the second one later by what it is set to.
+/// The same person is heard by both microphones of the moderator, on the second
+/// one later by what it is set to. Much softer than this, and on a computer so
+/// full that sound is lost, the holes that both have at once are taken for it.
 const HEARD_TWICE: &str = "moderator";
-const HISS: f64 = 0.001;
+const HISS: f64 = 0.01;
 
 /// A tone on every channel, each another one, that comes and goes about once a
 /// second: over three seconds each is as strong as ever.

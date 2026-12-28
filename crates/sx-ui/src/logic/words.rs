@@ -8,7 +8,7 @@ use sx_proto::{
 };
 use wstack_listen::rules::Phase;
 
-use super::input::{Auto, Input, number, signed};
+use super::input::{Auto, FINE, Input, number, signed};
 use super::lag::Compared;
 use super::master::{Kind, NEAR};
 use super::window::Over;
@@ -218,6 +218,14 @@ pub fn strength(input: &Input) -> String {
     said
 }
 
+fn weaker(off: f64) -> &'static str {
+    if off.is_sign_negative() {
+        "slabšie"
+    } else {
+        "silnejšie"
+    }
+}
+
 fn against_the_point(input: &Input) -> String {
     let Some(point) = input.point else {
         return "LUFS. Bod ešte nie je určený: keď efekty hrajú dobre, stlač THIS IS THE POINT."
@@ -229,16 +237,17 @@ fn against_the_point(input: &Input) -> String {
             "LUFS, vyladené na {point}. Teraz tu nie je nič silnejšie než {}.",
             number(POINT_LUFS.0)
         ),
+        Some(off) if input.led_by_hall && off.abs() > FINE => {
+            let how = weaker(off);
+            let by = number(off.abs());
+            format!("LUFS, o {by} dB {how}, než na čo sú efekty vyladené ({point}).")
+        }
         Some(_) if !input.is_off() => {
             let held = input.auto.map_or("", |_| " AUTO ho tu drží.");
             format!("LUFS, na vyladenom bode {point}. Efekty dostávajú, čo majú.{held}")
         }
         Some(off) => {
-            let how = if off.is_sign_negative() {
-                "slabšie"
-            } else {
-                "silnejšie"
-            };
+            let how = weaker(off);
             let by = number(off.abs());
             let auto = match input.auto_does() {
                 None => "",
@@ -679,6 +688,25 @@ mod tests {
         };
         assert!(strength(&older).contains("starší než stránka"));
         assert!(input(Some(-23.0), None).contains("nie je určený"));
+    }
+
+    #[test]
+    fn what_the_hall_leads_is_told_without_a_must() {
+        let led = |lately| {
+            strength(&Input {
+                lately: Some(lately),
+                point: Some(-23.0),
+                led_by_hall: true,
+                ..Input::default()
+            })
+        };
+        let minus = '\u{2212}';
+        assert_eq!(
+            led(-29.4),
+            format!("LUFS, o 6.4 dB slabšie, než na čo sú efekty vyladené ({minus}23.0).")
+        );
+        assert!(led(-19.0).contains("o 4.0 dB silnejšie"));
+        assert!(led(-23.5).contains("na vyladenom bode"));
     }
 
     #[test]

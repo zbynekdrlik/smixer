@@ -120,8 +120,10 @@ too much, it is taken back by three decibels in a second.
 
 A strip with `led_by_hall = true` in the site file has no AUTO. Its sound comes behind
 the fader of whoever mixes in the hall, and how strong it is belongs to the event: held
-on a point, it would lose just that. The page says so in the place of the key. By hand
-it can be brought to its point like any other.
+on a point, it would lose just that. The page says HALL at its input and why, and asks
+nobody to bring it to its point; its gain can still be set by hand. A lesson takes it as
+it comes, and what the plug-ins heard becomes their point. An engine older than 0.25 does
+not start with that line: install first, and take the line out before going back.
 
 How late a source arrives is set at its SYNC, and measured there too: a press on
 another source that hears the same, such as the other microphone of the same
@@ -279,8 +281,8 @@ strip = "hand-1"
 source = "cable"
 ```
 
-With the microphones AUTO knows which one speaks alone (above); one that is
-`led_by_hall` needs no entry here. None does while the
+With the microphones AUTO knows which one speaks alone (above). It makes no
+difference to those that are `led_by_hall`. No microphone speaks alone while the
 band plays or one of the strips under `played` sounds: every open microphone hears
 the loudspeakers. The log says why there is none. Besides, astack's
 rider is asked once a second where it would bring the stream, and that is only

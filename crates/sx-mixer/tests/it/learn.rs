@@ -236,6 +236,29 @@ fn learning_begins_on_the_point_and_ends_when_somebody_wants() {
     set.stop();
 }
 
+/// How strong it comes is the hall's. The plug-ins take it as it comes, and that
+/// is what they are tuned for then.
+#[test]
+fn what_the_hall_leads_is_learned_from_as_it_comes() {
+    let _one = hold();
+    let mut set = Set::start("led", &format!("led_by_hall = true\n{TWO}"));
+    let (client, stage) = (&mut set.client, &set.stage);
+    client.ask(loud_at(-16.0)).unwrap();
+    stage.hum(HUM);
+    client.ask(learn(&[0])).unwrap();
+    let told = client.status(|status| status.tuning.as_ref().unwrap().is_learned);
+    assert_eq!(trimmed(client), None);
+    let lufs = told.lessons[0].lufs.unwrap();
+    assert!((-24.0..-19.0).contains(&lufs), "{lufs}");
+    // With what was learned comes its point.
+    assert_eq!(point(client), Some(-16.0));
+    client.ask(compare(true)).unwrap();
+    assert_eq!(point(client), Some(lufs));
+    client.ask(compare(false)).unwrap();
+    assert_eq!(point(client), Some(-16.0));
+    set.stop();
+}
+
 #[test]
 fn an_input_goes_back_when_nobody_wants_what_was_learned() {
     let _one = hold();

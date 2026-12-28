@@ -3,7 +3,8 @@
 //!
 //! The chains learn at the same time, the plug-ins of one chain one after the
 //! other: each hears what the one before it does. One begins once its sound is
-//! there and, where a point is known, on that point.
+//! there and, where a point is known, on that point. What the hall leads is taken
+//! as it comes.
 
 use sx_proto::{
     Change, Fader, InsertId, LessonState, LessonStatus, NO_SOUND, POINT_LUFS, PluginId, SPILL_LU,
@@ -33,6 +34,8 @@ pub struct Input {
     pub voice: Option<f64>,
     /// How loud it should be.
     pub point: Option<f64>,
+    /// Whoever mixes in the hall sets how strong it is.
+    pub led_by_hall: bool,
 }
 
 /// What has to be done.
@@ -397,7 +400,11 @@ fn mend(
         if ear.is_settled || !strips.contains(strip) || !ear.is_there() {
             return None;
         }
-        let by_db = tenth(input(&ear.of).point? - middle(&ear.heard)?);
+        let is = input(&ear.of);
+        if is.led_by_hall {
+            return None;
+        }
+        let by_db = tenth(is.point? - middle(&ear.heard)?);
         Some((nth, strip.clone(), by_db))
     });
     let judged: Vec<_> = judged.collect();
@@ -454,6 +461,7 @@ mod tests {
         Input {
             voice: Some(voice),
             point,
+            led_by_hall: false,
         }
     }
 
@@ -561,7 +569,7 @@ mod tests {
             of if is("band", of) => heard(-15.0, Some(-18.0)),
             of if is("quiet", of) => Input {
                 voice: None,
-                point: Some(-23.0),
+                ..heard(0.0, Some(-23.0))
             },
             // Submasters have no trim.
             _ => heard(-10.0, Some(-20.0)),
@@ -584,6 +592,19 @@ mod tests {
             next(&mut learning, 100, sounds),
             (14, vec![Act::Begin(plugin(&strip("band"), 0))])
         );
+    }
+
+    #[test]
+    fn what_the_hall_leads_is_taken_as_it_comes() {
+        let voice = strip("voice");
+        let mut learning = Learning::new(vec![wish(voice.clone(), &[0], &["voice"])]);
+        learning.loaded(&chain(&voice), Ok(()));
+        let soft = |_: &Fader| Input {
+            led_by_hall: true,
+            ..heard(-29.0, Some(-23.0))
+        };
+        let begin = vec![Act::Begin(plugin(&voice, 0))];
+        assert_eq!(next(&mut learning, 100, soft), (14, begin));
     }
 
     /// Rounds until nobody waits any longer.
