@@ -356,6 +356,16 @@ async function save(page: Page) {
   if (await sure.isVisible()) await sure.click();
 }
 
+test('where the hall sets the strength, nothing takes it back by itself', async ({ page }) => {
+  await enter(page);
+  await open(page, 'HAND 2');
+  await expect(page.getByTestId('strength')).toBeVisible();
+  await expect(page.getByText('Silu tu nastavuje zvukár v sále')).toBeVisible();
+  await expect(page.getByRole('button', { name: /^AUTO:/ })).toHaveCount(0);
+  // By hand it can be brought to a point all the same.
+  await expect(page.getByRole('button', { name: 'THIS IS THE POINT' })).toBeVisible();
+});
+
 test('auto brings a sound to its point by itself, and is switched off without a jump', async ({ page }) => {
   await enter(page);
   await open(page, 'HAND 1');
