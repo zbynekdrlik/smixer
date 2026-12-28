@@ -158,6 +158,35 @@ test('a sound that comes too strong is mended from its strip', async ({ page }) 
   await expect(undo(page)).toBeDisabled();
 });
 
+test('where the hall sets the strength, nothing takes it back and nobody is asked to', async ({ page }) => {
+  await enter(page);
+  const input = page.getByRole('button', { name: 'Input of MODERATOR' });
+  const why = page.getByText('Silu tu nastavuje zvukár v sále');
+  await expect(input).toHaveText('INPUTHALL');
+  await input.click();
+  await expect(why).toBeVisible();
+  await expect(page.getByRole('button', { name: /^AUTO:/ })).toHaveCount(0);
+  const strength = page.getByTestId('strength');
+  await page.getByRole('button', { name: 'THIS IS THE POINT' }).click();
+  await expect(strength).toContainText('na vyladenom bode');
+  // By hand its gain can be set all the same.
+  const gain = page.getByLabel('Input gain');
+  await gain.focus();
+  for (let nth = 0; nth < 60; nth++) await gain.press('ArrowUp');
+  await expect(gain).toHaveAttribute('aria-valuetext', '6.0 dB');
+  await expect(strength).toContainText('silnejšie, než na čo sú efekty vyladené');
+  await expect(page.getByRole('button', { name: /^Set the input of/ })).toHaveCount(0);
+  await page.waitForTimeout(1_600);
+  await page.getByRole('button', { name: 'BACK TO MIX' }).click();
+  await expect(input).toHaveText('INPUTHALL');
+  await expect(page.getByRole('button', { name: 'Input of HAND MICS' })).toHaveText('INPUTHALL');
+  while (await undo(page).isEnabled()) await undo(page).click();
+  // Where nobody mixes before us it is as it was.
+  await page.getByRole('button', { name: 'Input of HAND 1' }).click();
+  await expect(strength).toBeVisible();
+  await expect(why).toHaveCount(0);
+});
+
 test('the stream is held to speech or to music @phone', async ({ page }) => {
   let loud = -19.4;
   await hear(page, (said) => {

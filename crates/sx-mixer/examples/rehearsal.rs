@@ -148,7 +148,7 @@ const STRIPS: [(&str, &str, &str, &[Source]); 7] = [
 ];
 
 /// The one that comes behind the fader of the hall's desk.
-const LED_BY_HALL: &str = "hand-2";
+const LED_BY_HALL: &str = "moderator";
 
 /// What fohmixer knows: a strip or a submaster, the track's name, and its
 /// marker. AMBIENCE has none.
