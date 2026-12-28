@@ -4,6 +4,7 @@
 //! Speech that comes through one group is led by [`Hold`]. Everything else is
 //! only told: when the stream is far off for long, every page says so.
 
+use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -35,6 +36,12 @@ const SHARE_LU: f64 = 6.0;
 /// It is alone in the stream, or nearly, when it is no more than so many LU
 /// under it.
 const ALONE_LU: f64 = 1.0;
+/// Softer than this nobody speaks and nothing plays, in LUFS, as fohmixer's hub
+/// has it.
+const QUIET: f64 = -45.0;
+/// The stream lacks no more than its last seconds do, so many of them: the rider
+/// remembers for longer what somebody at a fader has mended.
+const LATELY: usize = 20;
 /// An engine that says nothing for so many seconds was not only started anew:
 /// what it was told is forgotten.
 const GONE: u32 = 60;
@@ -105,6 +112,9 @@ pub struct Ride {
     was_off: bool,
     /// For the whole stream as it is heard. It is only told.
     rider: Rider,
+    /// How loud what goes on was in the last seconds, and what that lacks, in dB.
+    louds: VecDeque<f64>,
+    lacks_db: f64,
     kind: Option<Kind>,
     /// Since the last line, in seconds.
     since: u32,
@@ -129,7 +139,13 @@ impl Ride {
             gone: 0,
             idle: 0,
             was_off: true,
-            rider: Rider::new(settings)?,
+            // What is told has no mood.
+            rider: Rider::new(&RiderSettings {
+                mood: 0.0,
+                ..*settings
+            })?,
+            louds: VecDeque::with_capacity(LATELY),
+            lacks_db: 0.0,
             kind: None,
             since: 0,
             led: None,
@@ -175,7 +191,7 @@ impl Ride {
         self.was_off = is_off.unwrap_or(self.was_off);
         if heard.kind.is_some() || is_new {
             self.idle = 0;
-        } else if heard.is_known {
+        } else if heard.is_known || heard.loud < QUIET {
             self.idle = self.idle.saturating_add(1);
         }
         is_off == Some(true) && self.idle >= OVER
@@ -200,25 +216,37 @@ impl Ride {
         Some(hold.second(voice, !group.by_hand))
     }
 
+    /// So many dB louder what is heard should be, or softer. In a pause that stays
+    /// as it was.
+    fn lacks(&mut self, heard: &Heard) -> f64 {
+        let gain_db = self.rider.second(heard.kind, heard.loud);
+        let Some(kind) = heard.kind else {
+            return self.lacks_db;
+        };
+        self.louds.truncate(LATELY - 1);
+        self.louds.push_front(10_f64.powf(heard.loud / 10.0));
+        let lately = self.louds.iter().sum::<f64>() / self.louds.len() as f64;
+        let lately = 10.0 * lately.log10();
+        let Range { from_lufs, to_lufs } = match kind {
+            // Together they are as loud as music may be.
+            Kind::Speech if is_over_a_band(heard) => Range {
+                to_lufs: self.settings.music.to_lufs,
+                ..self.settings.speech
+            },
+            Kind::Speech => self.settings.speech,
+            Kind::Music => self.settings.music,
+        };
+        self.lacks_db = gain_db.clamp((to_lufs - lately).min(0.0), (from_lufs - lately).max(0.0));
+        self.lacks_db
+    }
+
     /// Once a second. What it does, and whether that is to be written down.
     fn second(&mut self, heard: Heard) -> (Would, bool) {
         let Heard {
             kind, loud, group, ..
         } = heard;
         let voice = group.map(|group| voice(&heard, &group));
-        // What HOLD adds is not lacking any more, and the rider is told of a
-        // sound before all gains.
-        let led = self.hold.as_ref().map_or(0.0, Hold::lately);
-        let led = match voice {
-            Some(Voice::Speaks(_)) => led,
-            _ => 0.0,
-        };
-        let mut gain_db = self.rider.second(kind, loud - led) - led;
-        if is_over_a_band(&heard) {
-            // Together they are as loud as music may be.
-            let most = self.settings.music.to_lufs - loud;
-            gain_db = gain_db.max(most.min(0.0));
-        }
+        let gain_db = self.lacks(&heard);
         let would = Would {
             kind,
             loud,
@@ -240,7 +268,8 @@ impl Ride {
 }
 
 fn voice(heard: &Heard, group: &Group) -> Voice {
-    if !heard.is_known {
+    // Where nothing is heard it needs nobody to say so.
+    if !heard.is_known && group.loud.is_some_and(|loud| loud >= QUIET) {
         return Voice::Unknown;
     }
     group
@@ -481,6 +510,45 @@ mod tests {
         assert_eq!(all[299].view.off_db, Some(6));
     }
 
+    /// A minute later nobody asks for it any more.
+    #[test]
+    fn whoever_does_what_is_asked_is_not_asked_again() {
+        for (by_hand, fader_db, raw) in [(true, -6.0, -20.0), (false, -7.0, -25.0)] {
+            let mut stream = Stream::new(0.0);
+            stream.by_hand = by_hand;
+            stream.fader_db = fader_db;
+            assert!(is_said(&stream.run(300, SPEECH, raw)));
+            stream.fader_db = 0.0;
+            let all = stream.run(300, SPEECH, raw);
+            assert!(!is_said(&all[LATELY..]), "{:?}", all[LATELY].view);
+        }
+        // Somebody loud after somebody who was too soft for all that HOLD can.
+        let mut stream = Stream::new(0.0);
+        stream.run(300, SPEECH, -37.0);
+        assert!(!is_said(&stream.run(300, SPEECH, -19.0)[LATELY..]));
+        // And of the song after somebody soft nothing is said that is not its own.
+        let mut stream = Stream::new(0.0);
+        stream.run(300, SPEECH, -29.0);
+        stream.others = -17.0;
+        assert!(!is_said(&stream.run(300, MUSIC, -50.0)));
+        near(stream.run(1, None, -60.0)[0].gain_db, 2.0);
+    }
+
+    #[test]
+    fn once_the_hub_is_gone_silence_ends_an_event_too() {
+        let mut stream = Stream::new(0.0);
+        stream.run(120, SPEECH, -29.0);
+        near(stream.lead(), 9.5);
+        // Somebody may still speak.
+        stream.is_known = false;
+        stream.run(700, None, -29.0);
+        near(stream.lead(), 9.5);
+        stream.run(700, None, -60.0);
+        assert_eq!(stream.lead(), 0.0);
+        stream.by_hand = true;
+        assert!(stream.run(OVER as usize + 1, None, -60.0)[OVER as usize].is_over);
+    }
+
     #[test]
     fn what_does_not_come_through_the_group_does_not_move_it() {
         let mut stream = Stream::new(2.0);
@@ -526,8 +594,17 @@ mod tests {
                     is_known: false,
                     ..heard
                 },
-                group(-26.0, 0.0),
+                group(QUIET, 0.0),
                 Voice::Unknown,
+            ),
+            (
+                Heard {
+                    kind: None,
+                    is_known: false,
+                    ..heard
+                },
+                group(QUIET - 0.1, 0.0),
+                Voice::Nobody,
             ),
         ] {
             assert_eq!(voice(&heard, &group), is, "{heard:?} {group:?}");
@@ -551,7 +628,7 @@ mod tests {
         }
         // Of what is not known it does not know that it is over.
         stream.is_known = false;
-        assert_eq!(over(&stream.run(100, None, -60.0)), 0);
+        assert_eq!(over(&stream.run(100, None, QUIET + 0.1)), 0);
         stream.is_known = true;
         assert_eq!(over(&stream.run(1, None, -60.0)), 1);
         // The mixer is switched off after an event, and on for the next one.
@@ -635,11 +712,12 @@ mod tests {
         let ride = |speech: Option<&str>| Ride::new(&usual(), speech.map(Into::into)).unwrap();
         // What another site file had led ends.
         let held = told_at_once(ride(Some("hands")), false).await;
-        assert_eq!(held, ["band 0", "hands 4"]);
+        assert_eq!(held, ["band 2.7", "hands 4"]);
         let off = told_at_once(ride(Some("hands")), true).await;
         let on = r#"Hold { submaster: "hands", on: true }"#;
-        assert_eq!(off, ["band 0", "hands 3.7", on]);
-        assert_eq!(told_at_once(ride(None), true).await, ["hands 0", "band 0"]);
+        assert_eq!(off, ["band 2.7", "hands 3.7", on]);
+        let none = told_at_once(ride(None), true).await;
+        assert_eq!(none, ["hands 3.7", "band 2.7"]);
     }
 
     #[test]

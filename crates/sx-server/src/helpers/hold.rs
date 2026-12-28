@@ -13,11 +13,14 @@ use sx_proto::{LEAD_DB, SILENCE_DB};
 /// It leads to the middle of where speech may be, and rests so many dB around
 /// it.
 const HALF_DB: f64 = 0.5;
-/// Whoever is so many dB louder than that is not the one it followed.
+/// Whoever is so many dB louder than that for so many seconds is not the one it
+/// followed. A shout and a laugh are over by then.
 const LOUDER_DB: f64 = 4.0;
-/// So many dB a second such a one is led down, and it goes back to nothing.
-const DOWN_DB: f64 = 1.0;
-const BACK_DB: f64 = 0.3;
+const LOUDER: u32 = 6;
+/// It goes no faster than so many dB a second.
+const MOST_DB: f64 = 1.0;
+/// So many dB a second it goes back to nothing.
+pub const BACK_DB: f64 = 0.3;
 /// So many seconds after the last word it goes back: the next one who speaks is
 /// another one.
 const REST: u32 = 600;
@@ -28,7 +31,7 @@ pub enum Voice {
     /// Somebody speaks, so loud before the group's fader, in LUFS.
     Speaks(f64),
     Nobody,
-    /// Nobody knows what goes on in the hall.
+    /// Something is heard, and nobody knows what goes on in the hall.
     Unknown,
 }
 
@@ -41,6 +44,8 @@ pub struct Hold {
     leads_db: [f64; 4],
     /// For so many seconds nobody spoke, as far as is known.
     nobody: u32,
+    /// For so many seconds somebody was louder than whom it followed.
+    louder: u32,
     /// Whether it was on.
     was_held: bool,
 }
@@ -68,6 +73,7 @@ impl Hold {
             rider: rider_at(&settings, lead_db)?,
             leads_db: [lead_db; 4],
             nobody: 0,
+            louder: 0,
             was_held: true,
         })
     }
@@ -78,11 +84,6 @@ impl Hold {
         if let Ok(rider) = rider_at(&self.settings, lead_db) {
             self.rider = rider;
         }
-    }
-
-    /// What was added to what is heard now, in dB.
-    pub fn lately(&self) -> f64 {
-        self.leads_db.iter().sum::<f64>() / self.leads_db.len() as f64
     }
 
     /// Once a second. Gives what the group should get, in dB.
@@ -101,8 +102,9 @@ impl Hold {
         let lead = if is_held && self.nobody < REST {
             self.follow(voice, last)
         } else {
-            0.0_f64.clamp(last - BACK_DB, last + BACK_DB)
+            back(last)
         };
+        let lead = lead.clamp(last - MOST_DB, last + MOST_DB);
         self.leads_db = [second, third, last, lead];
         lead
     }
@@ -112,13 +114,20 @@ impl Hold {
             return self.rider.second(None, SILENCE_DB.into());
         };
         // The rider wants to know how loud it is without what is added here.
-        let raw = loud - self.lately();
-        if raw + last > self.settings.speech.to_lufs + LOUDER_DB {
-            self.begin(last - DOWN_DB);
+        let raw = loud - self.leads_db.iter().sum::<f64>() / self.leads_db.len() as f64;
+        let is_louder = raw + last > self.settings.speech.to_lufs + LOUDER_DB;
+        self.louder = if is_louder { self.louder + 1 } else { 0 };
+        if self.louder >= LOUDER {
+            self.begin(last - MOST_DB);
             return self.rider.gain_db();
         }
         self.rider.second(Some(Kind::Speech), raw)
     }
+}
+
+/// A second later on the way from `lead_db` to nothing.
+pub fn back(lead_db: f64) -> f64 {
+    0.0_f64.clamp(lead_db - BACK_DB, lead_db + BACK_DB)
 }
 
 /// A rider that gives `gain_db` already, and is about to hear somebody new.
@@ -223,7 +232,7 @@ mod tests {
         near(one.speaks(120, -37.0)[119], -25.0);
         assert_eq!(one.lead(), LEAD_DB);
         let loud = one.speaks(120, -20.0);
-        assert!(loud[3] > -11.0 && loud[10] < -14.5, "{loud:?}");
+        assert!(loud[3] > -11.0 && loud[18] < -14.5, "{loud:?}");
         near(loud[119], -18.5);
         // Who is as loud as that himself.
         one.speaks(120, -5.0);
@@ -232,11 +241,59 @@ mod tests {
 
     #[test]
     fn the_edge_of_who_is_a_louder_one() {
-        for (over, step) in [(LOUDER_DB - 0.01, 0.0), (LOUDER_DB + 0.01, -DOWN_DB)] {
+        let seconds = LOUDER as usize;
+        for (over, seconds, falls) in [
+            (LOUDER_DB - 0.5, seconds + 2, false),
+            (LOUDER_DB + 0.5, seconds - 1, false),
+            (LOUDER_DB + 0.5, seconds, true),
+        ] {
             let mut one = Speaker::new(5.0);
-            one.speaks(1, -18.5 - 5.0 + over);
-            near(one.lead(), 5.0 + step);
+            one.speaks(100, -24.0);
+            let before = one.lead();
+            one.speaks(seconds, -18.5 - before + over);
+            // The rider alone goes by 0.3 dB a second.
+            let fell = before - one.lead();
+            assert!((fell > 0.9) == falls, "{over} {seconds}: {fell}");
         }
+        for (loud, louder) in [(-14.5, 0), (-14.4, 3)] {
+            let mut one = Speaker::new(0.0);
+            one.hear(3, Voice::Speaks(loud));
+            assert_eq!(one.hold.louder, louder);
+        }
+    }
+
+    #[test]
+    fn a_shout_and_a_laugh_change_nothing() {
+        for (seconds, by_db) in [(1, 10.0), (4, 7.0)] {
+            let mut one = Speaker::new(0.0);
+            one.speaks(300, -26.0);
+            let before = one.lead();
+            // As the loudness of three seconds has it.
+            let loud = -26.0 + by_db;
+            for second in 0..seconds + 2 {
+                let edge = second == 0 || second == seconds + 1;
+                one.speaks(1, if edge { loud - 4.0 } else { loud });
+            }
+            let after = one.speaks(60, -26.0);
+            assert!(before - one.lead() < 0.6, "{before} {}", one.lead());
+            assert!(after[10..].iter().all(|loud| *loud > -20.5), "{after:?}");
+        }
+    }
+
+    #[test]
+    fn it_never_jumps() {
+        // Set to less than what is there.
+        let little = RiderSettings {
+            most_db: 6.0,
+            ..usual()
+        };
+        let mut one = Speaker::new(11.0);
+        one.hold = Hold::new(&little, 11.0).unwrap();
+        one.speaks(20, -30.0);
+        near(one.lead(), 6.0);
+        let mut steps = one.gave.windows(2).map(|two| two[1] - two[0]);
+        assert!(steps.all(|step| step.abs() <= MOST_DB + 0.001));
+        assert_eq!([back(1.0), back(0.2), back(-0.4)], [0.7, 0.0, 0.3 - 0.4]);
     }
 
     #[test]
