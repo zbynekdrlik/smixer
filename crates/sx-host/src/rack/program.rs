@@ -52,7 +52,7 @@ fn serve(place: &str) -> Result<(), String> {
     let Ask::Open(open) = receive(&mut asks).map_err(whole)? else {
         return Err("the engine asked before there was a chain".into());
     };
-    // First of all: from the next word on the file needs no name any more.
+    // First of all: whoever ends from here on, nothing is left of the file.
     let ring = ring(&open);
     let canceller = ChainCanceller::new();
     let load = || loading(&engine, &canceller, || home(&open, &canceller));
@@ -116,13 +116,18 @@ fn place(said: PathBuf) -> PathBuf {
     }
 }
 
+/// Opens the file with the sound, which needs no name any more then.
 fn ring(open: &Open) -> Result<Ring, HostError> {
-    std::fs::File::options()
+    let place = place(open.ring.clone().into());
+    let ring = std::fs::File::options()
         .read(true)
         .write(true)
-        .open(place(open.ring.clone().into()))
+        .open(&place)
         .and_then(|file| Ring::new(&file, open.quantum))
-        .map_err(HostError::rack)
+        .map_err(HostError::rack)?;
+    // Windows keeps a file that is in use, for the next one who tidies up there.
+    let _ = std::fs::remove_file(&place);
+    Ok(ring)
 }
 
 /// Does `work`, and tells the engine meanwhile that it goes on. It is cancelled

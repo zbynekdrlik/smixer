@@ -10,6 +10,7 @@
 mod answers;
 mod menu;
 mod pixels;
+pub mod wine;
 
 use std::ffi::c_void;
 use std::time::Duration;

@@ -12,6 +12,7 @@
 //!
 //! That is on Windows. On Linux the plug-ins run under Wine, on a display of
 //! smixer's own (`x`), and a hand is the pointer and the keyboard of that one.
+//! `wine` is for what a plug-in lacks there.
 //!
 //! The way the pictures are taken on Windows comes from fohmixer 2.0.0 (`plugwin`), which
 //! shows the windows of Ableton Live's plug-ins so. There it is tied to Live,
@@ -34,6 +35,9 @@ mod system;
 #[cfg(not(windows))]
 #[path = "x/mod.rs"]
 mod system;
+
+#[cfg(windows)]
+pub use system::wine;
 
 pub use input::{Hand, Input, Key, NOTCH};
 pub use pace::{Pace, Reader};
