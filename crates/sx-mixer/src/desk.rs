@@ -1531,6 +1531,7 @@ fn dante(status: device::Status) -> DanteStatus {
         },
         starts: status.starts,
         error: status.blocks.failed.or(status.error),
+        other_ports: status.other_ports,
         clock,
         receive: (status.receive.into_iter())
             .map(|channel| Receiving {
@@ -1721,6 +1722,7 @@ mod tests {
             state: device::State::Running,
             starts: 1,
             error: None,
+            other_ports: true,
             clock: None,
             receive: Vec::new(),
             transmit: Vec::new(),
@@ -1734,6 +1736,7 @@ mod tests {
             network: None,
         };
         let told = dante(status.clone());
+        assert!(told.other_ports);
         assert_eq!((told.lost_blocks, told.overruns), (1, 2));
         assert_eq!((told.longest_us, told.behind_us), (3, 4));
         assert_eq!(told.in_hand_us, 0, "not known yet");

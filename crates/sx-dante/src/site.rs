@@ -37,8 +37,8 @@ pub const RATE: u32 = 96_000;
 pub struct Section {
     pub name: String,
     pub place: Place,
-    /// The slot whose control ports it takes when they are free, before any
-    /// others (`dlink::slots`).
+    /// The slot whose control ports are its own (`dlink::slots`). Others it takes
+    /// only when another program has these.
     pub slot: Option<u16>,
     /// Where the device keeps what Dante Controller sets on it.
     pub state: PathBuf,

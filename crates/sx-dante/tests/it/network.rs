@@ -5,6 +5,7 @@ use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, UdpSocket};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use dlink::slots;
 use dstack::flows::client::Client;
 use dstack::flows::control::FlowRequest;
 use dstack::info::{AppLosses, client};
@@ -103,8 +104,8 @@ fn stamp_less_code(port: u16) -> [u64; 2] {
 
 /// The ports the next device started here will take.
 fn next_flow_port() -> u16 {
-    let place = dlink::Place::Ip(Ipv4Addr::LOCALHOST);
-    dlink::slots::pick(&place, None, None).0.unwrap().flows
+    let free = slots::first_free(|ports| slots::binds(Ipv4Addr::LOCALHOST, ports));
+    free.unwrap().0.flows
 }
 
 #[test]

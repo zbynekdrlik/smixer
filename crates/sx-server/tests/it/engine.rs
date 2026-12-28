@@ -7,8 +7,9 @@ use std::time::Duration;
 
 use iem_engine_proto::{MediaHeader, read_frame, write_frame, write_media};
 use sx_proto::{
-    ChainStatus, Command, DanteStatus, Desk, Fader, FromEngine, Health, PROTO, Sending, SourceId,
-    SourceView, State, Status, StripState, StripView, SubmasterState, ToEngine, Values,
+    ChainStatus, Command, DanteStatus, Desk, DeviceState, Fader, FromEngine, Health, PROTO,
+    Sending, SourceId, SourceView, State, Status, StripState, StripView, SubmasterState, ToEngine,
+    Values,
 };
 
 pub const TOTAL_MS: f64 = 500.0;
@@ -71,6 +72,8 @@ pub struct Now {
     pub chains: Vec<ChainStatus>,
     /// The outputs of its device.
     pub sends: Vec<String>,
+    /// Whether its device has the network's clock.
+    pub clock: bool,
     /// Whether it says nothing by itself, as when it hangs.
     pub silent: bool,
     /// Whether it leaves whoever asks without an answer.
@@ -115,6 +118,8 @@ impl Now {
             receivers: 0,
         };
         let dante = DanteStatus {
+            state: DeviceState::Running,
+            clock: self.clock,
             send: self.sends.iter().map(send).collect(),
             ..DanteStatus::default()
         };
@@ -185,6 +190,7 @@ impl Engine {
                 values: Values::default(),
                 chains: Vec::new(),
                 sends: vec!["L".into(), "R".into()],
+                clock: true,
                 silent: false,
                 deaf: false,
                 ending: false,

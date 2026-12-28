@@ -11,9 +11,13 @@
 mod arrivals;
 mod status;
 
+use std::net::Ipv4Addr;
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::time::Duration;
 
-use dlink::{Block, HostError, Kept, Link, Map, Media, Process, Stopped, slots};
+use dlink::{Block, HostError, Kept, Link, Map, Media, Ports, Process, Stopped, slots};
 use dstack::info::AppLosses;
 
 pub(crate) use arrivals::Arrivals;
@@ -27,6 +31,8 @@ pub struct Device {
     kept: Kept,
     section: Section,
     arrivals: Arrivals,
+    /// See [`Status::other_ports`].
+    other_ports: Arc<AtomicBool>,
 }
 
 /// Why a device cannot be started at all. What passes by itself, such as an
@@ -72,6 +78,9 @@ pub(crate) fn start_with<P: Process + 'static>(
     };
     let known = arrivals.clone();
     let slot = section.slot;
+    let state = section.state.clone();
+    let other_ports = Arc::new(AtomicBool::new(false));
+    let moved = Arc::clone(&other_ports);
     let kept = Kept::spawn(place, move |place| {
         let media = Arc::new(OnceLock::new());
         let shell = Shell {
@@ -82,7 +91,9 @@ pub(crate) fn start_with<P: Process + 'static>(
             arrivals: known.clone(),
             holes: vec![0; map.rx.len()],
         };
-        let config = with_free_ports(config.clone(), place, slot);
+        let (ports, id) = free_slot(place, slot, &state)?;
+        moved.store(slot.is_some_and(|own| own != id), Ordering::Relaxed);
+        let config = config.clone().ports(ports).process_id(id);
         let link = Link::start_on(&config, place, map.clone(), shell, clock)?;
         // Set once, just here.
         let _ = media.set(Arc::clone(link.media()));
@@ -93,44 +104,70 @@ pub(crate) fn start_with<P: Process + 'static>(
         kept,
         section: section.clone(),
         arrivals,
+        other_ports,
     })
 }
 
-/// `config` with control ports that are free on the device's address, where
-/// other Dante devices run too (dstack's slots): those of its own `slot`, or
-/// the first free ones. A program whose ports are fixed finds them taken by
-/// whoever took the first free ones before it, so each has its own (#7).
-fn with_free_ports(
-    config: dlink::Config,
+/// How often, and how long each time, the device waits for its own control ports
+/// while they are taken, as dstack does for those of last time: the run before
+/// may still be closing them.
+const WAITS: usize = 15;
+const WAIT: Duration = Duration::from_millis(200);
+
+/// Control ports that are free on the device's address, where other Dante
+/// devices run too (dstack's slots): those of its own slot, or else the highest
+/// ones, since programs whose ports are fixed have low ones and would find them
+/// taken (#7). Without a slot of its own a device has those of last time, which
+/// dstack keeps beside `state`.
+fn free_slot(
     place: &dlink::Place,
-    slot: Option<u16>,
-) -> dlink::Config {
-    let ip = match place {
-        dlink::Place::Ip(ip) => Some(*ip),
-        dlink::Place::Iface(_) => dstack::host::interfaces()
-            .ok()
-            .and_then(|all| dstack::daemon::find_interface(place, &all).ok().flatten())
-            .map(|found| found.ip),
+    own: Option<u16>,
+    state: &Path,
+) -> Result<(Ports, u16), HostError> {
+    let gone = || HostError::Run("the interface has no address".into());
+    let ip = address(place).ok_or_else(gone)?;
+    let Some(own) = own else {
+        let (ports, id) = slots::pick(&dlink::Place::Ip(ip), state, None, None);
+        return ports.zip(id).ok_or_else(none_free);
     };
-    // Without an address the start fails and says why.
-    let Some(ip) = ip else {
-        return config;
-    };
-    if let Some(own) = slot {
-        let (ports, id) = slots::slot(own);
-        if slots::binds(ip, &ports) {
-            return config.ports(ports).process_id(id);
-        }
-        // Sound on other ports is better than none: receivers find a device
-        // by its name.
-        tracing::warn!(
-            slot = own,
-            "another program has the device's own control ports"
-        );
+    let is_free = |(ports, _): &(Ports, u16)| slots::binds(ip, ports);
+    let own = slots::slot(own);
+    let mut waits = std::iter::repeat_n(WAIT, WAITS);
+    while !is_free(&own) {
+        let Some(wait) = waits.next() else {
+            return other(own.1, is_free);
+        };
+        std::thread::sleep(wait);
     }
-    match slots::pick(&dlink::Place::Ip(ip), None, None) {
-        (Some(ports), Some(id)) => config.ports(ports).process_id(id),
-        _ => config,
+    Ok(own)
+}
+
+/// The highest control ports that are free, for a device whose own ones are not.
+fn other(own: u16, is_free: impl Fn(&(Ports, u16)) -> bool) -> Result<(Ports, u16), HostError> {
+    // Sound on other ports is better than none: receivers find a device by its
+    // name.
+    let other = (0..slots::SLOTS).rev().map(slots::slot).find(is_free);
+    let instead = other.as_ref().map(|(_, id)| id);
+    tracing::warn!(
+        own,
+        instead,
+        "another program has the device's own control ports"
+    );
+    other.ok_or_else(none_free)
+}
+
+fn none_free() -> HostError {
+    HostError::Run("other Dante programs have all control ports of this address".into())
+}
+
+fn address(place: &dlink::Place) -> Option<Ipv4Addr> {
+    match place {
+        dlink::Place::Ip(ip) => Some(*ip),
+        dlink::Place::Iface(_) => {
+            let all = dstack::host::interfaces().ok()?;
+            let found = dstack::daemon::find_interface(place, &all).ok()??;
+            Some(found.ip)
+        }
     }
 }
 
@@ -139,7 +176,10 @@ impl Device {
     pub fn status(&self) -> Status {
         let kept = self.kept.state();
         let live = self.kept.with(Live::read);
-        Status::of(&self.section, kept, live, &self.arrivals, self.network())
+        Status {
+            other_ports: self.other_ports.load(Ordering::Relaxed),
+            ..Status::of(&self.section, kept, live, &self.arrivals, self.network())
+        }
     }
 
     /// The time the network takes now; `None` while the device does not run.

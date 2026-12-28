@@ -55,6 +55,9 @@ pub struct Status {
     pub starts: u64,
     /// Why the last start failed or the device ended last.
     pub error: Option<String>,
+    /// Another program has the control ports of its slot, so it has others. A
+    /// program whose ports are fixed may find them taken by it.
+    pub other_ports: bool,
     /// `None` while the device does not run.
     pub clock: Option<Clock>,
     pub receive: Vec<Receiving>,
@@ -84,6 +87,7 @@ impl Status {
             },
             starts: kept.starts,
             error: kept.last_error,
+            other_ports: false,
             clock: live.as_ref().map(|live| live.clock.clone()),
             receive: (section.receive.iter().enumerate())
                 .map(|(channel, asked)| {

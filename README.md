@@ -92,9 +92,14 @@ of the desktop, because plug-ins have windows:
 - `smixer-tray` shows by its colour how the mixer does and opens the page.
 
 `GET /api/status` of the server needs no PIN. Its `heard` has the ids of the strips
-that can be heard in the stream at this moment: neither they nor their submasters
-are muted or closed. It is missing while the mixer does not run, and whoever asks
-knows nothing then: that is not silence.
+that can be heard in the stream at this moment. A strip is in it as soon as it and
+its submaster are open. After a mute it stays for as long as sound needs through the
+whole mixer (`total_ms`) and a tenth of a second more, since what passed the fader
+before is still on its way; after a start of the server or the engine every strip is
+in it for that long. `heard` names strips, not sources: which source a strip has is
+in `source` of `/api/config`. It is missing while the mixer does not run or sends
+nothing, for want of a network or of its clock, and whoever asks knows nothing then:
+that is not silence.
 
 In the page a plug-in's own window can be seen and worked. On the computer it
 opens and goes at once behind everything else, without taking the keyboard; its
@@ -173,8 +178,10 @@ seconds is lifted by Windows to the level of the sound's threads for a moment, a
 they wait until it is over (60 ms were seen). Keep both off the processor that takes
 the network card's interrupts, mostly 0. Where other Dante programs run on the
 computer, `slot` gives the mixer control ports of its own, apart from those they are
-fixed to (`--ports`): 3 is 4443, 8803 and 4458. Without it, it takes the first free
-ones, and a program that starts after it may find its own taken:
+fixed to (`--ports`): 3 is 4443, 8803 and 4458. When another program keeps them for
+three seconds, the mixer runs on the highest free ones and says so among its
+problems. Without `slot` it has those of last time, and the first free ones at its
+first start:
 
 ```toml
 [computer]
