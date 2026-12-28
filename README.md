@@ -91,6 +91,11 @@ of the desktop, because plug-ins have windows:
 - `smixer-server` has the page, the PIN and the status for other programs.
 - `smixer-tray` shows by its colour how the mixer does and opens the page.
 
+`GET /api/status` of the server needs no PIN. Its `heard` has the ids of the strips
+that can be heard in the stream at this moment: neither they nor their submasters
+are muted or closed. It is missing while the mixer does not run, and whoever asks
+knows nothing then: that is not silence.
+
 In the page a plug-in's own window can be seen and worked. On the computer it
 opens and goes at once behind everything else, without taking the keyboard; its
 pictures go to the page. Several pages may look at one window, and while one of
