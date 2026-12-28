@@ -299,14 +299,17 @@ with astack's rider, and has the engine make all of it louder or softer, by at m
   and 0.3 down. What the hall's engineer does within a phrase is heard as it is,
   and half of what lasts for some minutes too (`mood` under `[hall.rider]`). After
   5 seconds without a word whoever speaks is taken for another one; so is somebody
-  4 dB too loud, and that one is led down at once.
+  who is 4 dB too loud for 6 seconds, and that one is led down by 1 dB a second. All
+  of them share one gain: of two who speak in turn without a pause, one much softer
+  than the other, the softer one stays under -19.
 - It goes by the submaster behind its devices and before its fader. So a band under
   somebody who speaks does not count, and the fader of the submaster stays the
   operator's. What somebody does at the fader of one microphone it makes up for
   in time.
 - Only speech that comes through that submaster moves it: the submaster is at most
   6 LU under the whole stream. In a song, a pause and while nobody knows what goes
-  on it stays. Ten minutes after the last word it goes back to nothing.
+  on it stays. Ten minutes after the last word it goes back to nothing, without the
+  hub after ten minutes of silence.
 - HOLD SPEECH on the first page tells what it adds, and switches it off. Then it
   goes back to nothing by 0.3 dB a second. After an hour in which nothing goes on in
   the hall it is on again by itself, for the next event.
@@ -315,11 +318,13 @@ with astack's rider, and has the engine make all of it louder or softer, by at m
   When the server is gone it stays as it is.
 - It needs an engine from 0.26 on; an update leaves the one that runs alone until
   its next start. Before going back to a server from before 0.26, switch HOLD off
-  and take the line out: that server does not start with it.
+  and take the line out: that server does not start with it. A server without the
+  line lets go of what was led; one without `[hall]` leaves it to the engine's next
+  start.
 
 What is missing all the same is told: when the stream should be 4 dB or more
 louder or softer for a minute of speech or music, the page says so over the
-faders, with how much (`off_db` in `/api/status`; `rider_db` is what is missing now, `hold_db`
+faders, with how much (`off_db` in `/api/status`; `rider_db` is what is missing now, or was before a pause, `hold_db`
 what HOLD adds). Without `speech` that is all that is done. `[hall.rider]` sets where
 speech and music belong; whoever writes it writes all of it.
 

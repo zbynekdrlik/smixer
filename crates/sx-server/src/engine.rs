@@ -19,6 +19,7 @@ use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
 use crate::heard::Closed;
+use crate::helpers::hold;
 use crate::lately::Lately;
 use crate::lock;
 use crate::regular::Regular;
@@ -172,10 +173,10 @@ impl Engine {
         }
     }
 
-    /// Ends what a server before this one, with another site file, had given to
-    /// other submasters than `ours`.
+    /// Once a second. Ends slowly what a server before this one, with another
+    /// site file, had given to other submasters than `ours`.
     pub fn end_leads(&self, ours: Option<&str>) {
-        let left: Vec<String> = {
+        let left: Vec<(String, f64)> = {
             let told = lock(&self.told);
             let (Some(desk), Some((_, values))) = (&told.desk, &told.values) else {
                 return;
@@ -183,11 +184,11 @@ impl Engine {
             let all = desk.submasters.iter().map(|it| &it.id);
             all.zip(&values.leads_db)
                 .filter(|(id, db)| **db != 0.0 && Some(id.as_str()) != ours)
-                .map(|(id, _)| id.clone())
+                .map(|(id, db)| (id.clone(), hold::back(f64::from(*db))))
                 .collect()
         };
-        for id in left {
-            self.tell_lead(&id, 0.0);
+        for (id, db) in left {
+            self.tell_lead(&id, db);
         }
     }
 
