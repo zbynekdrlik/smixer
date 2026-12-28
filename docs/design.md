@@ -103,7 +103,7 @@ Proven: the plug-ins give the same sound there (the largest difference 136 dB be
 |---|---|---|
 | the imitation of Live for fohmixer's hub: a set with tracks, its commands and its loudness device | `sx-server/src/live/` (some 2,000 lines), `regular.rs`, `[fohmixer]` in the site file | when the owner has said that mbcmixer goes, asked after the service of 31.12.2026 (#48) |
 | the tests against that hub | `sx-conformance`, a job in CI, `fohmixer-proto` but for the hall's word | with it |
-| who reads through it: camera-box, whether only the synchronous first hand is heard, before its picture test | asks fohmixer's hub today; `heard` in `/api/status` says it since 0.23.0 | a ticket there after 31.12.2026 |
+| who reads through it: camera-box, whether only the synchronous first hand is heard, before its picture test | asks fohmixer's hub today; `heard` in `/api/status` says it since 0.23.0 | asked of it on 28.12.2026: zbynekdrlik/camera-box#1720 |
 | the comparison of two mixes | `sx-record difference` | stays until Linux has taken over: the same question is asked there once more |
 | the names of the first settings' files, after tracks of the set | the private site folder | with the Linux site file |
 | dasio's card on the mixing computer, whose only user was Live | not ours | dasio's own date, 1.1.2027 |
