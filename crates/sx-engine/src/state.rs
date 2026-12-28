@@ -147,7 +147,7 @@ pub fn state_for(site: &Site, saved: &State) -> State {
             }
             state.sources = sources(strip, saved);
             state.point_lufs = point(saved.point_lufs);
-            state.auto = saved.auto;
+            state.auto = saved.auto && !strip.led_by_hall;
         }
         (strip.id.clone(), state)
     });
@@ -213,6 +213,7 @@ mod tests {
                 id: "voice".into(),
                 name: "Voice".into(),
                 submaster: "speech".into(),
+                led_by_hall: false,
                 inserts: Vec::new(),
                 sources: vec![source("cable"), source("radio")],
             }],

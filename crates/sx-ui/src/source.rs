@@ -478,6 +478,7 @@ fn view_input(one: &One, input: Signal<Input>) -> impl IntoView + use<> {
     let known = Memo::new(move |_| judged.get().point.is_some());
     let auto = Memo::new(move |_| judged.get().auto.is_some());
     let can = can_tune(link);
+    let led = one.strip.led_by_hall;
     let hold = move |_| {
         link.ask(Command::Auto {
             strip: strip.with_value(|strip| strip.id.clone()),
@@ -494,6 +495,7 @@ fn view_input(one: &One, input: Signal<Input>) -> impl IntoView + use<> {
             <Spring input=input />
             <Mend strip=one.strip.clone() input=input long=true />
         </div>
+        {led.then(|| view! { <p>{words::LED_BY_HALL}</p> })}
         <Picture path=Signal::derive(move || path().unwrap_or_default()) middle=middle.into() known=known.into() empty=Signal::derive(empty) />
         <div class="line2">
             <button
@@ -504,7 +506,7 @@ fn view_input(one: &One, input: Signal<Input>) -> impl IntoView + use<> {
             >
                 "THIS IS THE POINT"
             </button>
-            <Show when=move || can.get()>
+            <Show when=move || can.get() && !led>
                 <button
                     class="ws-key"
                     class:ws-on=auto

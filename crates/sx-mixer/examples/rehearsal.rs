@@ -147,6 +147,9 @@ const STRIPS: [(&str, &str, &str, &[Source]); 7] = [
     ("cg", "CG", "ready", &[("cable", "cable", 60.0, "")]),
 ];
 
+/// The one that comes behind the fader of the hall's desk.
+const LED_BY_HALL: &str = "hand-2";
+
 /// What fohmixer knows: a strip or a submaster, the track's name, and its
 /// marker. AMBIENCE has none.
 const TRACKS: [(&str, &str, &str, &str); 7] = [
@@ -198,7 +201,9 @@ fn site(name: &str, stage: &str, port: u16, engine: u16) -> Result<String, std::
     for (id, name, group, sources) in STRIPS {
         writeln!(
             mixer,
-            "[[mixer.strip]]\nid = \"{id}\"\nname = \"{name}\"\nsubmaster = \"{group}\""
+            "[[mixer.strip]]\nid = \"{id}\"\nname = \"{name}\"\nsubmaster = \"{group}\"\n\
+             led_by_hall = {}",
+            id == LED_BY_HALL
         )?;
         for (source, name, late, inserts) in sources {
             let label = format!("{id} {source}");

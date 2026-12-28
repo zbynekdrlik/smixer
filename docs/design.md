@@ -71,10 +71,11 @@ What an engineer does for the stream by hand, smixer takes over piece by piece. 
 
 | Helper | Knows | Today | Ticket |
 |---|---|---|---|
-| the strength at the input (AUTO) | the loudness of each source, and who speaks alone | does, within bounds | #44 |
+| the strength at the input (AUTO) | the loudness of each source, and who speaks alone | does, within bounds, where nobody mixes before us | #44 |
 | the loudness of the stream (the rider) | what goes on in the hall | writes down what it would do; the page says when that is much | #43 |
 | how late a source is | two sources that hear the same | measures when asked, a press takes it | #36 |
-| the colour of a voice | what a second equaliser would learn now | not there yet | #51 |
+
+**What the hall's engineer does is not taken back** (owner, 28.12.2026). The hand microphones come behind the fader and the effects of the hall in every case: its engineer knows what has to be open when, and gives a voice the strength that carries the mood of the event. So a helper never works against that fader. The strength of such an input is left alone (`led_by_hall`), and it gets no equaliser of its own (#51: one would be learned from the hall's settings of that day, on top of the hall's). The general loudness of the stream is led slowly and for everything at once, and in such a way that a good part of the difference between soft and loud stays (#43).
 
 **The next one is built in one form, and the others move into it when they are touched:**
 
