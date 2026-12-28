@@ -234,10 +234,15 @@ fn against_the_point(input: &Input) -> String {
     };
     let point = number(point);
     match input.off() {
-        None => format!(
-            "LUFS, vyladené na {point}. Teraz tu nie je nič silnejšie než {}.",
-            number(POINT_LUFS.0)
-        ),
+        None => {
+            let tuned = if input.led_by_hall {
+                "nastavený bod"
+            } else {
+                "vyladené na"
+            };
+            let least = number(POINT_LUFS.0);
+            format!("LUFS, {tuned} {point}. Teraz tu nie je nič silnejšie než {least}.")
+        }
         // What its plug-ins learned from may have been another strength.
         Some(off) if input.led_by_hall && off.abs() > FINE => {
             let how = weaker(off);
@@ -503,7 +508,7 @@ pub fn learned(
 pub fn lesson(lesson: &LessonStatus) -> String {
     match lesson.state {
         LessonState::Loads => "Pripravuje sa vedľa zvuku…".into(),
-        LessonState::Waits => "Čaká na zvuk a na jeho správnu silu…".into(),
+        LessonState::Waits => "Čaká na zvuk, a kde treba, aj na jeho správnu silu…".into(),
         LessonState::Learns => "Učí sa, počúva zvuk…".into(),
         LessonState::Learned => {
             let from = lesson
