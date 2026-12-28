@@ -269,6 +269,12 @@ fn status_of(told: &Told) -> Map<String, Value> {
     }
     if let Some(dante) = &status.dante {
         put("dante_device", json!(dante.name));
+        // It is there while the mixer runs. Without it nobody knows.
+        if let (Some(desk), Some(state)) = (&told.desk, &told.state)
+            && let Some(heard) = state.heard(desk)
+        {
+            put("heard", json!(heard));
+        }
     }
     map
 }
@@ -352,7 +358,7 @@ mod tests {
     use super::*;
     use sx_proto::{
         ChainStatus, DanteStatus, EngineView, Health, ServerView, SourceState, SourceView,
-        StripState, StripView,
+        StripState, StripView, SubmasterState,
     };
 
     /// Two strips; the first has two sources, a changed trim and plug-ins.
@@ -368,6 +374,7 @@ mod tests {
             id: id.into(),
             name: id.to_uppercase(),
             sources: sources.iter().map(|id| source(id)).collect(),
+            submaster: "all".into(),
             ..StripView::default()
         };
         let set = |source: &str| StripState {
@@ -388,6 +395,12 @@ mod tests {
         let mut state = State::default();
         state.strips.insert("voice".into(), voice);
         state.strips.insert("band".into(), set("band"));
+        let all = SubmasterState {
+            fader_db: 0.0,
+            muted: false,
+            point_lufs: None,
+        };
+        state.submasters.insert("all".into(), all);
         let chain = |state| ChainStatus {
             insert: InsertId {
                 at: Place::Strip("voice".into()),
@@ -457,9 +470,16 @@ mod tests {
             json!({
                 "page_version": "2.0.0", "engine_version": "1.0.0", "health": "warn",
                 "problems": ["a problem"], "state": "on", "uptime_s": 5, "total_ms": 500.0,
-                "dante_device": "smixer",
+                "dante_device": "smixer", "heard": ["voice", "band"],
             })
         );
+        let mut muted = told();
+        let strips = &mut muted.state.as_mut().unwrap().strips;
+        strips.get_mut("band").unwrap().muted = true;
+        assert_eq!(status_of(&muted)["heard"], json!(["voice"]));
+        let mut starts = told();
+        starts.status.as_mut().unwrap().dante = None;
+        assert!(!status_of(&starts).contains_key("heard"));
         let mut off = told();
         off.status.as_mut().unwrap().power = false;
         assert_eq!(status_of(&off)["state"], "off");

@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use crate::DeviceSettings;
 use serde::{Deserialize, Serialize};
 
-use crate::desk::{InsertId, Place, PluginId, SourceView, StripView};
+use crate::desk::{Desk, InsertId, Place, PluginId, SourceView, StripView};
 
 /// The highest a fader goes, in dB, as in Ableton Live.
 pub const FADER_MAX_DB: f64 = 6.0;
@@ -70,6 +70,23 @@ impl State {
     pub fn trim_db(&self, strip: &str, source: &SourceView) -> f64 {
         let set = self.source(strip, &source.id);
         set.and_then(|set| set.trim_db).unwrap_or(source.trim_db)
+    }
+
+    /// The strips that can be heard in the stream while the mixer runs: neither
+    /// they nor their submasters are muted or closed. `None` when this is not
+    /// the state of `desk`.
+    #[must_use]
+    pub fn heard<'a>(&self, desk: &'a Desk) -> Option<Vec<&'a str>> {
+        let mut heard = Vec::new();
+        for strip in &desk.strips {
+            let set = self.strips.get(&strip.id)?;
+            let submaster = self.submasters.get(&strip.submaster)?;
+            let is_open = !set.muted && set.fader_db > FADER_MIN_DB;
+            if is_open && !submaster.muted && submaster.fader_db > FADER_MIN_DB {
+                heard.push(strip.id.as_str());
+            }
+        }
+        Some(heard)
     }
 }
 
@@ -209,6 +226,56 @@ mod tests {
         };
         let told: Vec<_> = strip.sources.iter().map(of).collect();
         assert_eq!(told, [(0.0, 1.0), (170.0, -3.0)]);
+    }
+
+    #[test]
+    fn heard_is_what_is_open_all_the_way_to_the_stream() {
+        let strip = |id: &str, submaster: &str| StripView {
+            id: id.into(),
+            submaster: submaster.into(),
+            ..StripView::default()
+        };
+        let desk = Desk {
+            strips: vec![strip("voice", "speech"), strip("band", "music")],
+            ..Desk::default()
+        };
+        let set = StripState {
+            fader_db: -20.0,
+            pan: 0.0,
+            muted: false,
+            source: "cable".into(),
+            sources: BTreeMap::new(),
+            point_lufs: None,
+            auto: false,
+        };
+        let sum = SubmasterState {
+            fader_db: 0.0,
+            muted: false,
+            point_lufs: None,
+        };
+        let open = State {
+            strips: ["voice", "band"].map(|id| (id.into(), set.clone())).into(),
+            submasters: ["speech", "music"]
+                .map(|id| (id.into(), sum.clone()))
+                .into(),
+            ..State::default()
+        };
+        assert_eq!(open.heard(&desk), Some(vec!["voice", "band"]));
+        let closed = |close: fn(&mut StripState, &mut SubmasterState)| {
+            let mut state = open.clone();
+            let band = state.strips.get_mut("band").unwrap();
+            close(band, state.submasters.get_mut("music").unwrap());
+            assert_eq!(state.heard(&desk), Some(vec!["voice"]));
+        };
+        closed(|band, _| band.muted = true);
+        closed(|band, _| band.fader_db = FADER_MIN_DB);
+        closed(|_, music| music.muted = true);
+        closed(|_, music| music.fader_db = FADER_MIN_DB);
+        // Nobody may take what is not known for silence.
+        let mut other = open.clone();
+        other.submasters.remove("music");
+        assert_eq!(other.heard(&desk), None);
+        assert_eq!(State::default().heard(&desk), None);
     }
 
     #[test]
