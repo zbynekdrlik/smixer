@@ -33,7 +33,7 @@ pub use events::{Event, Failure, Status};
 pub use keeper::Keeper;
 pub use live::{Home, LiveChain, QUANTUM, Setting};
 pub use room::{Priority, Room, RoomError};
-pub use state::{SavedState, StateError};
+pub use state::SavedState;
 pub use steady::SteadyChain;
 
 /// Runs this process as the home of a plug-in chain, or as a rack, when it was

@@ -144,7 +144,7 @@ pub fn plugins(
     folder: &Path,
 ) -> Result<Vec<(PathBuf, Plugin)>, String> {
     let read = |file: &PathBuf| match std::fs::read(file) {
-        Ok(bytes) => Ok(SavedState::raw(bytes)),
+        Ok(bytes) => Ok(SavedState::new(bytes)),
         Err(error) => Err(format!("{}: {error}", file.display())),
     };
     let plugins = site.plugins.iter().enumerate().map(|(place, plugin)| {
@@ -599,7 +599,7 @@ impl Watch {
         let read = |file: &PathBuf| {
             let file = to_compare(file, self.compared_at?);
             match std::fs::read(&file) {
-                Ok(state) => Some(SavedState::raw(state)),
+                Ok(state) => Some(SavedState::new(state)),
                 Err(error) if error.kind() == io::ErrorKind::NotFound => None,
                 Err(error) => {
                     // Those of now are heard all the same.
@@ -1210,7 +1210,7 @@ mod tests {
 
     #[test]
     fn those_that_learned_are_compared_with_only_as_what_was_kept() {
-        let state = |text: &str| Some(SavedState::raw(text.as_bytes().to_vec()));
+        let state = |text: &str| Some(SavedState::new(text.as_bytes().to_vec()));
         let class = |taught: &[Option<SavedState>], is_whole| Class {
             taught: taught.to_vec(),
             is_whole,
@@ -1234,7 +1234,7 @@ mod tests {
             at: Place::Strip(strip.into()),
             nth,
         };
-        let state = |text: &str| SavedState::raw(text.as_bytes().to_vec());
+        let state = |text: &str| SavedState::new(text.as_bytes().to_vec());
         let folder = Path::new("kept");
         let one = kept(folder, &id("voice", 0), 0, Some(&state("a")));
         assert_eq!(one, Path::new("kept/83248ea2e69a1ee5.state"));

@@ -112,7 +112,7 @@ mod tests {
     fn messages_come_one_after_the_other_as_they_were_sent() {
         let mut way = Vec::new();
         send(&mut way, &Ask::Turn(1, 70_000, 0.25)).unwrap();
-        let states = vec![None, Some(SavedState::raw(vec![7; 100_000]))];
+        let states = vec![None, Some(SavedState::new(vec![7; 100_000]))];
         send(&mut way, &Tell::Answer(Ok(Said::Saved(states.clone())))).unwrap();
         send(&mut way, &Tell::Answer(Err(HostError::Down))).unwrap();
 

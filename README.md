@@ -170,7 +170,8 @@ says how the rest of it stands to other programs: "above normal" is enough, and 
 mixer takes that time off its total delay. Give the mixer processors on which the
 computer's other programs do not run: one that finds no processor for about four
 seconds is lifted by Windows to the level of the sound's threads for a moment, and
-they wait until it is over (60 ms were seen). Where other Dante programs run on the
+they wait until it is over (60 ms were seen). Keep both off the processor that takes
+the network card's interrupts, mostly 0. Where other Dante programs run on the
 computer, `slot` gives the mixer control ports of its own, apart from those they are
 fixed to (`--ports`): 3 is 4443, 8803 and 4458. Without it, it takes the first free
 ones, and a program that starts after it may find its own taken:
@@ -178,7 +179,7 @@ ones, and a program that starts after it may find its own taken:
 ```toml
 [computer]
 mixer = { processors = [4, 5, 6, 7], priority = "above normal" }
-plugins = { processors = [0, 1, 4, 5, 6, 7], priority = "below normal" }
+plugins = { processors = [1, 2, 3, 4, 5, 6, 7], priority = "below normal" }
 
 [dante]
 work_margin_ns = 40000000      # 40 ms; at most 42.6 at 96 kHz
