@@ -13,6 +13,7 @@ mod sample;
 #[cfg(windows)]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     sx_window::answers::serve()?;
+    sx_window::wine::mend()?;
     let is_said = |word: &str| std::env::args().any(|argument| argument == word);
     if is_said("waits") {
         sample::wait_for_pictures()?;
