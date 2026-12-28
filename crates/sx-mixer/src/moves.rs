@@ -25,6 +25,7 @@ pub(crate) fn change(control: &mut Control, command: &Command) -> Option<Result<
         Command::Choose { strip, source } => control.choose(strip, source),
         Command::Trim { strip, source, db } => control.set_trim(strip, source, *db),
         Command::Auto { strip, on } => control.set_auto(strip, *on),
+        Command::Hold { submaster, on } => control.set_hold(submaster, *on),
         Command::Point { of, lufs } => control.set_point(of, *lufs),
         Command::Late { strip, source, ms } => control.set_late(strip, source, *ms),
         Command::Listen { to } => control.listen(to.clone()),

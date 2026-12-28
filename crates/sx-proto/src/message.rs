@@ -28,10 +28,17 @@ pub enum ToEngine {
     /// microphone, and into no other one; or, with none, that this is not so. It
     /// holds for five seconds. For engines from [`KNOWS_ALONE`] on.
     Alone { sources: Vec<SourceId> },
+    /// How much louder the sound of a submaster comes to its devices, in dB
+    /// within [`LEAD_DB`](crate::LEAD_DB), in the place of what was told before.
+    /// It is there after a second, and stays until something else is told or
+    /// the mixer starts anew. For engines from [`KNOWS_LEAD`] on.
+    Lead { submaster: String, db: f64 },
 }
 
 /// The first version of the engine that understands [`ToEngine::Alone`].
 pub const KNOWS_ALONE: (u32, u32) = (0, 18);
+/// The same of [`ToEngine::Lead`] and [`Command::Hold`].
+pub const KNOWS_LEAD: (u32, u32) = (0, 26);
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]

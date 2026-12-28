@@ -440,6 +440,7 @@ mod tests {
                 fader_db: 0.0,
                 muted,
                 point_lufs: None,
+                by_hand: false,
             };
             (id.to_owned(), set)
         };

@@ -40,6 +40,9 @@ pub struct ServerView {
     pub mix: Vec<Fader>,
     /// Nothing when nobody tells what goes on in the hall.
     pub hall: Option<HallView>,
+    /// The submaster of those who speak, whose loudness is held
+    /// ([`Command::Hold`]) by engines from [`KNOWS_LEAD`](crate::KNOWS_LEAD) on.
+    pub held: Option<String>,
 }
 
 /// What goes on in the hall, and how the stream is to that.
@@ -48,8 +51,8 @@ pub struct ServerView {
 pub struct HallView {
     /// Kept in a short pause; nothing in a long one, and while nobody knows.
     pub kind: Option<HallKind>,
-    /// So many dB louder the stream should be, or softer: only when it has been
-    /// far from where such a sound belongs for long.
+    /// So many dB louder the stream should be, or softer, beside what HOLD does:
+    /// only when it has been far from where such a sound belongs for long.
     pub off_db: Option<i32>,
 }
 

@@ -26,6 +26,8 @@ const PHONES_MS: f64 = 10.0;
 const CATCH_UP: u64 = 2_048;
 /// How long a change of a strip's source takes.
 const CHANGE_MS: f64 = 20.0;
+/// How long a change of what HOLD does takes. It is told once a second.
+const LEAD_MS: f64 = 1_000.0;
 
 /// Where the headphones listen.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -62,7 +64,7 @@ impl Tap {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Settings {
     pub strips: Vec<StripSettings>,
-    pub submasters: Vec<f64>,
+    pub submasters: Vec<SubmasterSettings>,
     pub listen: Tap,
     /// For the headphones.
     pub listen_gain: f64,
@@ -71,6 +73,14 @@ pub(crate) struct Settings {
     pub turn: Option<Turn>,
     /// The two sources that are compared.
     pub compared: Option<Compared>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct SubmasterSettings {
+    /// Of its fader; nothing when it is muted.
+    pub gain: f64,
+    /// What HOLD makes the sound louder by before its inserts.
+    pub lead: f64,
 }
 
 /// The moment from which on a whole tuning is in the stream. Each place changes
@@ -194,6 +204,8 @@ pub(crate) struct Key {
 pub(crate) struct Submaster {
     /// Holds the sum of the strips until it is time for the inserts.
     pub line: Delay,
+    /// What HOLD does before the inserts.
+    pub lead: Ramp,
     pub inserts: Vec<Box<dyn Insert>>,
     pub gain: Ramp,
     /// The sound as it comes to the inserts.
@@ -241,6 +253,11 @@ pub struct Engine {
 /// A gain's way to a new value.
 pub(crate) fn gain_ramp(rate: u32, value: f64) -> Ramp {
     Ramp::new(value, samples(GAIN_MS, f64::from(rate)))
+}
+
+/// The way of what HOLD does: until it is told the next value.
+pub(crate) fn lead_ramp(rate: u32, value: f64) -> Ramp {
+    Ramp::new(value, samples(LEAD_MS, f64::from(rate)))
 }
 
 /// The way from one source to another.
@@ -434,8 +451,9 @@ impl Engine {
                 source.turn = turn;
             }
         }
-        for (submaster, gain) in self.submasters.iter_mut().zip(&new.submasters) {
-            submaster.gain.set(*gain);
+        for (submaster, new) in self.submasters.iter_mut().zip(&new.submasters) {
+            submaster.gain.set(new.gain);
+            submaster.lead.set(new.lead);
         }
         self.listen_next = new.listen;
         self.level_next = new.listen_gain;
@@ -571,6 +589,7 @@ impl Engine {
             let line = &mut submaster.line;
             line.set_wait(usize::try_from(self.plan.held(own)).unwrap_or(0));
             line.process(start, submaster.sound.first_mut(frames));
+            amplify(submaster.sound.first_mut(frames), &mut submaster.lead);
             submaster.input.take(&submaster.sound, frames);
             let Some(said) = shared.submasters.get(place) else {
                 continue;

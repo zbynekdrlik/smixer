@@ -11,7 +11,9 @@ use astack_pan::constant_power::gains;
 use crate::auto::Hold;
 use crate::couple::{Compared, Pair};
 use crate::ears::Ears;
-use crate::engine::{Path, Plan, Settings, SourceSettings, StripSettings, Tap, Turn};
+use crate::engine::{
+    Path, Plan, Settings, SourceSettings, StripSettings, SubmasterSettings, Tap, Turn,
+};
 use crate::loudness::Loud;
 use crate::played::DeviceHand;
 use crate::shared::{InsertShared, Shared};
@@ -20,8 +22,8 @@ use crate::state::{Trimmed, as_set, fader, fader_db};
 use crate::{Surroundings, frames, look_ahead};
 use sx_proto::DeviceSettings;
 use sx_proto::{
-    DeviceSet, Fader, InsertId, LATE_MS, Learned, Listen, POINT_LUFS, Place, SourceId, SourceState,
-    State, StripState, SubmasterState, TRIM_DB,
+    DeviceSet, Fader, InsertId, LATE_MS, LEAD_DB, Learned, Listen, POINT_LUFS, Place, SourceId,
+    SourceState, State, StripState, SubmasterState, TRIM_DB,
 };
 
 fn lateness(strip: &str, source: &str, ms: f64) -> Result<f64, SiteError> {
@@ -175,6 +177,8 @@ pub struct Control {
     shared: Arc<Shared>,
     /// AUTO for every source of every strip.
     holds: Vec<Vec<Hold>>,
+    /// What HOLD adds at each submaster.
+    leads_db: Vec<f64>,
     /// A whole tuning on its way into the stream.
     turn: Option<Turn>,
 }
@@ -208,12 +212,13 @@ fn chosen(strip: &StripSite, set: Option<&StripState>) -> usize {
 }
 
 /// What the sound thread has to know of `state`, with what the `holds` of AUTO
-/// add to the trims.
+/// add to the trims, and what HOLD adds at each submaster.
 pub(crate) fn settings(
     site: &Site,
     state: &State,
     network: &Network,
     holds: &[Vec<Hold>],
+    leads_db: &[f64],
 ) -> Settings {
     let strips = site.strips.iter().enumerate().map(|(place, strip)| {
         let set = state.strips.get(&strip.id);
@@ -239,13 +244,20 @@ pub(crate) fn settings(
                 .collect(),
         }
     });
-    let submasters =
-        site.submasters
-            .iter()
-            .map(|submaster| match state.submasters.get(&submaster.id) {
-                Some(set) if !set.muted => fader(set.fader_db),
-                _ => 0.0,
-            });
+    let submasters = site
+        .submasters
+        .iter()
+        .enumerate()
+        .map(|(place, submaster)| {
+            let lead_db = leads_db.get(place).copied().unwrap_or_default();
+            SubmasterSettings {
+                gain: match state.submasters.get(&submaster.id) {
+                    Some(set) if !set.muted => fader(set.fader_db),
+                    _ => 0.0,
+                },
+                lead: 10_f64.powf(lead_db / 20.0),
+            }
+        });
     let listen = match &state.listen {
         Listen::Stream => None,
         Listen::Strip(id) => site.strips.iter().position(|s| s.id == *id).map(Tap::Strip),
@@ -291,6 +303,7 @@ impl Control {
             holds: holds
                 .map(|strip| vec![Hold::default(); strip.sources.len()])
                 .collect(),
+            leads_db: vec![0.0; site.submasters.len()],
             site,
             state,
             network,
@@ -375,7 +388,13 @@ impl Control {
         Settings {
             listen_gain: 10_f64.powf(self.ears_db / 20.0),
             compared: self.compared,
-            ..settings(&self.site, &self.state, &self.network, &self.holds)
+            ..settings(
+                &self.site,
+                &self.state,
+                &self.network,
+                &self.holds,
+                &self.leads_db,
+            )
         }
     }
 
@@ -875,6 +894,43 @@ impl Control {
     pub fn mute_submaster(&mut self, submaster: &str, muted: bool) -> Result<(), ChangeError> {
         self.submaster(submaster)?.muted = muted;
         self.tell();
+        Ok(())
+    }
+
+    /// Has the sound of a submaster come to its inserts louder by `db`, a second
+    /// from now on. It is how HOLD keeps what is behind them where it belongs, so
+    /// it is not saved: whoever leads it says it again.
+    ///
+    /// # Errors
+    ///
+    /// Fails when there is no such submaster or the value is out of range.
+    pub fn lead(&mut self, submaster: &str, db: f64) -> Result<(), ChangeError> {
+        let who = || format!("the submaster {submaster:?}");
+        let db = within(who, "a lead (dB) of", db, (-LEAD_DB, LEAD_DB))?;
+        let mut leads = self.site.submasters.iter().zip(&mut self.leads_db);
+        let lead = leads.find(|(site, _)| site.id == submaster);
+        let (_, lead) = lead.ok_or_else(|| unknown("submaster", submaster))?;
+        if *lead != db {
+            *lead = db;
+            self.tell();
+        }
+        Ok(())
+    }
+
+    /// What HOLD adds at each submaster, in dB.
+    #[must_use]
+    pub fn leads_db(&self) -> &[f64] {
+        &self.leads_db
+    }
+
+    /// HOLD: says whether the loudness of a submaster is held, or led by hand
+    /// alone. Whoever [leads](Self::lead) it goes by that.
+    ///
+    /// # Errors
+    ///
+    /// Fails when there is no such submaster.
+    pub fn set_hold(&mut self, submaster: &str, on: bool) -> Result<(), ChangeError> {
+        self.submaster(submaster)?.by_hand = !on;
         Ok(())
     }
 

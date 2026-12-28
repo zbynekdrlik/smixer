@@ -9,8 +9,8 @@ use std::time::{Duration, Instant};
 use axum::extract::ws::Utf8Bytes;
 use iem_engine_proto::{FrameError, MAX_FRAME, negotiate, write_frame};
 use sx_proto::{
-    Command, Desk, EngineView, Fader, FromEngine, HallView, History, KNOWS_ALONE, PROTO,
-    ServerView, SourceId, State, Status, ToEngine, ToPage, Values,
+    Command, Desk, EngineView, FADER_MIN_DB, Fader, FromEngine, HallView, History, KNOWS_ALONE,
+    KNOWS_LEAD, PROTO, ServerView, SourceId, State, Status, ToEngine, ToPage, Values,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
@@ -19,6 +19,7 @@ use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
 use crate::heard::Closed;
+use crate::helpers::hold;
 use crate::lately::Lately;
 use crate::lock;
 use crate::regular::Regular;
@@ -54,6 +55,14 @@ pub struct Told {
     pub closed: Closed,
 }
 
+impl Told {
+    /// Whether the engine is there and understands what came with this version.
+    fn knows(&self, since: (u32, u32)) -> bool {
+        let engine = self.server.engine.as_ref();
+        engine.is_some_and(|engine| engine.is_from(since))
+    }
+}
+
 /// Something new, and the same as it goes to a page.
 #[derive(Clone)]
 pub struct News {
@@ -76,17 +85,35 @@ impl News {
 /// Where the answer to a change goes: done, or why not.
 pub type Answer = oneshot::Sender<Result<(), String>>;
 
-struct Asked {
-    by: String,
-    command: Command,
-    answer: Answer,
+pub struct Asked {
+    pub by: String,
+    pub command: Command,
+    pub answer: Answer,
 }
 
 /// What goes to the engine.
-enum Word {
+pub enum Word {
     Do(Asked),
     /// See [`ToEngine::Alone`].
     Alone(Vec<SourceId>),
+    /// See [`ToEngine::Lead`].
+    Lead {
+        submaster: String,
+        db: f64,
+    },
+}
+
+/// What the engine tells of the submaster of those who speak.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Group {
+    /// How loud it was in the last three seconds before its fader, in LUFS;
+    /// nothing while it is silent, and while nothing of it is in the stream.
+    pub loud: Option<f64>,
+    pub fader_db: f64,
+    /// How much louder HOLD makes what comes to its devices, in dB.
+    pub lead_db: f64,
+    /// Whether HOLD is off.
+    pub by_hand: bool,
 }
 
 /// The engine, for everyone in the server.
@@ -101,12 +128,14 @@ pub struct Engine {
 }
 
 impl Engine {
-    /// `mix`: the faders a service is run with.
-    pub fn new(mix: Vec<Fader>) -> Arc<Self> {
+    /// `mix`: the faders a service is run with; `held`: the submaster whose
+    /// loudness is held.
+    pub fn new(mix: Vec<Fader>, held: Option<String>) -> Arc<Self> {
         let told = Told {
             server: ServerView {
                 version: env!("CARGO_PKG_VERSION").into(),
                 mix,
+                held,
                 ..ServerView::default()
             },
             ..Told::default()
@@ -128,14 +157,80 @@ impl Engine {
     /// every second, so that nothing is lost when it does not come through; an
     /// engine from before is not told, it would hang up.
     pub fn tell_alone(&self, sources: Vec<SourceId>) {
-        let knows = {
-            let told = lock(&self.told);
-            let engine = told.server.engine.as_ref();
-            engine.is_some_and(|engine| engine.is_from(KNOWS_ALONE))
-        };
-        if let Some(asks) = lock(&self.asks).as_ref().filter(|_| knows) {
-            let _ = asks.try_send(Word::Alone(sources));
+        if lock(&self.told).knows(KNOWS_ALONE) {
+            self.say(Word::Alone(sources));
         }
+    }
+
+    /// Has what comes to the devices of a submaster made louder by `db`. It is
+    /// said again every second too, as nobody else keeps it.
+    pub fn tell_lead(&self, submaster: &str, db: f64) {
+        if lock(&self.told).knows(KNOWS_LEAD) {
+            self.say(Word::Lead {
+                submaster: submaster.to_owned(),
+                db,
+            });
+        }
+    }
+
+    /// Once a second. Ends slowly what a server before this one, with another
+    /// site file, had given to other submasters than `ours`.
+    pub fn end_leads(&self, ours: Option<&str>) {
+        let left: Vec<(String, f64)> = {
+            let told = lock(&self.told);
+            let (Some(desk), Some((_, values))) = (&told.desk, &told.values) else {
+                return;
+            };
+            let all = desk.submasters.iter().map(|it| &it.id);
+            all.zip(&values.leads_db)
+                .filter(|(id, db)| **db != 0.0 && Some(id.as_str()) != ours)
+                .map(|(id, db)| (id.clone(), hold::back(f64::from(*db))))
+                .collect()
+        };
+        for (id, db) in left {
+            self.tell_lead(&id, db);
+        }
+    }
+
+    /// Takes the place of an engine that has told this.
+    #[cfg(test)]
+    pub fn stand_in(&self, told: Told) -> mpsc::Receiver<Word> {
+        let (asks, asked) = mpsc::channel(16);
+        *lock(&self.asks) = Some(asks);
+        *lock(&self.told) = told;
+        asked
+    }
+
+    fn say(&self, word: Word) {
+        if let Some(asks) = lock(&self.asks).as_ref() {
+            let _ = asks.try_send(word);
+        }
+    }
+
+    /// How the submaster `id` is at `now`; nothing while no engine says it that
+    /// can lead it.
+    pub fn group(&self, id: &str, now: Instant) -> Option<Group> {
+        let told = lock(&self.told);
+        let (when, values) = told.values.as_ref()?;
+        if !told.knows(KNOWS_LEAD) || now.saturating_duration_since(*when) >= SILENT {
+            return None;
+        }
+        let desk = told.desk.as_ref()?;
+        let place = desk.submasters.iter().position(|it| it.id == id)?;
+        let state = told.state.as_ref()?.submasters.get(id)?;
+        let is_open = !state.muted && state.fader_db > FADER_MIN_DB;
+        let loud = values.submasters.get(place)?.loud.short_term;
+        Some(Group {
+            loud: loud.filter(|_| is_open).map(f64::from),
+            fader_db: state.fader_db,
+            lead_db: values
+                .leads_db
+                .get(place)
+                .copied()
+                .unwrap_or_default()
+                .into(),
+            by_hand: state.by_hand,
+        })
     }
 
     /// How loud the stream was in the three seconds before `now`, in LUFS;
@@ -373,6 +468,12 @@ impl Engine {
                             .await?;
                         continue;
                     }
+                    Word::Lead { submaster, db } => {
+                        writer
+                            .write_all(&frame(&ToEngine::Lead { submaster, db })?)
+                            .await?;
+                        continue;
+                    }
                 };
                 id += 1;
                 let message = ToEngine::Do {
@@ -498,7 +599,7 @@ mod tests {
 
     #[test]
     fn the_stream_is_as_loud_as_it_was_told_lately() {
-        let engine = Engine::new(Vec::new());
+        let engine = Engine::new(Vec::new(), None);
         let now = Instant::now();
         assert_eq!(engine.stream_loud(now), None);
         let mut values = Values::default();
@@ -513,7 +614,7 @@ mod tests {
 
     #[test]
     fn a_strip_sounds_until_it_is_known_that_it_does_not() {
-        let engine = Engine::new(Vec::new());
+        let engine = Engine::new(Vec::new(), None);
         let now = Instant::now();
         let asked = |ids: &[&str], ms| {
             let ids: Vec<_> = ids.iter().map(|id| (*id).to_owned()).collect();
@@ -551,7 +652,7 @@ mod tests {
     /// Whether it was opened meanwhile nobody knows.
     #[test]
     fn after_a_new_connection_a_closed_strip_may_have_been_closed_just_now() {
-        let engine = Engine::new(Vec::new());
+        let engine = Engine::new(Vec::new(), None);
         let desk = Desk {
             total_ms: 500.0,
             strips: vec![sx_proto::StripView {
@@ -565,6 +666,7 @@ mod tests {
             fader_db: 0.0,
             muted: true,
             point_lufs: None,
+            by_hand: false,
         };
         let voice = sx_proto::StripState {
             fader_db: 0.0,

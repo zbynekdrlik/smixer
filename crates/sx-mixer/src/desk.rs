@@ -386,6 +386,13 @@ impl Mixer {
                     running.hear_alone(sources);
                 }
             }
+            Event::Peers(serve::Event::Lead { submaster, db }) => {
+                if let Phase::On(running) = &mut self.phase
+                    && let Err(error) = running.control.lead(&submaster, db)
+                {
+                    tracing::warn!(%error, "HOLD is not done");
+                }
+            }
             Event::Peers(serve::Event::Asked {
                 peer,
                 id,
@@ -1492,6 +1499,14 @@ fn values(running: &mut Running, now: Instant, holds: bool) -> Values {
                 },
             })
             .collect(),
+        leads_db: if running.control.leads_db().iter().any(|db| *db != 0.0) {
+            let leads = running.control.leads_db().iter();
+            leads
+                .map(|db| tenth(Some(*db)).unwrap_or_default())
+                .collect()
+        } else {
+            Vec::new()
+        },
         spectra: Vec::new(),
     }
 }

@@ -98,6 +98,7 @@ mod tests {
             fader_db: 0.0,
             muted: false,
             point_lufs: None,
+            by_hand: false,
         };
         State {
             strips: (desk().strips.iter())
