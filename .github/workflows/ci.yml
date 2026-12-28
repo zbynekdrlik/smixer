@@ -47,7 +47,7 @@ jobs:
       # The rig's contract of sx-server is in a crate that also plays sound.
       - name: ALSA's headers
         if: runner.os == 'Linux'
-        run: sudo apt-get update -qq && sudo apt-get install -qq --no-install-recommends libasound2-dev
+        run: sudo apt-get update -qq && sudo apt-get install -qq --no-install-recommends libasound2-dev xvfb
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           key: ${{ matrix.part }}
@@ -158,8 +158,9 @@ jobs:
 
   # Plug-ins for Windows on Linux: racks under Wine, the engine's side beside it.
   wine:
+    needs: [page]
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     env:
       WINE: 12.0-rc2
       WINE_SHA256: f4b0b25f0814bbef17e272bca8bb689629540927802cfaef94675b9395233421
@@ -173,7 +174,7 @@ jobs:
       - name: Rust toolchain (rust-toolchain.toml)
         run: rustup toolchain install
       - name: The linker for Windows, and a display in memory
-        run: sudo apt-get update -qq && sudo apt-get install -qq --no-install-recommends gcc-mingw-w64-x86-64 xvfb
+        run: sudo apt-get update -qq && sudo apt-get install -qq --no-install-recommends gcc-mingw-w64-x86-64 xvfb libasound2-dev
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
       - name: Wine
         run: |
@@ -188,12 +189,35 @@ jobs:
           "$name/bin/wineserver" --wait
           echo "SMIXER_TEST_WINE=$PWD/$name/bin/wine" >> "$GITHUB_ENV"
       - run: |
-          cargo build --locked --target x86_64-pc-windows-gnu -p sx-host -p sx-testplug
+          cargo build --locked --target x86_64-pc-windows-gnu -p sx-window --example window
+          cargo build --locked --target x86_64-pc-windows-gnu -p sx-host -p sx-mixer -p sx-testplug
           echo "SMIXER_TEST_WINDOWS=$PWD/target/x86_64-pc-windows-gnu/debug" >> "$GITHUB_ENV"
       - name: A chain in a rack under Wine does what it does at home
         run: cargo test --locked -p sx-host --test live rack
-      - name: The windows of its plug-ins are shown and worked from outside
-        run: xvfb-run -a cargo test --locked -p sx-host --features wine --test wine
+      - run: cargo clippy --locked -p sx-window -p sx-host --all-targets --features sx-window/wine,sx-host/wine -- -D warnings
+      - name: Windows under Wine are shown and worked from outside
+        run: |
+          xvfb-run -a cargo test --locked -p sx-window --features wine --test wine
+          xvfb-run -a cargo test --locked -p sx-host --features wine --test wine
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: page
+          path: crates/sx-ui/dist
+      - run: cargo build --locked -p sx-mixer -p sx-server --bins --example rehearsal
+      - name: The browser
+        working-directory: e2e
+        run: |
+          set -euo pipefail
+          npm ci --no-fund --no-audit
+          npx playwright install --with-deps chromium
+      - name: The page has the windows of plug-ins that run under Wine
+        run: xvfb-run -a npx playwright test --reporter=list
+        working-directory: e2e
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: failure()
+        with:
+          name: wine-traces
+          path: e2e/test-results
 
   # What is installed on the computer with the plug-ins.
   programs:
@@ -335,7 +359,7 @@ jobs:
         run: rustup toolchain install
       # The rig's contract of sx-server is in a crate that also plays sound.
       - name: ALSA's headers
-        run: sudo apt-get update -qq && sudo apt-get install -qq --no-install-recommends libasound2-dev
+        run: sudo apt-get update -qq && sudo apt-get install -qq --no-install-recommends libasound2-dev xvfb
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           shared-key: mutation

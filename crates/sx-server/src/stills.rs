@@ -194,6 +194,12 @@ pub async fn settled(mut look: watch::Receiver<Look>) -> Result<Arc<Picture>, En
     }
 }
 
+/// Whether a window that somebody opened shows all of itself after so long. It
+/// does when somebody works in it: they saw it.
+pub fn is_drawn(open_for: Duration, is_worked: bool) -> bool {
+    is_worked || open_for >= SETTLES
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -202,6 +208,13 @@ mod tests {
     use sx_window::Spot;
 
     use super::*;
+
+    #[test]
+    fn a_window_that_was_opened_and_closed_at_once_gives_no_picture() {
+        assert!(!is_drawn(SETTLES / 2, false));
+        assert!(is_drawn(SETTLES / 2, true));
+        assert!(is_drawn(SETTLES, false));
+    }
 
     fn of(nth: usize) -> Of {
         Of {

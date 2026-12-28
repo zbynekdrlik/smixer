@@ -19,7 +19,7 @@ The stream mixer that takes the place of Ableton Live on the MBC computer. Assig
 - `installer/`: Windows PowerShell 5.1, ASCII only. `installer/tests/Test-Install.ps1` runs in CI on a computer that is thrown away, never here or on the mixing computer.
 - fohmixer: the tag of `fohmixer-proto` in `Cargo.toml` is also the hub that `crates/sx-conformance/run.sh` builds and runs against smixer; `cargo test` leaves these tests out. The tag goes up when the hub on the MBC computer does.
 - plughost stays inside `sx-host`: none of its types leave the crate. `plughost` and `plughost-helper` are pinned to the same exact version and lie in `vendor/` with a few lines changed (`vendor/README.md`): a new version means doing that again.
-- Plug-ins for Windows run on Linux in racks (#50): a rack is the Windows program of any of ours that has plug-ins, under Wine. The CI job `wine` shows how its tests are run here: `SMIXER_TEST_WINE`, `SMIXER_TEST_WINDOWS`, and `cargo test -p sx-host --test live rack`.
+- Plug-ins for Windows run on Linux in racks (#50): a rack is the Windows program of any of ours that has plug-ins, under Wine. The CI job `wine` shows how its tests are run here: `SMIXER_TEST_WINE`, `SMIXER_TEST_WINDOWS`, and `cargo test -p sx-host --test live rack`. With both of them and a display (`xvfb-run`) the rehearsal has its plug-ins there too, and `npx playwright test` runs the `@windows` tests on Linux.
 - The tests in `sx-host` run `sx-testplug`, a plug-in of ours that crashes, hangs and stalls on demand. A new test of a live chain judges the sound by what the chain reports, not by the clock: CI computers miss quanta.
 
 ## Tests on the MBC computer
