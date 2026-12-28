@@ -330,7 +330,7 @@ fn hear(
     Heard {
         kind: hall.kind(now),
         is_known: hall.at(now).is_some(),
-        is_another: turn.second(hall.microphone(now)),
+        is_another: turn.second(&hall.microphones(now)),
         loud: engine.stream_loud(now).unwrap_or(SILENCE_DB).into(),
         group: speech.and_then(|id| engine.group(id, now)),
     }
@@ -654,7 +654,7 @@ mod tests {
             let mut leads = Vec::new();
             for second in 0..1_200 {
                 let is_one = second / each % 2 == 0;
-                stream.is_another = turn.second(Some(&at(if is_one { "A" } else { "B" })));
+                stream.is_another = turn.second(&[&at(if is_one { "A" } else { "B" })]);
                 stream.run(1, SPEECH, if is_one { one } else { other });
                 leads.push(stream.lead());
             }
@@ -673,7 +673,7 @@ mod tests {
         let mut soft = 0;
         for second in 0..1_200 {
             let is_host = second % 200 < 20;
-            stream.is_another = turn.second(Some(&at(if is_host { "A" } else { "B" })));
+            stream.is_another = turn.second(&[&at(if is_host { "A" } else { "B" })]);
             let all = stream.run(1, SPEECH, if is_host { -19.0 } else { -29.0 });
             soft += u32::from(all[0].loud < -21.0);
         }

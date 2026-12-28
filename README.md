@@ -304,9 +304,10 @@ with astack's rider, and has the engine make all of it louder or softer, by at m
   microphone that is handed on faster than that to somebody much softer looks like
   the same one in a prayer: that takes minutes.
 - All of them share one gain. Of two who speak in turn, a sermon with an
-  interpreter, the softer one stays under -19 and the louder one over it: a
-  microphone that was heard within the last minute is no other speaker, or the gain
-  would swing from one to the other, always a turn too late.
+  interpreter, the softer one stays under -19 and the louder one over it, or the
+  gain would swing from one to the other, always a turn too late: turns of up to a
+  minute, no more than a minute apart, are one conversation. Whoever spoke for
+  longer is led to -19 at once after every question.
 - Long applause or laughter that is louder than speech in an open microphone of the
   group takes something away, too; it is back within a minute.
 - It goes by the submaster behind its devices and before its fader. So a band under

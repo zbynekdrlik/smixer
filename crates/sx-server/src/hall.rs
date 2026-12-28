@@ -34,9 +34,9 @@ const LONGEST: usize = 65_536;
 const PATH: &str = "/api/happening";
 /// Somebody who is the only one to be heard for so many seconds has the word.
 const TURN: u32 = 3;
-/// Whoever had it no more seconds ago has it still: a sermon with an interpreter,
-/// a host and a guest.
-const STILL: u32 = 60;
+/// Turns of no more seconds than this, and no further apart, are one conversation:
+/// a sermon with an interpreter.
+const TALK: u32 = 60;
 
 /// Where the hub of the hall is, and what a rider would be set to that hears it.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -134,49 +134,61 @@ impl Hall {
         }
     }
 
-    /// The only microphone that is heard while somebody speaks. None while
-    /// several are: one may only hear the other.
-    pub fn microphone(&self, now: Instant) -> Option<&HappeningSource> {
-        let said = self.at(now)?;
-        let mut heard = said.speech.iter().filter(|one| one.sounds);
-        let one = heard.next().filter(|_| said.kind == HappeningKind::Speech);
-        one.filter(|_| heard.next().is_none())
+    /// The microphones that are heard while somebody speaks. One of several may only
+    /// hear another one.
+    pub fn microphones(&self, now: Instant) -> Vec<&HappeningSource> {
+        let said = self.at(now).filter(|it| it.kind == HappeningKind::Speech);
+        let all = said.into_iter().flat_map(|it| &it.speech);
+        all.filter(|one| one.sounds).collect()
     }
+}
+
+/// A microphone that had the word.
+#[derive(Debug)]
+struct Had {
+    microphone: HappeningSource,
+    /// For so many seconds it was the only one to be heard, the last time.
+    held: u32,
+    /// For so many seconds it was not heard since.
+    away: u32,
 }
 
 /// Whose turn it is to speak.
 #[derive(Debug, Default)]
 pub struct Turn {
-    /// The microphones that had the word, as the hub names them, and for how many
-    /// seconds each was not the only one to be heard since.
-    had: Vec<(HappeningSource, u32)>,
-    /// Another one that is heard now, and for how many seconds.
+    /// Those who had it lately; the last one has it now.
+    had: Vec<Had>,
+    /// Whether anybody ever had it.
+    is_begun: bool,
+    /// Another one that is the only one to be heard, and for how many seconds.
     next: Option<HappeningSource>,
     lasts: u32,
 }
 
 impl Turn {
-    /// Once a second, with the only microphone that is heard. Whether somebody
-    /// else has the word from now on, who did not have it lately. A word from
+    /// Once a second, with the microphones that are heard. Whether somebody has the
+    /// word from now on who is no part of the conversation so far. A word from
     /// elsewhere in between, and a second in which none is heard or several are,
     /// change nothing.
-    pub fn second(&mut self, heard: Option<&HappeningSource>) -> bool {
-        for (_, since) in &mut self.had {
-            *since = since.saturating_add(1);
+    pub fn second(&mut self, heard: &[&HappeningSource]) -> bool {
+        let is = |one: &HappeningSource, other: &HappeningSource| {
+            (&one.instance, &one.label) == (&other.instance, &other.label)
+        };
+        for one in &mut self.had {
+            let is_heard = heard.iter().any(|it| is(it, &one.microphone));
+            one.away = if is_heard { 0 } else { one.away + 1 };
         }
-        let Some(heard) = heard else {
+        self.had.retain(|one| one.away <= TALK);
+        let [heard] = heard else {
             return false;
         };
-        let is =
-            |one: &HappeningSource| (&one.instance, &one.label) == (&heard.instance, &heard.label);
-        let mut lately = self.had.iter_mut().filter(|(_, since)| *since <= STILL);
-        if let Some((_, since)) = lately.find(|(one, _)| is(one)) {
-            *since = 0;
+        if let Some(now) = self.had.last_mut().filter(|it| is(&it.microphone, heard)) {
+            now.held = now.held.saturating_add(1);
             self.next = None;
             return false;
         }
-        if !self.next.as_ref().is_some_and(is) {
-            self.next = Some(heard.clone());
+        if !self.next.as_ref().is_some_and(|it| is(it, heard)) {
+            self.next = Some((*heard).clone());
             self.lasts = 0;
         }
         self.lasts += 1;
@@ -184,11 +196,15 @@ impl Turn {
             return false;
         }
         self.next = None;
+        let was = self.had.iter().position(|it| is(&it.microphone, heard));
+        let was = was.map(|place| self.had.remove(place));
+        self.had.push(Had {
+            microphone: (*heard).clone(),
+            held: TURN,
+            away: 0,
+        });
         // The first one takes it from nobody.
-        let is_another = !self.had.is_empty();
-        self.had.retain(|(one, _)| !is(one));
-        self.had.push((heard.clone(), 0));
-        is_another
+        std::mem::replace(&mut self.is_begun, true) && was.is_none_or(|it| it.held > TALK)
     }
 }
 
@@ -526,11 +542,17 @@ mod tests {
             open: Some(true),
             sounds: true,
         };
+        // Who is heard in each second: a letter for each one alone, a dash for
+        // nobody, an asterisk for A and B at a time.
         let turns = |heard: &str| -> String {
             let mut turn = Turn::default();
-            let one = |label: char| {
-                let heard = (label != '-').then(|| at(&label.to_string()));
-                turn.second(heard.as_ref())
+            let one = |second: char| {
+                let heard = match second {
+                    '-' => Vec::new(),
+                    '*' => vec![at("A"), at("B")],
+                    one => vec![at(&one.to_string())],
+                };
+                turn.second(&heard.iter().collect::<Vec<_>>())
             };
             let turns = heard.chars().map(one);
             turns.map(|it| if it { '!' } else { '.' }).collect()
@@ -543,30 +565,55 @@ mod tests {
             ("AAABBCBB", "........"),
             // Gaps between the words do not count.
             ("AAA-B-B--B-B", ".........!.."),
+            ("AAA*B*B**B*B", ".........!.."),
             ("AAABBBCCC", ".....!..!"),
-            // Whoever had it lately has it still.
+            // Whoever had it lately is a part of it.
             ("AAABBBAAABBBCCCABC", ".....!........!..."),
         ] {
             assert_eq!(turns(heard), is, "{heard}");
         }
-        for (between, is) in [(STILL, "..."), (STILL + 1, "..!")] {
-            let heard = format!("AAA{}AAA", "B".repeat(between as usize - 1));
-            assert_eq!(turns(&heard)[heard.len() - 3..], *is, "{between}");
-            let heard = format!("AAA{}AAA", "-".repeat(between as usize - 1));
-            assert_eq!(turns(&heard)[heard.len() - 3..], *is, "{between}");
-        }
+        let talk = TALK as usize;
+        let ends = |parts: &[(&str, usize)]| {
+            let heard: String = parts
+                .iter()
+                .map(|(who, times)| who.repeat(*times))
+                .collect();
+            let turns = turns(&heard);
+            turns[turns.len() - 3..].to_owned()
+        };
+        // Not for so long.
+        assert_eq!(ends(&[("A", 9), ("B", talk), ("A", 3)]), "...");
+        assert_eq!(ends(&[("A", 9), ("B", talk + 1), ("A", 3)]), "..!");
+        assert_eq!(
+            ends(&[("A", 9), ("B", 9), ("-", talk - 9), ("A", 3)]),
+            "..."
+        );
+        assert_eq!(
+            ends(&[("A", 9), ("B", 9), ("-", talk - 8), ("A", 3)]),
+            "..!"
+        );
+        // It is not away while it is heard with another one.
+        assert_eq!(ends(&[("A", 9), ("*", talk + 1), ("A", 3)]), "...");
+        assert_eq!(
+            ends(&[("A", 9), ("B", 9), ("*", talk + 1), ("A", 3)]),
+            "..."
+        );
+        // Nor after it held a speech, whoever asked something in between.
+        assert_eq!(ends(&[("A", talk), ("B", 9), ("A", 3)]), "...");
+        assert_eq!(ends(&[("A", talk + 1), ("B", 9), ("A", 3)]), "..!");
+        assert_eq!(ends(&[("A", talk + 1), ("B", 2), ("A", 3)]), "...");
         // Two mixers may have one of the same name.
         let mut turn = Turn::default();
         let other = HappeningSource {
             instance: "band".into(),
             ..at("A")
         };
-        assert!((0..9).all(|_| !turn.second(Some(&at("A")))));
-        assert!((0..3).any(|_| turn.second(Some(&other))));
+        assert!((0..9).all(|_| !turn.second(&[&at("A")])));
+        assert!((0..3).any(|_| turn.second(&[&other])));
     }
 
     #[test]
-    fn the_only_microphone_that_is_heard() {
+    fn the_microphones_that_are_heard() {
         let source = |label: &str, sounds| HappeningSource {
             instance: "pa".into(),
             label: label.into(),
@@ -579,16 +626,16 @@ mod tests {
                 speech: speech.collect(),
                 ..said(kind)
             });
-            let heard = hall.microphone(Instant::now());
-            heard.map(|it| it.label.clone())
+            let heard = hall.microphones(Instant::now());
+            heard.iter().map(|it| it.label.clone()).collect::<String>()
         };
         let speech = HappeningKind::Speech;
         let two = [("A", false), ("B", true)];
-        assert_eq!(is(speech, &two).as_deref(), Some("B"));
-        assert_eq!(is(speech, &[("A", true), ("B", true)]), None);
-        assert_eq!(is(speech, &[("A", false)]), None);
-        assert_eq!(is(HappeningKind::Music, &two), None);
-        assert_eq!(Hall::default().microphone(Instant::now()), None);
+        assert_eq!(is(speech, &two), "B");
+        assert_eq!(is(speech, &[("A", true), ("B", true)]), "AB");
+        assert_eq!(is(speech, &[("A", false)]), "");
+        assert_eq!(is(HappeningKind::Music, &two), "");
+        assert!(Hall::default().microphones(Instant::now()).is_empty());
     }
 
     #[test]
