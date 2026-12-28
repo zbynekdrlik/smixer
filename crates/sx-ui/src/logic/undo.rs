@@ -163,6 +163,14 @@ fn same(one: &Command, other: &Command) -> bool {
     }
 }
 
+/// Whether it is a step of a slider that has nothing to do with any other thing.
+fn is_slider(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::Fader { .. } | Command::Trim { .. } | Command::Point { .. } | Command::Late { .. }
+    )
+}
+
 /// A change that was made here.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Change {
@@ -201,13 +209,19 @@ impl Undo {
 
     /// Something was changed at `now`, in milliseconds.
     pub fn did(&mut self, change: Change, now: f64) {
-        if let Some((last, at)) = self.changes.last_mut()
-            && now - *at < ONE_MOVE
-            && same(&last.back, &change.back)
-        {
-            last.set = change.set;
-            *at = now;
-            return;
+        for (last, at) in self.changes.iter_mut().rev() {
+            if same(&last.back, &change.back) {
+                if now - *at < ONE_MOVE {
+                    last.set = change.set;
+                    *at = now;
+                    return;
+                }
+                break;
+            }
+            // Another finger moves another one meanwhile: their steps come in turn.
+            if !is_slider(&last.back) {
+                break;
+            }
         }
         if self.changes.len() == KEPT {
             self.changes.remove(0);
