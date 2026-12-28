@@ -35,6 +35,8 @@ pub struct StripView {
     pub name: String,
     /// The id of the submaster it goes to.
     pub submaster: String,
+    /// Whoever mixes in the hall sets how strong it is: it cannot have AUTO.
+    pub led_by_hall: bool,
     pub inserts: Vec<InsertView>,
     pub sources: Vec<SourceView>,
 }
@@ -147,6 +149,17 @@ pub struct PluginId {
 }
 
 impl Desk {
+    /// Whether whoever mixes in the hall sets how strong it comes: a strip that is
+    /// led by the hall, or a submaster with one in it.
+    #[must_use]
+    pub fn is_led_by_hall(&self, of: &Fader) -> bool {
+        let mut led = self.strips.iter().filter(|strip| strip.led_by_hall);
+        led.any(|strip| match of {
+            Fader::Strip(id) => strip.id == *id,
+            Fader::Submaster(id) => strip.submaster == *id,
+        })
+    }
+
     /// The inserts at `place`; none when there is no such place.
     #[must_use]
     pub fn inserts(&self, place: &Place) -> &[InsertView] {
@@ -230,6 +243,22 @@ mod tests {
             }],
             ..Desk::default()
         }
+    }
+
+    #[test]
+    fn a_group_is_led_by_the_hall_with_one_strip_of_it() {
+        let mut desk = desk();
+        let all = [
+            Fader::Strip("voice".into()),
+            Fader::Submaster("speech".into()),
+            Fader::Strip("hall".into()),
+            // Of the same name as a strip.
+            Fader::Submaster("voice".into()),
+        ];
+        let led = |desk: &Desk| all.each_ref().map(|of| desk.is_led_by_hall(of));
+        assert_eq!(led(&desk), [false; 4]);
+        desk.strips[0].led_by_hall = true;
+        assert_eq!(led(&desk), [true, true, false, false]);
     }
 
     #[test]

@@ -59,6 +59,11 @@ pub struct StripSite {
     pub id: String,
     pub name: String,
     pub submaster: String,
+    /// Its sound comes behind the fader of whoever mixes in the hall. How strong
+    /// it is belongs to the event, so nothing here holds it on a point by
+    /// itself.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub led_by_hall: bool,
     #[serde(default, rename = "insert", skip_serializing_if = "Vec::is_empty")]
     pub inserts: Vec<InsertSite>,
     /// The places the strip's sound can come from: per venue, per way it

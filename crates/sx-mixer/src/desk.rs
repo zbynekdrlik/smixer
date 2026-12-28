@@ -1379,7 +1379,7 @@ fn input(desk: &Desk, state: &State, values: &Values, of: &Fader) -> Input {
     };
     Input {
         voice: sound.and_then(|sound| sound.input.voice).map(f64::from),
-        point,
+        point: point.filter(|_| !desk.is_led_by_hall(of)),
     }
 }
 

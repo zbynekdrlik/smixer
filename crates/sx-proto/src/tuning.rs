@@ -101,7 +101,8 @@ impl Tuning {
     pub fn steps_to(&self, other: &Self, desk: &Desk) -> Vec<Command> {
         let mut steps = Vec::new();
         for strip in &desk.strips {
-            let on = other.auto.contains(&strip.id);
+            // One that was saved before the hall led it has it still.
+            let on = other.auto.contains(&strip.id) && !strip.led_by_hall;
             if self.auto.contains(&strip.id) != on {
                 let strip = strip.id.clone();
                 steps.push(Command::Auto { strip, on });
@@ -313,6 +314,18 @@ mod tests {
         for same in [&site, &tuned] {
             assert_eq!(same.steps_to(same, &desk()), []);
         }
+    }
+
+    #[test]
+    fn auto_is_no_part_of_a_tuning_where_the_hall_leads() {
+        let (state, off) = tuned();
+        let tuned = Tuning::of(&state, &off);
+        let mut now = tuned.clone();
+        now.auto.clear();
+        let mut desk = desk();
+        assert_eq!(now.steps_to(&tuned, &desk).len(), 1);
+        desk.strips[0].led_by_hall = true;
+        assert_eq!(now.steps_to(&tuned, &desk), []);
     }
 
     #[test]

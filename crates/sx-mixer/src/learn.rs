@@ -3,7 +3,8 @@
 //!
 //! The chains learn at the same time, the plug-ins of one chain one after the
 //! other: each hears what the one before it does. One begins once its sound is
-//! there and, where a point is known, on that point.
+//! there and, where a point is known, on that point. What the hall leads is taken
+//! as it comes.
 
 use sx_proto::{
     Change, Fader, InsertId, LessonState, LessonStatus, NO_SOUND, POINT_LUFS, PluginId, SPILL_LU,
@@ -31,7 +32,7 @@ const PATIENCE: f64 = 300.0;
 pub struct Input {
     /// In LUFS, without the pauses; nothing in silence.
     pub voice: Option<f64>,
-    /// How loud it should be.
+    /// How loud it should be. Nothing where whoever mixes in the hall sets that.
     pub point: Option<f64>,
 }
 

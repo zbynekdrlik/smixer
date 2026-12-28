@@ -8,7 +8,7 @@ use sx_proto::{
 };
 use wstack_listen::rules::Phase;
 
-use super::input::{Auto, Input, number, signed};
+use super::input::{Auto, FINE, Input, number, signed};
 use super::lag::Compared;
 use super::master::{Kind, NEAR};
 use super::window::Over;
@@ -22,6 +22,9 @@ pub const INPUT: [&str; 2] = [
 
 /// What holds an input by itself.
 pub const AUTO: &str = "Smixer drží vstup na jeho bode sám: pomaly a najviac o 6 dB. Keď zo sály vie, že hovorí len tento mikrofón, dorovná aj 20 dB. V pauzách a pri stlmenom zdroji nerobí nič. Potrebuje určený bod.";
+
+/// Why there is no such thing where the hall sets the strength.
+pub const LED_BY_HALL: &str = "Silu tu nastavuje zvukár v sále svojím fadrom, podľa toho, čo sa deje. Smixer ju preto sám nevyrovnáva.";
 
 /// Why the sounds wait for each other.
 pub const SYNC: [&str; 2] = [
@@ -143,7 +146,8 @@ pub const AIM: &str = "Cieľ hlasitosti streamu: pri reči \u{2212}19, pri hudbe
 #[must_use]
 pub fn far_off(kind: HallKind, off_db: i32) -> String {
     let (what, who) = match kind {
-        HallKind::Speech => ("Reč", "tomu, kto hovorí"),
+        // One of them alone is its engineer's in the hall.
+        HallKind::Speech => ("Reč", "celej skupine mikrofónov, nie jednému z nich"),
         HallKind::Music => ("Hudba", "kapele"),
     };
     let db = off_db.abs();
@@ -215,6 +219,14 @@ pub fn strength(input: &Input) -> String {
     said
 }
 
+fn weaker(off: f64) -> &'static str {
+    if off.is_sign_negative() {
+        "slabšie"
+    } else {
+        "silnejšie"
+    }
+}
+
 fn against_the_point(input: &Input) -> String {
     let Some(point) = input.point else {
         return "LUFS. Bod ešte nie je určený: keď efekty hrajú dobre, stlač THIS IS THE POINT."
@@ -222,20 +234,28 @@ fn against_the_point(input: &Input) -> String {
     };
     let point = number(point);
     match input.off() {
-        None => format!(
-            "LUFS, vyladené na {point}. Teraz tu nie je nič silnejšie než {}.",
-            number(POINT_LUFS.0)
-        ),
+        None => {
+            let tuned = if input.led_by_hall {
+                "nastavený bod"
+            } else {
+                "vyladené na"
+            };
+            let least = number(POINT_LUFS.0);
+            format!("LUFS, {tuned} {point}. Teraz tu nie je nič silnejšie než {least}.")
+        }
+        // What its plug-ins learned from may have been another strength.
+        Some(off) if input.led_by_hall && off.abs() > FINE => {
+            let how = weaker(off);
+            let by = number(off.abs());
+            format!("LUFS, o {by} dB {how} než nastavený bod ({point}).")
+        }
+        Some(_) if input.led_by_hall => format!("LUFS, na nastavenom bode ({point})."),
         Some(_) if !input.is_off() => {
             let held = input.auto.map_or("", |_| " AUTO ho tu drží.");
             format!("LUFS, na vyladenom bode {point}. Efekty dostávajú, čo majú.{held}")
         }
         Some(off) => {
-            let how = if off.is_sign_negative() {
-                "slabšie"
-            } else {
-                "silnejšie"
-            };
+            let how = weaker(off);
             let by = number(off.abs());
             let auto = match input.auto_does() {
                 None => "",
@@ -390,11 +410,11 @@ pub fn kind(kind: Kind) -> &'static str {
 /// What LEARN ALL does.
 pub const LEARN_ALL: &str = "Pluginy tejto skupiny sa naučia zo zvuku, ktorý práve ide. Učia sa \
      vedľa streamu a výsledok si najprv vypočuješ. V streame počuť len to, že vstupy, ktoré sú \
-     mimo svojho bodu, naň najprv dorovná.";
+     mimo svojho bodu, naň najprv dorovná. Tie, ktorým silu nastavuje sála, nechá tak.";
 /// What LEARN does.
 pub const LEARN: &str = "Naučí sa zo zvuku, ktorý práve ide. Učí sa vedľa streamu a výsledok si \
      najprv vypočuješ. V streame počuť len to, že vstup, ktorý je mimo svojho bodu, naň najprv \
-     dorovná.";
+     dorovná. Ak mu silu nastavuje sála, nechá ho tak.";
 /// What CANCEL does with those who learn.
 pub const CANCEL: &str = "Učenie skončí bez výsledku a vstupy sa vrátia na silu, akú mali predtým.";
 /// What becomes of what they learned when nobody takes it.
@@ -488,7 +508,7 @@ pub fn learned(
 pub fn lesson(lesson: &LessonStatus) -> String {
     match lesson.state {
         LessonState::Loads => "Pripravuje sa vedľa zvuku…".into(),
-        LessonState::Waits => "Čaká na zvuk a na jeho správnu silu…".into(),
+        LessonState::Waits => "Čaká na zvuk, a kde treba, aj na jeho správnu silu…".into(),
         LessonState::Learns => "Učí sa, počúva zvuk…".into(),
         LessonState::Learned => {
             let from = lesson
@@ -521,7 +541,7 @@ pub fn lessons(all: &[LessonStatus], loses: bool) -> String {
         };
         return format!(
             "Pluginy sa učia zo zvuku, ktorý práve ide. V streame sa mení len sila vstupov, ktoré \
-             boli mimo svojho bodu.{more}"
+             boli mimo svojho bodu a nenastavuje ju sála.{more}"
         );
     }
     match (count(LessonState::Learned), count(LessonState::Failed)) {
@@ -676,6 +696,31 @@ mod tests {
         };
         assert!(strength(&older).contains("starší než stránka"));
         assert!(input(Some(-23.0), None).contains("nie je určený"));
+    }
+
+    #[test]
+    fn what_the_hall_leads_is_told_without_a_must() {
+        let led = |lately: Option<f64>| {
+            strength(&Input {
+                lately,
+                point: Some(-23.0),
+                led_by_hall: true,
+                ..Input::default()
+            })
+        };
+        let minus = '\u{2212}';
+        assert_eq!(
+            led(Some(-29.4)),
+            format!("LUFS, o 6.4 dB slabšie než nastavený bod ({minus}23.0).")
+        );
+        assert!(led(Some(-19.0)).contains("o 4.0 dB silnejšie než"));
+        assert_eq!(
+            led(Some(-23.0 - FINE)),
+            format!("LUFS, na nastavenom bode ({minus}23.0).")
+        );
+        // Whoever is not heard now is not held against it either.
+        let silent = led(None);
+        assert!(silent.starts_with(&format!("LUFS, nastavený bod {minus}23.0. Teraz")));
     }
 
     #[test]

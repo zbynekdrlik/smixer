@@ -54,6 +54,8 @@ pub enum ChangeError {
         missing_ms: f64,
         total_ms: f64,
     },
+    #[error("how strong {0:?} is, is set by whoever mixes in the hall: AUTO would take it back")]
+    LedByHall(String),
     #[error(transparent)]
     Site(#[from] SiteError),
 }
@@ -649,8 +651,12 @@ impl Control {
     ///
     /// # Errors
     ///
-    /// Fails when there is no such strip.
+    /// Fails when there is no such strip, and when the hall leads it.
     pub fn set_auto(&mut self, strip: &str, on: bool) -> Result<(), ChangeError> {
+        let mut led = self.site.strips.iter().filter(|site| site.led_by_hall);
+        if on && led.any(|site| site.id == strip) {
+            return Err(ChangeError::LedByHall(strip.to_owned()));
+        }
         self.strip(strip)?.auto = on;
         self.tell();
         Ok(())

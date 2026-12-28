@@ -158,6 +158,37 @@ test('a sound that comes too strong is mended from its strip', async ({ page }) 
   await expect(undo(page)).toBeDisabled();
 });
 
+test('where the hall sets the strength, nothing takes it back and nobody is asked to', async ({ page }) => {
+  await enter(page);
+  const input = page.getByRole('button', { name: 'Input of MODERATOR' });
+  const why = page.getByText('Silu tu nastavuje zvukár v sále');
+  await expect(input).toHaveText('INPUTHALL');
+  await input.click();
+  await expect(why).toBeVisible();
+  await expect(page.getByText('vráti sa na svoj bod')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /^AUTO:/ })).toHaveCount(0);
+  const strength = page.getByTestId('strength');
+  await page.getByRole('button', { name: 'THIS IS THE POINT' }).click();
+  await expect(strength).toContainText('na nastavenom bode');
+  // By hand its gain can be set all the same.
+  const gain = page.getByLabel('Input gain');
+  await gain.focus();
+  for (let nth = 0; nth < 60; nth++) await gain.press('ArrowUp');
+  await expect(gain).toHaveAttribute('aria-valuetext', '6.0 dB');
+  await expect(strength).toContainText('silnejšie než nastavený bod');
+  await expect(page.getByRole('button', { name: /^Set the input of/ })).toHaveCount(0);
+  await page.waitForTimeout(1_600);
+  await page.getByRole('button', { name: 'BACK TO MIX' }).click();
+  await expect(input).toHaveText('INPUTHALL');
+  await expect(page.getByRole('button', { name: 'Input of HAND MICS' })).toHaveText('INPUTHALL');
+  while (await undo(page).isEnabled()) await undo(page).click();
+  // Where nobody mixes before us it is as it was.
+  await page.getByRole('button', { name: 'Input of HAND 1' }).click();
+  await expect(strength).toBeVisible();
+  await expect(why).toHaveCount(0);
+  await expect(page.getByText('vráti sa na svoj bod')).toBeVisible();
+});
+
 test('the stream is held to speech or to music @phone', async ({ page }) => {
   let loud = -19.4;
   await hear(page, (said) => {
@@ -211,9 +242,19 @@ test('a stream far from its aim is told, and the aim goes with the hall @phone',
   await expect(aim('SPEECH')).toHaveAttribute('aria-pressed', 'true');
   hall = { kind: 'speech', off_db: 9 };
   await page.reload();
-  await expect(far).toHaveText('Reč je v streame už dlhšie príliš tichá: pridaj asi 9 dB tomu, kto hovorí.');
+  await expect(far).toHaveText('Reč je v streame už dlhšie príliš tichá: pridaj asi 9 dB celej skupine mikrofónov, nie jednému z nich.');
   await expect(aim('SPEECH')).toHaveAttribute('aria-pressed', 'true');
+  // The fader that it asks for is there, also in a group whose own is out of
+  // the way otherwise.
+  const all = strip(page, 'ALL ALREADY MASTERED');
+  await expect(all).toBeVisible();
   expect(await wide(page)).toBeLessThanOrEqual(0);
+  hall = { kind: 'speech', off_db: null };
+  await page.reload();
+  await expect(aim('SPEECH')).toHaveAttribute('aria-pressed', 'true');
+  await expect(strip(page, 'HAND 1')).toBeVisible();
+  await expect(far).toBeHidden();
+  await expect(all).toBeHidden();
 });
 
 /// The mixer changes, as when somebody works on another page of it.

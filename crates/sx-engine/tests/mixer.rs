@@ -1542,6 +1542,35 @@ fn auto_holds_a_voice_on_its_point_and_leaves_the_trim_alone() {
 }
 
 #[test]
+fn nobody_takes_back_the_strength_that_the_hall_sets() {
+    let led = common::SITE.replacen(
+        "name = \"Voice\"",
+        "name = \"Voice\"\nled_by_hall = true",
+        1,
+    );
+    let led: sx_engine::Site = toml::from_str(&led).unwrap();
+    let mut rig = rig(&led, &[]);
+    let point = Fader::Strip("voice".into());
+    rig.control.set_point(&point, Some(-23.0)).unwrap();
+    let error = rig.control.set_auto("voice", true).unwrap_err().to_string();
+    assert!(error.contains("whoever mixes in the hall"), "{error}");
+    tell_auto(&mut rig.control, -29.0, 0.0, 60);
+    close(&rig.control.auto_db(), [0.0; 3]);
+    // Off it can be made, and the others can have it.
+    rig.control.set_auto("voice", false).unwrap();
+    rig.control.set_auto("band", true).unwrap();
+
+    // Neither does what was saved before the site file said so.
+    let mut saved = rig.control.state().clone();
+    saved.strips.get_mut("voice").unwrap().auto = true;
+    let on = |site: &sx_engine::Site| {
+        let state = sx_engine::state_for(site, &saved);
+        ["voice", "band"].map(|id| state.strips[id].auto)
+    };
+    assert_eq!((on(&led), on(&site())), ([false, true], [true, true]));
+}
+
+#[test]
 fn a_microphone_that_speaks_alone_is_brought_back_from_far_away() {
     let mut rig = rig(&site(), &[]);
     let point = Fader::Strip("voice".into());

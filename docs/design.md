@@ -8,12 +8,12 @@ As of 28.12.2026. It says what smixer is and where it goes, not how it came to b
 - **Kde sa ovláda:** na jednej stránke. Bohoslužba sa vedie z jej prvého pohľadu MIX.
 - **Pluginy sonible ostávajú.** Sú kúpené, znejú dobre a na Linuxe dávajú ten istý zvuk. Staviame okolo nich.
 - **Kam ide:** celý na Linux, ako iemmixer. Dnešný počítač ostane vedľa, kým nový neukáže, že je spoľahlivý.
-- **Pomocníci:** smixer postupne preberá prácu, ktorú dnes robí zvukár. Každý pomocník najprv len hovorí, potom ponúka a až keď sa to na bohoslužbách potvrdí, robí sám.
+- **Pomocníci:** smixer postupne preberá prácu, ktorú dnes robí zvukár. Každý pomocník najprv len hovorí, potom ponúka a až keď sa to na bohoslužbách potvrdí, robí sám. Nikdy nevracia späť, čo nastaví zvukár v sále.
 - **Čo ešte zmizne:** napodobenina Abletonu, cez ktorú sa pripája mbcmixer.
 
 ## 1. What it is for
 
-Sources in different states come at different times and strengths: raw hand microphones, a band that is mixed already, microphones that hear the hall. smixer makes one sound of them for the stream, lined up in time, mastered live, at a steady loudness. That is less mixing than live mastering: the faders are touched a little, the work is that every sound comes to its devices as they were tuned for it.
+Sources in different states come at different times and strengths: hand microphones as the hall's engineer leads them, a band that is mixed already, microphones that hear the hall. smixer makes one sound of them for the stream, lined up in time, mastered live, at a steady loudness. That is less mixing than live mastering: the faders are touched a little, the work is that every sound comes to its devices as they were tuned for it.
 
 **It is right when** an engineer who did not build it runs a service from its page and understands what happens to the sound, and when the listeners never notice that something was restarted, exchanged or repaired.
 
@@ -71,10 +71,11 @@ What an engineer does for the stream by hand, smixer takes over piece by piece. 
 
 | Helper | Knows | Today | Ticket |
 |---|---|---|---|
-| the strength at the input (AUTO) | the loudness of each source, and who speaks alone | does, within bounds | #44 |
+| the strength at the input (AUTO) | the loudness of each source, and who speaks alone | does, within bounds; there is none where the hall leads the strength (`led_by_hall`) | #44 |
 | the loudness of the stream (the rider) | what goes on in the hall | writes down what it would do; the page says when that is much | #43 |
 | how late a source is | two sources that hear the same | measures when asked, a press takes it | #36 |
-| the colour of a voice | what a second equaliser would learn now | not there yet | #51 |
+
+**What the hall's engineer does is not taken back** (owner, 28.12.2026). The hand microphones come behind the fader and the effects of the hall in every case: its engineer knows what has to be open when, and gives a voice the strength that carries the mood of the event. So a helper never works against that fader. The strength of such an input is left alone (`led_by_hall`): no AUTO, no lesson that changes its gain, no word on the page that asks for it. When the stream is far off for long, the page asks for the fader of the whole group and shows it. And it gets no equaliser of its own (#51: one would be learned from the hall's settings of that day, on top of the hall's). The general loudness of the stream is led slowly and for everything at once, and in such a way that a good part of the difference between soft and loud stays (#43).
 
 **The next one is built in one form, and the others move into it when they are touched:**
 
@@ -122,8 +123,8 @@ Proven: the plug-ins give the same sound there (the largest difference 136 dB be
 
 - [x] The change-over (#9), the service from one page (#41), following Live gone (#48)
 - [x] The plug-ins under Wine, the installer for Linux (#50)
-- [ ] The service of 31.12.2026 from the page MIX; its recording answers what is open in #9, #36, #39, #43 and #44
-- [ ] The first helper in the new form: the colour of a voice (#51)
+- [ ] The service of 31.12.2026 from the page MIX (#41)
+- [ ] The first helper in the new form: the loudness of the stream, with the mood of the event left in it (#43)
 - [ ] The imitation of Live goes (#48)
 - [ ] The Linux computer beside today's, then in its place (#50)
 - [ ] The next helper, chosen from the logs
