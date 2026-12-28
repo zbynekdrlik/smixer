@@ -5,15 +5,15 @@ use std::io::{self, BufReader, ErrorKind, Read};
 use std::net::{Ipv4Addr, Shutdown, TcpListener, TcpStream};
 use std::path::Path;
 use std::process::{Child, Command as Program, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TryRecvError, channel};
+use std::sync::atomic::Ordering;
+use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use sx_window::Window;
 
 use super::ring::{Ring, bytes};
-use super::sound::{Far, Link, Links};
+use super::sound::{Counts, Far, Link, Links};
 use super::words::{Ask, Open, Running, Said, Tell, VARIABLE, greeting, receive, send};
 use crate::chain::{HostError, Plugin};
 use crate::events::{Event, Failure, Status};
@@ -55,8 +55,8 @@ pub(crate) fn open(
     let start = Arc::new(Mutex::new(Start::default()));
     let (rack, link, running) = Rack::start(command, &mut wanted, &start)?;
     let shared = Arc::new(Shared::new(running.latency));
-    let late = Arc::new(AtomicU64::new(0));
-    let (far, links) = Far::new(link, Arc::clone(&shared), Arc::clone(&late));
+    let counts = Arc::new(Counts::default());
+    let (far, links) = Far::new(link, Arc::clone(&shared), Arc::clone(&counts));
     let (theirs, starts) = (Arc::clone(&shared), Arc::clone(&start));
     let keeper = Keeper::with(
         running.names,
@@ -71,18 +71,22 @@ pub(crate) fn open(
                 shared: theirs,
                 start: starts,
                 status,
-                tell,
+                news: News {
+                    tell,
+                    is_back: false,
+                    last: Status::default(),
+                },
                 retries: Retries::default(),
                 again: None,
-                is_back: false,
-                last: Status::default(),
                 before: Status::default(),
-                late,
+                counts,
                 missed: Missed::default(),
             };
             // Who asks at once is told what there is.
-            while watch.last.process.is_none() && watch.listen(WATCH) {}
-            watch.look();
+            while watch.news.last.process.is_none() && watch.rack.is_some() {
+                std::thread::sleep(LOOK);
+                watch.look();
+            }
             move |orders| watch.run(&orders)
         },
     )?;
@@ -197,6 +201,27 @@ impl Rack {
         Ok((rack, Link::new(ring, bell), running))
     }
 
+    /// What it tells within this time, if anything, or what is wrong with it.
+    fn listen(&mut self, within: Duration) -> Result<Option<Tell>, (Failure, String)> {
+        match self.told.recv_timeout(within) {
+            Ok(told) => {
+                self.heard = Instant::now();
+                Ok(Some(told))
+            }
+            Err(RecvTimeoutError::Timeout) if self.heard.elapsed() < SILENT => Ok(None),
+            Err(RecvTimeoutError::Timeout) => {
+                // It will not end by itself.
+                self.process.patience = Duration::ZERO;
+                let reason = format!("its rack is silent for {} s", SILENT.as_secs());
+                Err((Failure::Hung, reason))
+            }
+            Err(RecvTimeoutError::Disconnected) => {
+                let reason = format!("its rack ended{}", self.last_words());
+                Err((Failure::Crashed, reason))
+            }
+        }
+    }
+
     /// How its program ended.
     fn last_words(&mut self) -> String {
         // The connection is closed a moment before.
@@ -293,6 +318,36 @@ struct Missed {
     at: Option<Instant>,
 }
 
+/// What a rack tells, on its way to whoever asks the [`Keeper`].
+struct News {
+    tell: SyncSender<Event>,
+    /// This rack took the place of another one, and has not said yet that its
+    /// plug-ins run.
+    is_back: bool,
+    /// The numbers it told last.
+    last: Status,
+}
+
+impl News {
+    fn tell(&self, event: Event) {
+        // Full when nobody asks for the events; then nobody misses this one.
+        let _ = self.tell.try_send(event);
+    }
+
+    fn hear(&mut self, told: Tell) {
+        match told {
+            Tell::Status(status) => self.last = status,
+            Tell::Event(Event::Started { process, .. }) if std::mem::take(&mut self.is_back) => {
+                self.tell(Event::Back { process });
+            }
+            // Those are counted here, with the ones that were too late on the
+            // way.
+            Tell::Event(Event::Missed { .. }) | Tell::Opened(_) | Tell::Answer(_) => {}
+            Tell::Event(event) => self.tell(event),
+        }
+    }
+}
+
 /// The keeper's thread.
 struct Watch {
     command: Vec<OsString>,
@@ -304,16 +359,12 @@ struct Watch {
     shared: Arc<Shared>,
     start: Arc<Mutex<Start>>,
     status: Arc<Mutex<Status>>,
-    tell: SyncSender<Event>,
+    news: News,
     retries: Retries,
     again: Option<Instant>,
-    /// This rack took the place of another one, and has not said yet that its
-    /// plug-ins run.
-    is_back: bool,
-    /// What it told last, and what those before it had done.
-    last: Status,
+    /// What the racks before this one had done.
     before: Status,
-    late: Arc<AtomicU64>,
+    counts: Arc<Counts>,
     missed: Missed,
 }
 
@@ -328,11 +379,6 @@ impl Watch {
             self.look();
         }
         self.shared.unsettled.store(true, Ordering::Release);
-    }
-
-    fn tell(&self, event: Event) {
-        // Full when nobody asks for the events; then nobody misses this one.
-        let _ = self.tell.try_send(event);
     }
 
     fn obey(&mut self, order: Command) {
@@ -398,38 +444,21 @@ impl Watch {
         wanted: impl FnOnce(Said) -> Option<T>,
     ) -> Result<T, HostError> {
         let rack = self.rack.as_mut().ok_or(HostError::Down)?;
-        send(&mut rack.engine, ask).map_err(|_| HostError::Down)?;
+        // When it is gone, that shows when it is listened to.
+        let _ = send(&mut rack.engine, ask);
         loop {
-            match rack.told.recv_timeout(WATCH) {
-                Ok(Tell::Answer(answer)) => {
+            match rack.listen(WATCH) {
+                Ok(Some(Tell::Answer(answer))) => {
                     return wanted(answer?).ok_or_else(|| HostError::rack("it answers amiss"));
                 }
-                Ok(told) => {
-                    rack.heard = Instant::now();
-                    hear(told, &mut self.is_back, &mut self.last, &self.tell);
+                Ok(Some(told)) => self.news.hear(told),
+                Ok(None) if !lock(&self.start).ending => {}
+                Ok(None) => return Err(HostError::Down),
+                Err((how, reason)) => {
+                    self.fail(how, reason);
+                    return Err(HostError::Down);
                 }
-                Err(RecvTimeoutError::Timeout)
-                    if rack.heard.elapsed() < SILENT && !lock(&self.start).ending => {}
-                // What is the matter with it is found out next.
-                Err(_) => return Err(HostError::Down),
             }
-        }
-    }
-
-    /// Hears what the rack tells, if it does within this time. False when it is
-    /// gone.
-    fn listen(&mut self, within: Duration) -> bool {
-        let Some(rack) = &mut self.rack else {
-            return false;
-        };
-        match rack.told.recv_timeout(within) {
-            Ok(told) => {
-                rack.heard = Instant::now();
-                hear(told, &mut self.is_back, &mut self.last, &self.tell);
-                true
-            }
-            Err(RecvTimeoutError::Timeout) => rack.heard.elapsed() < SILENT,
-            Err(RecvTimeoutError::Disconnected) => false,
         }
     }
 
@@ -446,21 +475,10 @@ impl Watch {
     /// Hears everything the rack told, and whether it still does.
     fn check(&mut self) {
         while let Some(rack) = &mut self.rack {
-            match rack.told.try_recv() {
-                Ok(told) => {
-                    rack.heard = Instant::now();
-                    hear(told, &mut self.is_back, &mut self.last, &self.tell);
-                }
-                Err(TryRecvError::Empty) if rack.heard.elapsed() < SILENT => return,
-                Err(TryRecvError::Empty) => {
-                    rack.process.patience = Duration::ZERO;
-                    let reason = format!("its rack is silent for {} s", SILENT.as_secs());
-                    self.fail(Failure::Hung, reason);
-                }
-                Err(TryRecvError::Disconnected) => {
-                    let reason = format!("its rack ended{}", rack.last_words());
-                    self.fail(Failure::Crashed, reason);
-                }
+            match rack.listen(Duration::ZERO) {
+                Ok(Some(told)) => self.news.hear(told),
+                Ok(None) => return,
+                Err((how, reason)) => self.fail(how, reason),
             }
         }
     }
@@ -470,11 +488,11 @@ impl Watch {
         self.shared.unsettled.store(true, Ordering::Release);
         self.rack = None;
         self.before = self.all();
-        self.last = Status::default();
+        self.news.last = Status::default();
         let now = Instant::now();
         let again_in = self.retries.failed(now);
         self.again = Some(now + again_in);
-        self.tell(Event::Failed {
+        self.news.tell(Event::Failed {
             how,
             plugin: None,
             reason,
@@ -487,14 +505,14 @@ impl Watch {
             Ok((rack, link, running)) => {
                 self.rack = Some(rack);
                 self.again = None;
-                self.is_back = true;
+                self.news.is_back = true;
                 self.retries.started(Instant::now());
                 let before = self.shared.latency.swap(running.latency, Ordering::Release);
                 // In this order: nobody goes the new way with the old delay.
                 self.links.hand_over(link);
                 self.shared.unsettled.store(false, Ordering::Release);
                 if running.latency != before {
-                    self.tell(Event::LatencyChanged {
+                    self.news.tell(Event::LatencyChanged {
                         frames: running.latency,
                     });
                 }
@@ -506,9 +524,8 @@ impl Watch {
 
     /// The numbers of this rack and of those before it.
     fn all(&self) -> Status {
-        let (last, before) = (&self.last, &self.before);
+        let (last, before) = (&self.news.last, &self.before);
         Status {
-            quanta: before.quanta + last.quanta,
             done: before.done + last.done,
             late: before.late + last.late,
             longest: before.longest.max(last.longest),
@@ -518,10 +535,10 @@ impl Watch {
     }
 
     fn report(&mut self, now: Instant) {
-        let missed = self.late.load(Ordering::Relaxed);
+        let missed = self.counts.missed.load(Ordering::Relaxed);
         let passed = |at: Instant| now.duration_since(at) >= MEASURE;
         if missed > self.missed.quanta && self.missed.at.is_none_or(passed) {
-            self.tell(Event::Missed {
+            self.news.tell(Event::Missed {
                 quanta: missed - self.missed.quanta,
             });
             self.missed = Missed {
@@ -529,32 +546,18 @@ impl Watch {
                 at: Some(now),
             };
         }
-        let latency = match self.last.latency {
-            0 => self.shared.latency.load(Ordering::Relaxed),
-            latency => latency,
-        };
-        // What is missed and heard is known here, not there.
+        // A plug-in changed it. The next rack may have the same one.
+        if self.news.last.latency > 0 {
+            let latency = self.news.last.latency;
+            self.shared.latency.store(latency, Ordering::Release);
+        }
+        // What came, was missed and was heard is known here, not there.
         *lock(&self.status) = Status {
-            latency,
+            latency: self.shared.latency.load(Ordering::Relaxed),
+            quanta: self.counts.quanta.load(Ordering::Relaxed),
             missed,
             dry: self.shared.dry.load(Ordering::Relaxed),
             ..self.all()
         };
     }
-}
-
-fn hear(told: Tell, is_back: &mut bool, last: &mut Status, tell: &SyncSender<Event>) {
-    let event = match told {
-        Tell::Status(status) => {
-            *last = status;
-            return;
-        }
-        Tell::Event(Event::Started { process, .. }) if std::mem::take(is_back) => {
-            Event::Back { process }
-        }
-        // Those are counted here, with the ones that were too late on the way.
-        Tell::Event(Event::Missed { .. }) | Tell::Opened(_) | Tell::Answer(_) => return,
-        Tell::Event(event) => event,
-    };
-    let _ = tell.try_send(event);
 }

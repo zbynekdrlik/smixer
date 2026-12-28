@@ -10,6 +10,15 @@ use crate::gather::Single;
 use crate::live::AHEAD;
 use crate::way::{Answer, Came, Shared};
 
+/// What the sound's half has seen, over all racks.
+#[derive(Default)]
+pub(crate) struct Counts {
+    /// Quanta that were to be handed over.
+    pub(crate) quanta: AtomicU64,
+    /// Those that did not come back in time.
+    pub(crate) missed: AtomicU64,
+}
+
 /// The way to one rack.
 pub(crate) struct Link {
     ring: Ring,
@@ -43,8 +52,7 @@ pub(crate) struct Far {
     link: Option<Box<Link>>,
     slot: Arc<Mutex<Slot>>,
     shared: Arc<Shared>,
-    /// Quanta that did not come back in time.
-    late: Arc<AtomicU64>,
+    counts: Arc<Counts>,
     latency: usize,
 }
 
@@ -63,20 +71,21 @@ impl Links {
 }
 
 impl Far {
-    pub(crate) fn new(link: Link, shared: Arc<Shared>, late: Arc<AtomicU64>) -> (Self, Links) {
+    pub(crate) fn new(link: Link, shared: Arc<Shared>, counts: Arc<Counts>) -> (Self, Links) {
         let slot = Arc::new(Mutex::new(Slot::default()));
         let latency = shared.latency.load(Ordering::Relaxed);
         let far = Self {
             link: Some(Box::new(link)),
             slot: Arc::clone(&slot),
             shared,
-            late,
+            counts,
             latency,
         };
         (far, Links(slot))
     }
 
     pub(crate) fn next(&mut self, coming: &Single, played: &mut Single) -> Answer {
+        self.counts.quanta.fetch_add(1, Ordering::Relaxed);
         // The sound does not wait for the lock. Who has it holds it for a moment,
         // and the next quantum finds what is there.
         if let Ok(mut slot) = self.slot.try_lock()
@@ -102,11 +111,11 @@ impl Far {
             return self.answer(Came::NotYet, true);
         };
         let Some(answer) = link.ring.take(of, played) else {
-            self.late.fetch_add(1, Ordering::Relaxed);
+            self.counts.missed.fetch_add(1, Ordering::Relaxed);
             return self.answer(Came::Late, true);
         };
         if answer.came == Came::Late {
-            self.late.fetch_add(1, Ordering::Relaxed);
+            self.counts.missed.fetch_add(1, Ordering::Relaxed);
         }
         self.latency = answer.latency;
         answer
