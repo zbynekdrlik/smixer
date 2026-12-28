@@ -30,14 +30,14 @@ pub use desk::{
     SubmasterView,
 };
 pub use device::DeviceSettings;
-pub use message::{FromEngine, KNOWS_ALONE, PROTO, ToEngine};
+pub use message::{FromEngine, KNOWS_ALONE, KNOWS_LEAD, PROTO, ToEngine};
 pub use page::{
     Ask, EngineView, HEARD_S, HISTORY_S, HallKind, HallView, Heard, History, PIN_DIGITS,
     ServerView, ToPage,
 };
 pub use state::{
-    ALONE_DB, AUTO_DB, DeviceSet, FADER_MAX_DB, FADER_MIN_DB, LATE_MS, Learned, Listen, POINT_LUFS,
-    SPILL_LU, SourceState, State, StripState, SubmasterState, TRIM_DB,
+    ALONE_DB, AUTO_DB, DeviceSet, FADER_MAX_DB, FADER_MIN_DB, LATE_MS, LEAD_DB, Learned, Listen,
+    POINT_LUFS, SPILL_LU, SourceState, State, StripState, SubmasterState, TRIM_DB,
 };
 pub use status::{
     ChainState, ChainStatus, Change, DanteStatus, DeviceState, Health, LISTEN_OUTPUTS, LagStatus,

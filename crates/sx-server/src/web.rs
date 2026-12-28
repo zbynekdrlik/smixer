@@ -5,7 +5,6 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use astack_rider::Rider;
 use axum::Router;
 use axum::body::Bytes;
 use axum::extract::ws::{Message, Utf8Bytes, WebSocket, WebSocketUpgrade};
@@ -36,7 +35,7 @@ use crate::hall::{self, Hall};
 use crate::live::{self, Service};
 use crate::phones::{Heard, Phones};
 use crate::pin::{self, WHOSE};
-use crate::ride::{self, Would};
+use crate::ride::{self, Ride, Would};
 use crate::rig::Rig;
 use crate::stills::Sends;
 use crate::window::{self, Look, Of, View, Windows};
@@ -114,7 +113,8 @@ impl Server {
             tracing::warn!("there is no PIN: nobody can log in until `smixer-server pin` sets one");
         }
         let mix = site.fohmixer.as_ref().map(live::Section::mix);
-        let engine = Engine::new(mix.unwrap_or_default());
+        let held = site.hall.as_ref().and_then(|hall| hall.speech.clone());
+        let engine = Engine::new(mix.unwrap_or_default(), held);
         // Without a name the rig's map goes by the address.
         let machine = machine::this_machine(section.machine.as_deref()).unwrap_or_else(|error| {
             tracing::warn!(error, "the rig is not told which computer this is");
@@ -197,13 +197,16 @@ impl Server {
         } = self.section;
         let mut hall = JoinSet::new();
         if let Some((section, heard, would)) = self.hall {
-            let rider = Rider::new(&section.rider).map_err(std::io::Error::other)?;
+            let ride =
+                Ride::new(&section.rider, section.speech.clone()).map_err(std::io::Error::other)?;
             let engine = Arc::clone(&self.engine);
-            hall.spawn(ride::along(engine, heard.subscribe(), rider, would));
+            hall.spawn(ride::along(engine, heard.subscribe(), ride, would));
             let microphones = section.microphones.clone();
             let engine = Arc::clone(&self.engine);
             let played = section.played.clone();
-            hall.spawn(hall::tell(engine, heard.subscribe(), microphones, played));
+            let speech = section.speech.clone();
+            let heard_too = heard.subscribe();
+            hall.spawn(hall::tell(engine, heard_too, microphones, played, speech));
             hall.spawn(hall::listen(section, heard));
         }
         let engine = tokio::spawn(self.engine.keep(engine_port, start_engine));

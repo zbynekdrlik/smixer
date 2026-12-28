@@ -343,6 +343,7 @@ mod tests {
             fader_db: -2.0,
             muted: true,
             point_lufs: Some(-19.0),
+            by_hand: false,
         };
         state.submasters.insert("speech".into(), set);
 

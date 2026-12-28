@@ -222,6 +222,7 @@ mod tests {
             fader_db: -1.0,
             muted: true,
             point_lufs: None,
+            by_hand: false,
         };
         State {
             strips: [("voice".to_owned(), voice)].into(),

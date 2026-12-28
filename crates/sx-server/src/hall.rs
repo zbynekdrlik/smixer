@@ -43,6 +43,11 @@ pub struct Section {
     pub token_file: PathBuf,
     #[serde(default = "ride::usual")]
     pub rider: RiderSettings,
+    /// The submaster of those who speak in the hall. What comes to its devices
+    /// is made louder or softer, so that speech is as loud in the stream as the
+    /// rider's settings say; without it nothing is turned here.
+    #[serde(default)]
+    pub speech: Option<String>,
     /// The microphones that both know.
     #[serde(default, rename = "microphone")]
     pub microphones: Vec<Microphone>,
@@ -177,6 +182,7 @@ pub async fn tell(
     hall: watch::Receiver<Hall>,
     microphones: Vec<Microphone>,
     played: Vec<String>,
+    speech: Option<String>,
 ) {
     let mut second = interval(Duration::from_secs(1));
     second.set_missed_tick_behavior(MissedTickBehavior::Delay);
@@ -213,7 +219,7 @@ pub async fn tell(
         if there != desk {
             for what in there
                 .iter()
-                .flat_map(|desk| missing(desk, &microphones, &played))
+                .flat_map(|desk| missing(desk, &microphones, &played, speech.as_ref()))
             {
                 tracing::error!(what, "the site file names what the mixer does not have");
             }
@@ -223,7 +229,12 @@ pub async fn tell(
 }
 
 /// What the site file names for the hall and `desk` does not have.
-fn missing(desk: &Desk, microphones: &[Microphone], played: &[String]) -> Vec<String> {
+fn missing(
+    desk: &Desk,
+    microphones: &[Microphone],
+    played: &[String],
+    speech: Option<&String>,
+) -> Vec<String> {
     let strip = |id: &String| desk.strips.iter().find(|strip| strip.id == *id);
     let microphones = microphones.iter().filter(|it| {
         let has = |strip: &StripView| strip.sources.iter().any(|one| one.id == it.source);
@@ -233,7 +244,9 @@ fn missing(desk: &Desk, microphones: &[Microphone], played: &[String]) -> Vec<St
         microphones.map(|it| format!("the source {:?} of the strip {:?}", it.source, it.strip));
     let played = played.iter().filter(|id| strip(id).is_none());
     let played = played.map(|id| format!("the strip {id:?}"));
-    microphones.chain(played).collect()
+    let speech = speech.filter(|id| !desk.submasters.iter().any(|it| it.id == **id));
+    let speech = speech.map(|id| format!("the submaster {id:?}"));
+    microphones.chain(played).chain(speech).collect()
 }
 
 /// Writes down, once each, the microphones the hub says nothing of.
@@ -350,6 +363,7 @@ async fn hear(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sx_proto::SubmasterView;
 
     fn said(kind: HappeningKind) -> Happening {
         Happening {
@@ -458,13 +472,27 @@ mod tests {
             here("two", "cable"),
         ];
         assert_eq!(
-            missing(&desk, &ours, &["one".into(), "film".into()]),
+            missing(
+                &desk,
+                &ours,
+                &["one".into(), "film".into()],
+                Some(&"hall".into())
+            ),
             [
                 r#"the source "air" of the strip "one""#,
                 r#"the source "cable" of the strip "two""#,
                 r#"the strip "film""#,
+                r#"the submaster "hall""#,
             ]
         );
+        let there = Desk {
+            submasters: vec![SubmasterView {
+                id: "hall".into(),
+                ..Default::default()
+            }],
+            ..Desk::default()
+        };
+        assert!(missing(&there, &[], &[], Some(&"hall".into())).is_empty());
     }
 
     #[test]

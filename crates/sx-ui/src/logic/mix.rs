@@ -354,6 +354,7 @@ mod tests {
             fader_db: db,
             muted,
             point_lufs: None,
+            by_hand: false,
         };
         state.submasters.insert("hall".into(), hall);
         state

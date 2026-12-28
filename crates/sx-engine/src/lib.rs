@@ -48,7 +48,9 @@ pub use sx_proto::{
 
 use control::Network;
 use couple::Couple;
-use engine::{Key, Source, Stereo, Strip, Submaster, change_ramp, gain_ramp, latency, phones_ramp};
+use engine::{
+    Key, Source, Stereo, Strip, Submaster, change_ramp, gain_ramp, latency, lead_ramp, phones_ramp,
+};
 use played::DeviceHand;
 use shared::{InsertShared, Shared, SourceShared, StripShared, SubmasterShared};
 
@@ -178,7 +180,7 @@ pub fn build(
     let block = on.block.max(1);
     let state = state_for(site, saved);
     let network = Network::new(site, on);
-    let settings = control::settings(site, &state, &network, &[]);
+    let settings = control::settings(site, &state, &network, &[], &[]);
     let ahead = usize::try_from(look_ahead(rate)).unwrap_or(0);
     let limiter = Limiter::new(rate, 10_f64.powf(CEILING_DB / 20.0), ahead);
     // A source may turn out to be early by as much as it may be set. The lines
@@ -195,7 +197,7 @@ pub fn build(
     };
     let mut submasters = Vec::with_capacity(site.submasters.len());
     let mut groups = Vec::with_capacity(site.submasters.len());
-    for (submaster, gain) in site.submasters.iter().zip(&settings.submasters) {
+    for (submaster, set) in site.submasters.iter().zip(&settings.submasters) {
         let place = Place::Submaster(submaster.id.clone());
         let (inserts, told) = workshop.make(place, &submaster.inserts)?;
         groups.push(SubmasterShared {
@@ -205,8 +207,9 @@ pub fn build(
         });
         submasters.push(Submaster {
             line: Delay::new(rate, longest, block),
+            lead: lead_ramp(rate, set.lead),
             inserts,
-            gain: gain_ramp(rate, *gain),
+            gain: gain_ramp(rate, set.gain),
             input: Stereo::new(block),
             sound: Stereo::new(block),
         });

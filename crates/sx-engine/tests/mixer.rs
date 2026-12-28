@@ -919,7 +919,8 @@ fn nothing_clicks() {
     rig.control.listen(Listen::Strip("voice".into())).unwrap();
     let from = rig.heard.len();
     type Change = fn(&mut sx_engine::Control) -> Result<(), ChangeError>;
-    let changes: [Change; 12] = [
+    let changes: [Change; 14] = [
+        |c| c.lead("speech", 12.0),
         |c| c.set_strip_fader("voice", -20.0),
         |c| c.set_strip_fader("voice", 6.0),
         |c| c.set_pan("band", -1.0),
@@ -929,6 +930,7 @@ fn nothing_clicks() {
         |c| c.choose("voice", "radio"),
         |c| c.set_trim("band", "band", 6.0),
         |c| c.set_late("voice", "radio", 171.0),
+        |c| c.lead("speech", -12.0),
         |c| c.mute_submaster("music", true),
         |c| c.set_submaster_fader("speech", -90.0),
         |c| c.mute_submaster("music", false),
@@ -1376,6 +1378,65 @@ fn levels_and_loudness_are_told() {
     same(peaks.stream[0], level / 10.0);
     same(peaks.limiter, 1.0);
     assert_eq!(rig.control.take_peaks().stream, [0.0; 2]);
+}
+
+#[test]
+fn hold_makes_a_group_louder_before_its_devices() {
+    let mut site = site();
+    site.submasters[1].inserts = inserts(WALL);
+    let mut state = open(&site);
+    // The voice on the right, the band on the left.
+    state.strips.get_mut("voice").unwrap().pan = 1.0;
+    let mut rig = try_rig(&site, &state, &[]).unwrap();
+    let sound = |input: &str, at: u64| {
+        let sine = (std::f64::consts::TAU * at as f64 / 96.0).sin();
+        match input {
+            "Voice" => 0.1 * sine,
+            "Band L" => 0.1 * sine,
+            _ => 0.0,
+        }
+    };
+    let run = |rig: &mut common::Rig, frames: u64| {
+        let end = rig.at + frames;
+        let mut input = None;
+        rig.heard.clear();
+        while rig.at < end {
+            // The meter keeps no more than a little sound.
+            rig.run(end.min(rig.at + 9_600), &sound);
+            input = rig.loudness.update().unwrap().submaster_inputs[1].momentary;
+        }
+        let sides = [0, 1].map(|side| in_db(peak(rig, end - 2_000, side)));
+        (sides.map(|db| (db * 10.0).round() / 10.0), input.unwrap())
+    };
+    let ([band, voice], before) = run(&mut rig, 200_000);
+    rig.control.lead("speech", 6.0).unwrap();
+    assert_eq!(rig.control.leads_db(), [0.0, 6.0, 0.0]);
+    // It takes a second, so that no step is heard.
+    let ([_, half], _) = run(&mut rig, 48_000 + 1_440);
+    assert!((half - voice - 3.5).abs() < 0.2, "{voice} {half}");
+    assert_eq!(run(&mut rig, 120_000).0, [band, voice + 6.0]);
+    // More than the device behind it lets through, which gets all of it.
+    rig.control.lead("speech", 12.0).unwrap();
+    let (sides, input) = run(&mut rig, 240_000);
+    assert_eq!(sides, [band, -10.0]);
+    assert!((input - before - 12.0).abs() < 0.1, "{before} {input}");
+    rig.control.lead("speech", 0.0).unwrap();
+    assert_eq!(run(&mut rig, 240_000).0, [band, voice]);
+}
+
+#[test]
+fn whether_a_group_is_held_is_kept_and_moves_nothing() {
+    let mut rig = rig(&site(), &[]);
+    rig.run(200_000, &|_, _| 0.125);
+    let before = rig.stream(199_000);
+    rig.control.set_hold("speech", false).unwrap();
+    let state = rig.control.state();
+    let by_hand = ["room", "speech", "music"].map(|id| state.submasters[id].by_hand);
+    assert_eq!(by_hand, [false, true, false]);
+    rig.run(210_000, &|_, _| 0.125);
+    assert_eq!(rig.stream(209_000), before);
+    rig.control.set_hold("speech", true).unwrap();
+    assert!(!rig.control.state().submasters["speech"].by_hand);
 }
 
 #[test]
@@ -1868,6 +1929,16 @@ fn what_cannot_be_is_refused_and_changes_nothing() {
         ),
         (control.set_submaster_fader("room", f64::NAN), "at NaN"),
         (control.mute_submaster("x", true), "there is no submaster"),
+        (control.set_hold("x", false), "there is no submaster \"x\""),
+        (
+            control.lead("voice", 1.0),
+            "there is no submaster \"voice\"",
+        ),
+        (
+            control.lead("room", 12.1),
+            "the submaster \"room\": a lead (dB) of 12.1",
+        ),
+        (control.lead("room", -12.1), "a lead (dB) of -12.1"),
         (
             control.mute_strip("room", true),
             "there is no strip \"room\"",
@@ -1885,4 +1956,5 @@ fn what_cannot_be_is_refused_and_changes_nothing() {
         assert!(error.contains(said), "{error:?} does not say {said:?}");
     }
     assert_eq!(control.state(), &before);
+    assert_eq!(control.leads_db(), [0.0; 3]);
 }

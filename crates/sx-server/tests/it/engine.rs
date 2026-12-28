@@ -8,8 +8,8 @@ use std::time::Duration;
 use iem_engine_proto::{MediaHeader, read_frame, write_frame, write_media};
 use sx_proto::{
     ChainStatus, Command, DanteStatus, Desk, DeviceState, Fader, FromEngine, Health, PROTO,
-    Sending, SourceId, SourceView, State, Status, StripState, StripView, SubmasterState, ToEngine,
-    Values,
+    Sending, SourceId, SourceView, State, Status, StripState, StripView, SubmasterState,
+    SubmasterView, ToEngine, Values,
 };
 
 pub const TOTAL_MS: f64 = 500.0;
@@ -27,8 +27,14 @@ fn desk() -> Desk {
         strips: vec![StripView {
             id: "voice".into(),
             name: "Voice".into(),
+            submaster: "speech".into(),
             sources: vec![source("cable"), source("radio")],
             ..StripView::default()
+        }],
+        submasters: vec![SubmasterView {
+            id: "speech".into(),
+            name: "Speech".into(),
+            ..SubmasterView::default()
         }],
         ..Desk::default()
     }
@@ -52,6 +58,7 @@ fn state(desk: &Desk) -> State {
         fader_db: 0.0,
         muted: false,
         point_lufs: None,
+        by_hand: false,
     };
     State {
         strips: (desk.strips.iter())
@@ -92,6 +99,8 @@ pub struct Now {
     pub version: String,
     /// Which sources somebody speaks into alone, as it was told each time.
     pub alone: Vec<Vec<SourceId>>,
+    /// What it was told to lead, each time.
+    pub leads: Vec<(String, f64)>,
     stream: Option<TcpStream>,
 }
 
@@ -161,6 +170,9 @@ impl Now {
                     window.plugin = if open { plugin } else { usize::MAX };
                 }
             }
+            Command::Hold { submaster, on } => {
+                state.submasters.get_mut(&submaster).unwrap().by_hand = !on;
+            }
             Command::Pan { strip, pan } => state.strips.get_mut(&strip).unwrap().pan = pan,
             _ => {}
         }
@@ -202,6 +214,7 @@ impl Engine {
                 asked: Vec::new(),
                 version: "7.7.7".into(),
                 alone: Vec::new(),
+                leads: Vec::new(),
                 stream: None,
             })),
         };
@@ -334,6 +347,13 @@ impl Engine {
                 Ok(ToEngine::Do { id, by, command }) => (id, by, command),
                 Ok(ToEngine::Alone { sources }) => {
                     self.lock().alone.push(sources);
+                    continue;
+                }
+                Ok(ToEngine::Lead { submaster, db }) => {
+                    // It says what it does, as a real one.
+                    let mut now = self.lock();
+                    now.values.leads_db = vec![db as f32];
+                    now.leads.push((submaster, db));
                     continue;
                 }
                 _ => panic!("not a command"),

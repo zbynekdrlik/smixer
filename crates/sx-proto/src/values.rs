@@ -21,6 +21,10 @@ pub struct Values {
     pub stream: StreamValues,
     /// In the order of [`crate::Desk::all_inserts`].
     pub inserts: Vec<InsertValues>,
+    /// How much louder HOLD makes what comes to the devices of each submaster,
+    /// in dB; nothing while it does so at none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub leads_db: Vec<f32>,
     /// Of the submasters with inserts. A few times a second: in the other values
     /// there are none.
     #[serde(skip_serializing_if = "Vec::is_empty")]

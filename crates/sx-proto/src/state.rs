@@ -20,6 +20,9 @@ pub const AUTO_DB: f64 = 6.0;
 /// into no other one: enough for another microphone, or for one whose gain was
 /// changed.
 pub const ALONE_DB: f64 = 20.0;
+/// HOLD makes what comes to a submaster's devices at most so much louder, or
+/// softer, in dB.
+pub const LEAD_DB: f64 = 12.0;
 /// What is so far under the point, in LU, AUTO leaves alone: it is what others
 /// spill into an open microphone.
 pub const SPILL_LU: f64 = 10.0;
@@ -159,6 +162,10 @@ pub struct SubmasterState {
     /// As [`StripState::point_lufs`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub point_lufs: Option<f64>,
+    /// HOLD is off: how loud it is in the stream is led by hand, and by nobody
+    /// else ([`crate::ToEngine::Lead`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub by_hand: bool,
 }
 
 /// What the operator's headphones get.
@@ -252,6 +259,7 @@ mod tests {
             fader_db: 0.0,
             muted: false,
             point_lufs: None,
+            by_hand: false,
         };
         let open = State {
             strips: ["voice", "band"].map(|id| (id.into(), set.clone())).into(),

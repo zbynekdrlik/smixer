@@ -49,6 +49,11 @@ pub enum Event {
     },
     /// Somebody speaks into these sources and into no other.
     Alone(Vec<SourceId>),
+    /// See [`ToEngine::Lead`].
+    Lead {
+        submaster: String,
+        db: f64,
+    },
     Gone(u64),
 }
 
@@ -275,6 +280,7 @@ impl Hello {
                     command,
                 },
                 Ok(ToEngine::Alone { sources }) => Event::Alone(sources),
+                Ok(ToEngine::Lead { submaster, db }) => Event::Lead { submaster, db },
                 Ok(ToEngine::Hello { .. } | ToEngine::Hear { .. }) => continue,
                 Err(error) => match serde_json::from_slice(&body) {
                     Ok(Asked { id: ask }) => Event::Unknown {

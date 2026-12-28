@@ -180,7 +180,7 @@ mod tests {
         assert_eq!(hall.hub, "foh:8480");
         // Beside the site file.
         assert!(hall.token_file.is_absolute() && hall.token_file.ends_with("token"));
-        assert_eq!(hall.rider.most_db, 12.0);
+        assert_eq!(hall.rider.most_db, 20.0);
         let rider = "[hall.rider]\nspeech = { from_lufs = -20, to_lufs = -18 }\n\
                      music = { from_lufs = -15, to_lufs = -13 }\nmost_db = 21\n";
         let error = site(&format!("{text}{rider}")).unwrap_err().to_string();

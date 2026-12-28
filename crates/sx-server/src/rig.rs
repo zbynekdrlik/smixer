@@ -277,13 +277,16 @@ fn status_of(told: &Told, now: Instant) -> Map<String, Value> {
     map
 }
 
-/// What goes on in the hall, and what a rider would do now that knows it.
+/// What goes on in the hall, what a rider wants now that knows it, and what HOLD
+/// does of that.
 fn hall_of(hall: &Hall, now: Instant, would: Would) -> Value {
+    let tenth = |db: f64| (db * 10.0).round() / 10.0;
     let said = hall.at(now);
     json!({
         "kind": said.map(|said| said.kind),
         "why_unknown": hall.fault.as_ref().filter(|_| said.is_none()),
-        "rider_db": (would.gain_db * 10.0).round() / 10.0,
+        "rider_db": tenth(would.gain_db),
+        "hold_db": would.lead_db.map(tenth),
         "off_db": would.view.off_db,
     })
 }
@@ -398,6 +401,7 @@ mod tests {
             fader_db: 0.0,
             muted: false,
             point_lufs: None,
+            by_hand: false,
         };
         state.submasters.insert("all".into(), all);
         let chain = |state| ChainStatus {
