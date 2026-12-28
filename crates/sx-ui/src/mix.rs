@@ -324,25 +324,29 @@ fn view_strip(
 
 /// How strongly the sound comes against its point. A press mends it, or leads to
 /// where a point is set. What comes to a muted strip is nobody's voice: it is
-/// not mended by that.
+/// not mended by that. Where the hall sets the strength it says only that.
 fn view_strength(desk: &Desk, strip: &Strip) -> impl IntoView + use<> {
     let link = expect_context::<Link>();
     let place = expect_context::<Place>();
     let gone = Memo::new(move |_| link.server.with(|server| server.engine.is_none()));
     let view = move |input: Signal<Input>, by: Signal<Option<f64>>, press: Box<dyn Fn()>| {
+        let is_led = Memo::new(move |_| input.with(|input| input.led_by_hall));
         let says = Memo::new(move |_| match (by.get(), input.get()) {
+            (_, input) if input.led_by_hall => "HALL".into(),
             (Some(by), _) => format!("{} dB", signed(by)),
             (_, input) if input.auto.is_some() => "AUTO".into(),
             (_, input) if input.off().is_some() => "OK".into(),
             _ => "\u{2013}".into(),
         });
-        let is_fine = move || by.get().is_none() && input.with(|input| input.off().is_some());
+        let is_fine = move || {
+            by.get().is_none() && input.with(|input| input.off().is_some() && !input.led_by_hall)
+        };
         view! {
             <button
                 class="points"
                 class:off=move || by.get().is_some()
                 class:fine=is_fine
-                title=words::STRENGTH
+                title=move || if is_led.get() { words::LED_BY_HALL } else { words::STRENGTH }
                 aria-label=format!("Input of {}", strip.name)
                 disabled=gone
                 on:click=move |_| press()
@@ -373,7 +377,7 @@ fn view_strength(desk: &Desk, strip: &Strip) -> impl IntoView + use<> {
             let id = desk.submasters[nth].id.clone();
             let input = group_input(link, nth, id.clone());
             // All of it has no gain of its own: its inputs are over there.
-            let off = move || input.with(|input| input.off().filter(|off| off.abs() > FINE));
+            let off = move || input.with(|input| input.off().filter(|_| input.is_off()));
             let of = strip.of.clone();
             let is_muted = Memo::new(move |_| link.state.with(|state| stands(state, &of).1));
             let by = Signal::derive(move || off().filter(|_| !is_muted.get()).map(|off| -off));

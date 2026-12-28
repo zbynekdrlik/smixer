@@ -2,12 +2,13 @@
 //! were tuned for and what comes, as fohmixer draws it for the loudness.
 
 use leptos::prelude::*;
-use sx_proto::{Command, State, Status, StripView, Values};
+use sx_proto::{Command, Fader, State, Status, StripView, Values};
 use wstack_look::Scale;
 use wstack_look::page::Level;
 
 use crate::link::Link;
 use crate::logic::input::{FINE, Input, along, arriving, lately, signed, spring, told};
+use crate::logic::words;
 
 /// The trim of the source that a strip is heard from.
 pub fn trim_of(link: Link, strip: &StripView) -> f64 {
@@ -46,6 +47,7 @@ pub fn strip_lately(link: Link, nth: usize, strip: &StripView) -> Input {
         alone: link
             .values
             .with(|values| values.strips.get(nth).is_some_and(|strip| strip.alone)),
+        led_by_hall: strip.led_by_hall,
         cut: is_cut(link, nth, strip),
         untold: link.is_older(),
     }
@@ -78,6 +80,8 @@ pub fn strip_input(link: Link, nth: usize, strip: &StripView) -> Signal<Input> {
 
 /// The submaster `nth` with the id `id`, as all of it comes to its devices.
 pub fn group_input(link: Link, nth: usize, id: String) -> Signal<Input> {
+    let of = Fader::Submaster(id.clone());
+    let led_by_hall = Memo::new(move |_| link.desk.with(|desk| desk.is_led_by_hall(&of)));
     let was = Memo::new(move |_| Input {
         now: None,
         lately: link
@@ -86,6 +90,7 @@ pub fn group_input(link: Link, nth: usize, id: String) -> Signal<Input> {
         point: link
             .state
             .with(|state| state.submasters.get(&id)?.point_lufs),
+        led_by_hall: led_by_hall.get(),
         untold: link.is_older(),
         ..Input::default()
     });
@@ -185,14 +190,19 @@ pub fn mending(
 }
 
 /// Brings the sound to its point, when it was off it lately and AUTO does not.
+/// Where the hall sets the strength there is nothing to bring back.
 #[component]
 pub fn Mend(strip: StripView, input: Signal<Input>, #[prop(optional)] long: bool) -> impl IntoView {
     let link = expect_context::<Link>();
     let name = strip.name.clone();
+    let is_led = strip.led_by_hall;
     let (by, mend) = mending(link, strip, input);
-    move || {
+    if is_led {
+        return view! { <small class="auto" title=words::LED_BY_HALL>"HALL"</small> }.into_any();
+    }
+    let key = move || {
         by.get().map(|by| {
-            let words = if long {
+            let text = if long {
                 format!("SET INPUT {} dB", signed(by))
             } else {
                 signed(by)
@@ -203,9 +213,10 @@ pub fn Mend(strip: StripView, input: Signal<Input>, #[prop(optional)] long: bool
                     aria-label=format!("Set the input of {name} by {} dB", signed(by))
                     on:click=move |_| mend()
                 >
-                    {words}
+                    {text}
                 </button>
             }
         })
-    }
+    };
+    key.into_any()
 }

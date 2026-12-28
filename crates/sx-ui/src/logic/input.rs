@@ -63,6 +63,9 @@ pub struct Input {
     pub auto: Option<f64>,
     /// The hall says that somebody speaks into this microphone and into no other.
     pub alone: bool,
+    /// Whoever mixes in the hall sets how strong it is: nobody here has to do
+    /// anything about it.
+    pub led_by_hall: bool,
     /// It came with more than fits in the last minute.
     pub cut: bool,
     /// The engine is older than 0.9 and tells no strength.
@@ -90,7 +93,7 @@ impl Input {
     /// Whether somebody should do something.
     #[must_use]
     pub fn is_off(&self) -> bool {
-        self.off().is_some_and(|off| off.abs() > FINE)
+        !self.led_by_hall && self.off().is_some_and(|off| off.abs() > FINE)
     }
 
     /// How much AUTO may add now, or take away, in dB. What it has added already
@@ -330,6 +333,18 @@ mod tests {
         for (strip, source) in [(1, 2), (0, 0), (2, 0)] {
             assert_eq!(arriving(&values, strip, source), -120.0);
         }
+    }
+
+    #[test]
+    fn what_the_hall_leads_needs_nobody_here() {
+        let weak = input(-29.4, Some(-23.0));
+        assert!(weak.is_off() && weak.needs_hand());
+        let led = Input {
+            led_by_hall: true,
+            ..weak
+        };
+        assert!(!led.is_off() && !led.needs_hand());
+        assert_eq!(led.off(), weak.off());
     }
 
     #[test]
