@@ -24,6 +24,23 @@ fn click(hand: &mut Hand, spot: Spot) {
     hand.act(&Input::Release(spot)).unwrap();
 }
 
+/// Wine says at once that it does not know when the display's next picture is.
+/// JUCE 8 asks again without end then, and its window never closes.
+#[test]
+fn a_plug_in_that_waits_for_the_display_goes_on() {
+    let mut command = Command::new(said("SMIXER_TEST_WINE"));
+    command.arg(said("SMIXER_TEST_WINDOWS").join("examples/window.exe"));
+    let told = command.arg("waits").output().unwrap();
+    let error = String::from_utf8_lossy(&told.stderr);
+    assert!(told.status.success(), "{error}");
+    let told = String::from_utf8(told.stdout).unwrap();
+    let long = told.trim().strip_prefix("30 pictures in ");
+    let long = long.and_then(|long| long.strip_suffix(" ms"));
+    let long: u32 = long.unwrap_or_else(|| panic!("{told}")).parse().unwrap();
+    // 60 in a second, and not all at once.
+    assert!(long > 450, "{long} ms");
+}
+
 /// All in one: the pointer of the display is there once.
 #[test]
 fn a_window_under_wine_is_seen_and_worked() {

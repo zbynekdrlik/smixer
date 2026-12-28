@@ -1,8 +1,10 @@
 #![allow(unsafe_code)] // Windows' own functions.
 
 use std::cell::Cell;
+use std::time::Instant;
 
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIFactory1};
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, ClientToScreen, CreateSolidBrush, DeleteObject, EndPaint, FillRect, InvalidateRect,
     PAINTSTRUCT, ScreenToClient,
@@ -49,6 +51,24 @@ thread_local! {
     static VALUE: Cell<i32> = const { Cell::new(0) };
     static HELD: Cell<bool> = const { Cell::new(false) };
     static INSIDE: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Waits for so many pictures of the display.
+const PICTURES: u32 = 30;
+
+pub fn wait_for_pictures() -> Result<()> {
+    // SAFETY: plain questions about the first display.
+    unsafe {
+        let factory: IDXGIFactory1 = CreateDXGIFactory1()?;
+        let display = factory.EnumAdapters(0)?.EnumOutputs(0)?;
+        let begun = Instant::now();
+        for _ in 0..PICTURES {
+            display.WaitForVBlank()?;
+        }
+        let long = begun.elapsed().as_millis();
+        println!("{PICTURES} pictures in {long} ms");
+    }
+    Ok(())
 }
 
 pub fn run(asks: bool) -> Result<()> {
