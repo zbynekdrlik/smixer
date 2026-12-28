@@ -163,6 +163,14 @@ fn same(one: &Command, other: &Command) -> bool {
     }
 }
 
+/// Whether it is a step of a slider that has nothing to do with any other thing.
+fn is_slider(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::Fader { .. } | Command::Trim { .. } | Command::Point { .. } | Command::Late { .. }
+    )
+}
+
 /// A change that was made here.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Change {
@@ -201,13 +209,19 @@ impl Undo {
 
     /// Something was changed at `now`, in milliseconds.
     pub fn did(&mut self, change: Change, now: f64) {
-        if let Some((last, at)) = self.changes.last_mut()
-            && now - *at < ONE_MOVE
-            && same(&last.back, &change.back)
-        {
-            last.set = change.set;
-            *at = now;
-            return;
+        for (last, at) in self.changes.iter_mut().rev() {
+            if same(&last.back, &change.back) {
+                if now - *at < ONE_MOVE {
+                    last.set = change.set;
+                    *at = now;
+                    return;
+                }
+                break;
+            }
+            // Another finger moves another one meanwhile: their steps come in turn.
+            if !is_slider(&last.back) {
+                break;
+            }
         }
         if self.changes.len() == KEPT {
             self.changes.remove(0);
@@ -433,6 +447,36 @@ mod tests {
             trim("radio", 1.0),
         ];
         assert_eq!(taken, wanted);
+    }
+
+    #[test]
+    fn two_faders_under_two_fingers_are_two_changes() {
+        let group = Fader::Submaster("speech".into());
+        let mut undo = Undo::default();
+        for step in 0..20 {
+            let (db, at) = (-f64::from(step), f64::from(step) * 100.0);
+            undo.did(from(fader(&strip(), db)), at);
+            // The other finger rests after its first steps.
+            if step < 3 {
+                undo.did(from(fader(&group, db)), at);
+            }
+        }
+        // After a rest it is a move of its own, and one with a switch between is not one.
+        undo.did(from(fader(&group, -3.0)), 1_800.0);
+        let mute = Command::Mute {
+            of: group.clone(),
+            muted: false,
+        };
+        undo.did(from(mute.clone()), 1_900.0);
+        undo.did(from(fader(&group, -4.0)), 1_900.0);
+        let wanted = [
+            fader(&group, -4.0),
+            mute,
+            fader(&group, -3.0),
+            fader(&group, 0.0),
+            fader(&strip(), 0.0),
+        ];
+        assert_eq!(taken(&mut undo), wanted);
     }
 
     #[test]

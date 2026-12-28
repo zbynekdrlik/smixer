@@ -38,6 +38,26 @@ async function tap(page: Page, name: string) {
   await expect(way).toHaveAttribute('aria-valuetext', '0.0 dB');
 }
 
+type Point = readonly [number, number];
+
+/// Fingers on the glass as the browser itself takes them: it decides whether they scroll the
+/// page or go to what is under them. A mouse goes past all of that.
+async function glass(page: Page) {
+  const browser = await page.context().newCDPSession(page);
+  const send = (type: 'touchStart' | 'touchMove' | 'touchEnd', points: Point[]) =>
+    browser.send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })) });
+  return {
+    /// All fingers go down at `from`, by `by` in twelve steps, and up again.
+    async drag(from: Point[], by: Point) {
+      await send('touchStart', from);
+      for (let step = 1; step <= 12; step++) {
+        await send('touchMove', from.map(([x, y]) => [x + (by[0] * step) / 12, y + (by[1] * step) / 12] as const));
+      }
+      await send('touchEnd', []);
+    },
+  };
+}
+
 /// Changes what the server says of itself and of the state on its way here.
 async function hear(page: Page, change: (said: Record<string, any>) => void) {
   await page.routeWebSocket('**/ws', (socket) => {
@@ -109,6 +129,47 @@ test('a fader moves the sound, and is taken back as a whole @phone', async ({ pa
   await expect.poll(level).toBe(0);
   await undo(page).click();
   await expect(way).toHaveAttribute('aria-valuetext', '0.0 dB');
+});
+
+test('fingers move the faders they are on, and one that wipes across moves none @finger', async ({ page }) => {
+  await enter(page);
+  const names = ['HAND 1', 'HAND 2'];
+  const [one, two] = names.map((name) => fader(page, name));
+  await one.scrollIntoViewIfNeeded();
+  const cap = async (name: string): Promise<Point> => {
+    const box = (await fader(page, name).boundingBox())!;
+    return [box.x + box.width / 2, box.y + box.height * 0.15];
+  };
+  const { height } = (await one.boundingBox())!;
+  const fingers = await glass(page);
+  // One finger, one fader, and the page stays where it is.
+  const top = () => page.evaluate(() => [scrollY, document.querySelector('.desk')!.scrollLeft]);
+  const before = await top();
+  await fingers.drag([await cap('HAND 1')], [0, height * 0.4]);
+  await expect(one).toHaveAttribute('aria-valuetext', /^-[1-4]?\d\.\d dB$/);
+  await expect(two).toHaveAttribute('aria-valuetext', '0.0 dB');
+  expect(await top()).toEqual(before);
+  await undo(page).click();
+  await expect(one).toHaveAttribute('aria-valuetext', '0.0 dB');
+  // It keeps its place for a moment after a touch.
+  await expect(one).not.toHaveClass(/ws-held/);
+  // Two fingers, two faders.
+  await fingers.drag([await cap('HAND 1'), await cap('HAND 2')], [0, height * 0.4]);
+  for (const way of [one, two]) await expect(way).toHaveAttribute('aria-valuetext', /^-[1-4]?\d\.\d dB$/);
+  // Each is one move, and UNDO takes back one after the other.
+  await undo(page).click();
+  await undo(page).click();
+  for (const way of [one, two]) await expect(way).toHaveAttribute('aria-valuetext', '0.0 dB');
+  // A finger that wipes over the names wants to see the other strips: nothing is muted by it.
+  const name = (await mute(page, 'HAND 2').boundingBox())!;
+  await fingers.drag([[name.x + name.width - 4, name.y + name.height / 2]], [-name.width, 0]);
+  for (const one of names) await expect(mute(page, one)).toHaveAttribute('aria-pressed', 'false');
+  for (const way of [one, two]) await expect(way).toHaveAttribute('aria-valuetext', '0.0 dB');
+  // A tap on the name mutes, a second one opens.
+  await mute(page, 'HAND 2').tap();
+  await expect(mute(page, 'HAND 2')).toHaveAttribute('aria-pressed', 'true');
+  await mute(page, 'HAND 2').tap();
+  await expect(mute(page, 'HAND 2')).toHaveAttribute('aria-pressed', 'false');
 });
 
 test('a muted sound that is there calls, and one out of use is folded away @phone', async ({ page }) => {
