@@ -181,11 +181,16 @@ test('a muted group is seen and brought back on the map', async ({ page }) => {
   await expect(mute).toHaveAttribute('aria-pressed', 'true');
   await expect(mute).toContainText('MUTED');
   await expect(group.locator('.word')).toHaveCount(0);
+  // Other programs are told what is left in the stream.
+  const heard = async () => (await (await page.request.get('/api/status')).json()).heard;
+  await expect.poll(heard).not.toContain('room-1');
+  expect(await heard()).toContain('hand-1');
   await open(page, 'AMBIENCE 1');
   await expect(page.getByText('THE GROUP IS MUTED')).toBeVisible();
   await toMap(page);
   await mute.click();
   await expect(mute).toHaveAttribute('aria-pressed', 'false');
+  await expect.poll(heard).toContain('room-1');
   await expect(group.locator('.word')).toHaveCount(1);
 });
 

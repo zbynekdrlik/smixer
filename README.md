@@ -91,6 +91,11 @@ of the desktop, because plug-ins have windows:
 - `smixer-server` has the page, the PIN and the status for other programs.
 - `smixer-tray` shows by its colour how the mixer does and opens the page.
 
+`GET /api/status` of the server needs no PIN. Its `heard` has the ids of the strips
+that can be heard in the stream at this moment: neither they nor their submasters
+are muted or closed. It is missing while the mixer does not run, and whoever asks
+knows nothing then: that is not silence.
+
 In the page a plug-in's own window can be seen and worked. On the computer it
 opens and goes at once behind everything else, without taking the keyboard; its
 pictures go to the page. Several pages may look at one window, and while one of
@@ -165,7 +170,10 @@ says how the rest of it stands to other programs: "above normal" is enough, and 
 mixer takes that time off its total delay. Give the mixer processors on which the
 computer's other programs do not run: one that finds no processor for about four
 seconds is lifted by Windows to the level of the sound's threads for a moment, and
-they wait until it is over (60 ms were seen):
+they wait until it is over (60 ms were seen). Where other Dante programs run on the
+computer, `slot` gives the mixer control ports of its own, apart from those they are
+fixed to (`--ports`): 3 is 4443, 8803 and 4458. Without it, it takes the first free
+ones, and a program that starts after it may find its own taken:
 
 ```toml
 [computer]
@@ -174,6 +182,7 @@ plugins = { processors = [0, 1, 4, 5, 6, 7], priority = "below normal" }
 
 [dante]
 work_margin_ns = 40000000      # 40 ms; at most 42.6 at 96 kHz
+slot = 3
 ```
 
 `crates/sx-mixer/examples/rehearsal.rs` writes a whole one with invented sources
