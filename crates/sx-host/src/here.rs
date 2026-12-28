@@ -117,20 +117,6 @@ impl Here {
         self.endpoint.wait_while(wait);
     }
 
-    /// A quantum is missing: the plug-ins have to start from the beginning, or
-    /// all they still have inside would be heard in the wrong place.
-    pub(crate) fn skip(&mut self) {
-        // That is what plughost does after a quantum of another size.
-        let _ = self.endpoint.process_audio_f32(
-            &BlockContext::new(0),
-            &[&[], &[]],
-            &mut [&mut [], &mut []],
-            &[],
-            &self.events,
-            &mut self.produced,
-        );
-    }
-
     /// The way through the whole chain, in frames.
     pub(crate) fn latency(&self) -> usize {
         self.shared.latency.load(Ordering::Acquire)

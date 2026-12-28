@@ -150,7 +150,8 @@ fn play(mut here: Here, ring: &Arc<Ring>) {
             let answer = if ring.coming(number, &mut coming) {
                 here.next(&coming, &mut played)
             } else {
-                here.skip();
+                // It is missing, and what the plug-ins still have inside is of
+                // before it.
                 Answer {
                     came: Came::Nothing,
                     settled: false,

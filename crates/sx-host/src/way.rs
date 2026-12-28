@@ -19,7 +19,8 @@ pub(crate) enum Came {
     /// Nothing in time. The plug-ins get the quantum, only later than they
     /// should.
     Late,
-    /// Nothing, and the plug-ins get nothing until they are started again.
+    /// Nothing, and the plug-ins do not get the quantum: they are not there, or
+    /// it was lost on the way.
     Nothing,
 }
 
