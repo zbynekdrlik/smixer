@@ -45,6 +45,11 @@ pub enum Command {
         strip: String,
         on: bool,
     },
+    /// Has the loudness of a submaster in the stream held, or led by hand alone.
+    Hold {
+        submaster: String,
+        on: bool,
+    },
     /// Keeps how loud the sound comes to a strip's or a submaster's inserts when
     /// they do what they were tuned for, in LUFS; nothing forgets it.
     Point {
@@ -147,6 +152,7 @@ impl Command {
             | Self::Mute { .. }
             | Self::Pan { .. }
             | Self::Choose { .. }
+            | Self::Hold { .. }
             | Self::Listen { .. }
             | Self::MeasureAgain
             | Self::SaveTuning

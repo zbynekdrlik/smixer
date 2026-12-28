@@ -35,8 +35,9 @@ export default defineConfig({
     ...(WINDOWS || WINE ? [] : [{ name: 'phone', use: { ...devices['Pixel 7'] }, grep: /@phone/ }]),
   ],
   webServer: {
-    // The last two are for fohmixer: with them it knows its tracks.
-    command: `${BUILD} && ${RUN} ${PORT} ${PORT + 1} ${PORT + 2} ${PORT + 3}`,
+    // Two are for fohmixer: with them it knows its tracks. The last one is the
+    // hall's.
+    command: `${BUILD} && ${RUN} ${PORT} ${PORT + 1} ${PORT + 2} ${PORT + 3} ${PORT + 4}`,
     // What cargo runs has it from .cargo/config.toml: no Dante device of a test
     // shows up in the network.
     env: { DSTACK_TEST_LOOPBACK: '1', SX_TESTPLUG_WINDOW: '1' },

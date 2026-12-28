@@ -7,7 +7,7 @@ use sx_proto::{Command, Desk, Fader, InsertView, Listen, Place as At, SILENCE_DB
 
 use crate::app::{Place, Step, stream_loud};
 use crate::control::{Upright, listening};
-use crate::gauge::{Arriving, Mend, Spring, is_fine, strip_input};
+use crate::gauge::{Arriving, Lead, Mend, Spring, is_fine, strip_input};
 use crate::link::Link;
 use crate::logic::input::{now, number, on_target};
 use crate::logic::map::{Block, Group, Row, line, map, times};
@@ -128,6 +128,7 @@ fn view_group(desk: &Desk, group: &Group) -> impl IntoView + use<> {
                     {submaster.name.clone()}
                     {muted.then(|| view! { <b>"MUTED"</b> })}
                 </button>
+                <Lead nth=group.nth />
                 <small>{submaster.about.clone()}</small>
             </h3>
             <div class="rows">

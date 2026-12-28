@@ -72,16 +72,17 @@ What an engineer does for the stream by hand, smixer takes over piece by piece. 
 | Helper | Knows | Today | Ticket |
 |---|---|---|---|
 | the strength at the input (AUTO) | the loudness of each source, and who speaks alone | does, within bounds; there is none where the hall leads the strength (`led_by_hall`) | #44 |
-| the loudness of the stream (the rider) | what goes on in the hall | writes down what it would do; the page says when that is much | #43 |
+| the loudness of speech in the stream (HOLD) | what goes on in the hall, and whether it comes through the group of those who speak | does, slowly and up to 12 dB, before that group's devices; one press switches it off | #43 |
+| the loudness of music in the stream | the same | says when it is far off for long | #43 |
 | how late a source is | two sources that hear the same | measures when asked, a press takes it | #36 |
 
-**What the hall's engineer does is not taken back** (owner, 28.12.2026). The hand microphones come behind the fader and the effects of the hall in every case: its engineer knows what has to be open when, and gives a voice the strength that carries the mood of the event. So a helper never works against that fader. The strength of such an input is left alone (`led_by_hall`): no AUTO, no lesson that changes its gain, no word on the page that asks for it. When the stream is far off for long, the page asks for the fader of the whole group and shows it. And it gets no equaliser of its own (#51: one would be learned from the hall's settings of that day, on top of the hall's). The general loudness of the stream is led slowly and for everything at once, and in such a way that a good part of the difference between soft and loud stays (#43).
+**What the hall's engineer does is not taken back** (owner, 28.12.2026). The hand microphones come behind the fader and the effects of the hall in every case: its engineer knows what has to be open when, and gives a voice the strength that carries the mood of the event. So a helper never works against that fader. The strength of such an input is left alone (`led_by_hall`): no AUTO, no lesson that changes its gain, no word on the page that asks for it. When the stream is far off for long, the page asks for the fader of the whole group and shows it. And it gets no equaliser of its own (#51: one would be learned from the hall's settings of that day, on top of the hall's). How loud speech is in the stream is another matter: it averages -19 LUFS whoever speaks (owner, 28.12.2026), and HOLD sees to it for the whole group at once, slowly, so that a good part of the difference between soft and loud stays (#43). It acts before the group's compressor and limiter, because they are tuned for a strength; behind them the stream would be louder but not better.
 
 **The next one is built in one form, and the others move into it when they are touched:**
 
-- **Three steps, and none is skipped.** It *says* (on the page, and in the log), it *offers* (one press takes it, it is heard with COMPARE and undone), it *does*. The step from one to the next is the owner's, with the numbers of the services before.
+- **Three steps, and none is skipped.** It *says* (on the page, and in the log), it *offers* (one press takes it, it is heard with COMPARE and undone), it *does*. The step from one to the next is the owner's, with the numbers of the services before. The loudness of speech went from the first to the third at once (28.12.2026): nobody had led it for two services, and an offer needs somebody who takes it.
 - **One log:** what it said or did, what it would have done, and what the operator did in the same minute. That is the proof for the next step.
-- **One place in the code:** `sx-server`, module `helpers`. The server has the levels, the sound of any point of the mixer, the hall's word and the way to the engine, and it can be exchanged in the middle of a service without a gap in the sound. AUTO stays in the engine: it has to hold a microphone also while no server is there.
+- **One place in the code:** `sx-server`, module `helpers`; the loudness is there, the others are not yet. The server has the levels, the sound of any point of the mixer, the hall's word and the way to the engine, and it can be exchanged in the middle of a service without a gap in the sound. AUTO stays in the engine: it has to hold a microphone also while no server is there.
 - **One place on the page:** at the thing it is about, in a sentence that says what is off and what to do, in Slovak.
 - A model that needs much of the computer gets a process of its own below normal priority, as the plug-ins have. It gives way; nothing waits for it.
 - It runs on the computer itself. No sound and no voiceprint of a person leaves it.
@@ -124,7 +125,7 @@ Proven: the plug-ins give the same sound there (the largest difference 136 dB be
 - [x] The change-over (#9), the service from one page (#41), following Live gone (#48)
 - [x] The plug-ins under Wine, the installer for Linux (#50)
 - [ ] The service of 31.12.2026 from the page MIX (#41)
-- [ ] The first helper in the new form: the loudness of the stream, with the mood of the event left in it (#43)
+- [x] The first helper in the new form: the loudness of speech in the stream, with the mood of the event left in it (#43)
 - [ ] The imitation of Live goes (#48)
 - [ ] The Linux computer beside today's, then in its place (#50)
 - [ ] The next helper, chosen from the logs

@@ -11,13 +11,13 @@ use wstack_look::page::{Fader, Level};
 
 use crate::app::{Place, Step, stream_loud};
 use crate::control::{asked, listening};
-use crate::gauge::{group_input, mending, strip_input};
+use crate::gauge::{group_input, held, mending, strip_input};
 use crate::link::Link;
 use crate::logic::input::{Aim, FINE, Input, now, number, on_target, signed, told};
 use crate::logic::map::{Block, Group, map};
 use crate::logic::mix::{
-    Bay, FADER, LAW, MARKS, Sound, Strip, Trail, bays, fader_words, far_off, height, hint, is_away,
-    is_long, is_plain, is_silent, shown, stands,
+    Bay, FADER, Held, Hold, LAW, MARKS, Sound, Strip, Trail, bays, fader_words, far_off, height,
+    hint, is_away, is_long, is_plain, is_silent, shown, stands,
 };
 use crate::logic::{Doing, words};
 use crate::map::lowers;
@@ -38,7 +38,9 @@ pub fn Mix() -> impl IntoView {
     });
     let chosen = RwSignal::new(None::<Strip>);
     let mix = Memo::new(move |_| link.server.with(|server| server.mix.clone()));
-    let far = Memo::new(move |_| link.server.with(far_off));
+    let hold = held(link);
+    let does = Memo::new(move |_| hold.with(|held| held.as_ref().map(|held| held.does)));
+    let far = Memo::new(move |_| link.server.with(|server| far_off(server, does.get())));
     // Everything is made anew only when the mixer has another shape.
     let bays = Memo::new(move |_| link.desk.with(|desk| bays(desk, &mix.get())));
     let desk = move || {
@@ -458,6 +460,7 @@ fn Stream() -> impl IntoView {
                 {aim(Aim::Speech, "SPEECH")}
                 {aim(Aim::Music, "MUSIC")}
             </div>
+            {hold_key(link)}
             <div class="trail">
                 <svg
                     viewBox="0 0 100 100"
@@ -490,6 +493,47 @@ fn Stream() -> impl IntoView {
             </button>
         </aside>
     }
+}
+
+/// HOLD: keeps speech at its loudness, and tells what it adds for that.
+fn hold_key(link: Link) -> impl IntoView {
+    let held = held(link);
+    let is_there = Memo::new(move |_| held.with(Option::is_some));
+    let does = Memo::new(move |_| held.with(|held| held.as_ref().map(|held| held.does)));
+    let is_on = Memo::new(move |_| does.get() != Some(Hold::Off));
+    let adds = Memo::new(move |_| held.with(|held| held.as_ref().map(|held| signed(held.adds))));
+    let press = move |_| {
+        if let Some(Held { id, does, .. }) = held.get_untracked() {
+            link.ask(Command::Hold {
+                submaster: id,
+                on: does == Hold::Off,
+            });
+        }
+    };
+    let key = move || {
+        view! {
+            <button
+                class="hold"
+                class:on=is_on
+                class:end=move || does.get() == Some(Hold::AtEnd)
+                aria-pressed=move || is_on.get().to_string()
+                title=move || if is_on.get() { words::HOLD } else { words::HOLD_OFF }
+                on:click=press
+            >
+                "HOLD SPEECH"
+                <small>
+                    {move || {
+                        if is_on.get() {
+                            adds.get().map(|adds| format!("{adds} dB"))
+                        } else {
+                            Some("OFF".into())
+                        }
+                    }}
+                </small>
+            </button>
+        }
+    };
+    view! { <Show when=move || is_there.get()>{key}</Show> }
 }
 
 /// The way of the strip that is chosen, step by step, below the faders.

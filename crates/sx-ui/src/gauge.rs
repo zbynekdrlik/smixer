@@ -8,6 +8,7 @@ use wstack_look::page::Level;
 
 use crate::link::Link;
 use crate::logic::input::{FINE, Input, along, arriving, lately, signed, spring, told};
+use crate::logic::mix::{Held, Hold, hold};
 use crate::logic::words;
 
 /// The trim of the source that a strip is heard from.
@@ -103,6 +104,34 @@ pub fn group_input(link: Link, nth: usize, id: String) -> Signal<Input> {
             ..was.get()
         }
     })
+}
+
+/// What HOLD does with those who speak; nothing where it does not exist.
+pub fn held(link: Link) -> Memo<Option<Held>> {
+    Memo::new(move |_| {
+        link.server.with(|server| {
+            link.desk.with(|desk| {
+                link.state
+                    .with(|state| link.values.with(|values| hold(server, desk, state, values)))
+            })
+        })
+    })
+}
+
+/// What HOLD adds before the devices of the submaster `nth`, beside its name;
+/// nothing where it adds nothing.
+#[component]
+pub fn Lead(nth: usize) -> impl IntoView {
+    let held = held(expect_context::<Link>());
+    let adds = Memo::new(move |_| {
+        let held = held.get().filter(|held| held.nth == nth)?;
+        (held.does != Hold::Off || held.adds != 0.0).then(|| signed(held.adds))
+    });
+    move || {
+        adds.get().map(|adds| {
+            view! { <small class="auto" title=words::HOLD data-testid="lead">{format!("HOLD {adds} dB")}</small> }
+        })
+    }
 }
 
 /// Whether what comes now is at its point.

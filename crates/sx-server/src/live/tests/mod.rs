@@ -80,6 +80,7 @@ fn state() -> State {
         fader_db,
         muted,
         point_lufs: None,
+        by_hand: false,
     };
     State {
         strips: [

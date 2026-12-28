@@ -8,8 +8,11 @@
 //! ```
 //!
 //! The ports are, in this order: the page's, the engine's, the one for
-//! fohmixer, and the one where fohmixer's hub takes loudness. Without the last
-//! two nothing is there for fohmixer.
+//! fohmixer, the one where fohmixer's hub takes loudness, and the one of the
+//! hall's hub. Without the third and the fourth nothing is there for fohmixer.
+//!
+//! The hall's hub says what the last one wanted who asked it for `/say/speech`,
+//! `/say/music` or `/say/none`: `curl http://127.0.0.1:<port>/say/speech`.
 //!
 //! A program that was built and is started by itself wants
 //! `DSTACK_TEST_LOOPBACK=1`, which `cargo run` sets: the devices of a rehearsal
@@ -25,9 +28,11 @@
 
 use std::error::Error;
 use std::fmt::Write as _;
-use std::io::Write as _;
+use std::io::{BufRead as _, BufReader, Write as _};
+use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use fohmixer_proto::stream_proof::HAND1_SYNC;
@@ -298,6 +303,53 @@ impl Process for Tones {
     }
 }
 
+/// The hub of a hall, as far as it is heard here: it says once a second what
+/// goes on there.
+fn hall(port: u16) -> std::io::Result<()> {
+    let hub = TcpListener::bind((Ipv4Addr::LOCALHOST, port))?;
+    let kind = Arc::new(Mutex::new("none".to_owned()));
+    std::thread::spawn(move || {
+        for stream in hub.incoming().flatten() {
+            let kind = Arc::clone(&kind);
+            // Whoever hangs up ends it.
+            std::thread::spawn(move || drop(hear_or_say(&stream, &kind)));
+        }
+    });
+    Ok(())
+}
+
+fn hear_or_say(mut stream: &TcpStream, kind: &Mutex<String>) -> std::io::Result<()> {
+    let mut asked = String::new();
+    let mut lines = BufReader::new(stream);
+    lines.read_line(&mut asked)?;
+    let mut head = String::new();
+    while lines.read_line(&mut head)? > 2 {
+        head.clear();
+    }
+    let path = asked.split(' ').nth(1).unwrap_or_default();
+    if let Some(wanted) = path.strip_prefix("/say/") {
+        wanted.clone_into(&mut kind.lock().unwrap_or_else(PoisonError::into_inner));
+        return write!(
+            stream,
+            "HTTP/1.1 204 No Content\r\nconnection: close\r\n\r\n"
+        );
+    }
+    write!(
+        stream,
+        "HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n"
+    )?;
+    loop {
+        let kind = kind.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        let said = serde_json::json!({
+            "kind": kind, "since_ms": 0, "at_ms": 0, "speech": [], "music": [],
+            "band": { "plays": null, "song": null, "beat": null }, "scene": null,
+        });
+        let word = format!("data: {said}\n\n");
+        write!(stream, "{:x}\r\n{word}\r\n", word.len())?;
+        std::thread::sleep(Duration::from_secs(1));
+    }
+}
+
 /// A program that ends with this one.
 struct Running(Child);
 
@@ -366,12 +418,22 @@ fn main() -> Result<(), Box<dyn Error>> {
     };
     let folder = tempfile::tempdir()?;
     let at = folder.path();
+    let hall = match ports.next().transpose()? {
+        Some(port) => {
+            hall(port)?;
+            std::fs::write(at.join("hall"), "a token")?;
+            format!(
+                "[hall]\nhub = \"127.0.0.1:{port}\"\ntoken_file = \"hall\"\nspeech = \"hands\"\n"
+            )
+        }
+        None => String::new(),
+    };
     let id = std::process::id();
     let (name, stage) = (format!("rehearsal-{id}"), format!("stage-{id}"));
 
     let file = at.join("site.toml");
     let site = site(&name, &stage, port, engine_port)?;
-    std::fs::write(&file, site + &fohmixer + &install(at)?)?;
+    std::fs::write(&file, site + &fohmixer + &hall + &install(at)?)?;
     let fifty = sx_testplug::Settings {
         gain: 0.9,
         delay: 4_800,

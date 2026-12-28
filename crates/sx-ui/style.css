@@ -69,6 +69,8 @@ p { color: var(--soft); }
 .sum > small { min-height: 48px; padding: 4px 0 6px; font: 600 13.5px/1.3 var(--ui); color: var(--muted); text-align: center; }
 .aims { display: flex; width: 100%; } .aims button { flex: 1; min-height: 44px; padding: 0; border: 1px solid var(--line); background: var(--panel); font: 700 15px/1.1 var(--display); }
 .aims button:first-child { border-radius: 9px 0 0 9px; } .aims button + button { border-left: 0; border-radius: 0 9px 9px 0; } .aims .on { background: #12302f; color: var(--fine); box-shadow: inset 0 -2px 0 var(--fine); } .aims small { display: block; font: 600 12px/1.2 var(--mono); color: var(--muted); }
+.hold { flex: none; width: 100%; min-height: 44px; margin-top: 6px; padding: 0; border: 1px solid var(--line); border-radius: 9px; background: var(--panel); font: 700 15px/1.1 var(--display); } .hold small { display: block; font: 600 13px/1.2 var(--mono); color: var(--muted); }
+.hold.on { background: #12302f; color: var(--fine); box-shadow: inset 0 -2px 0 var(--fine); } .hold.on small { color: var(--text); } .hold.end small { color: var(--yellow); } .hold:hover { background: var(--hi); } .hold.on:hover { background: #1a4643; }
 .trail { position: relative; flex: 1; min-height: 70px; width: 100%; margin: 10px 0; border-radius: 8px; background: var(--track); overflow: hidden; } .trail svg { position: absolute; inset: 0; width: 100%; height: 100%; }
 .trail line, .trail path { fill: none; vector-effect: non-scaling-stroke; } .trail line { stroke: #3a3a58; stroke-dasharray: 3 4; } .trail line.on { stroke: var(--fine); stroke-dasharray: none; } .trail path { stroke: var(--text); stroke-width: 2; stroke-linejoin: round; }
 .trail .zone { fill: var(--fine); opacity: .16; } .trail i { position: absolute; left: 4px; transform: translateY(-115%); font: 600 12px/1 var(--mono); color: var(--faint); }
@@ -88,6 +90,7 @@ p { color: var(--soft); }
 .grp:first-child { border-top: 0; }
 .grp h3 { min-height: 25px; padding: 5px 8px 0; font: 700 15px/1.1 var(--display); letter-spacing: .3px; color: var(--c); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .grp h3 small { margin-left: 9px; font: 600 12.5px/1 var(--ui); letter-spacing: 0; color: var(--muted); }
+.grp h3 .auto { color: var(--fine); font: 700 13px/1 var(--display); letter-spacing: .4px; }
 .grp h3 button { padding: 2px 6px 2px 0; border: 0; background: none; font: inherit; letter-spacing: inherit; color: inherit; }
 .grp h3 button:hover { text-decoration: underline; } .grp h3 b { margin-left: 7px; color: var(--mute); }
 .grp.mut { --c: var(--faint); } .grp.mut .dev { opacity: .5; }
@@ -325,7 +328,7 @@ button.late-by { min-height: 40px; } button.late-by:hover { text-decoration: und
   .stream .pair { width: auto; gap: 6px; }
   .groups { overflow: visible; animation: none; }
   .grp { flex: none; min-height: 0; max-height: none; height: calc(var(--rows) * 54px + 34px); }
-  .grp h3 small { display: none; }
+  .grp h3 small:not(.auto) { display: none; }
   .row { width: 100%; }
   .one, .engine { display: flex; flex-direction: column; }
   .engine { align-items: stretch; }

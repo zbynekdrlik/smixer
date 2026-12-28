@@ -4,7 +4,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 
 use serde_json::{Value, json};
-use sx_proto::{SourceId, StripValues};
+use sx_proto::{SoundValues, SourceId, StripValues};
 
 use crate::engine::Engine;
 use crate::http::get;
@@ -190,6 +190,76 @@ fn the_engine_is_told_who_speaks_alone() {
         std::thread::sleep(std::time::Duration::from_secs(1));
     }
     assert_eq!(count(&engine), told);
+}
+
+#[test]
+fn speech_is_held_where_it_belongs() {
+    let engine = Engine::start(0);
+    engine.change(|now| now.version = "0.26.0".into());
+    let hub = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let port = hub.local_addr().unwrap().port();
+    let hall =
+        format!("[hall]\nhub = \"127.0.0.1:{port}\"\ntoken_file = \"token\"\nspeech = \"speech\"");
+    let server = Server::start(engine.port, &hall);
+    let (mut stream, _) = come(&hub);
+    answer(&mut stream, "200 OK\r\ntransfer-encoding: chunked");
+    let speaks = |stream: &mut TcpStream| say_all(stream, "speech", &[]);
+    // Somebody speaks through the group, 2 dB too softly without it.
+    let lead = |engine: &Engine| {
+        let mut last = None;
+        engine.change(|now| {
+            last = now.leads.last().cloned();
+            let db = last.as_ref().map_or(0.0, |(_, db)| *db as f32);
+            let mut group = SoundValues::default();
+            group.loud.short_term = Some(-21.0 + db);
+            now.values.stream.sound.loud = group.loud;
+            now.values.submasters = vec![group];
+        });
+        last
+    };
+    let is_there = |db: f64| (1.4..2.6).contains(&db);
+    let (id, _) = until("it is led to where speech belongs", || {
+        speaks(&mut stream);
+        lead(&engine).filter(|(_, db)| is_there(*db))
+    });
+    assert_eq!(id, "speech");
+    // And no further.
+    for _ in 0..40 {
+        speaks(&mut stream);
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        lead(&engine);
+    }
+    let (_, db) = lead(&engine).unwrap();
+    assert!(is_there(db), "{db}");
+    let status = get(server.address, "/api/status").json();
+    assert!(
+        status["hall"]["hold_db"].as_f64().unwrap() > 1.0,
+        "{status}"
+    );
+
+    // Switched off it goes back, until nothing is left of it.
+    engine.change(|now| now.state.submasters.get_mut("speech").unwrap().by_hand = true);
+    until("it goes back", || {
+        speaks(&mut stream);
+        lead(&engine).filter(|(_, is)| *is < db - 0.5)
+    });
+
+    // An engine from before would hang up.
+    engine.change(|now| now.version = "0.25.0".into());
+    engine.cut();
+    until("it is there again", || {
+        let status = get(server.address, "/api/status").json();
+        (status["engine_version"] == "0.25.0").then_some(())
+    });
+    let mut told = 0;
+    engine.change(|now| told = now.leads.len());
+    for _ in 0..3 {
+        speaks(&mut stream);
+        std::thread::sleep(std::time::Duration::from_secs(1));
+    }
+    engine.change(|now| assert_eq!(now.leads.len(), told));
+    let status = get(server.address, "/api/status").json();
+    assert!(status["hall"]["hold_db"].is_null(), "{status}");
 }
 
 #[test]

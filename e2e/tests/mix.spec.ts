@@ -257,6 +257,61 @@ test('a stream far from its aim is told, and the aim goes with the hall @phone',
   await expect(all).toBeHidden();
 });
 
+test('speech is held by itself, and that can be switched off and taken back @phone', async ({ page, baseURL }) => {
+  test.setTimeout(180_000);
+  const hub = new URL(baseURL!);
+  hub.port = String(Number(hub.port) + 4);
+  const say = (kind: string) => page.request.get(`${hub.origin}/say/${kind}`);
+  await enter(page);
+  const key = page.getByRole('button', { name: /^HOLD SPEECH/ });
+  await expect(key).toHaveAttribute('aria-pressed', 'true');
+  await expect(key).toContainText('SPEECH0.0 dB');
+  expect(await wide(page)).toBeLessThanOrEqual(0);
+  // Only the hands are heard, and too softly. The hall is no part of the desk.
+  const others = async () => {
+    await page.getByRole('button', { name: 'MAP', exact: true }).click();
+    for (const other of ['BAND', 'BAND 2', 'CG', 'AMBIENCE 1']) await mute(page, other).last().click();
+    await page.getByRole('button', { name: 'MIX', exact: true }).click();
+  };
+  await others();
+  for (const hand of ['HAND 1', 'HAND 2', 'MODERATOR']) await pull(page, hand, 0.85, 0.6);
+  const at = strip(page, 'HAND 1').locator('.db');
+  const there = (await at.textContent())!;
+  const held = async () => (await (await page.request.get('/api/status')).json()).hall.hold_db;
+  try {
+    // While nobody speaks nothing is done.
+    await page.waitForTimeout(3_000);
+    await expect(key).toContainText('SPEECH0.0 dB');
+    await say('speech');
+    const adds = async () => Number((await key.textContent())!.match(/([+\u2212]?[\d.]+) dB/)?.[1].replace('\u2212', '-'));
+    await expect.poll(adds, { timeout: 40_000 }).toBeGreaterThan(3);
+    expect(await held()).toBeGreaterThan(2.9);
+    // The faders stay where whoever runs it has them.
+    await expect(at).toHaveText(there);
+    // It is told where the sound of the group goes too.
+    await page.getByRole('button', { name: 'MAP', exact: true }).click();
+    await expect(page.getByTestId('lead')).toHaveText(/^HOLD \+\d/);
+    await page.getByRole('button', { name: 'MIX', exact: true }).click();
+    // Switched off it goes away, and UNDO brings it back.
+    await key.click();
+    await expect(key).toContainText('OFF');
+    await expect(key).toHaveAttribute('aria-pressed', 'false');
+    await expect.poll(held, { timeout: 30_000 }).toBeLessThan(2.5);
+    await undo(page).click();
+    await expect(key).toHaveAttribute('aria-pressed', 'true');
+    await expect.poll(adds, { timeout: 40_000 }).toBeGreaterThan(3);
+  } finally {
+    await say('none');
+    // Once it is off nothing of it stays for whoever comes next.
+    if ((await key.getAttribute('aria-pressed')) === 'true') await key.click();
+    await expect.poll(held, { timeout: 45_000 }).toBe(0);
+    await key.click();
+    await expect(key).toContainText('SPEECH0.0 dB');
+    await others();
+    for (const hand of ['HAND 1', 'HAND 2', 'MODERATOR']) await tap(page, hand);
+  }
+});
+
 /// The mixer changes, as when somebody works on another page of it.
 async function elsewhere(page: Page, work: (other: Page) => Promise<void>) {
   const other = await page.context().newPage();

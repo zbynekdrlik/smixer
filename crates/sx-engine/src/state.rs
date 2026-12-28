@@ -159,12 +159,14 @@ pub fn state_for(site: &Site, saved: &State) -> State {
                     fader_db: fader_db(String::new, saved.fader_db).ok()?,
                     muted: saved.muted,
                     point_lufs: point(saved.point_lufs),
+                    by_hand: saved.by_hand,
                 })
             })
             .unwrap_or(SubmasterState {
                 fader_db: 0.0,
                 muted: true,
                 point_lufs: None,
+                by_hand: false,
             });
         (submaster.id.clone(), state)
     });
@@ -255,6 +257,7 @@ mod tests {
                 fader_db: 0.0,
                 muted: true,
                 point_lufs: None,
+                by_hand: false,
             }
         );
         assert_eq!(state.listen, Listen::Stream);
@@ -290,6 +293,7 @@ mod tests {
                 fader_db: 1.0,
                 muted: false,
                 point_lufs: Some(-40.0),
+                by_hand: true,
             },
         );
         saved.listen = Listen::Strip("voice".into());
@@ -480,6 +484,7 @@ mod tests {
             fader_db: f64::NAN,
             muted: false,
             point_lufs: Some(-20.0),
+            by_hand: true,
         };
         assert_eq!(
             state_for(&site(), &saved),
