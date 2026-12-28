@@ -23,7 +23,7 @@ use tokio::sync::watch;
 use tokio::time::{MissedTickBehavior, interval, timeout};
 
 use crate::engine::Engine;
-use crate::ride;
+use crate::helpers::ride;
 
 /// Without a word for so long nobody knows what goes on.
 const SILENT: Duration = Duration::from_secs(5);

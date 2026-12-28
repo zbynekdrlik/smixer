@@ -296,9 +296,10 @@ test('speech is held by itself, and that can be switched off and taken back @pho
     await key.click();
     await expect(key).toContainText('OFF');
     await expect(key).toHaveAttribute('aria-pressed', 'false');
+    await expect.poll(adds, { timeout: 30_000 }).toBeLessThan(2.5);
     await undo(page).click();
     await expect(key).toHaveAttribute('aria-pressed', 'true');
-    await expect.poll(adds).toBeGreaterThan(1);
+    await expect.poll(adds, { timeout: 40_000 }).toBeGreaterThan(3);
   } finally {
     await say('none');
     // Once it is off nothing of it stays for whoever comes next.

@@ -204,23 +204,33 @@ fn speech_is_held_where_it_belongs() {
     let (mut stream, _) = come(&hub);
     answer(&mut stream, "200 OK\r\ntransfer-encoding: chunked");
     let speaks = |stream: &mut TcpStream| say_all(stream, "speech", &[]);
-    // Somebody speaks through the group, 6 dB too softly.
-    engine.change(|now| {
-        now.values.stream.sound.loud.short_term = Some(-26.0);
-        let mut group = SoundValues::default();
-        group.loud.short_term = Some(-26.0);
-        now.values.submasters = vec![group];
-    });
+    // Somebody speaks through the group, 2 dB too softly without it.
     let lead = |engine: &Engine| {
         let mut last = None;
-        engine.change(|now| last = now.leads.last().cloned());
+        engine.change(|now| {
+            last = now.leads.last().cloned();
+            let db = last.as_ref().map_or(0.0, |(_, db)| *db as f32);
+            let mut group = SoundValues::default();
+            group.loud.short_term = Some(-21.0 + db);
+            now.values.stream.sound.loud = group.loud;
+            now.values.submasters = vec![group];
+        });
         last
     };
-    let (id, db) = until("it is led", || {
+    let is_there = |db: f64| (1.4..2.6).contains(&db);
+    let (id, _) = until("it is led to where speech belongs", || {
         speaks(&mut stream);
-        lead(&engine).filter(|(_, db)| *db > 1.5)
+        lead(&engine).filter(|(_, db)| is_there(*db))
     });
-    assert!(id == "speech" && db < 12.0, "{id} {db}");
+    assert_eq!(id, "speech");
+    // And no further.
+    for _ in 0..40 {
+        speaks(&mut stream);
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        lead(&engine);
+    }
+    let (_, db) = lead(&engine).unwrap();
+    assert!(is_there(db), "{db}");
     let status = get(server.address, "/api/status").json();
     assert!(
         status["hall"]["hold_db"].as_f64().unwrap() > 1.0,

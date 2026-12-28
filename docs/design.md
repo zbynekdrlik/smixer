@@ -82,7 +82,7 @@ What an engineer does for the stream by hand, smixer takes over piece by piece. 
 
 - **Three steps, and none is skipped.** It *says* (on the page, and in the log), it *offers* (one press takes it, it is heard with COMPARE and undone), it *does*. The step from one to the next is the owner's, with the numbers of the services before. The loudness of speech went from the first to the third at once (28.12.2026): nobody had led it for two services, and an offer needs somebody who takes it.
 - **One log:** what it said or did, what it would have done, and what the operator did in the same minute. That is the proof for the next step.
-- **One place in the code:** `sx-server`, module `helpers`. The server has the levels, the sound of any point of the mixer, the hall's word and the way to the engine, and it can be exchanged in the middle of a service without a gap in the sound. AUTO stays in the engine: it has to hold a microphone also while no server is there.
+- **One place in the code:** `sx-server`, module `helpers`; the loudness is there, the others are not yet. The server has the levels, the sound of any point of the mixer, the hall's word and the way to the engine, and it can be exchanged in the middle of a service without a gap in the sound. AUTO stays in the engine: it has to hold a microphone also while no server is there.
 - **One place on the page:** at the thing it is about, in a sentence that says what is off and what to do, in Slovak.
 - A model that needs much of the computer gets a process of its own below normal priority, as the plug-ins have. It gives way; nothing waits for it.
 - It runs on the computer itself. No sound and no voiceprint of a person leaves it.

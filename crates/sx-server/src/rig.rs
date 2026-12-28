@@ -16,7 +16,7 @@ use tokio::sync::watch;
 
 use crate::engine::{Engine, Told};
 use crate::hall::Hall;
-use crate::ride::Would;
+use crate::helpers::ride::Would;
 
 /// The shape of the config. Raised when a field changes its meaning.
 const SHAPE: u64 = 1;

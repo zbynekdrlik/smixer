@@ -154,9 +154,9 @@ pub fn far_off(kind: HallKind, off_db: i32, hold: Option<Hold>) -> String {
         (HallKind::Speech, Some(Hold::Off)) => {
             ("Reč", "celej skupine mikrofónov, alebo zapni HOLD SPEECH")
         }
-        // HOLD would do it if it came through the group.
+        // HOLD leads what comes through the group, up to the group's fader.
         (HallKind::Speech, Some(Hold::On)) => {
-            ("Reč", "tam, kadiaľ ide: cez hand mikrofóny neprichádza")
+            ("Reč", "faderom skupiny, alebo tam, kadiaľ reč naozaj ide")
         }
         (HallKind::Music, _) => ("Hudba", "kapele"),
     };
@@ -169,13 +169,14 @@ pub fn far_off(kind: HallKind, off_db: i32, hold: Option<Hold>) -> String {
 }
 
 /// The key that keeps speech at its loudness.
-pub const HOLD: &str = "Drží reč v streame pri \u{2212}19 LUFS, nech hovorí ktokoľvek: pomaly \
-    pridáva alebo uberá všetkým hand mikrofónom spolu, ešte pred ich efektmi. Číslo je to, čo \
-    práve pridáva. Kým hrá hudba alebo nikto nehovorí, nemení nič. Stlačenie to vypne a \
-    pridané sa pomaly stratí.";
+pub const HOLD: &str = "Drží reč v streame v priemere pri \u{2212}19 LUFS, nech hovorí ktokoľvek: \
+    pomaly pridáva alebo uberá všetkým hand mikrofónom spolu, ešte pred ich efektmi. Číslo je \
+    to, čo práve pridáva. Pohyb faderom jedného mikrofónu časom dorovná, fader celej skupiny \
+    nechá na tebe. Pri hudbe a v pauze stojí, desať minút po poslednom slove sa vráti na nulu. \
+    Stlačenie to vypne a pridané sa pomaly stratí.";
 /// The same while it is off.
 pub const HOLD_OFF: &str = "Reč teraz nedrží nikto, len ruka na fadri. Stlačenie zapne HOLD: \
-    reč sa pomaly vráti k \u{2212}19 LUFS. Hodinu po poslednom slove sa zapne sám.";
+    reč sa pomaly vráti k \u{2212}19 LUFS. Keď sa v sále hodinu nič nedeje, zapne sa sám.";
 
 /// What the strength at a strip of the desk says.
 pub const STRENGTH: &str =

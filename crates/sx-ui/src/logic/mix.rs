@@ -478,7 +478,10 @@ mod tests {
                 "9 dB celej skupine mikrofónov, nie jednému z nich.",
             ),
             (Hold::Off, "alebo zapni HOLD SPEECH."),
-            (Hold::On, "cez hand mikrofóny neprichádza."),
+            (
+                Hold::On,
+                "faderom skupiny, alebo tam, kadiaľ reč naozaj ide.",
+            ),
         ] {
             let said = while_held(speech, Some(9), Some(hold)).unwrap();
             assert!(said.ends_with(helps), "{said}");

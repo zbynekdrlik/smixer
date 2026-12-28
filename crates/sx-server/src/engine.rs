@@ -84,14 +84,14 @@ impl News {
 /// Where the answer to a change goes: done, or why not.
 pub type Answer = oneshot::Sender<Result<(), String>>;
 
-struct Asked {
-    by: String,
-    command: Command,
-    answer: Answer,
+pub struct Asked {
+    pub by: String,
+    pub command: Command,
+    pub answer: Answer,
 }
 
 /// What goes to the engine.
-enum Word {
+pub enum Word {
     Do(Asked),
     /// See [`ToEngine::Alone`].
     Alone(Vec<SourceId>),
@@ -105,9 +105,10 @@ enum Word {
 /// What the engine tells of the submaster of those who speak.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Group {
-    /// How loud it was in the stream in the last three seconds, in LUFS;
-    /// nothing while it is silent, or muted.
+    /// How loud it was in the last three seconds before its fader, in LUFS;
+    /// nothing while it is silent, and while nothing of it is in the stream.
     pub loud: Option<f64>,
+    pub fader_db: f64,
     /// How much louder HOLD makes what comes to its devices, in dB.
     pub lead_db: f64,
     /// Whether HOLD is off.
@@ -171,6 +172,34 @@ impl Engine {
         }
     }
 
+    /// Ends what a server before this one, with another site file, had given to
+    /// other submasters than `ours`.
+    pub fn end_leads(&self, ours: Option<&str>) {
+        let left: Vec<String> = {
+            let told = lock(&self.told);
+            let (Some(desk), Some((_, values))) = (&told.desk, &told.values) else {
+                return;
+            };
+            let all = desk.submasters.iter().map(|it| &it.id);
+            all.zip(&values.leads_db)
+                .filter(|(id, db)| **db != 0.0 && Some(id.as_str()) != ours)
+                .map(|(id, _)| id.clone())
+                .collect()
+        };
+        for id in left {
+            self.tell_lead(&id, 0.0);
+        }
+    }
+
+    /// Takes the place of an engine that has told this.
+    #[cfg(test)]
+    pub fn stand_in(&self, told: Told) -> mpsc::Receiver<Word> {
+        let (asks, asked) = mpsc::channel(16);
+        *lock(&self.asks) = Some(asks);
+        *lock(&self.told) = told;
+        asked
+    }
+
     fn say(&self, word: Word) {
         if let Some(asks) = lock(&self.asks).as_ref() {
             let _ = asks.try_send(word);
@@ -191,9 +220,8 @@ impl Engine {
         let is_open = !state.muted && state.fader_db > FADER_MIN_DB;
         let loud = values.submasters.get(place)?.loud.short_term;
         Some(Group {
-            loud: loud
-                .filter(|_| is_open)
-                .map(|loud| f64::from(loud) + state.fader_db),
+            loud: loud.filter(|_| is_open).map(f64::from),
+            fader_db: state.fader_db,
             lead_db: values
                 .leads_db
                 .get(place)

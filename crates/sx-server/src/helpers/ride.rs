@@ -1,23 +1,21 @@
-//! Does what an engineer at the stream's fader would do who knows what goes on
+//! Knows what an engineer at the stream's fader would do who knows what goes on
 //! in the hall ([`hall`](crate::hall)): somebody speaks, the band plays.
 //!
-//! HOLD: the sound of those who speak, one submaster, is brought to where speech
-//! belongs, before the devices that are tuned for that strength. A microphone's
-//! fader stays the operator's, and what the hall's engineer does within a phrase
-//! or two is heard in the stream as it is there. Everything else is only told:
-//! when the stream is far off for long, every page says so.
+//! Speech that comes through one group is led by [`Hold`]. Everything else is
+//! only told: when the stream is far off for long, every page says so.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use astack_core::SettingError;
 use astack_rider::{Kind, Range, Rider, RiderSettings};
-use sx_proto::{Command, HallKind, HallView, LEAD_DB, SILENCE_DB};
+use sx_proto::{Command, HallKind, HallView, SILENCE_DB};
 use tokio::sync::watch;
 use tokio::time::{MissedTickBehavior, interval};
 
 use crate::engine::{Engine, Group};
 use crate::hall::Hall;
+use crate::helpers::hold::{Hold, Voice};
 
 /// So often, in seconds, it is written down while it goes on.
 const EVERY: u32 = 10;
@@ -34,14 +32,14 @@ const PAUSE: u32 = 30;
 /// under the whole stream. Else it is somebody at a microphone of the band, and
 /// the group has only what its open microphones hear of that.
 const SHARE_LU: f64 = 6.0;
-/// HOLD goes so many dB a second to where it should be while somebody speaks,
-/// and while nobody does, or it was switched off.
-const FAST_DB: f64 = 1.0;
-const SLOW_DB: f64 = 0.3;
-/// So many seconds after the last word it goes back to nothing: the next one who
-/// speaks is another one.
-const REST: u32 = 600;
-/// So many seconds after the last word another event begins, and HOLD is on.
+/// It is alone in the stream, or nearly, when it is no more than so many LU
+/// under it.
+const ALONE_LU: f64 = 1.0;
+/// An engine that says nothing for so many seconds was not only started anew:
+/// what it was told is forgotten.
+const GONE: u32 = 60;
+/// After so many seconds in which nothing goes on another event begins, and HOLD
+/// is on.
 const OVER: u32 = 3_600;
 
 /// Where speech and music belong in the stream, unless the site says otherwise:
@@ -76,84 +74,21 @@ struct Heard {
     group: Option<Group>,
 }
 
-/// What it would do now, and what of it is done.
+/// What it knows now, and what is done.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Would {
     pub kind: Option<Kind>,
-    /// How loud the stream is, in LUFS.
+    /// How loud the stream is, in LUFS, and what it lacks, in dB.
     pub loud: f64,
-    /// The gain it would give what is heard, in dB.
     pub gain_db: f64,
+    /// What comes through the group.
+    pub voice: Option<Voice>,
     /// What HOLD gives the group; nothing where there is none.
     pub lead_db: Option<f64>,
     /// What a page is told of it.
     pub view: HallView,
     /// An event is over since HOLD was switched off.
     is_over: bool,
-}
-
-/// Follows those who speak through the group.
-struct Hold {
-    settings: RiderSettings,
-    rider: Rider,
-    /// What the engine gave already when the rider began.
-    base_db: f64,
-    /// What it was told to give in the last seconds, as many as are in the
-    /// loudness of the stream; the newest is the last.
-    leads_db: [f64; 4],
-    /// For so many seconds nobody spoke through the group, as far as is known.
-    nobody: u32,
-    /// Whether it was on.
-    was_held: bool,
-}
-
-impl Hold {
-    fn new(settings: &RiderSettings, lead_db: f64) -> Result<Self, SettingError> {
-        Ok(Self {
-            settings: *settings,
-            rider: Rider::new(settings)?,
-            base_db: lead_db,
-            leads_db: [lead_db; 4],
-            nobody: 0,
-            was_held: true,
-        })
-    }
-
-    /// Forgets whom it followed, and goes on from `lead_db`.
-    fn begin(&mut self, lead_db: f64) {
-        // The settings were good enough for the first one.
-        if let Ok(rider) = Rider::new(&self.settings) {
-            self.rider = rider;
-            self.base_db = lead_db;
-        }
-    }
-
-    /// Once a second. Gives what the group should get, and what it gets.
-    fn second(&mut self, speaks: bool, heard: &Heard, is_held: bool) -> (f64, f64) {
-        let [_, second, third, last] = self.leads_db;
-        if is_held && !self.was_held {
-            self.begin(last);
-        }
-        self.was_held = is_held;
-        let lately = self.leads_db.iter().sum::<f64>() / self.leads_db.len() as f64;
-        let kind = speaks.then_some(Kind::Speech);
-        // The rider wants to know how loud it is without what it adds itself.
-        self.rider.second(kind, heard.loud - lately + self.base_db);
-        if speaks {
-            self.nobody = 0;
-        } else if heard.is_known {
-            self.nobody = self.nobody.saturating_add(1);
-            if self.nobody == REST {
-                self.begin(0.0);
-            }
-        }
-        let wanted = self.base_db + self.rider.gain_db();
-        let to = if is_held { wanted } else { 0.0 };
-        let pace = if speaks && is_held { FAST_DB } else { SLOW_DB };
-        let lead = to.clamp(last - pace, last + pace).clamp(-LEAD_DB, LEAD_DB);
-        self.leads_db = [second, third, last, lead];
-        (wanted, lead)
-    }
 }
 
 /// Goes along with the stream.
@@ -163,8 +98,13 @@ pub struct Ride {
     speech: Option<String>,
     /// From when on the engine says what it gives the group.
     hold: Option<Hold>,
-    /// For all that does not come through the group. It is only told.
-    rest: Rider,
+    /// For so many seconds no engine said it.
+    gone: u32,
+    /// For so many seconds nothing went on since HOLD was switched off.
+    idle: u32,
+    was_off: bool,
+    /// For the whole stream as it is heard. It is only told.
+    rider: Rider,
     kind: Option<Kind>,
     /// Since the last line, in seconds.
     since: u32,
@@ -186,7 +126,10 @@ impl Ride {
             settings: *settings,
             speech,
             hold: None,
-            rest: Rider::new(settings)?,
+            gone: 0,
+            idle: 0,
+            was_off: true,
+            rider: Rider::new(settings)?,
             kind: None,
             since: 0,
             led: None,
@@ -225,38 +168,66 @@ impl Ride {
         }
     }
 
+    /// Whether an event is over since HOLD was switched off.
+    fn is_over(&mut self, heard: &Heard) -> bool {
+        let is_off = heard.group.map(|group| group.by_hand);
+        let is_new = is_off == Some(true) && !self.was_off;
+        self.was_off = is_off.unwrap_or(self.was_off);
+        if heard.kind.is_some() || is_new {
+            self.idle = 0;
+        } else if heard.is_known {
+            self.idle = self.idle.saturating_add(1);
+        }
+        is_off == Some(true) && self.idle >= OVER
+    }
+
+    /// What HOLD gives the group. Without word from the engine it stays where it
+    /// is, there and here.
+    fn hold(&mut self, voice: Voice, group: Option<Group>) -> Option<f64> {
+        let Some(group) = group else {
+            self.gone = self.gone.saturating_add(1);
+            if self.gone >= GONE {
+                self.hold = None;
+            }
+            return None;
+        };
+        self.gone = 0;
+        if self.hold.is_none() {
+            // The engine may be led already: this server is a new one then.
+            self.hold = Hold::new(&self.settings, group.lead_db).ok();
+        }
+        let hold = self.hold.as_mut()?;
+        Some(hold.second(voice, !group.by_hand))
+    }
+
     /// Once a second. What it does, and whether that is to be written down.
     fn second(&mut self, heard: Heard) -> (Would, bool) {
         let Heard {
             kind, loud, group, ..
         } = heard;
-        if self.hold.is_none()
-            && let Some(group) = group
-        {
-            // The engine may be led already: this server is a new one then.
-            self.hold = Hold::new(&self.settings, group.lead_db).ok();
+        let voice = group.map(|group| voice(&heard, &group));
+        // What HOLD adds is not lacking any more, and the rider is told of a
+        // sound before all gains.
+        let led = self.hold.as_ref().map_or(0.0, Hold::lately);
+        let led = match voice {
+            Some(Voice::Speaks(_)) => led,
+            _ => 0.0,
+        };
+        let mut gain_db = self.rider.second(kind, loud - led) - led;
+        if is_over_a_band(&heard) {
+            // Together they are as loud as music may be.
+            let most = self.settings.music.to_lufs - loud;
+            gain_db = gain_db.max(most.min(0.0));
         }
-        let through = |group: Group| group.loud.is_some_and(|it| it >= loud - SHARE_LU);
-        let speaks = kind == Some(Kind::Speech) && group.is_some_and(through);
-        let gain_db = self.rest.second(kind.filter(|_| !speaks), loud);
-        let mut would = Would {
+        let would = Would {
             kind,
             loud,
             gain_db,
-            ..Would::default()
+            voice,
+            lead_db: self.hold(voice.unwrap_or(Voice::Unknown), group),
+            view: self.view(kind, gain_db),
+            is_over: self.is_over(&heard),
         };
-        let mut missing_db = gain_db;
-        // Without word from the engine it stays where it is, there and here.
-        if let (Some(hold), Some(group)) = (&mut self.hold, group) {
-            let (wanted, lead) = hold.second(speaks, &heard, !group.by_hand);
-            would.lead_db = Some(lead);
-            if speaks {
-                would.gain_db = wanted;
-                missing_db = wanted - lead;
-            }
-            would.is_over = group.by_hand && hold.nobody >= OVER;
-        }
-        would.view = self.view(kind, missing_db);
         let is_other = kind != self.kind;
         self.kind = kind;
         self.since += 1;
@@ -266,6 +237,26 @@ impl Ride {
         }
         (would, is_told)
     }
+}
+
+fn voice(heard: &Heard, group: &Group) -> Voice {
+    if !heard.is_known {
+        return Voice::Unknown;
+    }
+    group
+        .loud
+        .filter(|_| heard.kind == Some(Kind::Speech))
+        .filter(|loud| loud + group.fader_db >= heard.loud - SHARE_LU)
+        .map_or(Voice::Nobody, Voice::Speaks)
+}
+
+/// Whether somebody speaks while more than the group is heard.
+fn is_over_a_band(heard: &Heard) -> bool {
+    let is_part = |group: Group| {
+        let loud = group.loud.map(|loud| loud + group.fader_db);
+        loud.is_none_or(|loud| loud < heard.loud - ALONE_LU)
+    };
+    heard.kind == Some(Kind::Speech) && heard.group.is_some_and(is_part)
 }
 
 /// Goes along for ever.
@@ -294,6 +285,7 @@ pub async fn along(
             loud: loud.into(),
             group,
         });
+        engine.end_leads(speech.as_deref());
         if let (Some(id), Some(db)) = (&speech, now.lead_db) {
             engine.tell_lead(id, db);
             if now.is_over {
@@ -301,10 +293,8 @@ pub async fn along(
                     submaster: id.clone(),
                     on: true,
                 };
-                if let Err(error) = engine
-                    .ask("HOLD, an hour after the last word", command)
-                    .await
-                {
+                let by = "HOLD, an hour after the last event";
+                if let Err(error) = engine.ask(by, command).await {
                     tracing::warn!(error, "HOLD stays off");
                 }
             }
@@ -313,11 +303,20 @@ pub async fn along(
             let Would {
                 loud,
                 gain_db,
+                voice,
                 lead_db,
                 ..
             } = now;
-            let by_hand = group.is_some_and(|group| group.by_hand);
-            tracing::info!(?kind, loud, gain_db, lead_db, by_hand, "what a rider wants");
+            let is_held = group.map(|group| !group.by_hand);
+            tracing::info!(
+                ?kind,
+                loud,
+                gain_db,
+                ?voice,
+                lead_db,
+                is_held,
+                "what a rider wants"
+            );
         }
         if now.view.off_db.is_some() != off.is_some() {
             off = now.view.off_db;
@@ -333,7 +332,13 @@ pub async fn along(
 
 #[cfg(test)]
 mod tests {
+    use sx_proto::{
+        Desk, EngineView, LEAD_DB, SoundValues, State, SubmasterState, SubmasterView, Values,
+    };
+    use tokio::time::timeout;
+
     use super::*;
+    use crate::engine::Word;
 
     /// Without a group, as the rider judges what is not led.
     fn ride() -> Ride {
@@ -345,6 +350,8 @@ mod tests {
         ride: Ride,
         /// What the engine gave in the last seconds.
         gave: Vec<f64>,
+        /// Of the group.
+        fader_db: f64,
         by_hand: bool,
         is_known: bool,
         /// How loud everything beside the group is.
@@ -359,6 +366,7 @@ mod tests {
             Self {
                 ride: Ride::new(&usual(), Some("hands".into())).unwrap(),
                 gave: vec![lead_db; 4],
+                fader_db: 0.0,
                 by_hand: false,
                 is_known: true,
                 others: -60.0,
@@ -375,13 +383,15 @@ mod tests {
                 let power = |db: f64| 10_f64.powf(db / 10.0);
                 let group = Group {
                     loud: Some(loud),
+                    fader_db: self.fader_db,
                     lead_db: lead(1),
                     by_hand: self.by_hand,
                 };
+                let all_of_it = power(loud + self.fader_db) + power(self.others);
                 let (would, _) = self.ride.second(Heard {
-                    kind,
+                    kind: kind.filter(|_| self.is_known),
                     is_known: self.is_known,
-                    loud: 10.0 * (power(loud) + power(self.others)).log10(),
+                    loud: 10.0 * all_of_it.log10(),
                     group: self.is_there.then_some(group),
                 });
                 self.gave.push(would.lead_db.unwrap_or(lead(1)));
@@ -402,30 +412,26 @@ mod tests {
         assert!((is - wanted).abs() < 0.05, "{is} is not {wanted}");
     }
 
+    fn is_said(all: &[Would]) -> bool {
+        all.iter().any(|it| it.view.off_db.is_some())
+    }
+
     #[test]
-    fn whoever_speaks_is_brought_to_where_speech_belongs() {
+    fn what_is_led_is_not_asked_for() {
         let mut stream = Stream::new(0.0);
-        // Every second it goes no further than is not noticed.
-        let far = stream.run(120, SPEECH, -29.7);
-        near(stream.lead(), 9.7);
-        near(far[119].loud, -20.0);
-        assert_eq!(far[119].view.off_db, None);
-        let steps = stream.gave.windows(2).map(|two| two[1] - two[0]);
-        assert!(steps.clone().all(|step| (-0.001..1.001).contains(&step)));
-        // It is there within half a minute.
-        assert!(far[30].loud > -21.0, "{:?}", far[30]);
-        // A song and a pause leave it alone.
-        stream.run(240, MUSIC, -29.7);
-        stream.run(100, None, -60.0);
-        near(stream.lead(), 9.7);
-        // The next one is loud enough by himself.
-        let loud = stream.run(120, SPEECH, -19.0);
-        near(stream.lead(), 1.0);
-        assert!(loud[20].loud < -16.5, "{:?}", loud[20]);
-        // Or too loud.
-        stream.run(10, None, -60.0);
-        stream.run(120, SPEECH, -13.0);
-        near(stream.lead(), -5.0);
+        // Two of 27.12.2026, and one who is too loud.
+        for (raw, there) in [(-29.7, -19.5), (-24.4, -18.5), (-13.0, -18.5)] {
+            let all = stream.run(300, SPEECH, raw);
+            near(all[299].loud, there);
+            assert!(!is_said(&all), "{raw}");
+            // A song leaves the group alone.
+            let last = stream.lead();
+            stream.others = -14.0;
+            stream.run(240, MUSIC, -50.0);
+            stream.others = -60.0;
+            stream.run(100, None, -60.0);
+            assert_eq!(stream.lead(), last);
+        }
     }
 
     #[test]
@@ -433,56 +439,46 @@ mod tests {
         let mut stream = Stream::new(0.0);
         let all = stream.run(200, SPEECH, -37.0);
         assert_eq!(stream.lead(), LEAD_DB);
-        near(all[199].gain_db, 17.0);
         assert_eq!(all[199].view.off_db, Some(5));
-        assert!(all[60].view.off_db.is_none());
+        assert!(!is_said(&all[..60]));
+        // And while it is off.
+        for (raw, off_db) in [(-26.0, 6), (-13.0, -5)] {
+            let mut stream = Stream::new(0.0);
+            stream.by_hand = true;
+            let all = stream.run(200, SPEECH, raw);
+            assert_eq!((stream.lead(), all[199].view.off_db), (0.0, Some(off_db)));
+        }
     }
 
     #[test]
-    fn switched_off_it_goes_away_and_comes_back_without_a_jump() {
+    fn a_band_under_somebody_who_speaks_does_not_count() {
+        for (raw, band) in [(-19.0, -18.0), (-19.0, -15.0), (-19.0, -13.5)] {
+            let mut stream = Stream::new(0.0);
+            stream.others = band;
+            let all = stream.run(200, SPEECH, raw);
+            near(stream.lead(), 0.0);
+            assert!(!is_said(&all), "{raw} over {band}");
+        }
+        // Somebody softer comes to where speech belongs, no further.
         let mut stream = Stream::new(0.0);
-        stream.run(120, SPEECH, -26.0);
-        near(stream.lead(), 6.0);
-        stream.by_hand = true;
-        stream.run(10, SPEECH, -26.0);
-        near(stream.lead(), 3.0);
-        let off = stream.run(100, SPEECH, -26.0);
-        assert_eq!(stream.lead(), 0.0);
-        // What it would do is known all the same, and said.
-        near(off[99].gain_db, 6.0);
-        assert_eq!(off[99].view.off_db, Some(6));
-        stream.by_hand = false;
-        let on = stream.run(30, SPEECH, -26.0);
-        assert!((5.7..6.1).contains(&stream.lead()), "{}", stream.lead());
-        // It begins where it is, with whoever speaks now.
-        assert_eq!(on[0].lead_db, Some(0.0));
-        assert!(on[12].lead_db.unwrap() > 5.0, "{:?}", on[12]);
-        assert!(on[29].view.off_db.is_none());
-        stream.by_hand = true;
-        stream.run(10, SPEECH, -26.0);
-        stream.by_hand = false;
-        let last = stream.lead();
-        let on = stream.run(20, SPEECH, -26.0);
-        assert!(last > 2.0 && on.iter().all(|it| it.lead_db.unwrap() >= last));
-        // And so it stays while nobody speaks.
-        stream.by_hand = true;
-        stream.run(100, None, -60.0);
-        stream.by_hand = false;
-        stream.run(100, None, -60.0);
-        assert_eq!(stream.lead(), 0.0);
+        stream.others = -20.0;
+        stream.run(200, SPEECH, -24.0);
+        near(stream.lead(), 4.5);
+        // What is louder than music may be is said all the same.
+        stream.others = -7.0;
+        assert_eq!(stream.run(200, SPEECH, -19.0)[199].view.off_db, Some(-6));
     }
 
     #[test]
-    fn a_new_server_goes_on_where_the_last_one_was() {
-        let mut stream = Stream::new(8.0);
-        let all = stream.run(120, SPEECH, -28.0);
-        assert!(
-            all.iter()
-                .all(|it| (it.lead_db.unwrap() - 8.0).abs() < 0.05)
-        );
-        // The group's own end holds also from there.
-        stream.run(300, SPEECH, -40.0);
-        assert_eq!(stream.lead(), LEAD_DB);
+    fn the_fader_of_the_group_is_the_operators() {
+        let mut stream = Stream::new(0.0);
+        stream.run(100, SPEECH, -24.0);
+        near(stream.lead(), 4.5);
+        stream.fader_db = -6.5;
+        let all = stream.run(300, SPEECH, -24.0);
+        near(stream.lead(), 4.5);
+        near(all[299].loud, -26.0);
+        assert_eq!(all[299].view.off_db, Some(6));
     }
 
     #[test]
@@ -492,88 +488,158 @@ mod tests {
         stream.others = -26.0;
         let all = stream.run(100, SPEECH, -35.0);
         assert_eq!(stream.lead(), 2.0);
-        assert!(all[99].gain_db > 4.0 && all[99].view.off_db.is_some());
-        // Soft keys under somebody who speaks change nothing of that.
-        stream.others = -32.0;
-        stream.run(100, SPEECH, -28.0);
-        assert!(stream.lead() > 6.0);
-        let (kind, last) = (MUSIC, stream.lead());
-        stream.run(100, kind, -28.0);
-        assert_eq!(stream.lead(), last);
+        assert!(all[99].view.off_db.is_some());
+        assert_eq!(all[99].voice, Some(Voice::Nobody));
     }
 
     #[test]
-    fn the_edge_of_what_comes_through_the_group() {
-        for (share, moves) in [(-SHARE_LU, true), (-SHARE_LU - 0.1, false)] {
-            let mut ride = Ride::new(&usual(), Some("hands".into())).unwrap();
-            let heard = Heard {
-                kind: SPEECH,
-                is_known: true,
-                loud: -26.0,
-                group: Some(Group {
-                    loud: Some(-26.0 + share),
-                    ..Group::default()
-                }),
-            };
-            let last = (0..10).map(|_| ride.second(heard).0.lead_db).last();
-            assert_eq!(last.unwrap().unwrap() > 1.0, moves, "{share}");
+    fn who_speaks_through_the_group() {
+        let heard = Heard {
+            kind: SPEECH,
+            is_known: true,
+            loud: -26.0,
+            group: None,
+        };
+        let group = |loud, fader_db| Group {
+            loud: Some(loud),
+            fader_db,
+            ..Group::default()
+        };
+        let edge = -26.0 - SHARE_LU;
+        for (heard, group, is) in [
+            (heard, group(edge, 0.0), Voice::Speaks(edge)),
+            (heard, group(edge - 0.1, 0.0), Voice::Nobody),
+            (heard, group(edge - 5.0, 5.0), Voice::Speaks(edge - 5.0)),
+            (heard, group(edge + 4.9, -5.0), Voice::Nobody),
+            (heard, Group::default(), Voice::Nobody),
+            (
+                Heard {
+                    kind: MUSIC,
+                    ..heard
+                },
+                group(-26.0, 0.0),
+                Voice::Nobody,
+            ),
+            (
+                Heard {
+                    kind: None,
+                    is_known: false,
+                    ..heard
+                },
+                group(-26.0, 0.0),
+                Voice::Unknown,
+            ),
+        ] {
+            assert_eq!(voice(&heard, &group), is, "{heard:?} {group:?}");
         }
     }
 
     #[test]
-    fn long_after_the_last_word_the_next_one_begins_anew() {
-        let mut stream = Stream::new(0.0);
-        stream.run(120, SPEECH, -28.0);
-        stream.run(REST as usize - 1, None, -60.0);
-        near(stream.lead(), 8.0);
-        // While nobody knows whether somebody speaks it stays.
-        stream.is_known = false;
-        stream.run(100, None, -60.0);
-        near(stream.lead(), 8.0);
-        stream.is_known = true;
-        stream.run(11, None, -60.0);
-        near(stream.lead(), 8.0 - 3.3);
-        stream.run(20, None, -60.0);
-        assert_eq!(stream.lead(), 0.0);
-        let next = stream.run(60, SPEECH, -19.0);
-        assert!(next.iter().all(|it| it.lead_db == Some(0.0)));
-    }
-
-    #[test]
     fn it_is_on_again_for_the_next_event() {
-        let mut stream = Stream::new(0.0);
-        stream.by_hand = true;
         let over = |all: &[Would]| all.iter().filter(|it| it.is_over).count();
-        assert_eq!(over(&stream.run(100, SPEECH, -28.0)), 0);
-        assert_eq!(over(&stream.run(OVER as usize - 1, MUSIC, -14.0)), 0);
+        let hour = OVER as usize;
+        let mut stream = Stream::new(0.0);
+        // Where it is on there is nothing to be switched.
+        assert_eq!(over(&stream.run(hour + 100, None, -60.0)), 0);
+        // Whoever switches it off then has the whole hour, and a song or a word
+        // goes on with the event.
+        stream.by_hand = true;
+        assert_eq!(over(&stream.run(hour - 1, None, -60.0)), 0);
+        for kind in [MUSIC, SPEECH] {
+            assert_eq!(over(&stream.run(hour, kind, -20.0)), 0);
+            assert_eq!(over(&stream.run(hour - 1, None, -60.0)), 0);
+        }
+        // Of what is not known it does not know that it is over.
         stream.is_known = false;
         assert_eq!(over(&stream.run(100, None, -60.0)), 0);
         stream.is_known = true;
         assert_eq!(over(&stream.run(1, None, -60.0)), 1);
-        // A word later it is another event.
-        assert_eq!(over(&stream.run(1, SPEECH, -28.0)), 0);
-        // Where it is on there is nothing to be switched.
-        stream.by_hand = false;
-        assert_eq!(over(&stream.run(OVER as usize + 10, None, -60.0)), 0);
+        // The mixer is switched off after an event, and on for the next one.
+        assert_eq!(over(&stream.run(1, SPEECH, -20.0)), 0);
+        stream.is_there = false;
+        assert_eq!(over(&stream.run(hour, None, -60.0)), 0);
+        stream.is_there = true;
+        assert_eq!(over(&stream.run(1, None, -60.0)), 1);
     }
 
     #[test]
-    fn without_an_engine_that_is_led_it_is_only_told() {
-        let mut stream = Stream::new(0.0);
-        stream.is_there = false;
-        let all = stream.run(100, SPEECH, -28.0);
-        assert!(all.iter().all(|it| it.lead_db.is_none()));
-        near(all[99].gain_db, 8.0);
-        assert_eq!(all[99].view.off_db, Some(8));
-        // One that goes away keeps what it was told last.
-        stream.is_there = true;
-        stream.run(100, SPEECH, -28.0);
-        let last = stream.lead();
-        near(last, 8.0);
-        stream.is_there = false;
-        stream.run(100, None, -60.0);
-        stream.is_there = true;
-        assert_eq!(stream.run(1, None, -60.0)[0].lead_db, Some(last));
+    fn an_engine_that_starts_anew_is_told_and_one_after_a_break_is_not() {
+        for (seconds, lead) in [(GONE - 1, 9.5), (GONE, 0.0)] {
+            let mut stream = Stream::new(0.0);
+            stream.run(120, SPEECH, -29.0);
+            near(stream.lead(), 9.5);
+            stream.is_there = false;
+            let all = stream.run(seconds as usize, None, -60.0);
+            assert!(all.iter().all(|it| it.lead_db.is_none()));
+            stream.is_there = true;
+            stream.gave.push(0.0);
+            stream.run(1, None, -60.0);
+            near(stream.lead(), lead);
+        }
+    }
+
+    /// What the engine is told by a server that finds it so, at once.
+    async fn told_at_once(mut ride: Ride, by_hand: bool) -> Vec<String> {
+        let engine = Engine::new(Vec::new(), None);
+        let of = |id: &str| SubmasterView {
+            id: id.into(),
+            ..SubmasterView::default()
+        };
+        let state = SubmasterState {
+            fader_db: 0.0,
+            muted: false,
+            point_lufs: None,
+            by_hand,
+        };
+        let ids = ["hands", "band"];
+        let mut told = engine.told();
+        told.server.engine = Some(EngineView {
+            version: "0.26.0".into(),
+            run: "1".into(),
+        });
+        told.desk = Some(Desk {
+            submasters: ids.map(of).into(),
+            ..Desk::default()
+        });
+        told.state = Some(State {
+            submasters: ids.map(|id| (id.to_owned(), state.clone())).into(),
+            ..State::default()
+        });
+        let values = Values {
+            submasters: vec![SoundValues::default(); 2],
+            leads_db: vec![4.0, 3.0],
+            ..Values::default()
+        };
+        told.values = Some((Instant::now(), values));
+        let mut asked = engine.stand_in(told);
+        let (_hub, hall) = watch::channel(Hall::default());
+        let (would, _) = watch::channel(Would::default());
+        // Nothing goes on for an hour already.
+        ride.idle = OVER;
+        let task = tokio::spawn(along(engine, hall, ride, would));
+        let mut all = Vec::new();
+        let short = Duration::from_millis(500);
+        while let Ok(Some(word)) = timeout(short, asked.recv()).await {
+            all.push(match word {
+                Word::Do(asked) => format!("{:?}", asked.command),
+                Word::Alone(_) => "alone".into(),
+                Word::Lead { submaster, db } => format!("{submaster} {db}"),
+            });
+        }
+        task.abort();
+        all
+    }
+
+    #[tokio::test]
+    async fn the_engine_is_told_what_is_led_and_that_hold_is_on_again() {
+        let ride = |speech: Option<&str>| Ride::new(&usual(), speech.map(Into::into)).unwrap();
+        // What another site file had led ends.
+        let held = told_at_once(ride(Some("hands")), false).await;
+        assert_eq!(held, ["band 0", "hands 4"]);
+        let off = told_at_once(ride(Some("hands")), true).await;
+        let on = r#"Hold { submaster: "hands", on: true }"#;
+        assert_eq!(off, ["band 0", "hands 3.7", on]);
+        assert_eq!(told_at_once(ride(None), true).await, ["hands 0", "band 0"]);
     }
 
     #[test]
