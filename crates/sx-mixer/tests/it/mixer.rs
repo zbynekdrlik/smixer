@@ -7,7 +7,7 @@ use sx_mixer::SiteFile;
 use sx_mixer::desk::{End, Mixer, Options};
 use sx_proto::{
     ChainState, Command, DeviceState, Fader, FromEngine, Health, InsertId, PROTO, Place, SourceId,
-    Status, StripValues, ToEngine,
+    StripValues, ToEngine,
 };
 
 use crate::client::Client;
@@ -428,7 +428,9 @@ fn plug_ins_that_load_for_long_come_in_when_they_are_there() {
     let site = with_plug_in(folder.path(), "rack", &more);
     let engine = Engine::start(&site, &folder.path().join("data"));
     let mut client = Client::listening(engine.address);
-    let is = |state| move |status: &Status| status.chains.iter().any(|chain| chain.state == state);
+    let is = |state| {
+        move |status: &sx_proto::Status| status.chains.iter().any(|chain| chain.state == state)
+    };
     client.status(is(ChainState::Starting));
     std::fs::write(folder.path().join("go"), "").unwrap();
     client.status(is(ChainState::Running));

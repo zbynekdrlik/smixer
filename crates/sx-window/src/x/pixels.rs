@@ -41,9 +41,8 @@ impl Pixels {
         let (to, root) = (&display.to, display.root);
         let own = display.found(window)?;
         let format = to.setup().pixmap_formats.iter().find(|it| it.depth == 24);
-        if to.setup().image_byte_order != ImageOrder::LSB_FIRST
-            || format.is_none_or(|format| usize::from(format.bits_per_pixel) != 8 * PIXEL)
-        {
+        let bits = format.map(|format| usize::from(format.bits_per_pixel));
+        if (to.setup().image_byte_order, bits) != (ImageOrder::LSB_FIRST, Some(8 * PIXEL)) {
             return Err(WindowError::NoPicture(
                 "the display has other pixels than blue, green and red in four bytes".into(),
             ));
@@ -76,7 +75,7 @@ impl Pixels {
         let listener = std::thread::Builder::new().name("window's display".into());
         let listener = listener.spawn({
             let (display, bell) = (Arc::clone(&display), Arc::clone(bell));
-            move || listen(&display, end, &bell)
+            move || listen(&display, &bell)
         });
         let listener = listener.map_err(|error| WindowError::Refused(error.to_string()))?;
         bell.change();
@@ -95,7 +94,7 @@ impl Pixels {
     /// The window as it is now; none while it is not on the display.
     fn picture(&mut self, window: u32) -> Result<Option<(Area, Raster)>, WindowError> {
         let to = &self.display.to;
-        let area = self.display.area(window)?;
+        let Area { left, top, .. } = self.display.area(window)?;
         // X keeps another picture for each size the window had.
         let kept = to.generate_id()?;
         if let Err(error) = to.composite_name_window_pixmap(window, kept)?.check() {
@@ -107,9 +106,10 @@ impl Pixels {
         let raster = picture?;
         self.left_out = None;
         let area = Area {
+            left,
+            top,
             width: raster.width,
             height: raster.height,
-            ..area
         };
         Ok(Some((area, raster)))
     }
@@ -141,17 +141,16 @@ fn keep(display: &Display, window: u32) -> Result<(), WindowError> {
     there(kept.check()).map(|_| ())
 }
 
-/// Rings until the window `end` is gone.
-fn listen(display: &Display, end: u32, bell: &Bell) {
+/// Rings until the window is gone, or the one that is there to end this.
+fn listen(display: &Display, bell: &Bell) {
     loop {
         match display.to.wait_for_event() {
-            Ok(Event::DestroyNotify(gone)) if gone.window == end => return,
+            // The next look at the window says why.
+            Ok(Event::DestroyNotify(_)) | Err(_) => return,
             Ok(Event::DamageNotify(_) | Event::ConfigureNotify(_) | Event::MapNotify(_)) => {
                 bell.change();
             }
             Ok(_) => {}
-            // The next look at the window says it.
-            Err(_) => return,
         }
     }
 }

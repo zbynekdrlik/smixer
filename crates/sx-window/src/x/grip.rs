@@ -95,7 +95,11 @@ impl Grip {
                 self.reach(on_display(at), *at)?;
                 let turned = self.turned.saturating_add(*turn);
                 self.turned = turned % NOTCH;
-                let button = if turned > 0 { WHEEL_UP } else { WHEEL_DOWN };
+                let button = if turned.is_positive() {
+                    WHEEL_UP
+                } else {
+                    WHEEL_DOWN
+                };
                 for _ in 0..(turned / NOTCH).unsigned_abs() {
                     self.fake(BUTTON_PRESS_EVENT, button)?;
                     self.fake(BUTTON_RELEASE_EVENT, button)?;
@@ -192,7 +196,8 @@ impl Grip {
     fn keyboard(&self) -> Result<Keyboard, WindowError> {
         let to = &self.display.to;
         let (first, last) = (to.setup().min_keycode, to.setup().max_keycode);
-        let keys = to.get_keyboard_mapping(first, last - first + 1)?.reply()?;
+        let all = (first..=last).len() as u8;
+        let keys = to.get_keyboard_mapping(first, all)?.reply()?;
         Ok(Keyboard {
             first,
             each: usize::from(keys.keysyms_per_keycode).max(1),

@@ -6,7 +6,7 @@
 use std::io::{BufRead, BufReader};
 use std::process::{Command, Stdio};
 use std::sync::mpsc::{Receiver, channel};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use sx_window::{Area, Hand, Input, Key, NOTCH, Picture, Pictures, Settings, Spot};
 use sx_window::{Window, WindowError};
@@ -109,13 +109,13 @@ impl Program {
         Window::numbered(number).unwrap()
     }
 
-    /// Says whether the window has a frame.
-    fn frame(&self, window: Window, frame: u32) {
+    /// Says which `frame` the window has, if `what` it says is of that: 2.
+    fn frame(&self, window: Window, what: u32, frame: u32) {
         let hints = self.to.intern_atom(false, b"_MOTIF_WM_HINTS").unwrap();
         let hints = hints.reply().unwrap().atom;
         let number = window.handle as u32;
         // Of the five numbers the first says which of the others count.
-        let says = [2, 0, frame, 0, 0];
+        let says = [what, 0, frame, 0, 0];
         self.to
             .change_property32(PropMode::REPLACE, number, hints, hints, &says)
             .unwrap()
@@ -156,6 +156,11 @@ impl Program {
         asked.unwrap().check().unwrap();
     }
 
+    fn hide(&self, window: Window) {
+        let asked = self.to.unmap_window(window.handle as u32);
+        asked.unwrap().check().unwrap();
+    }
+
     fn close(&self, window: Window) {
         let asked = self.to.destroy_window(window.handle as u32);
         asked.unwrap().check().unwrap();
@@ -193,6 +198,16 @@ const PLACE: Area = Area {
     width: 200,
     height: 120,
 };
+
+/// Whether a thread of this process listens to a display.
+fn listens() -> bool {
+    let threads = std::fs::read_dir("/proc/self/task").unwrap();
+    threads.flatten().any(|thread| {
+        // The system keeps the first 15 letters of a name, and one may have ended.
+        std::fs::read_to_string(thread.path().join("comm"))
+            .is_ok_and(|name| name.starts_with("window's displa"))
+    })
+}
 
 fn pictures(window: Window) -> (Pictures, Receiver<Result<Picture, WindowError>>) {
     let settings = Settings {
@@ -287,10 +302,16 @@ fn a_window_that_stays_as_it_is_gives_one_picture() {
         let window = program.window(PLACE, RED, false);
         let (shown, told) = pictures(window);
         wait_for(&told, (200, 120), at(20, 20), RED);
+        assert!(listens());
         assert!(told.recv_timeout(Duration::from_millis(500)).is_err());
         drop(shown);
         // Its end is no error.
         assert_eq!(told.iter().count(), 0);
+        let begun = Instant::now();
+        while listens() {
+            assert!(begun.elapsed() < LONG, "its thread is still there");
+            std::thread::sleep(Duration::from_millis(10));
+        }
     });
 }
 
@@ -342,9 +363,55 @@ fn a_menu_is_in_the_picture_and_can_be_pressed() {
         );
         assert!(heard.iter().all(|(window, _)| *window == menu.handle));
 
-        program.close(menu);
+        // One that is put away is none, though it is still there.
+        program.hide(menu);
         wait_for(&told, (200, 120), at(0, 80), RED);
         assert_eq!(window.menus(), Ok(vec![]));
+        program.close(menu);
+        assert_eq!(window.menus(), Ok(vec![]));
+    });
+}
+
+/// The window hears nothing of what happens beside it.
+#[test]
+fn menus_beside_the_window_come_change_and_go() {
+    on_a_display("menus_beside_the_window_come_change_and_go", || {
+        let program = Program::new();
+        let window = program.window(PLACE, RED, false);
+        let (_shown, told) = pictures(window);
+        wait_for(&told, (200, 120), at(20, 20), RED);
+        let beside = |left| Area {
+            left,
+            top: 80,
+            width: 40,
+            height: 60,
+        };
+        let one = program.window(beside(310), BLUE, true);
+        wait_for(&told, (250, 120), at(230, 20), BLUE);
+        program.paint(one, GREEN);
+        wait_for(&told, (250, 120), at(230, 20), GREEN);
+        let other = program.window(beside(360), BLUE, true);
+        wait_for(&told, (300, 120), at(280, 20), BLUE);
+        program.close(other);
+        wait_for(&told, (250, 120), at(230, 20), GREEN);
+        program.close(one);
+        wait_for(&told, (200, 120), at(20, 20), RED);
+    });
+}
+
+#[test]
+fn a_window_that_is_not_shown_says_why_there_is_no_picture() {
+    let name = "a_window_that_is_not_shown_says_why_there_is_no_picture";
+    on_a_display(name, || {
+        let program = Program::new();
+        let window = program.window(PLACE, RED, false);
+        program.hide(window);
+        let (_shown, told) = pictures(window);
+        let error = told.recv_timeout(LONG).unwrap().unwrap_err();
+        assert!(
+            matches!(&error, WindowError::NoPicture(why) if why.contains("the display keeps no picture of it: ")),
+            "{error}"
+        );
     });
 }
 
@@ -358,7 +425,9 @@ fn a_field_that_pops_up_is_a_menu_and_keeps_the_keyboard() {
         let window = program.window(PLACE, RED, false);
         // Another window of the same program, with a frame.
         let framed = program.window(PLACE, GREEN, false);
-        program.frame(framed, 1);
+        program.frame(framed, 2, 1);
+        let mute = program.window(PLACE, GREEN, false);
+        program.frame(mute, 1, 0);
         let place = Area {
             left: 300,
             top: 150,
@@ -367,7 +436,7 @@ fn a_field_that_pops_up_is_a_menu_and_keeps_the_keyboard() {
         };
         let field = program.window(place, BLUE, false);
         assert_eq!(window.menus(), Ok(vec![]));
-        program.frame(field, 0);
+        program.frame(field, 2, 0);
         assert_eq!(window.menus(), Ok(vec![place]));
 
         let mut hand = Hand::new(window).unwrap();
@@ -436,6 +505,12 @@ fn a_hand_reaches_a_window_behind_others() {
             turn: NOTCH,
         })
         .unwrap();
+        // Half a notch does nothing yet.
+        hand.act(&Input::Wheel {
+            at: at(51, 60),
+            turn: NOTCH / 2,
+        })
+        .unwrap();
         hand.act(&Input::Text("-3.5\nB".into())).unwrap();
         hand.act(&Input::Key(Key::Enter)).unwrap();
         let heard = program.heard();
@@ -464,6 +539,7 @@ fn a_hand_reaches_a_window_behind_others() {
                 "move 0 at 51, 60",
                 "down 4 at 51, 60",
                 "up 4 at 51, 60",
+                "move 0 at 51, 60",
                 "key 0x2d",
                 "key 0x33",
                 "key 0x2e",
@@ -478,6 +554,16 @@ fn a_hand_reaches_a_window_behind_others() {
         let text = Input::Text("7\u{10d}".into());
         assert_eq!(hand.act(&text), Err(WindowError::NoKey('\u{10d}')));
         assert_eq!(program.heard(), []);
+        // A keyboard that has it, on its last key.
+        let last = program.to.setup().max_keycode;
+        let keys = program
+            .to
+            .change_keyboard_mapping(1, last, 1, &[0x0100_010d]);
+        keys.unwrap().check().unwrap();
+        hand.act(&text).unwrap();
+        let heard = program.heard();
+        let words: Vec<_> = heard.iter().map(|(_, what)| &**what).collect();
+        assert_eq!(words, ["key 0x37", "key 0x100010d"]);
 
         // What it holds is let go when it is taken away.
         hand.act(&Input::Press(at(20, 30))).unwrap();
