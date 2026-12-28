@@ -32,6 +32,8 @@ const AGAIN: Duration = Duration::from_secs(2);
 /// The longest word, in bytes.
 const LONGEST: usize = 65_536;
 const PATH: &str = "/api/happening";
+/// Somebody who is the only one to be heard for so many seconds has the word.
+const TURN: u32 = 3;
 
 /// Where the hub of the hall is, and what a rider would be set to that hears it.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -105,6 +107,15 @@ pub struct Hall {
 }
 
 impl Hall {
+    /// The hub has just said this.
+    #[cfg(test)]
+    pub fn saying(said: Happening) -> Self {
+        Self {
+            said: Some((Instant::now(), said)),
+            fault: None,
+        }
+    }
+
     /// What goes on at `now`; nothing while nobody knows.
     pub fn at(&self, now: Instant) -> Option<&Happening> {
         let (when, said) = self.said.as_ref()?;
@@ -118,6 +129,55 @@ impl Hall {
             HappeningKind::Music => Some(Kind::Music),
             HappeningKind::None => None,
         }
+    }
+
+    /// The only microphone that is heard while somebody speaks. None while
+    /// several are: one may only hear the other.
+    pub fn microphone(&self, now: Instant) -> Option<&HappeningSource> {
+        let said = self.at(now)?;
+        let mut heard = said.speech.iter().filter(|one| one.sounds);
+        let one = heard.next().filter(|_| said.kind == HappeningKind::Speech);
+        one.filter(|_| heard.next().is_none())
+    }
+}
+
+/// Whose turn it is to speak.
+#[derive(Debug, Default)]
+pub struct Turn {
+    /// The microphone, as the hub names it.
+    has: Option<HappeningSource>,
+    /// Another one that is heard now, and for how many seconds.
+    next: Option<HappeningSource>,
+    lasts: u32,
+}
+
+impl Turn {
+    /// Once a second, with the only microphone that is heard. Whether it is
+    /// another one's turn from now on. A word from elsewhere in between, and a
+    /// second in which none is heard or several are, change nothing.
+    pub fn second(&mut self, heard: Option<&HappeningSource>) -> bool {
+        let Some(heard) = heard else {
+            return false;
+        };
+        let is = |one: &Option<HappeningSource>| {
+            let is_it =
+                |it: &HappeningSource| (&it.instance, &it.label) == (&heard.instance, &heard.label);
+            one.as_ref().is_some_and(is_it)
+        };
+        if is(&self.has) {
+            self.next = None;
+            return false;
+        }
+        if !is(&self.next) {
+            self.next = Some(heard.clone());
+            self.lasts = 0;
+        }
+        self.lasts += 1;
+        if self.lasts < TURN {
+            return false;
+        }
+        // The first one takes it from nobody.
+        std::mem::replace(&mut self.has, self.next.take()).is_some()
     }
 }
 
@@ -445,6 +505,72 @@ mod tests {
         one.speech.push(source("H1", Some(true), true));
         assert!(alone(&one, &ours, false).is_ok());
         assert_eq!(alone(&one, &ours, true), Err(Nobody::Played));
+    }
+
+    #[test]
+    fn whose_turn_it_is() {
+        let at = |label: &str| HappeningSource {
+            instance: "pa".into(),
+            label: label.into(),
+            open: Some(true),
+            sounds: true,
+        };
+        let turns = |heard: &str| -> String {
+            let mut turn = Turn::default();
+            let one = |label: char| {
+                let heard = (label != '-').then(|| at(&label.to_string()));
+                turn.second(heard.as_ref())
+            };
+            let turns = heard.chars().map(one);
+            turns.map(|it| if it { '!' } else { '.' }).collect()
+        };
+        for (heard, is) in [
+            ("AAAAAA", "......"),
+            ("AAABBBB", ".....!."),
+            // Not after a word, and not after two words in one.
+            ("AAABBAABB", "........."),
+            ("AAABBCBB", "........"),
+            // Gaps between the words do not count.
+            ("AAA-B-B--B-B", ".........!.."),
+            ("AAABBBAAA", ".....!..!"),
+            ("AAABBBCCC", ".....!..!"),
+        ] {
+            assert_eq!(turns(heard), is, "{heard}");
+        }
+        // Two mixers may have one of the same name.
+        let mut turn = Turn::default();
+        let other = HappeningSource {
+            instance: "band".into(),
+            ..at("A")
+        };
+        assert!((0..9).all(|_| !turn.second(Some(&at("A")))));
+        assert!((0..3).any(|_| turn.second(Some(&other))));
+    }
+
+    #[test]
+    fn the_only_microphone_that_is_heard() {
+        let source = |label: &str, sounds| HappeningSource {
+            instance: "pa".into(),
+            label: label.into(),
+            open: Some(true),
+            sounds,
+        };
+        let is = |kind, speech: &[(&str, bool)]| {
+            let speech = speech.iter().map(|(label, sounds)| source(label, *sounds));
+            let hall = Hall::saying(Happening {
+                speech: speech.collect(),
+                ..said(kind)
+            });
+            let heard = hall.microphone(Instant::now());
+            heard.map(|it| it.label.clone())
+        };
+        let speech = HappeningKind::Speech;
+        let two = [("A", false), ("B", true)];
+        assert_eq!(is(speech, &two).as_deref(), Some("B"));
+        assert_eq!(is(speech, &[("A", true), ("B", true)]), None);
+        assert_eq!(is(speech, &[("A", false)]), None);
+        assert_eq!(is(HappeningKind::Music, &two), None);
+        assert_eq!(Hall::default().microphone(Instant::now()), None);
     }
 
     #[test]

@@ -152,8 +152,8 @@ checksum = "55ca83137a482d61d916ceb1eba52a684f98004f18e0cafea230fe5579c178a3"
 
 [[package]]
 name = "astack-align"
-version = "0.14.0"
-source = "git+https://github.com/zbynekdrlik/astack?tag=v0.14.0#1ec81586208960f412266c474b9c0564e4bc3659"
+version = "0.15.0"
+source = "git+https://github.com/zbynekdrlik/astack?tag=v0.15.0#5e02ee16608661a036a0e3ce1a3ec5a79a0bf9fa"
 dependencies = [
  "astack-core",
  "realfft",
@@ -161,18 +161,18 @@ dependencies = [
 
 [[package]]
 name = "astack-core"
-version = "0.14.0"
-source = "git+https://github.com/zbynekdrlik/astack?tag=v0.14.0#1ec81586208960f412266c474b9c0564e4bc3659"
+version = "0.15.0"
+source = "git+https://github.com/zbynekdrlik/astack?tag=v0.15.0#5e02ee16608661a036a0e3ce1a3ec5a79a0bf9fa"
 
 [[package]]
 name = "astack-delay"
-version = "0.14.0"
-source = "git+https://github.com/zbynekdrlik/astack?tag=v0.14.0#1ec81586208960f412266c474b9c0564e4bc3659"
+version = "0.15.0"
+source = "git+https://github.com/zbynekdrlik/astack?tag=v0.15.0#5e02ee16608661a036a0e3ce1a3ec5a79a0bf9fa"
 
 [[package]]
 name = "astack-dynamics"
-version = "0.14.0"
-source = "git+https://github.com/zbynekdrlik/astack?tag=v0.14.0#1ec81586208960f412266c474b9c0564e4bc3659"
+version = "0.15.0"
+source = "git+https://github.com/zbynekdrlik/astack?tag=v0.15.0#5e02ee16608661a036a0e3ce1a3ec5a79a0bf9fa"
 dependencies = [
  "astack-core",
  "serde",
@@ -180,8 +180,8 @@ dependencies = [
 
 [[package]]
 name = "astack-eq"
-version = "0.14.0"
-source = "git+https://github.com/zbynekdrlik/astack?tag=v0.14.0#1ec81586208960f412266c474b9c0564e4bc3659"
+version = "0.15.0"
+source = "git+https://github.com/zbynekdrlik/astack?tag=v0.15.0#5e02ee16608661a036a0e3ce1a3ec5a79a0bf9fa"
 dependencies = [
  "astack-core",
  "serde",
@@ -189,24 +189,24 @@ dependencies = [
 
 [[package]]
 name = "astack-loudness"
-version = "0.14.0"
-source = "git+https://github.com/zbynekdrlik/astack?tag=v0.14.0#1ec81586208960f412266c474b9c0564e4bc3659"
+version = "0.15.0"
+source = "git+https://github.com/zbynekdrlik/astack?tag=v0.15.0#5e02ee16608661a036a0e3ce1a3ec5a79a0bf9fa"
 dependencies = [
  "astack-core",
 ]
 
 [[package]]
 name = "astack-pan"
-version = "0.14.0"
-source = "git+https://github.com/zbynekdrlik/astack?tag=v0.14.0#1ec81586208960f412266c474b9c0564e4bc3659"
+version = "0.15.0"
+source = "git+https://github.com/zbynekdrlik/astack?tag=v0.15.0#5e02ee16608661a036a0e3ce1a3ec5a79a0bf9fa"
 dependencies = [
  "astack-core",
 ]
 
 [[package]]
 name = "astack-rider"
-version = "0.14.0"
-source = "git+https://github.com/zbynekdrlik/astack?tag=v0.14.0#1ec81586208960f412266c474b9c0564e4bc3659"
+version = "0.15.0"
+source = "git+https://github.com/zbynekdrlik/astack?tag=v0.15.0#5e02ee16608661a036a0e3ce1a3ec5a79a0bf9fa"
 dependencies = [
  "astack-core",
  "serde",
@@ -214,8 +214,8 @@ dependencies = [
 
 [[package]]
 name = "astack-spectrum"
-version = "0.14.0"
-source = "git+https://github.com/zbynekdrlik/astack?tag=v0.14.0#1ec81586208960f412266c474b9c0564e4bc3659"
+version = "0.15.0"
+source = "git+https://github.com/zbynekdrlik/astack?tag=v0.15.0#5e02ee16608661a036a0e3ce1a3ec5a79a0bf9fa"
 dependencies = [
  "astack-core",
  "rustfft",
