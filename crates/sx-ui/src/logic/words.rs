@@ -740,7 +740,7 @@ mod tests {
         );
         assert!(led(Some(-19.0)).contains("o 4.0 dB silnejšie než"));
         assert_eq!(
-            led(Some(-23.5)),
+            led(Some(-23.0 - FINE)),
             format!("LUFS, na nastavenom bode ({minus}23.0).")
         );
         // Whoever is not heard now is not held against it either.
