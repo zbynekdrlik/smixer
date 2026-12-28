@@ -57,8 +57,11 @@ thread_local! {
 const PICTURES: u32 = 30;
 
 pub fn wait_for_pictures() -> Result<()> {
-    // SAFETY: plain questions about the first display.
+    // SAFETY: a window of Windows' own, and plain questions about the first
+    // display.
     unsafe {
+        // Which nobody sees: who waits for pictures has something to draw them in.
+        make(w!("STATIC"), WINDOW_EX_STYLE(0), WS_POPUP, MENU, None)?;
         let factory: IDXGIFactory1 = CreateDXGIFactory1()?;
         let display = factory.EnumAdapters(0)?.EnumOutputs(0)?;
         let begun = Instant::now();
@@ -68,6 +71,24 @@ pub fn wait_for_pictures() -> Result<()> {
         let long = begun.elapsed().as_millis();
         println!("{PICTURES} pictures in {long} ms");
     }
+    Ok(())
+}
+
+/// What a program has before anybody looks at it: a window without a size, for
+/// messages. It goes on with the next line it is told.
+pub fn wait_without_a_window() -> std::io::Result<()> {
+    // SAFETY: a window of Windows' own.
+    unsafe {
+        make(
+            w!("STATIC"),
+            WINDOW_EX_STYLE(0),
+            WS_POPUP,
+            (0, 0, 0, 0),
+            None,
+        )?
+    };
+    println!("nothing to see yet");
+    std::io::stdin().read_line(&mut String::new())?;
     Ok(())
 }
 
