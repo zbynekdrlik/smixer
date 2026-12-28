@@ -1,5 +1,5 @@
 import { expect, type Page } from '@playwright/test';
-import { enter, test } from './common';
+import { enter, glass, type Point, test } from './common';
 
 const strip = (page: Page, name: string) =>
   page.getByTestId('strip').filter({ has: page.getByRole('button', { name: `Mute ${name}`, exact: true }) });
@@ -36,26 +36,6 @@ async function tap(page: Page, name: string) {
   );
   await browser.detach();
   await expect(way).toHaveAttribute('aria-valuetext', '0.0 dB');
-}
-
-type Point = readonly [number, number];
-
-/// Fingers on the glass as the browser itself takes them: it decides whether they scroll the
-/// page or go to what is under them. A mouse goes past all of that.
-async function glass(page: Page) {
-  const browser = await page.context().newCDPSession(page);
-  const send = (type: 'touchStart' | 'touchMove' | 'touchEnd', points: Point[]) =>
-    browser.send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })) });
-  return {
-    /// All fingers go down at `from`, by `by` in twelve steps, and up again.
-    async drag(from: Point[], by: Point) {
-      await send('touchStart', from);
-      for (let step = 1; step <= 12; step++) {
-        await send('touchMove', from.map(([x, y]) => [x + (by[0] * step) / 12, y + (by[1] * step) / 12] as const));
-      }
-      await send('touchEnd', []);
-    },
-  };
 }
 
 /// Changes what the server says of itself and of the state on its way here.
