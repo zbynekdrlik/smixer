@@ -123,7 +123,7 @@ Proven: the plug-ins give the same sound there (the largest difference 136 dB be
 
 - [x] The change-over (#9), the service from one page (#41), following Live gone (#48)
 - [x] The plug-ins under Wine, the installer for Linux (#50)
-- [ ] The service of 31.12.2026 from the page MIX; its recording answers what is open in #9, #36, #39, #43 and #44
+- [ ] The service of 31.12.2026 from the page MIX (#41)
 - [ ] The first helper in the new form: the loudness of the stream, with the mood of the event left in it (#43)
 - [ ] The imitation of Live goes (#48)
 - [ ] The Linux computer beside today's, then in its place (#50)
