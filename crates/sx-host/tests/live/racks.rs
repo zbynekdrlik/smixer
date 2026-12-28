@@ -27,6 +27,18 @@ fn child_of(parent: u32) -> Option<u32> {
     processes().into_iter().find_map(child)
 }
 
+/// The processes with plug-ins of `rack`, which is the only one. Under Wine they
+/// are not its children, and Wine counts processes in its own way.
+fn homes_of(rack: u32) -> Vec<u32> {
+    let is_one = |id: &u32| {
+        let line = std::fs::read(format!("/proc/{id}/cmdline")).unwrap_or_default();
+        let mut line = line.split(|byte| *byte == 0);
+        let is_it = |part: &[u8]| part.ends_with(b"sx-rack") || part.ends_with(b"sx-rack.exe");
+        *id != rack && line.any(is_it)
+    };
+    processes().into_keys().filter(is_one).collect()
+}
+
 fn until<T>(what: &str, found: impl Fn() -> Option<T>) -> T {
     let start = Instant::now();
     loop {
@@ -38,9 +50,10 @@ fn until<T>(what: &str, found: impl Fn() -> Option<T>) -> T {
     }
 }
 
-fn until_gone(process: u32) {
-    until("the process is gone", || {
-        (!processes().contains_key(&process)).then_some(())
+fn until_gone(gone: &[u32]) {
+    until("the processes are gone", || {
+        let there = processes();
+        (!gone.iter().any(|id| there.contains_key(id))).then_some(())
     });
 }
 
@@ -51,10 +64,9 @@ fn signal(process: u32, signal: &str) {
     assert!(sent.expect("kill runs").success());
 }
 
-/// The rack of `run`, and the process with its plug-ins.
-fn both_processes(run: &Run) -> (u32, u32) {
-    let plugins = run.keeper().status().process.expect("they run");
-    (processes()[&plugins], plugins)
+/// The rack of the chain that runs.
+fn my_rack() -> u32 {
+    child_of(std::process::id()).expect("the rack is there")
 }
 
 /// The rack gets `signal`, and that is reported as `how` with `reason`.
@@ -70,7 +82,9 @@ fn another_rack(signal_to_it: &str, how: Failure, reason: &str) {
     run.until_plugins();
     let before = run.status(|status| status.latency == ADDED + 960);
 
-    let (rack, plugins) = both_processes(&run);
+    let rack = my_rack();
+    let homes = homes_of(rack);
+    assert!(!homes.is_empty(), "the plug-ins have a process");
     signal(rack, signal_to_it);
     run.until("the failure is reported", |run| !run.failures().is_empty());
     run.until_back(1);
@@ -88,8 +102,8 @@ fn another_rack(signal_to_it: &str, how: Failure, reason: &str) {
     };
     assert_eq!(*told, how, "{why}");
     assert!(why.contains(reason), "{why}");
-    until_gone(rack);
-    until_gone(plugins);
+    until_gone(&[rack]);
+    until_gone(&homes);
 
     assert_eq!(run.chain.latency(), ADDED + 960);
     assert_eq!(saves(&run), changed);
@@ -117,28 +131,43 @@ fn a_rack_that_says_nothing_is_replaced() {
 fn nothing_is_left_of_a_rack_when_its_engine_is_gone() {
     let _alone = ALONE.lock().unwrap_or_else(PoisonError::into_inner);
     let folder = tempfile::tempdir().expect("a folder");
-    let plugins = plugins(folder.path(), &[QUARTER]);
+    let plugins = plugins(&rack(), folder.path(), &[QUARTER]);
     let mut engine = Command::new(helper())
-        .args(["live", "--rack", env!("CARGO_BIN_EXE_sx-rack")])
+        .arg("live")
+        .args(
+            command()
+                .iter()
+                .flat_map(|part| ["--rack".as_ref(), &**part]),
+        )
         .arg(&plugins[0].file)
         .stdout(Stdio::null())
         .spawn()
         .expect("it starts");
     let rack = until("the rack is there", || child_of(engine.id()));
-    let plugins = until("its plug-ins are there", || child_of(rack));
+    let homes = until("its plug-ins are there", || {
+        Some(homes_of(rack)).filter(|homes| !homes.is_empty())
+    });
     engine.kill().expect("it is killed");
     engine.wait().expect("it is gone");
-    until_gone(rack);
-    until_gone(plugins);
+    until_gone(&[rack]);
+    until_gone(&homes);
 }
 
-/// A rack that `script` starts; its name is `$0` in it.
+/// The command of a rack.
+fn command() -> Vec<OsString> {
+    let Home::Rack(command) = rack() else {
+        panic!("it is one")
+    };
+    command
+}
+
+/// A rack that `script` starts, with `arguments` and then the command of a real
+/// one.
 fn script(script: &str, arguments: &[&OsStr]) -> Home {
-    let mut command: Vec<OsString> = ["bash", "-c", script, env!("CARGO_BIN_EXE_sx-rack")]
-        .map(OsString::from)
-        .into();
-    command.extend(arguments.iter().map(OsString::from));
-    Home::Rack(command)
+    let mut all: Vec<OsString> = ["bash", "-c", script, "bash"].map(OsString::from).into();
+    all.extend(arguments.iter().map(OsString::from));
+    all.extend(command());
+    Home::Rack(all)
 }
 
 /// How bash talks to the engine as descriptor 3.
@@ -147,7 +176,8 @@ const KNOCK: &str = "exec 3<>/dev/tcp/127.0.0.1/${SX_RACK% *}; ";
 #[test]
 fn a_rack_that_does_not_come_says_why() {
     let folder = tempfile::tempdir().expect("a folder");
-    let there = plugins(folder.path(), &[QUARTER]);
+    let _alone = ALONE.lock().unwrap_or_else(PoisonError::into_inner);
+    let there = plugins(&Home::Here, folder.path(), &[QUARTER]);
     let refused = |home: Home, plugins: &[Plugin]| {
         let opened = LiveChain::open(helper(), plugins, &setting(&home));
         opened.err().expect("it does not start")
@@ -176,13 +206,17 @@ fn a_rack_that_does_not_come_says_why() {
         file: folder.path().join("away.vst3"),
         state: None,
     }];
-    assert_eq!(refused(rack(), &away), refused(Home::Here, &away));
+    let reason = |home| match refused(home, &away) {
+        HostError::NoPlugin { reason, .. } => reason,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(reason(rack()), reason(Home::Here));
 }
 
 #[test]
 fn whoever_else_knocks_is_not_taken_for_the_rack() {
     let strangers = format!(
-        "({KNOCK} echo GET / >&3); ({KNOCK} echo x${{SX_RACK#* }} {} >&3); exec \"$0\"",
+        "({KNOCK} echo GET / >&3); ({KNOCK} echo x${{SX_RACK#* }} {} >&3); exec \"$@\"",
         env!("CARGO_PKG_VERSION")
     );
     let mut run = Run::open(&script(&strangers, &[]), &[QUARTER]);
@@ -194,13 +228,13 @@ fn nobody_waits_for_a_rack_that_is_not_wanted_any_more() {
     let folder = tempfile::tempdir().expect("a folder");
     let mark = folder.path().join("came");
     // The second one never says a word.
-    let once = "[ -e \"$1\" ] && exec sleep 100; touch \"$1\"; exec \"$0\"";
+    let once = "[ -e \"$1\" ] && exec sleep 100; touch \"$1\"; shift; exec \"$@\"";
     let mut run = Run::open(&script(once, &[mark.as_os_str()]), &[QUARTER]);
     run.until_plugins();
-    let (rack, _) = both_processes(&run);
+    let rack = my_rack();
     signal(rack, "-KILL");
     let me = std::process::id();
-    until_gone(rack);
+    until_gone(&[rack]);
     let sleeps = until("the next one is there", || {
         let name = |id: u32| std::fs::read_to_string(format!("/proc/{id}/comm"));
         let is_it = |id: &u32| name(*id).is_ok_and(|name| name.trim() == "sleep");
@@ -214,11 +248,12 @@ fn nobody_waits_for_a_rack_that_is_not_wanted_any_more() {
         "{:?}",
         start.elapsed()
     );
-    until_gone(sleeps);
+    until_gone(&[sleeps]);
 }
 
 #[test]
 fn started_by_hand_it_says_what_it_is_for() {
+    let _alone = ALONE.lock().unwrap_or_else(PoisonError::into_inner);
     let told = Command::new(env!("CARGO_BIN_EXE_sx-rack")).output();
     let told = told.expect("it runs");
     assert!(!told.status.success());

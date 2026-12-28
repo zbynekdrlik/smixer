@@ -177,8 +177,11 @@ impl Chain {
         }
         let config = self.config.as_ref().ok_or(Error::NotPrepared)?;
         let generation = realtime.state.generation() + 1;
-        let quantum_seconds =
-            (realtime.config.latency.max(1) * realtime.config.quantum) as f64 / config.sample_rate;
+        let quanta = match realtime.config.latency {
+            0 => realtime.config.patience,
+            latency => latency,
+        };
+        let quantum_seconds = (quanta * realtime.config.quantum) as f64 / config.sample_rate;
         // A chain prepared at a vanishing sample rate has quanta longer than a `Duration`.
         let deadline =
             clock::ticks(Duration::try_from_secs_f64(quantum_seconds).unwrap_or(Duration::MAX));

@@ -12,7 +12,7 @@
 #[cfg(target_os = "linux")]
 mod racks;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -89,7 +89,10 @@ in_both_homes! {
 /// A rack on this system. What it cannot say through its engine it writes to
 /// the standard error.
 fn rack() -> Home {
-    Home::Rack(vec![env!("CARGO_BIN_EXE_sx-rack").into()])
+    Home::Rack(match wine() {
+        Some([wine, windows]) => vec![wine.into(), windows.join("sx-rack.exe").into()],
+        None => vec![env!("CARGO_BIN_EXE_sx-rack").into()],
+    })
 }
 
 /// A chain alone, that runs anywhere.
@@ -111,9 +114,24 @@ fn helper() -> &'static Path {
     Path::new(env!("CARGO_BIN_EXE_sx-probe"))
 }
 
-/// The test plug-in, once for each of `settings`.
-fn plugins(folder: &Path, settings: &[Settings]) -> Vec<Plugin> {
-    let file = sx_testplug::install(folder).expect("the test plug-in was built");
+/// Wine and the programs for Windows, when the racks of these tests are to be
+/// those under Wine.
+fn wine() -> Option<[PathBuf; 2]> {
+    let said = |name| std::env::var_os(name).map(PathBuf::from);
+    Some([said("SMIXER_TEST_WINE")?, said("SMIXER_TEST_WINDOWS")?])
+}
+
+/// The test plug-in, once for each of `settings`, for a chain that has its home
+/// there.
+fn plugins(home: &Home, folder: &Path, settings: &[Settings]) -> Vec<Plugin> {
+    let file = match wine().filter(|_| *home != Home::Here) {
+        Some([_, windows]) => {
+            let file = folder.join("sx-testplug-windows.vst3");
+            std::fs::copy(windows.join("sx_testplug.dll"), &file).expect("it was built");
+            file
+        }
+        None => sx_testplug::install(folder).expect("the test plug-in was built"),
+    };
     settings
         .iter()
         .map(|settings| Plugin {
@@ -207,7 +225,7 @@ impl Run {
     fn open_as(setting: &Setting, settings: &[Settings]) -> Self {
         let alone = ALONE.lock().unwrap_or_else(PoisonError::into_inner);
         let folder = tempfile::tempdir().expect("a folder");
-        let plugins = plugins(folder.path(), settings);
+        let plugins = plugins(&setting.home, folder.path(), settings);
         let (chain, keeper) =
             LiveChain::open(helper(), &plugins, setting).expect("the chain starts");
         let (place, of) = setting.turn;
@@ -466,8 +484,9 @@ fn a_live_chain_and_a_steady_one_give_the_same_samples_at_the_delay_they_tell(ho
         ..setting(home)
     };
     let mut run = Run::open_as(&third, &settings);
-    let mut steady =
-        SteadyChain::open(helper(), &run.plugins, RATE, QUANTUM).expect("the chain starts");
+    let folder = tempfile::tempdir().expect("a folder");
+    let same = plugins(&Home::Here, folder.path(), &settings);
+    let mut steady = SteadyChain::open(helper(), &same, RATE, QUANTUM).expect("the chain starts");
     assert_eq!(run.chain.latency(), latency);
     assert_eq!(steady.latency(), latency);
 
@@ -910,7 +929,7 @@ fn a_delay_too_long_to_make_up_for_is_refused(home: &Home) {
         delay: RATE + 1,
         ..QUARTER
     };
-    let plugins = plugins(folder.path(), &[settings]);
+    let plugins = plugins(home, folder.path(), &[settings]);
     let opened = LiveChain::open(helper(), &plugins, &setting(home));
     let frames = ADDED + settings.delay as usize;
     assert!(matches!(opened, Err(HostError::TooLong { frames: told }) if told == frames));
@@ -1005,7 +1024,7 @@ fn a_plug_in_without_a_window_says_so_and_plays_on(home: &Home) {
 #[test]
 fn a_render_says_when_a_plug_in_failed_on_the_way() {
     let folder = tempfile::tempdir().expect("a folder");
-    let plugins = plugins(folder.path(), &[QUARTER]);
+    let plugins = plugins(&Home::Here, folder.path(), &[QUARTER]);
     for (sample, expected) in [
         (0.5, None),
         (CRASH, Some("the helper exited")),

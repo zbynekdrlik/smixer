@@ -43,6 +43,9 @@ pub struct RealtimeConfig {
     /// `latency * quantum` frames to the chain's latency. With 0 every callback waits for its own
     /// output ([`crate::RealtimeEndpoint::wait_while`]): not for an audio callback.
     pub latency: usize,
+    /// Quanta within which the helper is to complete one when the latency is 0; one that it
+    /// completes later counts in [`RealtimeStatus::late`]. 1 by default.
+    pub patience: usize,
     /// What plays while the helper's output is missing.
     pub fallback: Fallback,
     /// Passes the MIDI controllers in the callbacks' events (control changes, channel pressure
@@ -68,6 +71,7 @@ impl RealtimeConfig {
         RealtimeConfig {
             quantum,
             latency: 1,
+            patience: 1,
             fallback: Fallback::Silence,
             midi_learn: false,
             mpe: false,
@@ -85,6 +89,14 @@ impl RealtimeConfig {
     #[must_use]
     pub const fn with_latency(mut self, latency: usize) -> RealtimeConfig {
         self.latency = latency;
+        self
+    }
+
+    /// Without latency, sets the quanta the helper has for one ([`RealtimeConfig::patience`]).
+    #[must_use]
+    pub const fn with_patience(mut self, patience: usize) -> RealtimeConfig {
+        self.latency = 0;
+        self.patience = patience;
         self
     }
 

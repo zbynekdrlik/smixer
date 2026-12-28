@@ -37,8 +37,8 @@ that play nothing after a new start, so `RealtimeEndpoint::generation` tells of 
 - `src/realtime/endpoint.rs`: the field `wait`, the functions `wait_while` and
   `generation`, and in `serve` the loop between handing a quantum over and reading
   an output.
-- `src/chain/realtime.rs`: a latency of 0 is taken; it has five lanes, and its
-  deadline is one quantum.
-- `src/realtime.rs`: the words about it.
+- `src/chain/realtime.rs`: a latency of 0 is taken; it has all lanes, and its
+  deadline is its patience.
+- `src/realtime.rs`: `RealtimeConfig::patience` and the words about it.
 
 The tests of a chain in a rack (`sx-host`, `tests/live`) notice when it gets lost.

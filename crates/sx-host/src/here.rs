@@ -36,6 +36,14 @@ impl Pace {
             Self::InStep => 0,
         }
     }
+
+    fn config(self, quantum: usize) -> RealtimeConfig {
+        let config = RealtimeConfig::new(quantum);
+        match self {
+            Self::Live => config.with_latency(AHEAD),
+            Self::InStep => config.with_patience(AHEAD),
+        }
+    }
 }
 
 /// The half of a chain in a process of this one's that the sound runs through.
@@ -81,8 +89,7 @@ pub(crate) fn open(
     // The dry sound is ours, not plughost's `Fallback::Dry`: plughost plays
     // the plug-ins as soon as they run again, when their own delays are
     // still empty, and that is silence (#4).
-    let config = RealtimeConfig::new(quantum).with_latency(pace.ahead());
-    let endpoint = chain.inner.realtime_endpoint(&config)?;
+    let endpoint = chain.inner.realtime_endpoint(&pace.config(quantum))?;
     // What plughost does not know of.
     let unknown = added(quantum) - pace.ahead() * quantum;
     let latency = chain.inner.start_realtime()? as usize + unknown;
