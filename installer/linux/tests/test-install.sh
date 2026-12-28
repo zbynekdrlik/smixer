@@ -12,7 +12,7 @@ work="$(mktemp -d)"
 
 show_logs() {
   systemctl status --no-pager 'smixer-*' || true
-  journalctl --no-pager -o cat -u 'smixer-*' | tail -60
+  journalctl --no-pager -o cat -u 'smixer-*' | tail -60 || true
   tail -n 60 $var/logs/* || true
 }
 trap '[ $? = 0 ] || show_logs; rm -rf -- "$work"' EXIT

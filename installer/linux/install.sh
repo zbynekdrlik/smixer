@@ -21,7 +21,7 @@ opt=/opt/smixer
 var=/var/lib/smixer
 units=(smixer-display.service smixer-engine.service smixer-server.service smixer-update.service smixer-update.timer)
 # What Wine and the display need of the system, and the package that has it.
-needs=(Xvfb=xvfb curl=curl xz=xz-utils libfreetype.so.6=libfreetype6 libfontconfig.so.1=libfontconfig1
+needs=(Xvfb=xvfb curl=curl xz=xz-utils pkill=procps libfreetype.so.6=libfreetype6 libfontconfig.so.1=libfontconfig1
   libgnutls.so.30=libgnutls30 libX11.so.6=libx11-6 libXext.so.6=libxext6 libXrandr.so.2=libxrandr2
   libXcomposite.so.1=libxcomposite1 libXcursor.so.1=libxcursor1 libXi.so.6=libxi6 libXrender.so.1=libxrender1
   libXfixes.so.3=libxfixes3 libXinerama.so.1=libxinerama1 libGL.so.1=libgl1 libEGL.so.1=libegl1)
@@ -106,12 +106,18 @@ install -d -m 755 "$app"
 [ "$here" = "$app" ] || cp -r --remove-destination --no-preserve=ownership "$here"/. "$app"
 wine="$("$app/get-wine.sh" $opt/wine)"
 ln -sfn "$wine" "$app/wine"
-if [ ! -f $var/wine/system.reg ]; then
+if [ ! -d $var/wine ]; then
   say "making the plug-ins' disk"
-  install -d -m 750 -o smixer -g smixer $var/wine
+  # It has its name when it is whole. One that was begun is made anew.
+  rm -rf -- $var/wine.new
+  install -d -m 750 -o smixer -g smixer $var/wine.new
   # Without a display: there is nothing to see. Neither .NET nor a browser.
-  (cd / && runuser -u smixer -- env -u DISPLAY HOME=$var WINEPREFIX=$var/wine WINEDEBUG=-all "WINEDLLOVERRIDES=mscoree=;mshtml=" \
-    sh -c '"$1/bin/wineboot" --init && "$1/bin/wineserver" --wait' - "$wine" > /dev/null 2>&1)
+  on_it() {
+    (cd / && runuser -u smixer -- env -u DISPLAY HOME=$var WINEPREFIX=$var/wine.new "WINEDLLOVERRIDES=mscoree=;mshtml=" "$@")
+  }
+  { on_it "$wine/bin/wineboot" --init && on_it "$wine/bin/wineserver" --wait; } > $var/logs/wine.log 2>&1 \
+    || { say "Wine does not run here:" >&2; tail -n 20 $var/logs/wine.log >&2; exit 1; }
+  mv -T $var/wine.new $var/wine
 fi
 
 if ! use "$version"; then
