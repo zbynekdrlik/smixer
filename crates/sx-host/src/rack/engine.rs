@@ -213,19 +213,14 @@ impl Rack {
             silence: Silence::new(Instant::now()),
             process,
         };
-        let mut file = Some(file);
         let running = loop {
             if lock(start).ending {
                 return Err(HostError::Down);
             }
             match rack.listen(WATCH) {
                 Ok(Some(Tell::Opened(running))) => break running?,
-                // It has the file open. So that needs no name any more, and
-                // nothing is left of it, however this ends. Windows keeps a file
-                // that is in use, for the next one who tidies up there.
-                Ok(Some(_)) => drop(file.take()),
                 // The plug-ins have as long as they need.
-                Ok(None) => {}
+                Ok(_) => {}
                 Err((_, reason)) => {
                     let reason = format!("it {reason} while its plug-ins started");
                     return Err(HostError::rack(reason));

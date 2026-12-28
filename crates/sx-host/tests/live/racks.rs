@@ -241,8 +241,10 @@ fn nothing_is_left_of_a_rack_when_its_engine_is_gone() {
     engine.wait().expect("it is gone");
     until_gone(&[rack]);
     until_gone(&homes);
-    let left = sounds().into_iter().find(|name| !before.contains(name));
-    assert_eq!(left, None);
+    until("its sound is gone", || {
+        let is_new = |name: &OsString| !before.contains(name);
+        (!sounds().iter().any(is_new)).then_some(())
+    });
 }
 
 /// The command of a rack.
