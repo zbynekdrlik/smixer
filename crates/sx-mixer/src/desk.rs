@@ -1037,18 +1037,12 @@ impl Mixer {
             }
         }
         for (of, lufs) in school.learning.points() {
-            let is_led = self.desk.is_led_by_hall(&of);
-            let point = match of {
+            // One that somebody set meanwhile counts.
+            match of {
                 Fader::Strip(id) => tuning.strip_points.entry(id),
                 Fader::Submaster(id) => tuning.submaster_points.entry(id),
-            };
-            if is_led {
-                // It was not brought to the one it had.
-                point.insert_entry(lufs);
-            } else {
-                // One that somebody set meanwhile counts.
-                point.or_insert(lufs);
             }
+            .or_insert(lufs);
         }
         if !is_any {
             school.step = Step::Over;
@@ -1385,8 +1379,7 @@ fn input(desk: &Desk, state: &State, values: &Values, of: &Fader) -> Input {
     };
     Input {
         voice: sound.and_then(|sound| sound.input.voice).map(f64::from),
-        point,
-        led_by_hall: desk.is_led_by_hall(of),
+        point: point.filter(|_| !desk.is_led_by_hall(of)),
     }
 }
 
