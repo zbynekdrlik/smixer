@@ -564,7 +564,7 @@ test("a plug-in's own window is worked in the page @windows", async ({ page }) =
 
 test("a plug-in's window is worked with a finger @windows @finger", async ({ page }) => {
   await enter(page);
-  await page.getByRole('button', { name: 'MASTERING' }).tap();
+  await page.getByRole('button', { name: 'MASTERING', exact: true }).tap();
   await page.getByRole('button', { name: /^Open the window of/ }).first().tap();
   const window = page.getByRole('dialog', { name: /^The window of/ });
   const picture = window.getByRole('img');
