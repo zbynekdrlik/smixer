@@ -156,6 +156,41 @@ jobs:
       - run: cargo clippy --locked -p sx-conformance --all-targets --features fohmixer -- -D warnings
       - run: FOHMIXER="$HOME/fohmixer" crates/sx-conformance/run.sh
 
+  # Plug-ins for Windows on Linux: racks under Wine, the engine's side beside it.
+  wine:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      WINE: 12.0-rc2
+      WINE_SHA256: f4b0b25f0814bbef17e272bca8bb689629540927802cfaef94675b9395233421
+      WINEDEBUG: -all
+      # Neither .NET nor a browser: Wine would want to fetch them.
+      WINEDLLOVERRIDES: mscoree=;mshtml=
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust toolchain (rust-toolchain.toml)
+        run: rustup toolchain install
+      - name: The linker for Windows
+        run: sudo apt-get update -qq && sudo apt-get install -qq --no-install-recommends gcc-mingw-w64-x86-64
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - name: Wine
+        run: |
+          set -euo pipefail
+          name="wine-$WINE-amd64-wow64"
+          mkdir "$RUNNER_TEMP/wine"
+          cd "$RUNNER_TEMP/wine"
+          curl -fsSL --retry 3 -o wine.tar.xz "https://github.com/Kron4ek/Wine-Builds/releases/download/$WINE/$name.tar.xz"
+          echo "$WINE_SHA256  wine.tar.xz" | sha256sum --check
+          tar xf wine.tar.xz
+          "$name/bin/wineboot" --init
+          "$name/bin/wineserver" --wait
+          echo "SMIXER_TEST_WINE=$PWD/$name/bin/wine" >> "$GITHUB_ENV"
+      - run: cargo build --locked --target x86_64-pc-windows-gnu -p sx-host -p sx-testplug
+      - name: A chain in a rack under Wine does what it does at home
+        run: SMIXER_TEST_WINDOWS="$PWD/target/x86_64-pc-windows-gnu/debug" cargo test --locked -p sx-host --test live rack
+
   # What is installed on the computer with the plug-ins.
   programs:
     needs: [page]
@@ -201,7 +236,7 @@ jobs:
   # What is on main is a release: the computer looks for it by itself.
   release:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [fmt, test, page, windows, fohmixer, programs, coverage, speed]
+    needs: [fmt, test, page, windows, fohmixer, wine, programs, coverage, speed]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
