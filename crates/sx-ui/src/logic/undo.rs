@@ -436,6 +436,36 @@ mod tests {
     }
 
     #[test]
+    fn two_faders_under_two_fingers_are_two_changes() {
+        let group = Fader::Submaster("speech".into());
+        let mut undo = Undo::default();
+        for step in 0..20 {
+            let (db, at) = (-f64::from(step), f64::from(step) * 100.0);
+            undo.did(from(fader(&strip(), db)), at);
+            // The other finger rests after its first steps.
+            if step < 3 {
+                undo.did(from(fader(&group, db)), at);
+            }
+        }
+        // After a rest it is a move of its own, and one with a switch between is not one.
+        undo.did(from(fader(&group, -3.0)), 1_800.0);
+        let mute = Command::Mute {
+            of: group.clone(),
+            muted: false,
+        };
+        undo.did(from(mute.clone()), 1_900.0);
+        undo.did(from(fader(&group, -4.0)), 1_900.0);
+        let wanted = [
+            fader(&group, -4.0),
+            mute,
+            fader(&group, -3.0),
+            fader(&group, 0.0),
+            fader(&strip(), 0.0),
+        ];
+        assert_eq!(taken(&mut undo), wanted);
+    }
+
+    #[test]
     fn a_switch_is_always_its_own_change() {
         let mute = |muted| Command::Mute { of: strip(), muted };
         let device = |on, threshold_db| {

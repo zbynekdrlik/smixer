@@ -30,9 +30,14 @@ export default defineConfig({
       name: 'desktop',
       use: { ...devices['Desktop Chrome'], viewport: { width: 1500, height: 1000 } },
       // Only the plug-ins for Windows have windows.
-      ...(WINDOWS || WINE ? { grep: /@windows/ } : { grepInvert: /@windows/ }),
+      ...(WINDOWS || WINE ? { grep: /@windows/ } : { grepInvert: /@windows|@finger/ }),
     },
-    ...(WINDOWS || WINE ? [] : [{ name: 'phone', use: { ...devices['Pixel 7'] }, grep: /@phone/ }]),
+    ...(WINDOWS || WINE
+      ? []
+      : [
+          { name: 'phone', use: { ...devices['Pixel 7'] }, grep: /@phone|@finger/ },
+          { name: 'tablet', use: { ...devices['Galaxy Tab S9 landscape'] }, grep: /@finger/ },
+        ]),
   ],
   webServer: {
     // Two are for fohmixer: with them it knows its tracks. The last one is the
