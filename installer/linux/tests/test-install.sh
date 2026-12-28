@@ -43,8 +43,9 @@ version_of() { basename "$(readlink "/proc/$(main "$1")/cwd")"; }
 is_of() { [ "$(version_of "$1")" = "$2" ]; }
 current() { basename "$(readlink /opt/smixer/current)"; }
 racks() { pgrep -u smixer -f 'windows[/\\]smixer-engine.exe'; }
-# The chain has its plug-in: the engine says nothing against it.
-plays() { racks && status '.state == "on" and (.problems | any(test("the plug-ins of")) | not)'; }
+# The chain has its plug-in: the mixer runs, which has its device then, and says
+# nothing against it.
+plays() { racks && status '.dante_device != null and (.problems | any(test("the plug-ins of")) | not)'; }
 
 # The same programs as another version.
 another_package() {
@@ -174,5 +175,5 @@ is 'it looks for the next one by itself' systemctl is-active --quiet smixer-upda
 echo '=== The end'
 systemctl stop smixer-engine.service smixer-server.service smixer-display.service
 is 'nothing of it is left' refused pgrep -u smixer
-is 'and no sound of a rack' test -z "$(find /dev/shm -name 'smixer-*')"
+is 'and no sound of a rack is left either' test -z "$(find /dev/shm -name 'smixer-*')"
 echo '=== All is well'
