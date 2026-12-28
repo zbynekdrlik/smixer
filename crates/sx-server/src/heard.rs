@@ -21,7 +21,7 @@ impl Closed {
     /// `state` came at `now`. A strip that is closed in the first one may have
     /// been closed just before it.
     pub fn set(&mut self, now: Instant, desk: &Desk, state: &State) {
-        let open = state.heard(desk).unwrap_or_default();
+        let open = state.open(desk).unwrap_or_default();
         self.0.retain(|strip, _| !open.contains(&&**strip));
         for strip in &desk.strips {
             if !open.contains(&&*strip.id) {
@@ -41,7 +41,7 @@ impl Told {
             return None;
         }
         let desk = self.desk.as_ref()?;
-        let open = self.state.as_ref()?.heard(desk)?;
+        let open = self.state.as_ref()?.open(desk)?;
         let way = Duration::try_from_secs_f64((desk.total_ms + MORE_MS) / 1000.0).ok()?;
         let leaves = |strip: &str| {
             let since = self.closed.0.get(strip);

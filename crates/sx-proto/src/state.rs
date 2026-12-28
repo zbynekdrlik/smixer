@@ -72,21 +72,21 @@ impl State {
         set.and_then(|set| set.trim_db).unwrap_or(source.trim_db)
     }
 
-    /// The strips that can be heard in the stream while the mixer runs: neither
-    /// they nor their submasters are muted or closed. `None` when this is not
-    /// the state of `desk`.
+    /// The strips that are open: neither they nor their submasters are muted or
+    /// closed. One that was closed just now can still be heard for a moment.
+    /// `None` when this is not the state of `desk`.
     #[must_use]
-    pub fn heard<'a>(&self, desk: &'a Desk) -> Option<Vec<&'a str>> {
-        let mut heard = Vec::new();
+    pub fn open<'a>(&self, desk: &'a Desk) -> Option<Vec<&'a str>> {
+        let mut open = Vec::new();
         for strip in &desk.strips {
             let set = self.strips.get(&strip.id)?;
             let submaster = self.submasters.get(&strip.submaster)?;
             let is_open = !set.muted && set.fader_db > FADER_MIN_DB;
             if is_open && !submaster.muted && submaster.fader_db > FADER_MIN_DB {
-                heard.push(strip.id.as_str());
+                open.push(strip.id.as_str());
             }
         }
-        Some(heard)
+        Some(open)
     }
 }
 
@@ -260,12 +260,12 @@ mod tests {
                 .into(),
             ..State::default()
         };
-        assert_eq!(open.heard(&desk), Some(vec!["voice", "band"]));
+        assert_eq!(open.open(&desk), Some(vec!["voice", "band"]));
         let closed = |close: fn(&mut StripState, &mut SubmasterState)| {
             let mut state = open.clone();
             let band = state.strips.get_mut("band").unwrap();
             close(band, state.submasters.get_mut("music").unwrap());
-            assert_eq!(state.heard(&desk), Some(vec!["voice"]));
+            assert_eq!(state.open(&desk), Some(vec!["voice"]));
         };
         closed(|band, _| band.muted = true);
         closed(|band, _| band.fader_db = FADER_MIN_DB);
@@ -274,8 +274,8 @@ mod tests {
         // Nobody may take what is not known for silence.
         let mut other = open.clone();
         other.submasters.remove("music");
-        assert_eq!(other.heard(&desk), None);
-        assert_eq!(State::default().heard(&desk), None);
+        assert_eq!(other.open(&desk), None);
+        assert_eq!(State::default().open(&desk), None);
     }
 
     #[test]
