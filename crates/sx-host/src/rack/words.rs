@@ -9,9 +9,9 @@ use crate::chain::{HostError, Knob, Plugin};
 use crate::events::{Event, Status};
 use crate::state::SavedState;
 
-/// The variable in a rack's environment that says where the engine is, with the
-/// secret by which the engine knows its rack.
-pub(crate) const VARIABLE: &str = "SX_RACK";
+/// The variable by which a process knows that it is to be a rack. It says where
+/// the engine is, with the secret by which that knows its rack.
+pub(crate) const VARIABLE: &str = "SMIXER_RACK";
 
 /// The first line from the rack: the secret, and which smixer it is of.
 pub(crate) fn greeting(secret: &str) -> String {

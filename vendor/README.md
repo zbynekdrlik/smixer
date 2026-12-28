@@ -27,7 +27,7 @@ notices when the change gets lost.
 ## plughost 0.6.2
 
 From crates.io, of the same commit, `crates/plughost`, under the same licences.
-Its callback never waits, which is right for an audio callback. In `sx-rack`
+Its callback never waits, which is right for an audio callback. In a rack
 (#50) no audio callback calls it but a thread that hands on what the engine sent
 and has time until the engine looks for it. So there is a latency of 0 quanta,
 with which a callback plays its own output, and `RealtimeEndpoint::wait_while`,

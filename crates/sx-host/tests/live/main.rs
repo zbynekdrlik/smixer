@@ -90,8 +90,8 @@ in_both_homes! {
 /// the standard error.
 fn rack() -> Home {
     Home::Rack(match wine() {
-        Some([wine, windows]) => vec![wine.into(), windows.join("sx-rack.exe").into()],
-        None => vec![env!("CARGO_BIN_EXE_sx-rack").into()],
+        Some([wine, windows]) => vec![wine.into(), windows.join("sx-probe.exe").into()],
+        None => vec![helper().into()],
     })
 }
 

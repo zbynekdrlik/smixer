@@ -1,4 +1,4 @@
-//! What `sx-rack` does: it has one chain at home for an engine that started it.
+//! What a rack does: it has one chain at home for the engine that started it.
 
 use std::io::{BufReader, Read, Write};
 use std::net::{Ipv4Addr, TcpStream};
@@ -25,23 +25,20 @@ const LOOK: Duration = Duration::from_micros(200);
 /// for 10 s without a word (astack#16).
 const PATIENCE: Duration = Duration::from_secs(60);
 
-/// Has the chain at home that the engine asks for, until the engine ends or
-/// does not want it any more. The program's `main` does nothing else, but for
-/// [`run_if_helper`](crate::run_if_helper) before it.
-#[must_use]
-pub fn run_rack() -> ExitCode {
-    match serve() {
+/// When an engine started this process as a rack, has the chain at home that it
+/// asks for, until the engine ends or does not want it any more.
+pub(crate) fn run_if_rack() -> Option<ExitCode> {
+    let place = std::env::var(VARIABLE).ok()?;
+    Some(match serve(&place) {
         Ok(()) => ExitCode::SUCCESS,
         Err(problem) => {
-            eprintln!("sx-rack: {problem}");
+            eprintln!("the rack: {problem}");
             ExitCode::FAILURE
         }
-    }
+    })
 }
 
-fn serve() -> Result<(), String> {
-    let place = std::env::var(VARIABLE)
-        .map_err(|_| "smixer's engine starts this program; by itself it does nothing")?;
+fn serve(place: &str) -> Result<(), String> {
     let (port, secret) = place.split_once(' ').ok_or("the engine said no place")?;
     let port: u16 = port.parse().map_err(|_| "the engine said no port")?;
     let whole = |error: std::io::Error| error.to_string();

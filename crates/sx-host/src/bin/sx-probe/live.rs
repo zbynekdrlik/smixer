@@ -45,7 +45,7 @@ pub struct LiveArgs {
     windows: bool,
     /// Have the plug-ins of each chain in a rack of its own, which this program
     /// starts; given again for each argument of it. On Linux with plug-ins made
-    /// for Windows: Wine, and sx-rack.exe
+    /// for Windows: Wine, and the sx-probe for Windows
     #[arg(long, value_name = "PROGRAM", allow_hyphen_values = true)]
     rack: Vec<OsString>,
 }

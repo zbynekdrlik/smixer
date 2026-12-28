@@ -82,11 +82,10 @@ pub enum Home {
     /// plug-ins are made for.
     #[default]
     Here,
-    /// In a program that this command starts: `sx-rack` ([`run_rack`]) or, on
-    /// Linux with plug-ins made for Windows, Wine with `sx-rack.exe`. A rack
-    /// that ends is started again.
-    ///
-    /// [`run_rack`]: crate::run_rack
+    /// In a program that this command starts, with nothing else to do: one that
+    /// calls [`run_if_helper`](crate::run_if_helper). On Linux with plug-ins made
+    /// for Windows that is Wine, with the Windows one. A rack that ends is
+    /// started again.
     Rack(Vec<OsString>),
 }
 

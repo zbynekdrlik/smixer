@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 use sx_dante::{Section, SectionError};
 use sx_engine::{Site, SiteError};
-use sx_host::{Room, RoomError};
+use sx_host::{Home, Room, RoomError};
 
 /// How many channels the device may send: the stream, or the headphones too.
 const OUTPUTS: [usize; 2] = [2, 4];
@@ -28,10 +28,19 @@ pub struct SiteFile {
 /// mixer = { processors = [0, 1], priority = "above normal" }
 /// plugins = { processors = [0, 1, 4, 5], priority = "below normal" }
 /// ```
+///
+/// Plug-ins made for another system are at home in racks. This is the command
+/// that starts one, on Linux with plug-ins for Windows:
+///
+/// ```toml
+/// [computer]
+/// rack = ["wine", "/opt/smixer/smixer-engine.exe"]
+/// ```
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Computer {
     pub mixer: Room,
     pub plugins: Room,
+    pub home: Home,
 }
 
 /// Why there is no site.
@@ -57,6 +66,8 @@ pub enum SiteFileError {
     },
     #[error("[computer]: the plug-ins need processors too, or they run on the mixer's")]
     NoRoom,
+    #[error("[computer], rack: the program that is to be started is not named")]
+    NoRack,
     #[error("[mixer] has {mixer} frames a second and [dante] {dante}")]
     Rates { mixer: u32, dante: u32 },
     #[error("[dante] sends {0} channels; the stream needs two, and two more are the headphones")]
@@ -75,6 +86,7 @@ struct File {
 struct Rooms {
     mixer: Written,
     plugins: Written,
+    rack: Option<Vec<String>>,
 }
 
 /// A [`Room`] as it is written.
@@ -115,10 +127,17 @@ impl SiteFile {
         let Rooms {
             mixer: own,
             plugins,
+            rack,
         } = file.computer;
+        let home = match rack {
+            None => Home::Here,
+            Some(command) if command.is_empty() => return Err(SiteFileError::NoRack),
+            Some(command) => Home::Rack(command.into_iter().map(Into::into).collect()),
+        };
         let computer = Computer {
             mixer: own.room("mixer")?,
             plugins: plugins.room("plugins")?,
+            home,
         };
         // Windows gives a new process the processors of the one that starts it.
         if own.processors.is_some() && plugins.processors.is_none() {
@@ -219,6 +238,7 @@ mod tests {
         let expected = Computer {
             mixer: Room::new(Some(&[0, 1]), Some(Priority::High)).unwrap(),
             plugins: Room::new(Some(&[0, 5]), Some(Priority::BelowNormal)).unwrap(),
+            home: Home::Here,
         };
         assert_eq!(told.unwrap().computer, expected);
         let told = read(2, "[computer]\nplugins = { priority = \"normal\" }\n");
@@ -227,6 +247,13 @@ mod tests {
             ..Computer::default()
         };
         assert_eq!(told.unwrap().computer, expected);
+    }
+
+    #[test]
+    fn it_says_how_a_rack_is_started() {
+        let told = read(2, "[computer]\nrack = [\"wine\", \"smixer-engine.exe\"]\n");
+        let expected = Home::Rack(vec!["wine".into(), "smixer-engine.exe".into()]);
+        assert_eq!(told.unwrap().computer.home, expected);
     }
 
     #[test]
@@ -246,6 +273,7 @@ mod tests {
             ),
             ("plugins = { processor = [1] }", "unknown field `processor`"),
             ("server = {}", "unknown field `server`"),
+            ("rack = []", "rack: the program that is to be started"),
             (
                 "mixer = { processors = [1] }\nplugins = { priority = \"normal\" }",
                 "the plug-ins need processors too",

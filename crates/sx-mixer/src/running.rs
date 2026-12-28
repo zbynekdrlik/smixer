@@ -10,7 +10,7 @@ use sx_dante::{Device, NetworkTime};
 use sx_engine::{
     BuildError, Control, InsertSite, Loudness, PluginsSite, State, Surroundings, build,
 };
-use sx_host::{Home, QUANTUM, Setting};
+use sx_host::{QUANTUM, Setting};
 use sx_proto::{AUTO_DB, Desk, InsertId, SourceId, Status};
 
 use crate::alike::Alike;
@@ -86,7 +86,7 @@ fn chains_of(site: &SiteFile) -> Vec<(InsertId, &PluginsSite, Setting)> {
             turn: (place, of),
             room: site.computer.plugins.clone(),
             variables: Vec::new(),
-            home: Home::Here,
+            home: site.computer.home.clone(),
         };
         (id, plugins, setting)
     });
@@ -248,7 +248,7 @@ impl Running {
 
 #[cfg(test)]
 mod tests {
-    use sx_host::{Priority, Room};
+    use sx_host::{Home, Priority, Room};
     use sx_proto::Place;
 
     use super::*;
@@ -274,7 +274,8 @@ mod tests {
              [[mixer.submaster]]\nid = \"all\"\nname = \"All\"\n{}{strips}\
              [dante]\nname = \"mixer\"\nstate = \"mixer.toml\"\naddress = \"127.0.0.1\"\n\
              {receive}[[dante.transmit]]\nlabel = \"L\"\n[[dante.transmit]]\nlabel = \"R\"\n\
-             [computer]\nplugins = {{ processors = [0, 5], priority = \"below normal\" }}\n",
+             [computer]\nplugins = {{ processors = [0, 5], priority = \"below normal\" }}\n\
+             rack = [\"wine\", \"smixer-engine.exe\"]\n",
             plugins.replace("INSERT", "mixer.submaster.insert"),
         );
         let folder = tempfile::tempdir().unwrap();
@@ -292,7 +293,7 @@ mod tests {
                 turn: (place, 2),
                 room: Room::new(Some(&[0, 5]), Some(Priority::BelowNormal)).unwrap(),
                 variables: Vec::new(),
-                home: Home::Here,
+                home: Home::Rack(vec!["wine".into(), "smixer-engine.exe".into()]),
             };
             (InsertId { at, nth }, setting)
         };

@@ -27,14 +27,13 @@ fn child_of(parent: u32) -> Option<u32> {
     processes().into_iter().find_map(child)
 }
 
-/// The processes with plug-ins of `rack`, which is the only one. Under Wine they
-/// are not its children, and Wine counts processes in its own way.
-fn homes_of(rack: u32) -> Vec<u32> {
+/// The processes with plug-ins, of the one chain that runs. Under Wine they are
+/// not the rack's children, and Wine counts processes in its own way.
+fn homes() -> Vec<u32> {
     let is_one = |id: &u32| {
         let line = std::fs::read(format!("/proc/{id}/cmdline")).unwrap_or_default();
         let mut line = line.split(|byte| *byte == 0);
-        let is_it = |part: &[u8]| part.ends_with(b"sx-rack") || part.ends_with(b"sx-rack.exe");
-        *id != rack && line.any(is_it)
+        line.nth(1) == Some(b"host")
     };
     processes().into_keys().filter(is_one).collect()
 }
@@ -83,7 +82,7 @@ fn another_rack(signal_to_it: &str, how: Failure, reason: &str) {
     let before = run.status(|status| status.latency == ADDED + 960);
 
     let rack = my_rack();
-    let homes = homes_of(rack);
+    let homes = homes();
     assert!(!homes.is_empty(), "the plug-ins have a process");
     signal(rack, signal_to_it);
     run.until("the failure is reported", |run| !run.failures().is_empty());
@@ -145,7 +144,7 @@ fn nothing_is_left_of_a_rack_when_its_engine_is_gone() {
         .expect("it starts");
     let rack = until("the rack is there", || child_of(engine.id()));
     let homes = until("its plug-ins are there", || {
-        Some(homes_of(rack)).filter(|homes| !homes.is_empty())
+        Some(homes()).filter(|homes| !homes.is_empty())
     });
     engine.kill().expect("it is killed");
     engine.wait().expect("it is gone");
@@ -171,7 +170,7 @@ fn script(script: &str, arguments: &[&OsStr]) -> Home {
 }
 
 /// How bash talks to the engine as descriptor 3.
-const KNOCK: &str = "exec 3<>/dev/tcp/127.0.0.1/${SX_RACK% *}; ";
+const KNOCK: &str = "exec 3<>/dev/tcp/127.0.0.1/${SMIXER_RACK% *}; ";
 
 #[test]
 fn a_rack_that_does_not_come_says_why() {
@@ -183,9 +182,9 @@ fn a_rack_that_does_not_come_says_why() {
         opened.err().expect("it does not start")
     };
     let program = |name: &str| Home::Rack(vec![name.into()]);
-    let other = format!("{KNOCK} echo ${{SX_RACK#* }} 0.0.1 >&3; sleep 5");
+    let other = format!("{KNOCK} echo ${{SMIXER_RACK#* }} 0.0.1 >&3; sleep 5");
     let leaves = format!(
-        "{KNOCK} echo ${{SX_RACK#* }} {} >&3",
+        "{KNOCK} echo ${{SMIXER_RACK#* }} {} >&3",
         env!("CARGO_PKG_VERSION")
     );
     let reasons = [
@@ -216,7 +215,7 @@ fn a_rack_that_does_not_come_says_why() {
 #[test]
 fn whoever_else_knocks_is_not_taken_for_the_rack() {
     let strangers = format!(
-        "({KNOCK} echo GET / >&3); ({KNOCK} echo x${{SX_RACK#* }} {} >&3); exec \"$@\"",
+        "({KNOCK} echo GET / >&3); ({KNOCK} echo x${{SMIXER_RACK#* }} {} >&3); exec \"$@\"",
         env!("CARGO_PKG_VERSION")
     );
     let mut run = Run::open(&script(&strangers, &[]), &[QUARTER]);
@@ -249,17 +248,4 @@ fn nobody_waits_for_a_rack_that_is_not_wanted_any_more() {
         start.elapsed()
     );
     until_gone(&[sleeps]);
-}
-
-#[test]
-fn started_by_hand_it_says_what_it_is_for() {
-    let _alone = ALONE.lock().unwrap_or_else(PoisonError::into_inner);
-    let told = Command::new(env!("CARGO_BIN_EXE_sx-rack")).output();
-    let told = told.expect("it runs");
-    assert!(!told.status.success());
-    let said = String::from_utf8_lossy(&told.stderr);
-    assert!(
-        said.contains("smixer's engine starts this program"),
-        "{said}"
-    );
 }
