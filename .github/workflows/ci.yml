@@ -172,8 +172,8 @@ jobs:
           persist-credentials: false
       - name: Rust toolchain (rust-toolchain.toml)
         run: rustup toolchain install
-      - name: The linker for Windows
-        run: sudo apt-get update -qq && sudo apt-get install -qq --no-install-recommends gcc-mingw-w64-x86-64
+      - name: The linker for Windows, and a display in memory
+        run: sudo apt-get update -qq && sudo apt-get install -qq --no-install-recommends gcc-mingw-w64-x86-64 xvfb
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
       - name: Wine
         run: |
@@ -187,9 +187,13 @@ jobs:
           "$name/bin/wineboot" --init
           "$name/bin/wineserver" --wait
           echo "SMIXER_TEST_WINE=$PWD/$name/bin/wine" >> "$GITHUB_ENV"
-      - run: cargo build --locked --target x86_64-pc-windows-gnu -p sx-host -p sx-testplug
+      - run: |
+          cargo build --locked --target x86_64-pc-windows-gnu -p sx-host -p sx-testplug
+          echo "SMIXER_TEST_WINDOWS=$PWD/target/x86_64-pc-windows-gnu/debug" >> "$GITHUB_ENV"
       - name: A chain in a rack under Wine does what it does at home
-        run: SMIXER_TEST_WINDOWS="$PWD/target/x86_64-pc-windows-gnu/debug" cargo test --locked -p sx-host --test live rack
+        run: cargo test --locked -p sx-host --test live rack
+      - name: The windows of its plug-ins are shown and worked from outside
+        run: xvfb-run -a cargo test --locked -p sx-host --features wine --test wine
 
   # What is installed on the computer with the plug-ins.
   programs:

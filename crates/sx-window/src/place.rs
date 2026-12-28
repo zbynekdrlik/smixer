@@ -31,7 +31,6 @@ impl Area {
         self.top.saturating_add_unsigned(self.height)
     }
 
-    #[cfg_attr(not(windows), allow(dead_code))]
     pub(crate) fn has(&self, spot: Spot) -> bool {
         (self.left..self.right()).contains(&spot.x) && (self.top..self.bottom()).contains(&spot.y)
     }

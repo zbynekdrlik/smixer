@@ -25,16 +25,17 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINF
 use windows::Win32::UI::WindowsAndMessaging::{
     CWP_SKIPDISABLED, CWP_SKIPINVISIBLE, CWP_SKIPTRANSPARENT, ChildWindowFromPointEx,
     EnumThreadWindows, GA_ROOT, GUITHREADINFO, GWL_EXSTYLE, GWL_STYLE, GetAncestor, GetClientRect,
-    GetForegroundWindow, GetGUIThreadInfo, GetWindowLongW, GetWindowRect, GetWindowThreadProcessId,
-    HWND_BOTTOM, IsIconic, IsWindowVisible, PostMessageW, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOSIZE, SetWindowPos, WS_CAPTION, WS_EX_TRANSPARENT, WS_POPUP,
+    GetForegroundWindow, GetGUIThreadInfo, GetPropW, GetWindowLongW, GetWindowRect,
+    GetWindowThreadProcessId, HWND_BOTTOM, IsIconic, IsWindowVisible, PostMessageW,
+    SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowPos, WS_CAPTION,
+    WS_EX_TRANSPARENT, WS_POPUP,
 };
-use windows::core::BOOL;
+use windows::core::{BOOL, w};
 
 pub(crate) use answers::{answer, counts};
 pub(crate) use pixels::Pixels;
 
-use crate::input::{Desktop, Post, packed};
+use crate::messages::{self, Desktop, Post, packed};
 use crate::{Area, Spot, Window, WindowError};
 
 pub(crate) fn area(window: Window) -> Result<Area, WindowError> {
@@ -217,6 +218,27 @@ fn is_menu(window: HWND) -> bool {
         && style & WS_POPUP.0 != 0
         && style & WS_CAPTION.0 != WS_CAPTION.0
         && more & WS_EX_TRANSPARENT.0 == 0
+}
+
+/// The number that X has for the window: Wine writes it on each of its own.
+pub(crate) fn number_on_x(window: Window) -> Option<u32> {
+    let (window, _) = found(window).ok()?;
+    // SAFETY: a plain question about the window; the name is ours and ends as
+    // Windows wants it.
+    let number = unsafe { GetPropW(window, w!("__wine_x11_whole_window")) };
+    u32::try_from(number.0 as usize)
+        .ok()
+        .filter(|number| *number != 0)
+}
+
+pub(crate) fn numbered(_: u32) -> Result<Window, WindowError> {
+    Err(WindowError::Display("Windows has no display of X".into()))
+}
+
+pub(crate) type Grip = messages::Grip<Desk>;
+
+pub(crate) fn grip(window: Window, marks: bool) -> Result<Grip, WindowError> {
+    Desk::new(window).map(|desk| Grip::new(desk, marks))
 }
 
 /// The desktop as the hand sees it.

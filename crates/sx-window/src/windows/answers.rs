@@ -31,7 +31,7 @@ use windows::core::{BOOL, HSTRING, PCSTR, w};
 
 use super::{Desk, area_of, handle, number, refused};
 use crate::answers::{Answers, COUNTS, Mark, NAMES, Pointer};
-use crate::input::{packed, unpacked};
+use crate::messages::{packed, unpacked};
 use crate::{Spot, WindowError, imports};
 
 /// The number of the message with the marks: the same one in every process, and

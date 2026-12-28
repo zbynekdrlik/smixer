@@ -71,8 +71,9 @@ pub(crate) struct Running {
 pub(crate) enum Said {
     Done,
     Saved(Vec<Option<SavedState>>),
-    /// The handle and the process of a window.
-    Window(u64, u32),
+    /// The handle and the process of a window, and under Wine the number it has
+    /// outside.
+    Window(u64, u32, Option<u32>),
     HasWindow(bool),
     Knobs(Vec<Knob>),
     Words(String),

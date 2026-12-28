@@ -182,7 +182,7 @@ fn obey(keeper: &Keeper, ask: Ask) -> Result<Said, HostError> {
         Ask::Save => Said::Saved(keeper.save()?),
         Ask::OpenWindow(slot) => {
             let window = keeper.open_window(slot)?;
-            Said::Window(window.handle, window.process)
+            Said::Window(window.handle, window.process, window.number_on_x())
         }
         Ask::CloseWindow(slot) => {
             keeper.close_window(slot)?;

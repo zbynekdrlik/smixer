@@ -11,6 +11,14 @@ publish = false
 [lints]
 workspace = true
 
+[features]
+# The tests in tests/wine.rs need Wine, a display and the programs for Windows.
+wine = []
+
+[[test]]
+name = "wine"
+required-features = ["wine"]
+
 [dependencies]
 astack-core.workspace = true
 # For sx-probe alone.
@@ -32,6 +40,7 @@ thiserror = "2"
 
 [dev-dependencies]
 assert_no_alloc.workspace = true
+jpeg-decoder = { version = "0.3", default-features = false }
 sx-testplug = { path = "../sx-testplug" }
 
 [target.'cfg(windows)'.dependencies]

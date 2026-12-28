@@ -4442,6 +4442,7 @@ dependencies = [
  "clap",
  "getrandom 0.4.4",
  "hound",
+ "jpeg-decoder",
  "memmap2",
  "plughost",
  "plughost-helper",
@@ -4595,6 +4596,7 @@ dependencies = [
  "thiserror 2.0.24",
  "tracing",
  "windows 0.62.2",
+ "x11rb",
 ]
 
 [[package]]

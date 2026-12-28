@@ -390,10 +390,12 @@ impl Watch {
             }
             Command::Open(slot, answer) => {
                 let window = |said| match said {
-                    Said::Window(handle, process) => Some(Window { handle, process }),
+                    Said::Window(handle, process, None) => Some(Ok(Window { handle, process })),
+                    Said::Window(_, _, Some(number)) => Some(Window::numbered(number)),
                     _ => None,
                 };
-                let _ = answer.send(self.ask(&Ask::OpenWindow(slot), window));
+                let window = self.ask(&Ask::OpenWindow(slot), window);
+                let _ = answer.send(window.and_then(|window| window.map_err(HostError::rack)));
             }
             Command::Close(slot, answer) => {
                 let _ = answer.send(self.ask(&Ask::CloseWindow(slot), done));

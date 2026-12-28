@@ -99,6 +99,7 @@ impl Holder {
             }
             Err(WindowError::Nothing(_)) => Ok(Some(Missed::Nothing)),
             Err(WindowError::NoField) => Ok(Some(Missed::NoField)),
+            Err(WindowError::Held) => Ok(Some(Missed::Held)),
             Err(error) => {
                 tracing::warn!(%error, "a plug-in's window cannot be worked any more");
                 Err(ended(&error))
