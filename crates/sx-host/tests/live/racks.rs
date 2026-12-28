@@ -163,12 +163,48 @@ fn a_plug_in_that_does_not_answer_is_not_waited_for_as_long_as_one_that_starts()
         ..setting(&rack())
     };
     let run = Run::open_as(&setting, &[QUARTER]);
+    let before = run.status(|status| status.process.is_some()).process;
     std::fs::write(&silent, "").expect("it is a file");
     let start = Instant::now();
     assert!(run.keeper().save().is_err());
     let took = start.elapsed();
     assert!(took < Duration::from_secs(30), "{took:?}");
-    run.status(|status| status.process.is_some());
+    std::fs::remove_file(&silent).expect("it is there");
+    run.status(|status| status.process.is_some() && status.process != before);
+}
+
+/// A process that its rack was just starting would wait for that one for ever
+/// under Wine, if the rack were killed.
+#[test]
+fn a_rack_that_loads_ends_by_itself_and_takes_its_plug_ins_along() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let silent = folder.path().join("silent");
+    let setting = Setting {
+        variables: vec![(sx_testplug::SILENT.into(), (&silent).into())],
+        ..setting(&rack())
+    };
+    let mut run = Run::open_as(&setting, &[QUARTER]);
+    run.until_plugins();
+    let first = (my_rack(), homes());
+    // The next one never comes to the end of its start: it asks the plug-in for
+    // its settings then.
+    std::fs::write(&silent, "").expect("it is a file");
+    signal(first.0, "-KILL");
+    until_gone(&[first.0]);
+    until_gone(&first.1);
+    let second = until("another rack is there", || child_of(std::process::id()));
+    let homes = until("its plug-ins are there", || {
+        Some(homes()).filter(|homes| !homes.is_empty())
+    });
+    let start = Instant::now();
+    drop(run.keeper.take());
+    let took = start.elapsed();
+    assert!(
+        took < Duration::from_secs(2),
+        "it was killed after {took:?}"
+    );
+    until_gone(&[second]);
+    until_gone(&homes);
 }
 
 /// The files with the sound, of whomever.

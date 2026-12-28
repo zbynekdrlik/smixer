@@ -104,22 +104,26 @@ impl Grip {
             }
             Input::Text(text) => {
                 self.take_keyboard(own)?;
-                for character in text.chars().filter(|character| !character.is_control()) {
-                    self.strike(sign(character))?;
-                }
-                Ok(())
+                let keyboard = self.keyboard()?;
+                let signs = text.chars().filter(|character| !character.is_control());
+                // Either all of it is typed, or nothing.
+                let keys: Vec<_> = signs
+                    .map(|character| keyboard.keys(character, sign(character)))
+                    .collect::<Result<_, _>>()?;
+                self.strike(&keys.concat())
             }
             Input::Key(key) => {
                 self.take_keyboard(own)?;
-                self.strike(match key {
-                    Key::Enter => 0xff0d,
-                    Key::Escape => 0xff1b,
-                    Key::Backspace => 0xff08,
-                    Key::Left => 0xff51,
-                    Key::Up => 0xff52,
-                    Key::Right => 0xff53,
-                    Key::Down => 0xff54,
-                })
+                let (name, sign) = match key {
+                    Key::Enter => ('⏎', 0xff0d),
+                    Key::Escape => ('⎋', 0xff1b),
+                    Key::Backspace => ('⌫', 0xff08),
+                    Key::Left => ('←', 0xff51),
+                    Key::Up => ('↑', 0xff52),
+                    Key::Right => ('→', 0xff53),
+                    Key::Down => ('↓', 0xff54),
+                };
+                self.strike(&self.keyboard()?.keys(name, sign)?)
             }
         }
     }
@@ -139,8 +143,10 @@ impl Grip {
     /// plug-in's window in front there: the pointer meets what lies on top.
     fn reach(&self, spot: Spot, seen: Spot) -> Result<(), WindowError> {
         let to = &self.display.to;
+        // The pointer does not leave the display, but a window may.
+        let is_on = self.display.area(self.display.root)?.has(spot);
         let there = self.display.under(self.window, spot)?;
-        there.ok_or(WindowError::Nothing(seen))?;
+        there.filter(|_| is_on).ok_or(WindowError::Nothing(seen))?;
         let menus = self.display.menus_of(self.window)?;
         let menus = menus.into_iter().rev().map(|(menu, _)| menu);
         let how = ConfigureWindowAux::new().stack_mode(StackMode::ABOVE);
@@ -166,54 +172,76 @@ impl Grip {
             .check()?)
     }
 
-    /// The keys go to the plug-in's own window, also those for its menus. Many
-    /// plug-ins take them by a press only.
+    /// The keys go to the plug-in's own window, also those for its menus, unless
+    /// one of these has taken the keyboard. Many plug-ins take them by a press
+    /// only.
     fn take_keyboard(&self, own: u32) -> Result<(), WindowError> {
         if !self.has_pressed {
             return Err(WindowError::NoField);
         }
         let to = &self.display.to;
-        if to.get_input_focus()?.reply()?.focus != own {
+        let has = to.get_input_focus()?.reply()?.focus;
+        let menus = self.display.menus_of(self.window)?;
+        if has != own && menus.iter().all(|(menu, _)| *menu != has) {
             to.set_input_focus(InputFocus::PARENT, own, x11rb::CURRENT_TIME)?
                 .check()?;
         }
         Ok(())
     }
 
-    /// Strikes the key with this sign on it.
-    fn strike(&self, sign: u32) -> Result<(), WindowError> {
-        let setup = self.display.to.setup();
-        let (first, last) = (setup.min_keycode, setup.max_keycode);
-        let keys = self
-            .display
-            .to
-            .get_keyboard_mapping(first, last - first + 1)?
-            .reply()?;
-        let each = usize::from(keys.keysyms_per_keycode).max(1);
-        // The first sign of a key is it alone, the second one with shift.
-        let key = |sign: u32, nth: usize| {
-            let mut keys = keys.keysyms.chunks_exact(each);
-            let at = keys.position(|signs| signs.get(nth) == Some(&sign))?;
-            Some(first + at as u8)
-        };
-        let shift = key(SHIFT, 0);
-        let (struck, with) = match (key(sign, 0), key(sign, 1), shift) {
-            (Some(struck), ..) => (struck, None),
-            (None, Some(struck), Some(shift)) => (struck, Some(shift)),
-            _ => {
-                let what = format!("the keyboard of the display has no sign {sign:#x}");
-                return Err(WindowError::Refused(what));
-            }
-        };
-        if let Some(shift) = with {
-            self.fake(KEY_PRESS_EVENT, shift)?;
-        }
-        self.fake(KEY_PRESS_EVENT, struck)?;
-        self.fake(KEY_RELEASE_EVENT, struck)?;
-        if let Some(shift) = with {
-            self.fake(KEY_RELEASE_EVENT, shift)?;
+    fn keyboard(&self) -> Result<Keyboard, WindowError> {
+        let to = &self.display.to;
+        let (first, last) = (to.setup().min_keycode, to.setup().max_keycode);
+        let keys = to.get_keyboard_mapping(first, last - first + 1)?.reply()?;
+        Ok(Keyboard {
+            first,
+            each: usize::from(keys.keysyms_per_keycode).max(1),
+            signs: keys.keysyms,
+        })
+    }
+
+    /// Has the keys go down and up. All of it is on its way before the first
+    /// answer comes: a key that waited for that would be repeated.
+    fn strike(&self, keys: &[(u8, u8)]) -> Result<(), WindowError> {
+        let (to, root) = (&self.display.to, self.display.root);
+        let struck: Vec<_> = keys
+            .iter()
+            .map(|(what, key)| to.xtest_fake_input(*what, *key, 0, root, 0, 0, 0))
+            .collect::<Result<_, _>>()?;
+        for key in struck {
+            key.check()?;
         }
         Ok(())
+    }
+}
+
+/// Which signs are on the display's keys.
+struct Keyboard {
+    first: u8,
+    /// So many signs belong to each key.
+    each: usize,
+    signs: Vec<u32>,
+}
+
+impl Keyboard {
+    /// What the keys do to type `sign`, which is for `character`.
+    fn keys(&self, character: char, sign: u32) -> Result<Vec<(u8, u8)>, WindowError> {
+        let (down, up) = (KEY_PRESS_EVENT, KEY_RELEASE_EVENT);
+        // The first sign of a key is it alone, the second one with shift.
+        match (self.key(sign, 0), self.key(sign, 1), self.key(SHIFT, 0)) {
+            (Some(key), ..) => Ok(vec![(down, key), (up, key)]),
+            (None, Some(key), Some(shift)) => {
+                Ok(vec![(down, shift), (down, key), (up, key), (up, shift)])
+            }
+            _ => Err(WindowError::NoKey(character)),
+        }
+    }
+
+    /// The key that has `sign` as its nth one.
+    fn key(&self, sign: u32, nth: usize) -> Option<u8> {
+        let mut keys = self.signs.chunks_exact(self.each);
+        let at = keys.position(|signs| signs.get(nth) == Some(&sign))?;
+        Some(self.first + at as u8)
     }
 }
 

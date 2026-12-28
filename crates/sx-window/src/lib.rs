@@ -65,6 +65,8 @@ pub enum WindowError {
     Nothing(Spot),
     #[error("the plug-in has no field for the keyboard; one has to be pressed first")]
     NoField,
+    #[error("the keyboard of the display has no key for {0}")]
+    NoKey(char),
     #[error("somebody holds something in another window")]
     Held,
     #[error("it was refused: {0}")]
@@ -112,11 +114,11 @@ impl Window {
 
     /// How long ago somebody at the computer itself used its mouse or its
     /// keyboard, if that is for the program of this window now. What a
-    /// [`Hand`] does does not count.
+    /// [`Hand`] does does not count. On a display of smixer's own nobody does.
     ///
     /// # Errors
     ///
-    /// As [`area`](Self::area).
+    /// As [`area`](Self::area), on Windows.
     pub fn worked_here(&self) -> Result<Option<Duration>, WindowError> {
         system::worked_here(*self)
     }

@@ -15,7 +15,7 @@ use x11rb::protocol::Event;
 use x11rb::protocol::shape::{self, ConnectionExt as _};
 use x11rb::protocol::xproto::{
     AtomEnum, ConfigureWindowAux, ConnectionExt as _, CreateGCAux, CreateWindowAux, EventMask,
-    PropMode, Rectangle, StackMode, WindowClass,
+    InputFocus, PropMode, Rectangle, StackMode, WindowClass,
 };
 use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
@@ -107,6 +107,29 @@ impl Program {
             .unwrap();
         self.to.map_window(number).unwrap().check().unwrap();
         Window::numbered(number).unwrap()
+    }
+
+    /// Says whether the window has a frame.
+    fn frame(&self, window: Window, frame: u32) {
+        let hints = self.to.intern_atom(false, b"_MOTIF_WM_HINTS").unwrap();
+        let hints = hints.reply().unwrap().atom;
+        let number = window.handle as u32;
+        // Of the five numbers the first says which of the others count.
+        let says = [2, 0, frame, 0, 0];
+        self.to
+            .change_property32(PropMode::REPLACE, number, hints, hints, &says)
+            .unwrap()
+            .check()
+            .unwrap();
+    }
+
+    fn takes_keyboard(&self, window: Window) {
+        let number = window.handle as u32;
+        self.to
+            .set_input_focus(InputFocus::PARENT, number, x11rb::CURRENT_TIME)
+            .unwrap()
+            .check()
+            .unwrap();
     }
 
     /// Paints all of the window.
@@ -248,8 +271,12 @@ fn a_window_behind_others_is_shown_as_it_changes() {
         assert_eq!(other.area(), Ok(PLACE));
 
         program.close(window);
-        let end = told.iter().find_map(Result::err);
-        assert_eq!(end, Some(WindowError::Gone));
+        let end = loop {
+            if let Err(error) = told.recv_timeout(LONG).unwrap() {
+                break error;
+            }
+        };
+        assert_eq!(end, WindowError::Gone);
     });
 }
 
@@ -318,6 +345,59 @@ fn a_menu_is_in_the_picture_and_can_be_pressed() {
         program.close(menu);
         wait_for(&told, (200, 120), at(0, 80), RED);
         assert_eq!(window.menus(), Ok(vec![]));
+    });
+}
+
+/// Wine has such a pop-up when it takes the keyboard: one that a window manager
+/// may touch, but without a frame.
+#[test]
+fn a_field_that_pops_up_is_a_menu_and_keeps_the_keyboard() {
+    let name = "a_field_that_pops_up_is_a_menu_and_keeps_the_keyboard";
+    on_a_display(name, || {
+        let program = Program::new();
+        let window = program.window(PLACE, RED, false);
+        // Another window of the same program, with a frame.
+        let framed = program.window(PLACE, GREEN, false);
+        program.frame(framed, 1);
+        let place = Area {
+            left: 300,
+            top: 150,
+            width: 60,
+            height: 20,
+        };
+        let field = program.window(place, BLUE, false);
+        assert_eq!(window.menus(), Ok(vec![]));
+        program.frame(field, 0);
+        assert_eq!(window.menus(), Ok(vec![place]));
+
+        let mut hand = Hand::new(window).unwrap();
+        hand.act(&Input::Press(at(205, 75))).unwrap();
+        hand.act(&Input::Release(at(205, 75))).unwrap();
+        let heard = program.heard();
+        assert!(heard.iter().all(|(it, _)| *it == field.handle), "{heard:?}");
+        let text = Input::Text("7".into());
+        let to = |window: Window| [(window.handle, "key 0x37".to_owned())];
+        for has in [field, framed] {
+            program.takes_keyboard(has);
+            hand.act(&text).unwrap();
+            // Another window has nothing to do with it.
+            let gets = if has == field { field } else { window };
+            assert_eq!(program.heard(), to(gets));
+        }
+    });
+}
+
+#[test]
+fn what_is_beyond_the_display_cannot_be_pressed() {
+    on_a_display("what_is_beyond_the_display_cannot_be_pressed", || {
+        let program = Program::new();
+        let window = program.window(Area { left: 700, ..PLACE }, RED, false);
+        let mut hand = Hand::new(window).unwrap();
+        let beyond = at(120, 30);
+        let nothing = Err(WindowError::Nothing(beyond));
+        assert_eq!(hand.act(&Input::Press(beyond)), nothing);
+        assert_eq!(program.heard(), []);
+        hand.act(&Input::Press(at(99, 30))).unwrap();
     });
 }
 
@@ -394,11 +474,10 @@ fn a_hand_reaches_a_window_behind_others() {
                 "key 0xff0d",
             ]
         );
-        assert_eq!(
-            hand.act(&Input::Text("\u{10d}".into()))
-                .map_err(|error| error.to_string()),
-            Err("it was refused: the keyboard of the display has no sign 0x100010d".into())
-        );
+        // All of a text, or nothing of it.
+        let text = Input::Text("7\u{10d}".into());
+        assert_eq!(hand.act(&text), Err(WindowError::NoKey('\u{10d}')));
+        assert_eq!(program.heard(), []);
 
         // What it holds is let go when it is taken away.
         hand.act(&Input::Press(at(20, 30))).unwrap();
@@ -460,7 +539,6 @@ fn a_number_may_belong_to_another_window_now() {
         assert_eq!(window.area(), Err(WindowError::Gone));
         assert_eq!(window.menus(), Err(WindowError::Gone));
         assert_eq!(window.to_the_back(), Err(WindowError::Gone));
-        assert_eq!(window.worked_here(), Err(WindowError::Gone));
         assert_eq!(hand.act(&Input::Press(at(1, 1))), Err(WindowError::Gone));
         let number = window.handle as u32;
         assert_eq!(Window::numbered(number), Err(WindowError::Gone));
@@ -486,7 +564,6 @@ fn without_a_display_each_call_says_so() {
     assert!(window.area().is_err_and(is_said));
     assert!(window.menus().is_err_and(is_said));
     assert!(window.to_the_back().is_err_and(is_said));
-    assert!(window.worked_here().is_err_and(is_said));
     assert!(Window::numbered(1).is_err_and(is_said));
     assert!(Hand::new(window).is_err_and(is_said));
 }

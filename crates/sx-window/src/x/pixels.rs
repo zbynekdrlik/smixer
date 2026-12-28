@@ -105,6 +105,7 @@ impl Pixels {
         let picture = self.pixels(kept);
         to.free_pixmap(kept)?.ignore_error();
         let raster = picture?;
+        self.left_out = None;
         let area = Area {
             width: raster.width,
             height: raster.height,

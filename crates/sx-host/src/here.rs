@@ -7,8 +7,8 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use plughost::{
-    BlockContext, Events, FallbackReason, RealtimeConfig, RealtimeEndpoint, RealtimeOutput,
-    Timeouts,
+    BlockContext, ChainCanceller, Events, FallbackReason, HostIdentity, RealtimeConfig,
+    RealtimeEndpoint, RealtimeOutput, SpawnOptions, Timeouts,
 };
 
 use crate::chain::{Chain, HostError, Plugin, Sound};
@@ -67,6 +67,7 @@ pub(crate) fn open(
     setting: &Setting,
     pace: Pace,
     patience: Duration,
+    canceller: &ChainCanceller,
 ) -> Result<(Here, Keeper), HostError> {
     let &Setting {
         rate,
@@ -85,7 +86,9 @@ pub(crate) fn open(
     let mut timeouts = Timeouts::default();
     timeouts.load = Duration::from_secs(60);
     timeouts.control = patience;
-    let mut chain = Chain::start(application, plugins, sound, &timeouts, room, variables)?;
+    let mut options = SpawnOptions::new(HostIdentity::default(), timeouts);
+    options.canceller = Some(canceller.clone());
+    let mut chain = Chain::start(application, plugins, sound, options, room, variables)?;
     let snapshot = chain.inner.snapshot()?.slots;
     // The dry sound is ours, not plughost's `Fallback::Dry`: plughost plays
     // the plug-ins as soon as they run again, when their own delays are

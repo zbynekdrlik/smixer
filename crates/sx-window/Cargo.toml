@@ -11,6 +11,14 @@ publish = false
 [lints]
 workspace = true
 
+[features]
+# The test of windows under Wine, which needs one.
+wine = []
+
+[[test]]
+name = "wine"
+required-features = ["wine"]
+
 [dependencies]
 jpeg-encoder = { version = "0.7", features = ["simd"] }
 thiserror = "2"

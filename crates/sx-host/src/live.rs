@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use astack_core::Insert;
+use plughost::ChainCanceller;
 
 use crate::chain::{HostError, Plugin};
 use crate::cover::Cover;
@@ -114,7 +115,9 @@ impl LiveChain {
         gather.take_turn(place, of);
         let (way, keeper) = match home {
             Home::Here => {
-                let (way, keeper) = here::open(application, plugins, setting, Pace::Live, ANSWERS)?;
+                let (pace, nobody) = (Pace::Live, ChainCanceller::new());
+                let (way, keeper) =
+                    here::open(application, plugins, setting, pace, ANSWERS, &nobody)?;
                 (Way::Here(Box::new(way)), keeper)
             }
             Home::Rack(command) => {

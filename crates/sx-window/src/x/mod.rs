@@ -41,8 +41,8 @@ pub(crate) fn to_the_back(window: Window) -> Result<(), WindowError> {
 }
 
 /// Nobody sits at this display.
-pub(crate) fn worked_here(window: Window) -> Result<Option<Duration>, WindowError> {
-    Display::open()?.found(window)?;
+#[expect(clippy::unnecessary_wraps, reason = "on Windows it can fail")]
+pub(crate) fn worked_here(_: Window) -> Result<Option<Duration>, WindowError> {
     Ok(None)
 }
 
@@ -115,7 +115,13 @@ struct Display {
     root: u32,
     /// X's word for the process of a window.
     process: u32,
+    /// And the one for whether a window has a frame.
+    frame: u32,
 }
+
+/// In what a window says of its frame: that it says something, and where.
+const SAYS_FRAME: u32 = 2;
+const FRAME: usize = 2;
 
 impl Display {
     fn open() -> Result<Self, WindowError> {
@@ -123,7 +129,13 @@ impl Display {
             .map_err(|error| WindowError::Display(error.to_string()))?;
         let root = to.setup().roots[screen].root;
         let process = to.intern_atom(false, b"_NET_WM_PID")?.reply()?.atom;
-        Ok(Self { to, root, process })
+        let frame = to.intern_atom(false, b"_MOTIF_WM_HINTS")?.reply()?.atom;
+        Ok(Self {
+            to,
+            root,
+            process,
+            frame,
+        })
     }
 
     /// The window, when it still belongs to its process.
@@ -158,8 +170,8 @@ impl Display {
     }
 
     /// The menus and value fields of the plug-in's process, from the front to
-    /// the back. No window manager may touch such a window, and that is how it is
-    /// known. The ones the mouse goes through are shadows and hints.
+    /// the back: they have no frame. The ones the mouse goes through are shadows
+    /// and hints.
     fn menus_of(&self, window: Window) -> Result<Vec<(u32, Area)>, WindowError> {
         let mut menus = Vec::new();
         let all = self.to.query_tree(self.root)?.reply()?.children;
@@ -185,7 +197,7 @@ impl Display {
         };
         if what.map_state != MapState::VIEWABLE
             || what.class != WindowClass::INPUT_OUTPUT
-            || !what.override_redirect
+            || !what.override_redirect && self.has_frame(window)?
         {
             return Ok(false);
         }
@@ -194,6 +206,20 @@ impl Display {
             .shape_get_rectangles(window, shape::SK::INPUT)?
             .reply();
         Ok(there(takes_mouse)?.is_some_and(|parts| !parts.rectangles.is_empty()))
+    }
+
+    /// Whether a window manager would give the window a frame. Wine lets none
+    /// touch a menu, but one for a value field that takes the keyboard may.
+    fn has_frame(&self, window: u32) -> Result<bool, WindowError> {
+        let asked = self
+            .to
+            .get_property(false, window, self.frame, AtomEnum::ANY, 0, 5)?;
+        let said = there(asked.reply())?;
+        let said: Vec<u32> = said
+            .and_then(|said| Some(said.value32()?.collect()))
+            .unwrap_or_default();
+        let says = said.first().is_some_and(|what| what & SAYS_FRAME != 0);
+        Ok(!says || said.get(FRAME) != Some(&0))
     }
 
     /// The window that lies at `spot`: a menu of the plug-in, or its own one.

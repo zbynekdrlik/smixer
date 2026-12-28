@@ -17,7 +17,7 @@ use super::sound::{Counts, Far, Link, Links};
 use super::words::{Ask, Open, Running, Said, Tell, VARIABLE, greeting, receive, send};
 use crate::chain::{HostError, Plugin};
 use crate::events::{Event, Failure, Status};
-use crate::keeper::{Command, Keeper, MEASURE, Start, Tells, WATCH, lock};
+use crate::keeper::{Command, Keeper, MEASURE, Opened, Start, Tells, WATCH, lock};
 use crate::live::Setting;
 use crate::retries::Retries;
 use crate::state::SavedState;
@@ -215,6 +215,9 @@ impl Rack {
         };
         let mut file = Some(file);
         let running = loop {
+            if lock(start).ending {
+                return Err(HostError::Down);
+            }
             match rack.listen(WATCH) {
                 Ok(Some(Tell::Opened(running))) => break running?,
                 // It has the file open. So that needs no name any more, and
@@ -222,12 +225,7 @@ impl Rack {
                 // that is in use, for the next one who tidies up there.
                 Ok(Some(_)) => drop(file.take()),
                 // The plug-ins have as long as they need.
-                Ok(None) if !lock(start).ending => {}
-                Ok(None) => {
-                    // It does not listen while they load.
-                    rack.hangs();
-                    return Err(HostError::Down);
-                }
+                Ok(None) => {}
                 Err((_, reason)) => {
                     let reason = format!("it {reason} while its plug-ins started");
                     return Err(HostError::rack(reason));
@@ -449,12 +447,13 @@ impl Watch {
             }
             Command::Open(slot, answer) => {
                 let window = |said| match said {
-                    Said::Window(handle, process, None) => Some(Ok(Window { handle, process })),
-                    Said::Window(_, _, Some(number)) => Some(Window::numbered(number)),
+                    Said::Window(handle, process, None) => {
+                        Some(Opened::Here(Window { handle, process }))
+                    }
+                    Said::Window(_, _, Some(number)) => Some(Opened::OnX(number)),
                     _ => None,
                 };
-                let window = self.ask(&Ask::OpenWindow(slot), window);
-                let _ = answer.send(window.and_then(|window| window.map_err(HostError::rack)));
+                let _ = answer.send(self.ask(&Ask::OpenWindow(slot), window));
             }
             Command::Close(slot, answer) => {
                 let _ = answer.send(self.ask(&Ask::CloseWindow(slot), done));
@@ -508,6 +507,9 @@ impl Watch {
         // When it is gone, that shows when it is listened to.
         let _ = send(&mut rack.engine, ask);
         while let Some(rack) = &mut self.rack {
+            if lock(&self.start).ending {
+                break;
+            }
             match rack.listen(WATCH) {
                 Ok(Some(Tell::Answer(answer))) => {
                     return wanted(answer?).ok_or_else(|| HostError::rack("it answers amiss"));
@@ -516,8 +518,7 @@ impl Watch {
                     self.news.hear(told);
                     self.report(Instant::now());
                 }
-                Ok(None) if !lock(&self.start).ending => {}
-                Ok(None) => break,
+                Ok(None) => {}
                 Err((how, reason)) => self.fail(how, format!("its rack {reason}")),
             }
         }
@@ -766,6 +767,7 @@ mod tests {
         fn rack(mut engine: TcpStream, open: Open) {
             let mark = open.plugins[0].file.clone();
             if mark.exists() {
+                std::fs::write(mark.with_extension("loads"), "").unwrap();
                 while send(&mut engine, &Tell::Loading).is_ok() {
                     std::thread::sleep(WATCH);
                 }
@@ -783,6 +785,8 @@ mod tests {
             assert_eq!(keeper.status().process, Some(7));
             assert_eq!(keeper.save(), Err(HostError::Down));
             assert_eq!(keeper.status().process, None);
+            let loads = folder.join("mark.loads");
+            until(|| loads.exists().then_some(()));
             let begun = Instant::now();
             drop(keeper);
             assert!(begun.elapsed() < ENDS, "{:?}", begun.elapsed());

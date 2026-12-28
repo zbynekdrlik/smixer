@@ -10,6 +10,8 @@ use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use plughost::ChainCanceller;
+
 use super::ring::Ring;
 use super::words::{Ask, Open, Running, Said, Tell, VARIABLE, greeting, receive, send};
 use crate::chain::HostError;
@@ -52,7 +54,9 @@ fn serve(place: &str) -> Result<(), String> {
     };
     // First of all: from the next word on the file needs no name any more.
     let ring = ring(&open);
-    let home = ring.and_then(|ring| Ok((ring, loading(&engine, || home(&open))?)));
+    let canceller = ChainCanceller::new();
+    let load = || loading(&engine, &canceller, || home(&open, &canceller));
+    let home = ring.and_then(|ring| Ok((ring, load()?)));
     let (ring, (here, keeper)) = match home {
         Ok(home) => home,
         Err(error) => return send(&mut engine, &Tell::Opened(Err(error))).map_err(whole),
@@ -121,22 +125,28 @@ fn ring(open: &Open) -> Result<Ring, HostError> {
         .map_err(HostError::rack)
 }
 
-/// Does `work`, and tells the engine meanwhile that it goes on.
-fn loading<T>(engine: &TcpStream, work: impl FnOnce() -> T) -> T {
+/// Does `work`, and tells the engine meanwhile that it goes on. It is cancelled
+/// when the engine is gone or does not want it any more. A rack that is killed
+/// while it starts a process leaves that one behind under Wine, where it waits
+/// for its parent for ever.
+fn loading<T>(engine: &TcpStream, canceller: &ChainCanceller, work: impl FnOnce() -> T) -> T {
     std::thread::scope(|scope| {
         // Gone at the end of the work, whatever that is.
         let (_works, waits) = channel::<()>();
         scope.spawn(move || {
             let mut engine = engine;
-            while waits.recv_timeout(TELL) == Err(RecvTimeoutError::Timeout)
-                && send(&mut engine, &Tell::Loading).is_ok()
-            {}
+            while waits.recv_timeout(TELL) == Err(RecvTimeoutError::Timeout) {
+                if send(&mut engine, &Tell::Loading).is_err() {
+                    canceller.cancel();
+                    return;
+                }
+            }
         });
         work()
     })
 }
 
-fn home(open: &Open) -> Result<(Here, Keeper), HostError> {
+fn home(open: &Open, canceller: &ChainCanceller) -> Result<(Here, Keeper), HostError> {
     let application = std::env::current_exe().map_err(HostError::rack)?;
     let mut plugins = open.plugins.clone();
     for plugin in &mut plugins {
@@ -153,7 +163,8 @@ fn home(open: &Open) -> Result<(Here, Keeper), HostError> {
             .collect(),
         home: Home::Here,
     };
-    here::open(&application, &plugins, &setting, Pace::InStep, PATIENCE)
+    let pace = Pace::InStep;
+    here::open(&application, &plugins, &setting, pace, PATIENCE, canceller)
 }
 
 /// Hands on what the engine sends, and gives back what comes of it, until the

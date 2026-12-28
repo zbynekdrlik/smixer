@@ -48,13 +48,20 @@ pub struct Keeper {
 /// What the keeper is asked for.
 pub(crate) enum Command {
     Save(Answer<Vec<Option<SavedState>>>),
-    Open(usize, Answer<Window>),
+    Open(usize, Answer<Opened>),
     Close(usize, Answer<()>),
     HasWindow(Answer<bool>),
     Knobs(usize, Answer<Vec<Knob>>),
     Words(usize, u64, f64, Answer<String>),
     Turn(usize, u64, f64, Answer<()>),
     End,
+}
+
+/// A window that was opened.
+pub(crate) enum Opened {
+    Here(Window),
+    /// Under Wine, by its number on the display there.
+    OnX(u32),
 }
 
 pub(crate) type Answer<T> = SyncSender<Result<T, HostError>>;
@@ -227,7 +234,12 @@ impl Keeper {
     /// Fails while the plug-ins do not run, for a plug-in without a window, and
     /// where there is no desktop.
     pub fn open_window(&self, slot: usize) -> Result<Window, HostError> {
-        self.ask(|answer| Command::Open(slot, answer))
+        match self.ask(|answer| Command::Open(slot, answer))? {
+            Opened::Here(window) => Ok(window),
+            // Not in the thread that looks after the rack: a display that hangs
+            // would keep it.
+            Opened::OnX(number) => Window::numbered(number).map_err(HostError::rack),
+        }
     }
 
     /// Closes the window of the plug-in at `slot`, if it is open.
@@ -414,10 +426,10 @@ impl Watch {
                     for other in (0..chain.names().len()).filter(|other| *other != slot) {
                         chain.close_window(other)?;
                     }
-                    Ok(Window {
+                    Ok(Opened::Here(Window {
                         handle: chain.open_window(slot)?,
                         process: chain.process_id(),
-                    })
+                    }))
                 }));
             }
             Command::Close(slot, answer) => {

@@ -18,10 +18,10 @@ fn said(name: &str) -> PathBuf {
     PathBuf::from(value)
 }
 
-/// One plug-in with this gain in a rack under Wine.
-fn rack(folder: &Path, gain: f64) -> (LiveChain, Keeper) {
+/// One plug-in with this gain in a rack under Wine. Each has its own `file`:
+/// whoever writes over one that is loaded takes the plug-in's code from under it.
+fn rack(file: PathBuf, gain: f64) -> (LiveChain, Keeper) {
     let windows = said("SMIXER_TEST_WINDOWS");
-    let file = folder.join("sx-testplug-windows.vst3");
     std::fs::copy(windows.join("sx_testplug.dll"), &file).expect("it was built");
     let settings = Settings {
         gain,
@@ -119,8 +119,8 @@ fn at(x: i32) -> Spot {
 #[test]
 fn the_windows_of_two_chains_under_wine_are_shown_and_worked() {
     let folder = tempfile::tempdir().expect("a folder");
-    let (_one_sound, one) = rack(folder.path(), 0.25);
-    let (_two_sound, two) = rack(folder.path(), 0.5);
+    let (_one_sound, one) = rack(folder.path().join("one.vst3"), 0.25);
+    let (_two_sound, two) = rack(folder.path().join("two.vst3"), 0.5);
     let first = Shown::open(&one);
     first.until(50);
     let second = Shown::open(&two);
@@ -145,8 +145,12 @@ fn the_windows_of_two_chains_under_wine_are_shown_and_worked() {
     }
 
     one.close_window(0).expect("it runs");
-    let end = first.told.iter().find_map(Result::err);
-    assert_eq!(end, Some(WindowError::Gone));
+    let end = loop {
+        if let Err(error) = first.told.recv_timeout(LONG).expect("it is told") {
+            break error;
+        }
+    };
+    assert_eq!(end, WindowError::Gone);
     assert_eq!(first.window.area(), Err(WindowError::Gone));
     // And it opens again.
     Shown::open(&one).until(160);
