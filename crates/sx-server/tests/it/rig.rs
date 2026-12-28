@@ -2,8 +2,8 @@
 
 use std::time::{Duration, Instant};
 
-use serde_json::json;
-use sx_proto::Command;
+use serde_json::{Value, json};
+use sx_proto::{Command, Desk, StripView, SubmasterView};
 
 use crate::engine::{Engine, TOTAL_MS};
 use crate::http::{ask, get};
@@ -66,6 +66,57 @@ fn the_map_reads_everything_and_sets_a_source() {
     let voice = &schema["properties"]["source"]["properties"]["voice"];
     assert_eq!(voice["enum"], json!(["cable", "radio"]));
     assert_eq!(get(to, "/api/sources").json(), json!({ "errors": [] }));
+}
+
+/// An engine with two strips, both open, and what the server says is heard.
+fn with_two() -> (Engine, Server, impl Fn() -> Value) {
+    let strip = |id: &str| StripView {
+        id: id.into(),
+        submaster: "all".into(),
+        ..StripView::default()
+    };
+    let all = SubmasterView {
+        id: "all".into(),
+        ..SubmasterView::default()
+    };
+    let desk = Desk {
+        total_ms: TOTAL_MS,
+        strips: vec![strip("voice"), strip("band")],
+        submasters: vec![all],
+        ..Desk::default()
+    };
+    let engine = Engine::with(0, desk);
+    let server = Server::start(engine.port, "");
+    let to = server.address;
+    let heard = move || get(to, "/api/status").json()["heard"].clone();
+    until("both are heard", || {
+        (heard() == json!(["voice", "band"])).then_some(())
+    });
+    (engine, server, heard)
+}
+
+/// What passed its fader before the mute is still on its way to the stream.
+#[test]
+fn a_muted_strip_is_heard_until_its_last_sound_has_left() {
+    let (engine, _server, heard) = with_two();
+    let muted = Instant::now();
+    engine.change(|now| now.state.strips.get_mut("voice").unwrap().muted = true);
+    until("the voice is gone", || {
+        (heard() == json!(["band"])).then_some(())
+    });
+    let after = muted.elapsed();
+    assert!(after >= Duration::from_millis(TOTAL_MS as u64), "{after:?}");
+}
+
+#[test]
+fn without_the_networks_clock_nobody_knows_what_is_heard() {
+    let (engine, _server, heard) = with_two();
+    engine.change(|now| now.clock = false);
+    until("nothing is said of it", || heard().is_null().then_some(()));
+    engine.change(|now| now.clock = true);
+    until("it is said again", || {
+        (heard() == json!(["voice", "band"])).then_some(())
+    });
 }
 
 #[test]

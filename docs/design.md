@@ -32,7 +32,7 @@ Sources in different states come at different times and strengths: raw hand micr
 
 | Program | What it does | When it fails |
 |---|---|---|
-| `smixer-engine` | mixes; a Dante device of its own on the control ports of its slot; keeps the settings; AUTO | the stream is silent for some 5 s until it runs again |
+| `smixer-engine` | mixes; a Dante device of its own on the control ports of its slot (on the highest free ones, and with a warning, when another program has them); keeps the settings; AUTO | the stream is silent for some 5 s until it runs again |
 | a process for each chain of plug-ins, or a *rack* under Wine | loads the plug-ins with their settings, shows their windows | its path goes on dry, it starts again |
 | `smixer-server` | the page and its login, what the rig asks, what the hall says, the helpers | the sound goes on, the page comes back |
 | `smixer-tray` (Windows) | shows by its colour how the mixer does | nothing |
@@ -44,7 +44,7 @@ Rejected: plug-ins inside the engine (one crash silences the stream); a sound ca
 
 ## 4. The sound
 
-**source** (trim, how late it is) → **strip** (inserts, fader, pan, mute; one of its sources is heard) → **submaster** (inserts, fader) → **stream** (a safety limiter that is idle in normal use).
+**source** (trim, inserts, how late it is) → **strip** (inserts, fader, pan, mute; one of its sources is heard) → **submaster** (inserts, fader, mute) → **stream** (a safety limiter that is idle in normal use).
 
 - The graph is fixed by the site file. What somebody needs to change while a service runs is on the page, the rest is not a knob.
 - The total delay is that of the picture. What a path does not need it waits; a part of the wait lies behind the strips' faders, 379 ms of 889 today. So a move meets sound that is half a second old, not nearly a whole one: who mutes a moment after the last word does not cut it.

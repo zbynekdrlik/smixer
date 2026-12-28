@@ -18,8 +18,8 @@ const VST2_CLASS: &str = "565354";
 pub struct SavedState(Vec<u8>);
 
 impl SavedState {
-    /// Takes the bytes a plug-in saved, which only that plug-in can judge: its
-    /// loading fails when they are not its own.
+    /// Takes the bytes a plug-in saved. Whether they are whole only that plug-in
+    /// can say.
     #[must_use]
     pub fn new(bytes: Vec<u8>) -> Self {
         Self(bytes)

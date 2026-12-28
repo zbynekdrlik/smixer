@@ -441,6 +441,7 @@ mod tests {
             state: State::Running,
             starts: 1,
             error: None,
+            other_ports: false,
             clock: Some(Clock {
                 ready: true,
                 source: "service".to_string(),

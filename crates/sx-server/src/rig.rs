@@ -249,7 +249,7 @@ fn fields_of(told: &Told) -> Vec<Field> {
     }
 }
 
-fn status_of(told: &Told) -> Map<String, Value> {
+fn status_of(told: &Told, now: Instant) -> Map<String, Value> {
     let mut map = Map::new();
     let mut put = |key: &str, value| map.insert(key.into(), value);
     put("page_version", json!(told.server.version));
@@ -269,12 +269,10 @@ fn status_of(told: &Told) -> Map<String, Value> {
     }
     if let Some(dante) = &status.dante {
         put("dante_device", json!(dante.name));
-        // It is there while the mixer runs. Without it nobody knows.
-        if let (Some(desk), Some(state)) = (&told.desk, &told.state)
-            && let Some(heard) = state.heard(desk)
-        {
-            put("heard", json!(heard));
-        }
+    }
+    // Without it nobody knows.
+    if let Some(heard) = told.heard(now) {
+        put("heard", json!(heard));
     }
     map
 }
@@ -298,9 +296,10 @@ impl Rig {
 
 impl Service for Rig {
     fn status(&self) -> Map<String, Value> {
-        let mut status = status_of(&self.engine.told());
+        let now = Instant::now();
+        let mut status = status_of(&self.engine.told(), now);
         if let Some(hall) = &self.hall {
-            let told = hall_of(&hall.borrow(), Instant::now(), *self.would.borrow());
+            let told = hall_of(&hall.borrow(), now, *self.would.borrow());
             status.insert("hall".into(), told);
         }
         status
@@ -357,8 +356,8 @@ impl Service for Rig {
 mod tests {
     use super::*;
     use sx_proto::{
-        ChainStatus, DanteStatus, EngineView, Health, ServerView, SourceState, SourceView,
-        StripState, StripView, SubmasterState,
+        ChainStatus, DanteStatus, DeviceState, EngineView, Health, ServerView, SourceState,
+        SourceView, StripState, StripView, SubmasterState,
     };
 
     /// Two strips; the first has two sources, a changed trim and plug-ins.
@@ -440,6 +439,8 @@ mod tests {
                 uptime_s: 5,
                 dante: Some(DanteStatus {
                     name: "smixer".into(),
+                    state: DeviceState::Running,
+                    clock: true,
                     ..DanteStatus::default()
                 }),
                 chains: vec![chain(ChainState::Running), {
@@ -449,7 +450,7 @@ mod tests {
                 }],
                 ..Status::default()
             }),
-            values: None,
+            ..Told::default()
         }
     }
 
@@ -465,6 +466,7 @@ mod tests {
 
     #[test]
     fn the_status_says_how_the_engine_is() {
+        let status_of = |told: &Told| status_of(told, Instant::now());
         assert_eq!(
             Value::Object(status_of(&told())),
             json!({
@@ -473,10 +475,6 @@ mod tests {
                 "dante_device": "smixer", "heard": ["voice", "band"],
             })
         );
-        let mut muted = told();
-        let strips = &mut muted.state.as_mut().unwrap().strips;
-        strips.get_mut("band").unwrap().muted = true;
-        assert_eq!(status_of(&muted)["heard"], json!(["voice"]));
         let mut starts = told();
         starts.status.as_mut().unwrap().dante = None;
         assert!(!status_of(&starts).contains_key("heard"));
