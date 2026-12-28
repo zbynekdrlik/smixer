@@ -306,8 +306,10 @@ with astack's rider, and has the engine make all of it louder or softer, by at m
 - All of them share one gain. Of two who speak in turn, a sermon with an
   interpreter, the softer one stays under -19 and the louder one over it, or the
   gain would swing from one to the other, always a turn too late: turns of up to a
-  minute, no more than a minute apart, are one conversation. Whoever spoke for
-  longer is led to -19 at once after every question.
+  minute, no more than a minute apart, are one conversation. When the two are 8 dB
+  apart or more, it still moves by some dB with every turn. Whoever spoke for
+  longer than a minute is led to -19 at once after anybody else had a word of 3
+  seconds, also in a prayer.
 - Long applause or laughter that is louder than speech in an open microphone of the
   group takes something away, too; it is back within a minute.
 - It goes by the submaster behind its devices and before its fader. So a band under
