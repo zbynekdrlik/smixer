@@ -13,7 +13,7 @@ use x11rb::protocol::xproto::{
     ImageOrder, WindowClass,
 };
 
-use super::{Display, there};
+use super::Display;
 use crate::pictures::{Bell, Source};
 use crate::raster::{PIXEL, Raster};
 use crate::{Area, Window, WindowError};
@@ -27,8 +27,8 @@ pub(crate) struct Pixels {
     end: u32,
     listener: Option<JoinHandle<()>>,
     menus: Vec<(u32, Area)>,
-    /// The menus that opened, closed or moved since the last picture.
-    new_menus: bool,
+    /// The menus in the last picture, and where they were.
+    shown: Vec<(u32, Area)>,
     /// Why there was no picture the last time.
     left_out: Option<String>,
 }
@@ -49,7 +49,10 @@ impl Pixels {
         }
         to.composite_query_version(0, 4)?.reply()?;
         to.damage_query_version(1, 1)?.reply()?;
-        keep(&display, own)?;
+        // For as long as we are there X keeps a picture of each window: of this
+        // one, and of the menus that open.
+        to.composite_redirect_subwindows(root, Redirect::AUTOMATIC)?
+            .check()?;
         let listens = ChangeWindowAttributesAux::new().event_mask(EventMask::STRUCTURE_NOTIFY);
         to.change_window_attributes(own, &listens)?.check()?;
         let drawn = to.generate_id()?;
@@ -86,7 +89,7 @@ impl Pixels {
             end,
             listener: Some(listener),
             menus: Vec::new(),
-            new_menus: false,
+            shown: Vec::new(),
             left_out: None,
         })
     }
@@ -132,15 +135,6 @@ impl Pixels {
     }
 }
 
-/// Has X keep a picture of the window for as long as we are there.
-fn keep(display: &Display, window: u32) -> Result<(), WindowError> {
-    let kept = display
-        .to
-        .composite_redirect_window(window, Redirect::AUTOMATIC)?;
-    // A window that is gone is seen at the next look.
-    there(kept.check()).map(|_| ())
-}
-
 /// Rings until the window is gone, or the one that is there to end this.
 fn listen(display: &Display, bell: &Bell) {
     loop {
@@ -158,15 +152,8 @@ fn listen(display: &Display, bell: &Bell) {
 impl Source for Pixels {
     fn look(&mut self) -> Result<bool, WindowError> {
         self.display.found(self.window)?;
-        let menus = self.display.menus_of(self.window)?;
-        for (menu, _) in &menus {
-            if !self.menus.iter().any(|(known, _)| known == menu) {
-                keep(&self.display, *menu)?;
-            }
-        }
-        self.new_menus |= menus != self.menus;
-        self.menus = menus;
-        Ok(self.new_menus || !self.menus.is_empty())
+        self.menus = self.display.menus_of(self.window)?;
+        Ok(self.menus != self.shown || !self.menus.is_empty())
     }
 
     fn parts(&mut self) -> Result<Vec<(Area, Raster)>, WindowError> {
@@ -186,7 +173,7 @@ impl Source for Pixels {
                 Err(error) => return Err(error),
             }
         }
-        self.new_menus = false;
+        self.shown.clone_from(&self.menus);
         Ok(parts)
     }
 
