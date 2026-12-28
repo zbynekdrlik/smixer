@@ -20,15 +20,22 @@ async function pull(page: Page, name: string, from: number, to: number) {
   await page.mouse.up();
 }
 
-/// Two taps, 50 to 250 ms apart, which bring a fader to 0 dB.
+/// Two taps, 50 to 250 ms apart, which bring a fader to 0 dB. Each event says itself
+/// when it was: sent one after the other from a busy computer they come up to a second
+/// apart and are no double tap, and what stays down makes the next test fail.
 async function tap(page: Page, name: string) {
-  const box = (await fader(page, name).boundingBox())!;
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-  for (let nth = 0; nth < 2; nth++) {
-    await page.mouse.down();
-    await page.mouse.up();
-    await page.waitForTimeout(80);
-  }
+  const way = fader(page, name);
+  const box = (await way.boundingBox())!;
+  const browser = await page.context().newCDPSession(page);
+  const now = Date.now() / 1000;
+  const at = { x: box.x + box.width / 2, y: box.y + box.height / 2, button: 'left', clickCount: 1 } as const;
+  await Promise.all(
+    (['mousePressed', 'mouseReleased', 'mousePressed', 'mouseReleased'] as const).map((type, nth) =>
+      browser.send('Input.dispatchMouseEvent', { ...at, type, timestamp: now + nth * 0.05 }),
+    ),
+  );
+  await browser.detach();
+  await expect(way).toHaveAttribute('aria-valuetext', '0.0 dB');
 }
 
 /// Changes what the server says of itself and of the state on its way here.
