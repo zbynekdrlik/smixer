@@ -202,23 +202,40 @@ offers. A version that does not answer is taken back.
 
 ### On Linux, with plug-ins for Windows
 
-It is on its way there (#50), and no release is made for it yet. The engine and the
-server are programs for Linux. Each chain of plug-ins is at home in a rack: the
-Windows program of the same smixer, which Wine runs. A rack that fails takes only
-its chain with it, and another one takes its place, as with a plug-in that fails.
+It is on its way there (#50): it can be installed, and the stream does not come from
+there yet. The engine and the server are programs for Linux. Each chain of plug-ins
+is at home in a rack: the Windows program of the same smixer, which Wine runs. A rack
+that fails takes only its chain with it, and another one takes its place, as with a
+plug-in that fails.
+
+A release has `smixer-linux-<version>.tar.gz` for a computer with Ubuntu 24.04 or newer.
+Unpacked there, with the site file at `/var/lib/smixer/site/site.toml`, as root:
+
+```
+./install.sh
+```
+
+The site file says how a rack is started, with the Wine and the program that come
+with the version:
 
 ```toml
 [computer]
-rack = ["wine", "/opt/smixer/smixer-engine.exe"]
+rack = ["wine/bin/wine", "windows/smixer-engine.exe"]
 ```
 
-The plug-ins' windows are on the display of X that `DISPLAY` names to the engine and
-to the server. It is smixer's alone: whoever works a window in the page moves its
-pointer. A computer without a screen has one in memory, `Xvfb :7 -screen 0
-3840x2160x24 -nolisten tcp`. Without a display the plug-ins play all the same, but
-their windows cannot be opened. A file of a plug-in or of smixer that runs there is
-never written over, as Windows would forbid: the new one is written beside it and
-takes its name.
+Three services run then as the user `smixer`: `smixer-engine`, `smixer-server`, and
+`smixer-display`, a display of X in memory for the plug-ins' windows. It is smixer's
+alone: whoever works a window in the page moves its pointer. Without a display the
+plug-ins play all the same, but their windows cannot be opened. What ends is started
+again. The disk C: of the plug-ins is `/var/lib/smixer/wine/drive_c`, and the site
+file names each by its place below it. Newer releases come at night, with the rule of
+Windows: the engine that runs is left alone, a version that does not answer is taken
+back, and `/var/lib/smixer/update.off` stops them.
+A file of a plug-in that runs there is never written over, as Windows would forbid:
+the new one is written beside it and takes its name.
+
+The network card and the clock of such a computer are not smixer's: dstack says how
+they are set.
 
 ## What goes on in the hall
 

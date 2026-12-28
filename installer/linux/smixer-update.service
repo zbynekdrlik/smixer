@@ -1,0 +1,9 @@
+[Unit]
+Description=smixer: the newest release, when there is one
+Wants=network-online.target
+After=network-online.target
+ConditionPathExists=!/var/lib/smixer/update.off
+
+[Service]
+Type=oneshot
+ExecStart=/opt/smixer/current/update.sh

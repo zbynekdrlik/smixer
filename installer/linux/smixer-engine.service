@@ -1,0 +1,42 @@
+# The mixer: its Dante device, and a rack for each chain of plug-ins, which are
+# programs for Windows under Wine.
+
+[Unit]
+Description=smixer: the engine, with its Dante device and its plug-ins
+Wants=network-online.target smixer-display.service
+After=network-online.target smixer-display.service
+JoinsNamespaceOf=smixer-display.service
+# It mixes the stream: it is started again as often as it ends.
+StartLimitIntervalSec=0
+
+[Service]
+User=smixer
+Group=smixer
+# The folder of the version it began with, also when `current` leads to another
+# one meanwhile: the racks it starts are of the same version.
+WorkingDirectory=/opt/smixer/current
+ExecStart=/opt/smixer/current/smixer-engine --site /var/lib/smixer/site/site.toml --data /var/lib/smixer/data --log /var/lib/smixer/logs
+Environment=DISPLAY=:20 WINEPREFIX=/var/lib/smixer/wine WINEDEBUG=-all "WINEDLLOVERRIDES=mscoree=;mshtml="
+Restart=always
+RestartSec=1
+# It ends softly, with its racks. What is left after that is ended.
+TimeoutStopSec=20
+# Its threads of the sound ask for real-time priority, the racks go before what
+# else the computer does.
+LimitRTPRIO=80
+Nice=-10
+# The device sends past the queue of the network card, and hears the network's
+# clock on port 319.
+CapabilityBoundingSet=CAP_NET_RAW CAP_NET_BIND_SERVICE
+AmbientCapabilities=CAP_NET_RAW CAP_NET_BIND_SERVICE
+PrivateTmp=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/smixer
+# The sound on its way to the racks and back. A rack takes the file's name away
+# when it has opened it; one that never came to that is gone with the engine.
+TemporaryFileSystem=/dev/shm:mode=1777
+
+[Install]
+WantedBy=multi-user.target

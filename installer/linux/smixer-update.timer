@@ -1,0 +1,9 @@
+[Unit]
+Description=smixer: looks for a newer release at night
+
+[Timer]
+OnCalendar=*-*-* 03:00:00
+RandomizedDelaySec=90min
+
+[Install]
+WantedBy=timers.target
