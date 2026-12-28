@@ -271,6 +271,8 @@ jobs:
           persist-credentials: false
       - name: Its scripts
         run: shellcheck installer/linux/*.sh installer/linux/tests/*.sh
+      - name: ALSA's headers
+        run: sudo apt-get update -qq && sudo apt-get install -qq --no-install-recommends libasound2-dev
       - name: Rust toolchain (rust-toolchain.toml)
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2

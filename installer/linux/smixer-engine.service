@@ -34,6 +34,9 @@ NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
 ReadWritePaths=/var/lib/smixer
+# The sound on its way to the racks and back. A rack takes the file's name away
+# when it has opened it; one that never came to that is gone with the engine.
+TemporaryFileSystem=/dev/shm:mode=1777
 
 [Install]
 WantedBy=multi-user.target
