@@ -26,7 +26,7 @@ pub struct SiteFile {
 /// ```toml
 /// [computer]
 /// mixer = { processors = [0, 1], priority = "above normal" }
-/// plugins = { processors = [0, 1, 4, 5], priority = "below normal" }
+/// plugins = { processors = [1, 4, 5], priority = "below normal" }
 /// ```
 ///
 /// Plug-ins made for another system are at home in racks. This is the command
