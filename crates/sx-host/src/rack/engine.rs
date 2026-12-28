@@ -1,7 +1,7 @@
 //! The engine's half of a chain in a rack that looks after it.
 
 use std::ffi::OsString;
-use std::io::{self, BufReader, ErrorKind, Read};
+use std::io::{self, BufReader, ErrorKind, Read, Write};
 use std::net::{Ipv4Addr, Shutdown, TcpListener, TcpStream};
 use std::path::Path;
 use std::process::{Child, Command as Program, Stdio};
@@ -31,6 +31,8 @@ const GREETS: Duration = Duration::from_secs(5);
 /// A rack tells how it goes fifty times a second. One that has not for so long
 /// hangs.
 const SILENT: Duration = Duration::from_secs(5);
+/// One that gives no sound back for so long has nobody any more who would.
+const DEAF: Duration = Duration::from_secs(10);
 /// How long it has to end by itself.
 const ENDS: Duration = Duration::from_secs(3);
 const LOOK: Duration = Duration::from_millis(5);
@@ -74,6 +76,7 @@ pub(crate) fn open(
                 news: News {
                     tell,
                     is_back: false,
+                    is_told: false,
                     last: Status::default(),
                 },
                 retries: Retries::default(),
@@ -83,7 +86,7 @@ pub(crate) fn open(
                 missed: Missed::default(),
             };
             // Who asks at once is told what there is.
-            while watch.news.last.process.is_none() && watch.rack.is_some() {
+            while !watch.news.is_told && watch.rack.is_some() {
                 std::thread::sleep(LOOK);
                 watch.look();
             }
@@ -114,13 +117,39 @@ impl Drop for Process {
     }
 }
 
+/// For how long nothing was heard. Only the time in which somebody listened
+/// counts: a computer that stood still did so for both sides.
+struct Silence {
+    looked: Instant,
+    long: Duration,
+}
+
+impl Silence {
+    fn new(now: Instant) -> Self {
+        Self {
+            looked: now,
+            long: Duration::ZERO,
+        }
+    }
+
+    /// Somebody listened up to now, and heard something or not.
+    fn look(&mut self, now: Instant, is_heard: bool) {
+        let passed = now.duration_since(self.looked);
+        self.looked = now;
+        self.long = if is_heard {
+            Duration::ZERO
+        } else {
+            self.long + passed.min(2 * WATCH)
+        };
+    }
+}
+
 /// A rack that runs. Dropped, it ends, with the plug-ins' process.
 struct Rack {
     engine: TcpStream,
     /// What it tells. Closed when it is gone.
     told: Receiver<Tell>,
-    /// When it told something last.
-    heard: Instant,
+    silence: Silence,
     process: Process,
 }
 
@@ -166,6 +195,10 @@ impl Rack {
             patience: Duration::ZERO,
         };
         let mut engine = come(&mut process.child, &listener, &secret, start)?;
+        // One that hangs does not take what it is told either.
+        engine
+            .set_write_timeout(Some(SILENT))
+            .map_err(HostError::rack)?;
         process.patience = ENDS;
         let mut from = BufReader::new(engine.try_clone().map_err(HostError::rack)?);
         let (tell, told) = channel();
@@ -177,49 +210,54 @@ impl Rack {
         let mut rack = Self {
             engine,
             told,
-            heard: Instant::now(),
+            silence: Silence::new(Instant::now()),
             process,
         };
+        let mut file = Some(file);
         let running = loop {
-            match rack.told.recv_timeout(WATCH) {
-                Ok(Tell::Opened(running)) => break running?,
-                Err(RecvTimeoutError::Disconnected) => {
-                    return Err(HostError::rack(format!(
-                        "it ended while its plug-ins started{}",
-                        rack.last_words()
-                    )));
-                }
+            match rack.listen(WATCH) {
+                Ok(Some(Tell::Opened(running))) => break running?,
+                // It has the file open. So that needs no name any more, and
+                // nothing is left of it, however this ends. Windows keeps a file
+                // that is in use, for the next one who tidies up there.
+                Ok(Some(_)) => drop(file.take()),
                 // The plug-ins have as long as they need.
-                Ok(_) | Err(RecvTimeoutError::Timeout) if !lock(start).ending => {}
-                _ => return Err(HostError::Down),
+                Ok(None) if !lock(start).ending => {}
+                Ok(None) => {
+                    // It does not listen while they load.
+                    rack.hangs();
+                    return Err(HostError::Down);
+                }
+                Err((_, reason)) => {
+                    let reason = format!("it {reason} while its plug-ins started");
+                    return Err(HostError::rack(reason));
+                }
             }
         };
-        rack.heard = Instant::now();
-        // The file's name goes; both have the file. Windows keeps a file that
-        // is in use, for the next one who tidies up there.
-        drop(file);
         Ok((rack, Link::new(ring, bell), running))
     }
 
     /// What it tells within this time, if anything, or what is wrong with it.
     fn listen(&mut self, within: Duration) -> Result<Option<Tell>, (Failure, String)> {
-        match self.told.recv_timeout(within) {
-            Ok(told) => {
-                self.heard = Instant::now();
-                Ok(Some(told))
-            }
-            Err(RecvTimeoutError::Timeout) if self.heard.elapsed() < SILENT => Ok(None),
+        let told = self.told.recv_timeout(within);
+        self.silence.look(Instant::now(), told.is_ok());
+        match told {
+            Ok(told) => Ok(Some(told)),
+            Err(RecvTimeoutError::Timeout) if self.silence.long < SILENT => Ok(None),
             Err(RecvTimeoutError::Timeout) => {
-                // It will not end by itself.
-                self.process.patience = Duration::ZERO;
-                let reason = format!("its rack is silent for {} s", SILENT.as_secs());
+                self.hangs();
+                let reason = format!("was silent for {} s", SILENT.as_secs());
                 Err((Failure::Hung, reason))
             }
             Err(RecvTimeoutError::Disconnected) => {
-                let reason = format!("its rack ended{}", self.last_words());
-                Err((Failure::Crashed, reason))
+                Err((Failure::Crashed, format!("ended{}", self.last_words())))
             }
         }
+    }
+
+    /// It will not end by itself.
+    fn hangs(&mut self) {
+        self.process.patience = Duration::ZERO;
     }
 
     /// How its program ended.
@@ -236,17 +274,20 @@ impl Rack {
     }
 }
 
-/// Makes the file for the sound: in the memory, where there is such a place.
+/// Makes the file for the sound: in the memory, where there is such a place. It
+/// is written as a whole: one that has no room would only be found out by the
+/// sound, which such a file would end the program of.
 fn file(quantum: usize) -> io::Result<tempfile::NamedTempFile> {
     let folder = Path::new("/dev/shm");
     let mut names = tempfile::Builder::new();
     names.prefix("smixer-");
-    let file = if folder.is_dir() {
+    let mut file = if folder.is_dir() {
         names.tempfile_in(folder)?
     } else {
         names.tempfile()?
     };
-    file.as_file().set_len(bytes(quantum))?;
+    let size = usize::try_from(bytes(quantum)).map_err(io::Error::other)?;
+    file.write_all(&vec![0; size])?;
     Ok(file)
 }
 
@@ -300,15 +341,25 @@ fn come(
 
 /// The first line of whoever came, and not a byte more.
 fn said(stream: &mut TcpStream) -> io::Result<String> {
+    let end = Instant::now() + GREETS;
     stream.set_nonblocking(false)?;
-    stream.set_read_timeout(Some(GREETS))?;
     let mut line = Vec::new();
     while line.last() != Some(&b'\n') && line.len() < 100 {
+        let left = end.saturating_duration_since(Instant::now());
+        // None at all is refused, and that is right.
+        stream.set_read_timeout(Some(left))?;
         let mut byte = [0];
         stream.read_exact(&mut byte)?;
         line.extend(byte);
     }
     String::from_utf8(line).map_err(io::Error::other)
+}
+
+/// How much sound was handed over since something came back.
+fn unanswered(counts: &Counts, wanted: &Open) -> Duration {
+    let quanta = counts.unanswered.load(Ordering::Relaxed);
+    let frames = quanta as f64 * wanted.quantum as f64;
+    Duration::from_secs_f64(frames / f64::from(wanted.rate))
 }
 
 /// The missed quanta that were reported.
@@ -324,6 +375,8 @@ struct News {
     /// This rack took the place of another one, and has not said yet that its
     /// plug-ins run.
     is_back: bool,
+    /// It said how it goes.
+    is_told: bool,
     /// The numbers it told last.
     last: Status,
 }
@@ -336,13 +389,19 @@ impl News {
 
     fn hear(&mut self, told: Tell) {
         match told {
-            Tell::Status(status) => self.last = status,
+            Tell::Status(status) => {
+                self.is_told = true;
+                self.last = status;
+            }
             Tell::Event(Event::Started { process, .. }) if std::mem::take(&mut self.is_back) => {
                 self.tell(Event::Back { process });
             }
             // Those are counted here, with the ones that were too late on the
             // way.
-            Tell::Event(Event::Missed { .. }) | Tell::Opened(_) | Tell::Answer(_) => {}
+            Tell::Event(Event::Missed { .. })
+            | Tell::Loading
+            | Tell::Opened(_)
+            | Tell::Answer(_) => {}
             Tell::Event(event) => self.tell(event),
         }
     }
@@ -448,20 +507,21 @@ impl Watch {
         let rack = self.rack.as_mut().ok_or(HostError::Down)?;
         // When it is gone, that shows when it is listened to.
         let _ = send(&mut rack.engine, ask);
-        loop {
+        while let Some(rack) = &mut self.rack {
             match rack.listen(WATCH) {
                 Ok(Some(Tell::Answer(answer))) => {
                     return wanted(answer?).ok_or_else(|| HostError::rack("it answers amiss"));
                 }
-                Ok(Some(told)) => self.news.hear(told),
-                Ok(None) if !lock(&self.start).ending => {}
-                Ok(None) => return Err(HostError::Down),
-                Err((how, reason)) => {
-                    self.fail(how, reason);
-                    return Err(HostError::Down);
+                Ok(Some(told)) => {
+                    self.news.hear(told);
+                    self.report(Instant::now());
                 }
+                Ok(None) if !lock(&self.start).ending => {}
+                Ok(None) => break,
+                Err((how, reason)) => self.fail(how, format!("its rack {reason}")),
             }
         }
+        Err(HostError::Down)
     }
 
     fn look(&mut self) {
@@ -477,10 +537,16 @@ impl Watch {
     /// Hears everything the rack told, and whether it still does.
     fn check(&mut self) {
         while let Some(rack) = &mut self.rack {
+            let unanswered = unanswered(&self.counts, &self.wanted);
             match rack.listen(Duration::ZERO) {
                 Ok(Some(told)) => self.news.hear(told),
-                Ok(None) => return,
-                Err((how, reason)) => self.fail(how, reason),
+                Ok(None) if unanswered < DEAF => return,
+                Ok(None) => {
+                    rack.hangs();
+                    let reason = format!("its rack gave no sound back for {} s", DEAF.as_secs());
+                    self.fail(Failure::Hung, reason);
+                }
+                Err((how, reason)) => self.fail(how, format!("its rack {reason}")),
             }
         }
     }
@@ -500,6 +566,8 @@ impl Watch {
             reason,
             again_in,
         });
+        // Until another one runs, nobody else says that there is none.
+        self.report(now);
     }
 
     fn start_again(&mut self) {
@@ -510,6 +578,7 @@ impl Watch {
                 self.news.is_back = true;
                 self.retries.started(Instant::now());
                 let before = self.shared.latency.swap(running.latency, Ordering::Release);
+                self.counts.unanswered.store(0, Ordering::Relaxed);
                 // In this order: nobody goes the new way with the old delay.
                 self.links.hand_over(link);
                 self.shared.unsettled.store(false, Ordering::Release);
@@ -561,5 +630,179 @@ impl Watch {
             dry: self.shared.dry.load(Ordering::Relaxed),
             ..self.all()
         };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::live::Home;
+    use crate::room::Room;
+
+    const LONG: Duration = Duration::from_secs(60);
+
+    /// A chain in a rack that is a process of these tests and does what `rack`
+    /// says, for `test`. Both are called from the test `name`, which this
+    /// process runs once more as the rack.
+    fn with_rack(name: &str, rack: fn(TcpStream, Open), test: impl FnOnce(&Path, &[OsString])) {
+        if let Ok(place) = std::env::var(VARIABLE) {
+            let (port, secret) = place.split_once(' ').unwrap();
+            let port: u16 = port.parse().unwrap();
+            let mut engine = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+            engine.write_all(greeting(secret).as_bytes()).unwrap();
+            let Ask::Open(open) = receive(&mut engine).unwrap() else {
+                unreachable!("it is asked for that first")
+            };
+            rack(engine, open);
+            std::process::exit(0);
+        }
+        let folder = tempfile::tempdir().unwrap();
+        let program = std::env::current_exe().unwrap().into_os_string();
+        let test_there = format!("{}::{name}", module_path!().split_once("::").unwrap().1);
+        let command = [
+            program,
+            test_there.into(),
+            "--exact".into(),
+            "--nocapture".into(),
+        ];
+        test(folder.path(), &command);
+    }
+
+    /// Opens it, with a plug-in's file that nobody loads.
+    fn open_with(folder: &Path, command: &[OsString]) -> (Far, Keeper) {
+        let plugin = Plugin {
+            file: folder.join("mark"),
+            state: None,
+        };
+        let setting = Setting {
+            rate: 96_000,
+            quantum: 1024,
+            turn: (0, 1),
+            room: Room::default(),
+            variables: Vec::new(),
+            home: Home::Here,
+        };
+        open(command, &[plugin], &setting).unwrap()
+    }
+
+    fn opened(engine: &mut TcpStream) {
+        let running = Running {
+            names: vec!["one".into()],
+            latency: 5000,
+        };
+        send(engine, &Tell::Opened(Ok(running))).unwrap();
+    }
+
+    /// Says how it goes for as long as the engine is there.
+    fn tells(mut engine: TcpStream, process: Option<u32>) {
+        let status = Status {
+            process,
+            latency: 5000,
+            ..Status::default()
+        };
+        while send(&mut engine, &Tell::Status(status)).is_ok() {
+            std::thread::sleep(WATCH);
+        }
+    }
+
+    fn until<T>(mut found: impl FnMut() -> Option<T>) -> T {
+        let begun = Instant::now();
+        loop {
+            if let Some(found) = found() {
+                return found;
+            }
+            assert!(begun.elapsed() < LONG, "it never came");
+            std::thread::sleep(LOOK);
+        }
+    }
+
+    #[test]
+    fn whoever_opens_a_chain_does_not_wait_for_plug_ins_that_end_again_and_again() {
+        fn rack(mut engine: TcpStream, _: Open) {
+            opened(&mut engine);
+            tells(engine, None);
+        }
+        let name = "whoever_opens_a_chain_does_not_wait_for_plug_ins_that_end_again_and_again";
+        with_rack(name, rack, |folder, command| {
+            let (_far, keeper) = open_with(folder, command);
+            assert_eq!(keeper.names(), ["one"]);
+            assert_eq!(keeper.status().process, None);
+            assert_eq!(keeper.status().latency, 5000);
+        });
+    }
+
+    #[test]
+    fn a_rack_that_tells_how_it_goes_but_gives_no_sound_back_is_replaced() {
+        fn rack(mut engine: TcpStream, _: Open) {
+            opened(&mut engine);
+            tells(engine, Some(7));
+        }
+        let name = "a_rack_that_tells_how_it_goes_but_gives_no_sound_back_is_replaced";
+        with_rack(name, rack, |folder, command| {
+            let (mut far, keeper) = open_with(folder, command);
+            assert_eq!(keeper.status().process, Some(7));
+            let coming = [vec![0.0; 1024], vec![0.0; 1024]];
+            let mut played = coming.clone();
+            // It is the sound that counts, and not how long it takes.
+            let most = DEAF.as_secs() as usize * 96_000 / 1024 + 1;
+            for _ in 0..crate::live::AHEAD + most {
+                far.next(&coming, &mut played);
+            }
+            let (how, reason) = until(|| {
+                keeper.events().find_map(|event| match event {
+                    Event::Failed { how, reason, .. } => Some((how, reason)),
+                    _ => None,
+                })
+            });
+            assert_eq!(how, Failure::Hung);
+            assert_eq!(reason, "its rack gave no sound back for 10 s");
+            assert_eq!(until(|| keeper.status().process), 7);
+        });
+    }
+
+    #[test]
+    fn as_long_as_there_is_no_rack_no_process_is_told() {
+        /// The first one goes when it is asked. The next one loads for ever.
+        fn rack(mut engine: TcpStream, open: Open) {
+            let mark = open.plugins[0].file.clone();
+            if mark.exists() {
+                while send(&mut engine, &Tell::Loading).is_ok() {
+                    std::thread::sleep(WATCH);
+                }
+                return;
+            }
+            std::fs::write(mark, "").unwrap();
+            opened(&mut engine);
+            let mut asks = engine.try_clone().unwrap();
+            std::thread::spawn(move || tells(engine, Some(7)));
+            let _: Ask = receive(&mut asks).unwrap();
+        }
+        let name = "as_long_as_there_is_no_rack_no_process_is_told";
+        with_rack(name, rack, |folder, command| {
+            let (_far, keeper) = open_with(folder, command);
+            assert_eq!(keeper.status().process, Some(7));
+            assert_eq!(keeper.save(), Err(HostError::Down));
+            assert_eq!(keeper.status().process, None);
+            let begun = Instant::now();
+            drop(keeper);
+            assert!(begun.elapsed() < ENDS, "{:?}", begun.elapsed());
+        });
+    }
+
+    #[test]
+    fn only_the_time_in_which_somebody_listened_is_silence() {
+        let begin = Instant::now();
+        let ms = Duration::from_millis;
+        let mut silence = Silence::new(begin);
+        silence.look(begin + ms(20), false);
+        silence.look(begin + ms(50), false);
+        assert_eq!(silence.long, ms(50));
+        // This thread did not run.
+        silence.look(begin + ms(9_000), false);
+        assert_eq!(silence.long, ms(50) + 2 * WATCH);
+        silence.look(begin + ms(9_020), true);
+        assert_eq!(silence.long, Duration::ZERO);
+        silence.look(begin + ms(9_030), false);
+        assert_eq!(silence.long, ms(10));
     }
 }

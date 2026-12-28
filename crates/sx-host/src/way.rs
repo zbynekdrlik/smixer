@@ -24,10 +24,39 @@ pub(crate) enum Came {
     Nothing,
 }
 
+/// How long the plug-ins have been getting the sound without a gap.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Since {
+    /// From the first quantum on, and nothing has come back yet: before the
+    /// first sound there is silence, and no dry sound either.
+    Opened,
+    /// From the first quantum on.
+    Always,
+    /// So many quanta, since they were started again or one was lost. Their own
+    /// delays are full of something else until as much sound has gone in.
+    Again(u64),
+}
+
+impl Since {
+    /// Counts one more quantum, of which this came.
+    pub(crate) fn count(&mut self, came: Came) {
+        *self = match (came, *self) {
+            (Came::NotYet, Self::Opened) => Self::Opened,
+            // They get nothing until they are started again.
+            (Came::NotYet | Came::Nothing, _) => Self::Again(0),
+            (Came::Sound | Came::Late, Self::Again(quanta)) => Self::Again(quanta + 1),
+            (Came::Sound | Came::Late, _) => Self::Always,
+        };
+    }
+}
+
 /// What came back, and what is to be known of it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Answer {
     pub(crate) came: Came,
+    /// Up to this quantum. Whoever did not hear of the ones before it knows by
+    /// this what the plug-ins have inside.
+    pub(crate) since: Since,
     /// It has the delay that is told here. Otherwise the plug-ins start again
     /// just now.
     pub(crate) settled: bool,
@@ -83,5 +112,30 @@ impl Way {
             Self::Here(way) => way.next(coming, played),
             Self::Rack(way) => way.next(coming, played),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn it_is_counted_from_the_last_gap_on() {
+        let mut since = Since::Opened;
+        let mut after = |came| {
+            since.count(came);
+            since
+        };
+        assert_eq!(after(Came::NotYet), Since::Opened);
+        assert_eq!(after(Came::Sound), Since::Always);
+        assert_eq!(after(Came::Late), Since::Always);
+        assert_eq!(after(Came::NotYet), Since::Again(0));
+        assert_eq!(after(Came::NotYet), Since::Again(0));
+        assert_eq!(after(Came::Sound), Since::Again(1));
+        // It comes too late, but it goes in.
+        assert_eq!(after(Came::Late), Since::Again(2));
+        assert_eq!(after(Came::Sound), Since::Again(3));
+        assert_eq!(after(Came::Nothing), Since::Again(0));
+        assert_eq!(after(Came::Late), Since::Again(1));
     }
 }

@@ -5,7 +5,6 @@ use std::ffi::OsString;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
-use std::time::Duration;
 
 use astack_core::Insert;
 
@@ -14,10 +13,10 @@ use crate::cover::Cover;
 use crate::gain::Gain;
 use crate::gather::{Gather, Quantum, Single, is_sound, to_single};
 use crate::here::{self, Pace};
-use crate::keeper::Keeper;
+use crate::keeper::{ANSWERS, Keeper};
 use crate::rack;
 use crate::room::Room;
-use crate::way::{Came, Shared, Way};
+use crate::way::{Answer, Came, Shared, Since, Way};
 
 /// Frames handed to the plug-ins at once, unless there is a reason for another
 /// number.
@@ -32,9 +31,6 @@ pub(crate) const AHEAD: usize = 3;
 pub(crate) const fn added(quantum: usize) -> usize {
     (1 + AHEAD) * quantum
 }
-
-/// How long a plug-in in a process of this one's may take for an answer.
-const PATIENCE: Duration = Duration::from_secs(10);
 
 /// Plug-ins in a row in a process of their own, in step with the sound: the half
 /// that the sound runs through. It never waits for them. Sound that is not
@@ -118,8 +114,7 @@ impl LiveChain {
         gather.take_turn(place, of);
         let (way, keeper) = match home {
             Home::Here => {
-                let (way, keeper) =
-                    here::open(application, plugins, setting, Pace::Live, PATIENCE)?;
+                let (way, keeper) = here::open(application, plugins, setting, Pace::Live, ANSWERS)?;
                 (Way::Here(Box::new(way)), keeper)
             }
             Home::Rack(command) => {
@@ -136,7 +131,6 @@ impl LiveChain {
             coming: [vec![0.0; quantum], vec![0.0; quantum]],
             played: [vec![0.0; quantum], vec![0.0; quantum]],
             latency: keeper.shared.latency.load(Ordering::Acquire),
-            since: Since::Opened,
             missed: false,
             wanted: true,
             heard: 0,
@@ -168,19 +162,6 @@ impl Insert for LiveChain {
     }
 }
 
-/// How long the plug-ins have been getting the sound.
-#[derive(Clone, Copy)]
-enum Since {
-    /// From the first quantum on, and nothing has come back yet: before the
-    /// first sound there is silence, and no dry sound either.
-    Opened,
-    /// From the first quantum on.
-    Always,
-    /// So many quanta, since they were started again. Their own delays are full
-    /// of silence until as much sound has gone in.
-    Again(usize),
-}
-
 /// What happens to one quantum.
 struct Player {
     way: Way,
@@ -191,7 +172,6 @@ struct Player {
     coming: Single,
     played: Single,
     latency: usize,
-    since: Since,
     /// The last quantum was not done in time.
     missed: bool,
     /// The plug-ins are wanted.
@@ -211,7 +191,7 @@ impl Player {
             moved = answer.latency != self.latency;
             self.latency = answer.latency;
         }
-        let there = self.there(answer.came, frames) && answer.settled && !moved;
+        let there = self.there(answer, frames) && answer.settled && !moved;
         if let Some(wanted) = self.shared.on.due(self.heard) {
             self.wanted = wanted;
         }
@@ -226,41 +206,88 @@ impl Player {
     }
 
     /// Whether `played` holds sound of the plug-ins that can be heard.
-    fn there(&mut self, came: Came, frames: usize) -> bool {
-        let own = self.latency.saturating_sub(added(frames));
+    fn there(&mut self, answer: Answer, frames: usize) -> bool {
         // plughost fades the quantum after a missed one in from its own
         // fallback, which is silence here.
-        let faded = std::mem::take(&mut self.missed);
-        match came {
+        let faded = std::mem::replace(&mut self.missed, answer.came == Came::Late);
+        match answer.came {
             Came::Sound => {
-                let filled = match &mut self.since {
-                    Since::Opened => {
-                        self.since = Since::Always;
-                        true
-                    }
-                    Since::Always => true,
-                    Since::Again(quanta) => {
-                        *quanta += 1;
-                        (*quanta - 1) * frames >= own
-                    }
+                let own = self.latency.saturating_sub(added(frames)) as u64;
+                let is_filled = match answer.since {
+                    Since::Opened | Since::Always => true,
+                    Since::Again(quanta) => quanta.saturating_sub(1) * frames as u64 >= own,
                 };
-                filled && !faded && is_sound(&self.played)
+                is_filled && !faded && is_sound(&self.played)
             }
-            Came::NotYet if matches!(self.since, Since::Opened) => true,
-            // The plug-ins get this quantum, only later than they should.
-            Came::Late => {
-                self.missed = true;
-                match &mut self.since {
-                    Since::Again(quanta) => *quanta += 1,
-                    since => *since = Since::Always,
-                }
-                false
+            Came::NotYet => answer.since == Since::Opened,
+            Came::Late | Came::Nothing => false,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::rack::{Counts, Link, ring};
+
+    const FRAMES: usize = 4;
+
+    /// The plug-ins announced another delay and started from the beginning, and
+    /// the engine did not hear of it, because that very quantum came too late.
+    /// They are not heard before their own delay has filled again: what is in it
+    /// is silence.
+    #[test]
+    fn a_new_start_that_nobody_told_of_is_known_by_what_comes_after_it() {
+        // Of ten quanta.
+        let own = 10;
+        let latency = added(FRAMES) + own * FRAMES;
+        let (engine, rack) = ring(FRAMES);
+        let shared = Arc::new(Shared::new(latency));
+        let link = Link::new(engine, std::io::sink());
+        let (far, _links) =
+            crate::rack::Far::new(link, Arc::clone(&shared), Arc::new(Counts::default()));
+        let mut player = Player {
+            way: Way::Rack(far),
+            shared: Arc::clone(&shared),
+            cover: Cover::new(latency),
+            gain: Gain::default(),
+            rate: 96_000.0,
+            coming: [vec![0.0; FRAMES], vec![0.0; FRAMES]],
+            played: [vec![0.0; FRAMES], vec![0.0; FRAMES]],
+            latency,
+            missed: false,
+            wanted: true,
+            heard: 0,
+        };
+        let sound = |since| Answer {
+            came: Came::Sound,
+            since,
+            settled: true,
+            latency,
+        };
+        let loud = [vec![0.5; FRAMES], vec![0.5; FRAMES]];
+        let quantum: Quantum = [vec![0.1; FRAMES], vec![0.1; FRAMES]];
+        let mut heard = quantum.clone();
+        // Whether each quantum was heard without the plug-ins.
+        let mut is_dry = |answer: Option<(u64, Answer)>| {
+            if let Some((number, answer)) = answer {
+                rack.give(number, answer, &loud);
             }
-            // They get nothing until they are started again.
-            Came::NotYet | Came::Nothing => {
-                self.since = Since::Again(0);
-                false
-            }
+            let before = shared.dry.load(Ordering::Relaxed);
+            player.next(&quantum, &mut heard);
+            shared.dry.load(Ordering::Relaxed) > before
+        };
+        let ahead = AHEAD as u64;
+        (0..ahead).for_each(|_| assert!(!is_dry(None)));
+        for number in 1..=20 {
+            assert!(!is_dry(Some((number, sound(Since::Always)))));
+        }
+        // Number 21 says it, but comes too late.
+        assert!(is_dry(None));
+        for (number, since) in (22..).zip(1..=2 * own as u64) {
+            let is_filled = since > own as u64;
+            let dry = is_dry(Some((number, sound(Since::Again(since)))));
+            assert_eq!(dry, !is_filled, "{since} quanta after the start");
         }
     }
 }

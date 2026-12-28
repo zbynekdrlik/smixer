@@ -10,20 +10,23 @@ use std::fs::File;
 use std::io;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use memmap2::MmapMut;
+use memmap2::{MmapOptions, MmapRaw};
 
 use crate::gather::Single;
-use crate::way::{Answer, Came};
+use crate::way::{Answer, Came, Since};
 
 /// More than there may be on the way in time, so that a rack that stood still
 /// for a moment finds what came meanwhile.
 pub(crate) const LANES: u64 = 8;
 
-/// The words before the first lane, of which one is used: the number of the
-/// newest quantum. Alone, so that the two programs do not share a line of the
-/// processor's memory for it.
-const HEAD: usize = 8;
+/// The words before the first lane, of which two are used, one for each program.
+/// They are so far apart that the two do not share a line of the processor's
+/// memory.
+const HEAD: usize = 16;
+/// The number of the newest quantum.
 const NEWEST: usize = 0;
+/// How many rings of the bell the rack has heard.
+const RUNG: usize = 8;
 
 // The words of a lane.
 /// The number of the quantum that was handed over.
@@ -33,13 +36,19 @@ const DONE: usize = 1;
 /// What came back, and whether its delay is settled.
 const CAME: usize = 2;
 const LATENCY: usize = 3;
+/// How long the plug-ins have been getting the sound: 0 [`Since::Opened`], 1
+/// [`Since::Always`], from 2 on [`Since::Again`].
+const SINCE: usize = 4;
 /// Where the sound begins: one word for a frame there, and one back.
 const SOUND: usize = 8;
 
 const SETTLED: u64 = 1 << 8;
 
+/// The words of the smallest page of memory.
+const PAGE: usize = 4096 / 8;
+
 pub(crate) struct Ring {
-    file: MmapMut,
+    file: MmapRaw,
     quantum: usize,
 }
 
@@ -53,17 +62,19 @@ pub(crate) fn bytes(quantum: usize) -> u64 {
 }
 
 impl Ring {
-    /// Of a file with [`bytes`] of nothing in it, which the other side opens too.
+    /// Of a file with [`bytes`] zeros in it, which the other side opens too.
     pub(crate) fn new(file: &File, quantum: usize) -> io::Result<Self> {
         if file.metadata()?.len() != bytes(quantum) {
             return Err(io::Error::other("the file for the sound has another size"));
         }
-        // SAFETY: only this type touches the file while it is mapped, on both
-        // sides and by atomic words alone; whoever made it has its name for
-        // themselves, and nobody cuts it off.
-        #[allow(unsafe_code)]
-        let file = unsafe { MmapMut::map_mut(file)? };
-        Ok(Self { file, quantum })
+        let file = MmapOptions::new().map_raw(file)?;
+        let ring = Self { file, quantum };
+        // The system gives the memory at the first use. That is now, and not
+        // when the sound comes.
+        for word in ring.words().iter().step_by(PAGE) {
+            word.fetch_add(0, Ordering::Relaxed);
+        }
+        Ok(ring)
     }
 
     pub(crate) fn quantum(&self) -> usize {
@@ -71,9 +82,11 @@ impl Ring {
     }
 
     fn words(&self) -> &[AtomicU64] {
-        let (first, bytes) = (self.file.as_ptr(), self.file.len());
+        let (first, bytes) = (self.file.as_mut_ptr(), self.file.len());
         // SAFETY: a mapping begins with a page, so its words are aligned, lives
-        // as long as `self` and may be written. All access is by these atomics.
+        // as long as `self` and may be written. Only this type touches the file,
+        // on both sides and by these atomics alone; whoever made it has its name
+        // for themselves, and nobody cuts it off.
         #[allow(unsafe_code)]
         unsafe {
             std::slice::from_raw_parts(first.cast::<AtomicU64>(), bytes / 8)
@@ -108,12 +121,18 @@ impl Ring {
             return None;
         }
         let came = lane[CAME].load(Ordering::Relaxed);
+        let since = lane[SINCE].load(Ordering::Relaxed);
         let answer = Answer {
             came: match came & !SETTLED {
                 0 => Came::Sound,
                 1 => Came::NotYet,
                 2 => Came::Late,
                 _ => Came::Nothing,
+            },
+            since: match since {
+                0 => Since::Opened,
+                1 => Since::Always,
+                _ => Since::Again(since - 2),
             },
             settled: came & SETTLED != 0,
             latency: usize::try_from(lane[LATENCY].load(Ordering::Relaxed)).unwrap_or(usize::MAX),
@@ -127,6 +146,16 @@ impl Ring {
     /// The number of the newest quantum, for the rack.
     pub(crate) fn newest(&self) -> u64 {
         self.words()[NEWEST].load(Ordering::Acquire)
+    }
+
+    /// How many rings of the bell the rack has not heard yet, of `rung`.
+    pub(crate) fn unheard(&self, rung: u64) -> u64 {
+        rung.saturating_sub(self.words()[RUNG].load(Ordering::Acquire))
+    }
+
+    /// The rack heard so many more.
+    pub(crate) fn heard(&self, rings: usize) {
+        self.words()[RUNG].fetch_add(rings as u64, Ordering::Release);
     }
 
     /// The rack takes the sound of quantum `number`. False when it is missing.
@@ -153,7 +182,13 @@ impl Ring {
             Came::Nothing => 3,
         };
         let settled = if answer.settled { SETTLED } else { 0 };
+        let since = match answer.since {
+            Since::Opened => 0,
+            Since::Always => 1,
+            Since::Again(quanta) => 2 + quanta,
+        };
         lane[CAME].store(came | settled, Ordering::Relaxed);
+        lane[SINCE].store(since, Ordering::Relaxed);
         lane[LATENCY].store(answer.latency as u64, Ordering::Relaxed);
         lane[DONE].store(number, Ordering::Release);
     }
@@ -175,18 +210,23 @@ fn read(words: &[AtomicU64], [left, right]: &mut Single) {
     }
 }
 
+/// The two sides of one file.
+#[cfg(test)]
+pub(crate) fn ring(quantum: usize) -> (Ring, Ring) {
+    let file = tempfile::tempfile().unwrap();
+    file.set_len(bytes(quantum)).unwrap();
+    let side = || Ring::new(&file, quantum).unwrap();
+    (side(), side())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     const QUANTUM: usize = 4;
 
-    /// The two sides of one file.
     fn ring() -> (Ring, Ring) {
-        let file = tempfile::tempfile().unwrap();
-        file.set_len(bytes(QUANTUM)).unwrap();
-        let side = || Ring::new(&file, QUANTUM).unwrap();
-        (side(), side())
+        super::ring(QUANTUM)
     }
 
     fn sound(number: u64) -> Single {
@@ -202,6 +242,7 @@ mod tests {
     fn answer(came: Came, settled: bool) -> Answer {
         Answer {
             came,
+            since: Since::Always,
             settled,
             latency: 4_576,
         }
@@ -261,6 +302,33 @@ mod tests {
         assert!(engine.hand(next, &sound(next)));
         assert!(rack.coming(next, &mut coming));
         assert_eq!(coming, sound(next));
+    }
+
+    #[test]
+    fn how_long_the_plug_ins_have_had_the_sound_is_told() {
+        let (engine, rack) = ring();
+        let all = [0, 1, 700, u64::from(u32::MAX)].map(Since::Again);
+        for (number, since) in (1..).zip([Since::Opened, Since::Always].into_iter().chain(all)) {
+            assert!(engine.hand(number, &sound(number)));
+            let done = Answer {
+                since,
+                ..answer(Came::Late, true)
+            };
+            rack.give(number, done, &silence());
+            assert_eq!(engine.take(number, &mut silence()), Some(done));
+        }
+    }
+
+    #[test]
+    fn the_rings_that_were_not_heard_are_known() {
+        let (engine, rack) = ring();
+        assert_eq!(engine.unheard(3), 3);
+        rack.heard(2);
+        assert_eq!(engine.unheard(3), 1);
+        rack.heard(1);
+        assert_eq!(engine.unheard(3), 0);
+        rack.heard(1);
+        assert_eq!(engine.unheard(3), 0);
     }
 
     #[test]

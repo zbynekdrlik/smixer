@@ -15,7 +15,7 @@ use crate::chain::{Chain, HostError, Plugin, Sound};
 use crate::gather::Single;
 use crate::keeper::Keeper;
 use crate::live::{AHEAD, Setting, added};
-use crate::way::{Answer, Came, Shared};
+use crate::way::{Answer, Came, Shared, Since};
 
 /// How the sound goes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,13 +53,14 @@ pub(crate) struct Here {
     pace: Pace,
     /// Counts the starts of the plug-ins, 0 before the first quantum.
     generation: u64,
+    since: Since,
     events: Events,
     produced: Events,
 }
 
 /// Starts a process with `plugins` in it, stereo. `application` is the
-/// executable that calls [`run_if_helper`](crate::run_if_helper). A plug-in may
-/// take as long as `patience` for an answer.
+/// executable that calls [`run_if_helper`](crate::run_if_helper). While it
+/// starts, a plug-in may take as long as `patience` for an answer.
 pub(crate) fn open(
     application: &Path,
     plugins: &[Plugin],
@@ -79,8 +80,8 @@ pub(crate) fn open(
         block: quantum,
         live: true,
     };
-    // Shorter than plughost's own times, because a chain that waits for an answer
-    // is not looked after.
+    // A chain that waits for an answer is not looked after, so how long that may
+    // be is not left to plughost.
     let mut timeouts = Timeouts::default();
     timeouts.load = Duration::from_secs(60);
     timeouts.control = patience;
@@ -103,10 +104,11 @@ pub(crate) fn open(
         shared: Arc::clone(&shared),
         pace,
         generation: 0,
+        since: Since::Opened,
         events: Events::new(),
         produced: Events::for_block(),
     };
-    let keeper = Keeper::start(chain, snapshot, shared, unknown, longest)?;
+    let keeper = Keeper::start(chain, snapshot, shared, unknown, longest, patience)?;
     Ok((here, keeper))
 }
 
@@ -143,13 +145,27 @@ impl Here {
         // Live, the first quanta after a start bring nothing back.
         let began = self.pace == Pace::InStep && ![0, self.generation].contains(&before);
         let came = if began { Came::NotYet } else { came };
+        self.since.count(came);
         // Asked after the endpoint, which follows a new start by itself: the
         // keeper raised `unsettled` before that start, so sound of it is never
         // taken for sound of the old one.
         let settled = !self.shared.unsettled.load(Ordering::Acquire);
         Answer {
             came,
+            since: self.since,
             settled,
+            latency: self.latency(),
+        }
+    }
+
+    /// The next quantum was lost, and what the plug-ins still have inside is of
+    /// before it.
+    pub(crate) fn miss(&mut self) -> Answer {
+        self.since.count(Came::Nothing);
+        Answer {
+            came: Came::Nothing,
+            since: self.since,
+            settled: false,
             latency: self.latency(),
         }
     }

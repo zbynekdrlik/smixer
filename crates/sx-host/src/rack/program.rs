@@ -1,10 +1,12 @@
 //! What a rack does: it has one chain at home for the engine that started it.
 
-use std::io::{BufReader, Read, Write};
+use std::io::{self, BufReader, ErrorKind, Read, Write};
 use std::net::{Ipv4Addr, TcpStream};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -15,14 +17,13 @@ use crate::here::{self, Here, Pace};
 use crate::keeper::Keeper;
 use crate::live::{AHEAD, Home, Setting};
 use crate::room::Room;
-use crate::way::{Answer, Came};
 
 /// How often the engine is told how it goes.
 const TELL: Duration = Duration::from_millis(20);
 /// Between two looks whether a quantum is done.
 const LOOK: Duration = Duration::from_micros(200);
-/// How long a plug-in may take for an answer. Under Wine one was at its start
-/// for 10 s without a word (astack#16).
+/// How long a plug-in may take for an answer while it starts. Under Wine one was
+/// silent for more than 10 s then (astack#16).
 const PATIENCE: Duration = Duration::from_secs(60);
 
 /// When an engine started this process as a rack, has the chain at home that it
@@ -49,7 +50,10 @@ fn serve(place: &str) -> Result<(), String> {
     let Ask::Open(open) = receive(&mut asks).map_err(whole)? else {
         return Err("the engine asked before there was a chain".into());
     };
-    let (here, ring, keeper) = match home(&open) {
+    // First of all: from the next word on the file needs no name any more.
+    let ring = ring(&open);
+    let home = ring.and_then(|ring| Ok((ring, loading(&engine, || home(&open))?)));
+    let (ring, (here, keeper)) = match home {
         Ok(home) => home,
         Err(error) => return send(&mut engine, &Tell::Opened(Err(error))).map_err(whole),
     };
@@ -61,7 +65,17 @@ fn serve(place: &str) -> Result<(), String> {
 
     let thread = |name: &str| std::thread::Builder::new().name(name.into());
     // It ends with the program: it waits for the engine, which may not come.
-    (thread("sx-rack-sound").spawn(move || play(here, &Arc::new(ring)))).map_err(whole)?;
+    let play = move || {
+        // Without it there is nothing to hear from here, and nobody else sees it.
+        let end = match catch_unwind(AssertUnwindSafe(|| play(here, &Arc::new(ring)))) {
+            Ok(Ok(())) => return,
+            Ok(Err(error)) => error.to_string(),
+            Err(_) => "its thread broke".into(),
+        };
+        eprintln!("the rack has no sound any more: {end}");
+        std::process::exit(1);
+    };
+    (thread("sx-rack-sound").spawn(play)).map_err(whole)?;
     let (keeper, ends) = (Arc::new(keeper), Arc::new(AtomicBool::new(false)));
     let engine = Arc::new(Mutex::new(engine));
     let teller = {
@@ -98,14 +112,32 @@ fn place(said: PathBuf) -> PathBuf {
     }
 }
 
-fn home(open: &Open) -> Result<(Here, Ring, Keeper), HostError> {
-    let application = std::env::current_exe().map_err(HostError::rack)?;
-    let ring = std::fs::File::options()
+fn ring(open: &Open) -> Result<Ring, HostError> {
+    std::fs::File::options()
         .read(true)
         .write(true)
         .open(place(open.ring.clone().into()))
         .and_then(|file| Ring::new(&file, open.quantum))
-        .map_err(HostError::rack)?;
+        .map_err(HostError::rack)
+}
+
+/// Does `work`, and tells the engine meanwhile that it goes on.
+fn loading<T>(engine: &TcpStream, work: impl FnOnce() -> T) -> T {
+    std::thread::scope(|scope| {
+        // Gone at the end of the work, whatever that is.
+        let (_works, waits) = channel::<()>();
+        scope.spawn(move || {
+            let mut engine = engine;
+            while waits.recv_timeout(TELL) == Err(RecvTimeoutError::Timeout)
+                && send(&mut engine, &Tell::Loading).is_ok()
+            {}
+        });
+        work()
+    })
+}
+
+fn home(open: &Open) -> Result<(Here, Keeper), HostError> {
+    let application = std::env::current_exe().map_err(HostError::rack)?;
     let mut plugins = open.plugins.clone();
     for plugin in &mut plugins {
         plugin.file = place(std::mem::take(&mut plugin.file));
@@ -121,12 +153,12 @@ fn home(open: &Open) -> Result<(Here, Ring, Keeper), HostError> {
             .collect(),
         home: Home::Here,
     };
-    let (here, keeper) = here::open(&application, &plugins, &setting, Pace::InStep, PATIENCE)?;
-    Ok((here, ring, keeper))
+    here::open(&application, &plugins, &setting, Pace::InStep, PATIENCE)
 }
 
-/// Hands on what the engine sends, and gives back what comes of it.
-fn play(mut here: Here, ring: &Arc<Ring>) {
+/// Hands on what the engine sends, and gives back what comes of it, until the
+/// engine is gone.
+fn play(mut here: Here, ring: &Arc<Ring>) -> io::Result<()> {
     let quantum = ring.quantum();
     let silence = || [vec![0.0; quantum], vec![0.0; quantum]];
     let (mut coming, mut played) = (silence(), silence());
@@ -143,20 +175,20 @@ fn play(mut here: Here, ring: &Arc<Ring>) {
     });
     let mut bell = std::io::stdin().lock();
     let mut rings = [0; 64];
-    // Nothing comes any more when the engine is gone.
-    while matches!(bell.read(&mut rings), Ok(1..)) {
+    loop {
+        match bell.read(&mut rings) {
+            // The engine is gone.
+            Ok(0) => return Ok(()),
+            Ok(heard) => ring.heard(heard),
+            Err(error) if error.kind() == ErrorKind::Interrupted => {}
+            Err(error) => return Err(error),
+        }
         while at.load(Ordering::Relaxed) < ring.newest() {
             let number = at.fetch_add(1, Ordering::Relaxed) + 1;
             let answer = if ring.coming(number, &mut coming) {
                 here.next(&coming, &mut played)
             } else {
-                // It is missing, and what the plug-ins still have inside is of
-                // before it.
-                Answer {
-                    came: Came::Nothing,
-                    settled: false,
-                    latency: here.latency(),
-                }
+                here.miss()
             };
             ring.give(number, answer, &played);
         }

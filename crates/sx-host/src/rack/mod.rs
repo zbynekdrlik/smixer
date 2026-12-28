@@ -8,7 +8,7 @@
 //! side alone. The sound goes over a file that both have in their memory
 //! ([`ring`]); the engine's sound thread writes one byte into the rack's
 //! standard input for each quantum, and never waits. Everything else is said
-//! over a connection inside the computer ([`words`]). When either ends, the rack
+//! over a connection inside the computer ([`words`]). When that ends, the rack
 //! does too: none is left when the engine dies.
 
 mod engine;
@@ -19,4 +19,8 @@ mod words;
 
 pub(crate) use engine::open;
 pub(crate) use program::run_if_rack;
+#[cfg(test)]
+pub(crate) use ring::ring;
 pub(crate) use sound::Far;
+#[cfg(test)]
+pub(crate) use sound::{Counts, Link};

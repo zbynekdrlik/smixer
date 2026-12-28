@@ -375,7 +375,8 @@ impl State {
         self.halted.store(self.generation(), Ordering::Relaxed);
         fence(Ordering::SeqCst);
         let inside = self.inside.load(Ordering::Acquire);
-        // A call never waits, so this ends within one call.
+        // A call never waits, or only as long as this has not halted it, so this ends
+        // within one call.
         while inside % 2 == 1 && self.inside.load(Ordering::Acquire) == inside {
             std::thread::yield_now();
         }

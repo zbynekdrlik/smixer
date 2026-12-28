@@ -40,5 +40,7 @@ that play nothing after a new start, so `RealtimeEndpoint::generation` tells of 
 - `src/chain/realtime.rs`: a latency of 0 is taken; it has all lanes, and its
   deadline is its patience.
 - `src/realtime.rs`: `RealtimeConfig::patience` and the words about it.
+- `src/chain.rs`: `Chain::set_control_timeout`. A plug-in that starts may take
+  longer for an answer than one that runs, which nobody looks after meanwhile.
 
 The tests of a chain in a rack (`sx-host`, `tests/live`) notice when it gets lost.

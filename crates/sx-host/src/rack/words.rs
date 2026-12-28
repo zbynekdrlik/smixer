@@ -51,6 +51,9 @@ pub(crate) struct Open {
 /// What a rack tells.
 #[derive(Debug, Serialize, Deserialize)]
 pub(crate) enum Tell {
+    /// They still load. Again and again, so that a rack that hangs is known from
+    /// one that needs its time.
+    Loading,
     /// The plug-ins run, or why they do not. In the second case it ends.
     Opened(Result<Running, HostError>),
     /// To what it was asked for last.

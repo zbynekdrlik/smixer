@@ -20,6 +20,8 @@ pub(crate) const WATCH: Duration = Duration::from_millis(20);
 /// How long a process with sound to work on may finish none of it before it
 /// counts as hung.
 const HANG: Duration = Duration::from_secs(1);
+/// How long a plug-in that runs may take for an answer.
+pub(crate) const ANSWERS: Duration = Duration::from_secs(10);
 /// How often the numbers are taken that need a while to mean something, and how
 /// often missed quanta are reported at most.
 pub(crate) const MEASURE: Duration = Duration::from_secs(1);
@@ -78,13 +80,15 @@ pub(crate) fn lock<T>(value: &Mutex<T>) -> MutexGuard<'_, T> {
 impl Keeper {
     /// Of a chain in a process of this one's. `added` is the delay that plughost
     /// does not know of, `longest` the longest one the sound half can make up
-    /// for, both in frames.
+    /// for, both in frames. `patience` is for the answers of a plug-in that
+    /// starts.
     pub(crate) fn start(
         chain: Chain,
         snapshot: Vec<ChainSlot>,
         shared: Arc<Shared>,
         added: usize,
         longest: usize,
+        patience: Duration,
     ) -> Result<Self, HostError> {
         let start = Arc::new(Mutex::new(Start::default()));
         let names = chain.names().to_vec();
@@ -96,6 +100,7 @@ impl Keeper {
                 chain,
                 snapshot,
                 longest,
+                patience,
                 shared: theirs,
                 status,
                 start: starts,
@@ -310,6 +315,8 @@ struct Watch {
     added: usize,
     /// The longest delay the sound half can make up for.
     longest: usize,
+    /// For the answers of a plug-in that starts, also from the beginning.
+    patience: Duration,
     shared: Arc<Shared>,
     status: Arc<Mutex<Status>>,
     start: Arc<Mutex<Start>>,
@@ -389,6 +396,13 @@ impl Watch {
     }
 
     fn obey(&mut self, order: Command) {
+        // Nobody looks after the process meanwhile.
+        self.chain.inner.set_control_timeout(ANSWERS);
+        self.answer(order);
+        self.chain.inner.set_control_timeout(self.patience);
+    }
+
+    fn answer(&mut self, order: Command) {
         // Who asked may be gone by the time of the answer.
         match order {
             Command::Save(answer) => {

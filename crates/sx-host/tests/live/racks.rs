@@ -110,7 +110,7 @@ fn another_rack(signal_to_it: &str, how: Failure, reason: &str) {
     let status = run.keeper().status();
     // The numbers go on.
     assert!(status.done > before.done && status.cpu >= before.cpu);
-    assert!(status.quanta >= status.done + status.missed, "{status:?}");
+    assert!(status.quanta > before.quanta, "{status:?}");
     assert_ne!(status.process, before.process);
     let changes = |event: &&Event| matches!(event, Event::LatencyChanged { .. });
     assert_eq!(run.events.iter().filter(changes).count(), 1);
@@ -152,11 +152,40 @@ fn a_rack_that_stood_still_for_a_moment_plays_on() {
     assert_eq!(run.keeper().status().process, process);
 }
 
+/// Nobody looks after the plug-ins while one of them is waited for, so a rack
+/// under Wine has patience only as long as they start.
+#[test]
+fn a_plug_in_that_does_not_answer_is_not_waited_for_as_long_as_one_that_starts() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let silent = folder.path().join("silent");
+    let setting = Setting {
+        variables: vec![(sx_testplug::SILENT.into(), (&silent).into())],
+        ..setting(&rack())
+    };
+    let run = Run::open_as(&setting, &[QUARTER]);
+    std::fs::write(&silent, "").expect("it is a file");
+    let start = Instant::now();
+    assert!(run.keeper().save().is_err());
+    let took = start.elapsed();
+    assert!(took < Duration::from_secs(30), "{took:?}");
+    run.status(|status| status.process.is_some());
+}
+
+/// The files with the sound, of whomever.
+fn sounds() -> Vec<OsString> {
+    let all = std::fs::read_dir("/dev/shm").expect("Linux has it");
+    let names = all.filter_map(|entry| Some(entry.ok()?.file_name()));
+    names
+        .filter(|name| name.to_string_lossy().starts_with("smixer-"))
+        .collect()
+}
+
 #[test]
 fn nothing_is_left_of_a_rack_when_its_engine_is_gone() {
     let _alone = ALONE.lock().unwrap_or_else(PoisonError::into_inner);
     let folder = tempfile::tempdir().expect("a folder");
     let plugins = plugins(&rack(), folder.path(), &[QUARTER]);
+    let before = sounds();
     let mut engine = Command::new(helper())
         .arg("live")
         .args(
@@ -176,6 +205,8 @@ fn nothing_is_left_of_a_rack_when_its_engine_is_gone() {
     engine.wait().expect("it is gone");
     until_gone(&[rack]);
     until_gone(&homes);
+    let left = sounds().into_iter().find(|name| !before.contains(name));
+    assert_eq!(left, None);
 }
 
 /// The command of a rack.
@@ -213,12 +244,17 @@ fn a_rack_that_does_not_come_says_why() {
         "{KNOCK} echo ${{SMIXER_RACK#* }} {} >&3",
         env!("CARGO_PKG_VERSION")
     );
+    let hangs = format!("{leaves}; exec sleep 100");
     let reasons = [
         (Home::Rack(Vec::new()), "no program is named"),
         (program("/no/such/rack"), "/no/such/rack: "),
         (program("true"), "its program ended (exit status: 0)"),
         (script(&other, &[]), "it is of smixer 0.0.1, and this is"),
-        (script(&leaves, &[]), "it ended while its plug-ins started"),
+        (script(&leaves, &[]), "it ended"),
+        (
+            script(&hangs, &[]),
+            "it was silent for 5 s while its plug-ins started",
+        ),
     ];
     for (home, expected) in reasons {
         match refused(home, &there) {

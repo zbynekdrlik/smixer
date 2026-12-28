@@ -372,6 +372,12 @@ impl Chain {
         &self.plugins
     }
 
+    /// Has every further request of this chain, and of one that recovers it, wait `timeout`
+    /// for an answer, in place of [`Timeouts::control`].
+    pub fn set_control_timeout(&mut self, timeout: std::time::Duration) {
+        self.timeouts.control = timeout;
+    }
+
     /// Observes this helper's exit without issuing IPC requests, including while the chain is
     /// idle. The handle stays attached to this helper after recovery or Chain drop.
     pub fn helper_monitor(&self) -> crate::HelperMonitor {
