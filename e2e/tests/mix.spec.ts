@@ -277,6 +277,7 @@ test('speech is held by itself, and that can be switched off and taken back @pho
   for (const hand of ['HAND 1', 'HAND 2', 'MODERATOR']) await pull(page, hand, 0.85, 0.6);
   const at = strip(page, 'HAND 1').locator('.db');
   const there = (await at.textContent())!;
+  const held = async () => (await (await page.request.get('/api/status')).json()).hall.hold_db;
   try {
     // While nobody speaks nothing is done.
     await page.waitForTimeout(3_000);
@@ -284,8 +285,7 @@ test('speech is held by itself, and that can be switched off and taken back @pho
     await say('speech');
     const adds = async () => Number((await key.textContent())!.match(/([+\u2212]?[\d.]+) dB/)?.[1].replace('\u2212', '-'));
     await expect.poll(adds, { timeout: 40_000 }).toBeGreaterThan(3);
-    const { hall } = await (await page.request.get('/api/status')).json();
-    expect(hall.hold_db).toBeGreaterThan(2.9);
+    expect(await held()).toBeGreaterThan(2.9);
     // The faders stay where whoever runs it has them.
     await expect(at).toHaveText(there);
     // It is told where the sound of the group goes too.
@@ -296,7 +296,7 @@ test('speech is held by itself, and that can be switched off and taken back @pho
     await key.click();
     await expect(key).toContainText('OFF');
     await expect(key).toHaveAttribute('aria-pressed', 'false');
-    await expect.poll(adds, { timeout: 30_000 }).toBeLessThan(2.5);
+    await expect.poll(held, { timeout: 30_000 }).toBeLessThan(2.5);
     await undo(page).click();
     await expect(key).toHaveAttribute('aria-pressed', 'true');
     await expect.poll(adds, { timeout: 40_000 }).toBeGreaterThan(3);
@@ -304,7 +304,6 @@ test('speech is held by itself, and that can be switched off and taken back @pho
     await say('none');
     // Once it is off nothing of it stays for whoever comes next.
     if ((await key.getAttribute('aria-pressed')) === 'true') await key.click();
-    const held = async () => (await (await page.request.get('/api/status')).json()).hall.hold_db;
     await expect.poll(held, { timeout: 45_000 }).toBe(0);
     await key.click();
     await expect(key).toContainText('SPEECH0.0 dB');
