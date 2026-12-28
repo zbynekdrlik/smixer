@@ -489,6 +489,16 @@ mod tests {
         }
     }
 
+    /// A microphone that is heard.
+    fn at(label: &str) -> HappeningSource {
+        HappeningSource {
+            instance: "pa".into(),
+            label: label.into(),
+            open: Some(true),
+            sounds: true,
+        }
+    }
+
     const SPEECH: Option<Kind> = Some(Kind::Speech);
     const MUSIC: Option<Kind> = Some(Kind::Music);
 
@@ -632,6 +642,40 @@ mod tests {
             assert_eq!(all[25].loud > -20.0, soon, "{}", all[25].loud);
             assert!(!is_said(&all));
             near(stream.lead(), 9.5);
+        }
+    }
+
+    /// A sermon with an interpreter, each at a microphone.
+    #[test]
+    fn two_who_speak_in_turn_do_not_make_it_swing() {
+        for (each, one, other) in [(15, -29.0, -19.0), (10, -24.0, -19.0), (25, -19.0, -25.0)] {
+            let mut stream = Stream::new(0.0);
+            let mut turn = Turn::default();
+            let mut leads = Vec::new();
+            for second in 0..1_200 {
+                let is_one = second / each % 2 == 0;
+                stream.is_another = turn.second(Some(&at(if is_one { "A" } else { "B" })));
+                stream.run(1, SPEECH, if is_one { one } else { other });
+                leads.push(stream.lead());
+            }
+            let late = &leads[300..];
+            let most = late.iter().copied().fold(f64::MIN, f64::max);
+            let least = late.iter().copied().fold(f64::MAX, f64::min);
+            assert!(most - least < 3.0, "{each} s: {least} to {most}");
+        }
+    }
+
+    /// After an event nobody knows what goes on any more.
+    #[test]
+    fn what_was_given_long_ago_does_not_come_back_without_the_hub() {
+        for loud in [-19.0, -44.0] {
+            let mut stream = Stream::new(0.0);
+            stream.run(120, SPEECH, -29.0);
+            stream.run(700, None, -60.0);
+            assert_eq!(stream.lead(), 0.0);
+            stream.is_known = false;
+            stream.run(60, None, loud);
+            near(stream.lead(), 0.0);
         }
     }
 
@@ -863,15 +907,10 @@ mod tests {
             let now = Instant::now();
             super::hear(&engine, hall, &mut turn, speech, now)
         };
-        let at = |label: &str| {
+        let says = |label: &str| {
             Hall::saying(Happening {
                 kind: HappeningKind::Speech,
-                speech: vec![HappeningSource {
-                    instance: "pa".into(),
-                    label: label.into(),
-                    open: Some(true),
-                    sounds: true,
-                }],
+                speech: vec![at(label)],
                 ..Happening::default()
             })
         };
@@ -890,7 +929,7 @@ mod tests {
         };
         for (label, is_another) in [("A", [false; 3]), ("B", [false, false, true])] {
             for is_another in is_another {
-                let heard = hear(&at(label), Some("hands"));
+                let heard = hear(&says(label), Some("hands"));
                 assert_eq!(
                     heard,
                     Heard {
