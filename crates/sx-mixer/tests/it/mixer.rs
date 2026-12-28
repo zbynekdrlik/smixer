@@ -1,5 +1,5 @@
 use std::net::SocketAddr;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::thread::JoinHandle;
 
 use iem_engine_proto::write_frame;
@@ -7,7 +7,7 @@ use sx_mixer::SiteFile;
 use sx_mixer::desk::{End, Mixer, Options};
 use sx_proto::{
     ChainState, Command, DeviceState, Fader, FromEngine, Health, InsertId, PROTO, Place, SourceId,
-    StripValues, ToEngine,
+    Status, StripValues, ToEngine,
 };
 
 use crate::client::Client;
@@ -403,19 +403,45 @@ pub fn processes_with_plug_ins(parent: u32) -> Vec<(String, String)> {
     told
 }
 
+/// The site of a voice with the test plug-in, and `more` at its end.
+fn with_plug_in(folder: &Path, name: &str, more: &str) -> PathBuf {
+    sx_testplug::install(folder).unwrap();
+    let insert = "[[mixer.strip.insert]]\nkind = \"plugins\"\n\
+                  [[mixer.strip.insert.plugin]]\nfile = \"sx-testplug.vst3\"";
+    let names = [name, &format!("{name}-stage")].map(unique);
+    let site = write_site(folder, &names[0], &names[1], insert);
+    let text = std::fs::read_to_string(&site).unwrap();
+    std::fs::write(&site, format!("{text}\n{more}\n")).unwrap();
+    site
+}
+
+/// Under Wine plug-ins take long to load, the first ones most.
+#[cfg(target_os = "linux")]
+#[test]
+fn plug_ins_that_load_for_long_come_in_when_they_are_there() {
+    let _one = hold();
+    let folder = tempfile::tempdir().unwrap();
+    let script = "until [ -e go ]; do sleep 0.05; done; exec \"$0\"";
+    let script = script.replace("go", folder.path().join("go").to_str().unwrap());
+    let rack = ["bash", "-c", &script, env!("CARGO_BIN_EXE_smixer-engine")];
+    let more = format!("[computer]\nrack = {rack:?}");
+    let site = with_plug_in(folder.path(), "rack", &more);
+    let engine = Engine::start(&site, &folder.path().join("data"));
+    let mut client = Client::listening(engine.address);
+    let is = |state| move |status: &Status| status.chains.iter().any(|chain| chain.state == state);
+    client.status(is(ChainState::Starting));
+    std::fs::write(folder.path().join("go"), "").unwrap();
+    client.status(is(ChainState::Running));
+    engine.stop();
+}
+
 #[cfg(windows)]
 #[test]
 fn the_plug_ins_run_where_the_site_says() {
     let _one = hold();
     let folder = tempfile::tempdir().unwrap();
-    sx_testplug::install(folder.path()).unwrap();
-    let insert = "[[mixer.strip.insert]]\nkind = \"plugins\"\n\
-                  [[mixer.strip.insert.plugin]]\nfile = \"sx-testplug.vst3\"";
-    let names = (unique("room-mixer"), unique("room-stage"));
-    let site = write_site(folder.path(), &names.0, &names.1, insert);
-    let mut text = std::fs::read_to_string(&site).unwrap();
-    text += "\n[computer]\nplugins = { processors = [0], priority = \"below normal\" }\n";
-    std::fs::write(&site, text).unwrap();
+    let more = "[computer]\nplugins = { processors = [0], priority = \"below normal\" }";
+    let site = with_plug_in(folder.path(), "room", more);
     let engine = Engine::start(&site, &folder.path().join("data"));
     let mut client = Client::listening(engine.address);
     client.status(|status| (status.chains.iter()).any(|c| c.state == ChainState::Running));
