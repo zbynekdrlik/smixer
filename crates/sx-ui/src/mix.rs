@@ -17,7 +17,7 @@ use crate::logic::input::{Aim, FINE, Input, now, number, on_target, signed, told
 use crate::logic::map::{Block, Group, map};
 use crate::logic::mix::{
     Bay, FADER, Held, Hold, LAW, MARKS, Sound, Strip, Trail, bays, fader_words, far_off, height,
-    hint, is_away, is_long, is_plain, is_silent, shown, stands,
+    hint, is_away, is_plain, is_silent, letters, shown, stands,
 };
 use crate::logic::{Doing, words};
 use crate::map::lowers;
@@ -298,7 +298,7 @@ fn view_strip(
         >
             <button
                 class="name"
-                class:long=is_long(&name)
+                style=format!("--letters: {}", letters(&name))
                 aria-pressed=move || muted.get().to_string()
                 aria-label=format!("Mute {name}")
                 on:click=mute

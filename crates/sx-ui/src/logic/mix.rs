@@ -201,10 +201,11 @@ pub fn far_off(server: &ServerView, hold: Option<Hold>) -> Option<String> {
     ))
 }
 
-/// Whether a word of the name wants smaller letters to fit on a narrow strip.
+/// How many letters the longest word of a name has: its line has to hold that many.
 #[must_use]
-pub fn is_long(name: &str) -> bool {
-    name.split(' ').any(|word| word.chars().count() > 7)
+pub fn letters(name: &str) -> usize {
+    let words = name.split(' ').map(|word| word.chars().count());
+    words.max().unwrap_or_default().max(1)
 }
 
 /// Whether nobody hears a strip, because it or its submaster is muted.
@@ -551,16 +552,16 @@ mod tests {
     }
 
     #[test]
-    fn a_name_is_long_by_its_longest_word() {
-        for (name, is) in [
-            ("BAND", false),
-            ("ALL HAND MICS", false),
-            ("NEARLY7", false),
+    fn a_name_is_as_long_as_its_longest_word() {
+        for (name, long) in [
+            ("BAND", 4),
+            ("ALL HAND MICS", 4),
+            ("ALL MODERATOR", 9),
+            ("Kázeň", 5),
+            ("", 1),
         ] {
-            assert_eq!(is_long(name), is, "{name}");
+            assert_eq!(letters(name), long, "{name}");
         }
-        assert!(is_long("AMBIENCE") && is_long("MODERATOR"));
-        assert!(is_long("ALL MODERATOR"));
     }
 
     #[test]
