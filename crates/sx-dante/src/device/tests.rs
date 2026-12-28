@@ -1,5 +1,6 @@
 use std::net::Ipv4Addr;
 use std::path::Path;
+use std::sync::MutexGuard;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
@@ -230,9 +231,9 @@ fn a_device_dlink_refuses_does_not_start() {
     assert!(matches!(refused, StartError::Refused(_)), "{refused}");
 }
 
-/// A device that says it wants the control ports of slot 13, once it runs.
-fn in_slot_13(name: &str, folder: &Path) -> Device {
-    let mut section = section("slot = 13\n[[dante.transmit]]\nlabel = \"Out\"\n");
+/// A device that says it wants the control ports of slot 7, once it runs.
+fn in_slot_7(name: &str, folder: &Path) -> Device {
+    let mut section = section("slot = 7\n[[dante.transmit]]\nlabel = \"Out\"\n");
     section.name = name.to_string();
     section.state = folder.join(name);
     let device = start(&section, Silence).unwrap();
@@ -248,19 +249,29 @@ fn in_slot_13(name: &str, folder: &Path) -> Device {
     device
 }
 
+/// The devices of these tests meet on one address: one test at a time.
+fn hold() -> MutexGuard<'static, ()> {
+    static ONE: Mutex<()> = Mutex::new(());
+    ONE.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 /// After a start of Windows the mixer was there before the headphones'
-/// program, whose ports are fixed, and took them (#7).
+/// program, whose ports are fixed, and took them (#7). Those that are fixed
+/// are low ones, so whoever has to move goes to the top.
 #[test]
-fn a_device_has_the_ports_of_its_slot_and_runs_on_others_when_they_are_taken() {
+fn a_device_has_the_ports_of_its_slot_and_runs_on_the_highest_when_they_are_taken() {
+    let _one = hold();
     let folder = tempfile::tempdir().unwrap();
-    let ports = slots::slot(13).0;
-    assert!(
-        slots::binds(Ipv4Addr::LOCALHOST, &ports),
-        "a test needs them"
-    );
-    let first = in_slot_13("unit-a", folder.path());
+    let ports = slots::slot(7).0;
+    let highest = slots::slot(slots::SLOTS - 1).0;
+    for ports in [&ports, &highest] {
+        let free = slots::binds(Ipv4Addr::LOCALHOST, ports);
+        assert!(free, "a test needs {ports:?}");
+    }
+    let first = in_slot_7("unit-a", folder.path());
     assert!(!slots::binds(Ipv4Addr::LOCALHOST, &ports));
-    let second = in_slot_13("unit-b", folder.path());
+    let second = in_slot_7("unit-b", folder.path());
+    assert!(!slots::binds(Ipv4Addr::LOCALHOST, &highest));
     assert_eq!(first.status().starts, 1);
     assert_eq!(second.status().starts, 1);
 }
@@ -285,6 +296,7 @@ impl<P: Process> Process for Counted<P> {
 /// block allocates or frees, with a ring that has room and with a full one.
 #[test]
 fn the_sound_thread_of_a_recorder_allocates_nothing() {
+    let _one = hold();
     let folder = tempfile::tempdir().unwrap();
     let mut section = section(
         "[[dante.receive]]\nlabel = \"In 1\"\n[[dante.receive]]\nlabel = \"In 2\"\n\
