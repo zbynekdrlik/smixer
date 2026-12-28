@@ -463,6 +463,25 @@ mod tests {
         }
     }
 
+    /// HOLD goes there over minutes, as it may be the same speaker in a prayer.
+    #[test]
+    fn what_hold_is_still_doing_is_not_asked_for() {
+        for soft in [-27.0, -31.0] {
+            let mut stream = Stream::new(0.0);
+            stream.run(300, SPEECH, -19.0);
+            let all = stream.run(400, SPEECH, soft);
+            assert!(!is_said(&all), "{soft}");
+            near(all[399].loud, -19.5);
+        }
+        // What the group's fader takes away stays the operator's all the time.
+        let mut stream = Stream::new(0.0);
+        stream.run(300, SPEECH, -19.0);
+        stream.fader_db = -7.0;
+        let all = stream.run(400, SPEECH, -27.0);
+        assert_eq!(all[70].view.off_db, Some(7));
+        assert_eq!(all[399].view.off_db, Some(7));
+    }
+
     #[test]
     fn what_is_missing_beyond_its_end_is_said() {
         let mut stream = Stream::new(0.0);
@@ -547,6 +566,48 @@ mod tests {
         assert_eq!(stream.lead(), 0.0);
         stream.by_hand = true;
         assert!(stream.run(OVER as usize + 1, None, -60.0)[OVER as usize].is_over);
+    }
+
+    #[test]
+    fn without_the_hub_pieces_of_silence_are_no_end() {
+        let mut stream = Stream::new(0.0);
+        stream.run(120, SPEECH, -29.0);
+        stream.is_known = false;
+        for _ in 0..10 {
+            stream.run(100, None, -60.0);
+            stream.run(5, None, -29.0);
+        }
+        near(stream.lead(), 9.5);
+    }
+
+    #[test]
+    fn without_the_hub_nobody_stays_far_too_loud() {
+        let mut stream = Stream::new(0.0);
+        stream.run(120, SPEECH, -29.0);
+        stream.is_known = false;
+        let all = stream.run(60, None, -19.0);
+        assert!(all[25].loud < -18.0, "{}", all[25].loud);
+        // It takes away what it gave, and no more.
+        stream.run(100, None, -10.0);
+        assert_eq!(stream.lead(), 0.0);
+        // Nor does it make anybody louder of whom nothing is known.
+        stream.run(100, None, -30.0);
+        assert_eq!(stream.lead(), 0.0);
+    }
+
+    #[test]
+    fn what_is_heard_is_judged_without_what_is_added() {
+        // The noise of a microphone that was left open is silence.
+        let mut stream = Stream::new(0.0);
+        stream.run(120, SPEECH, -32.0);
+        assert_eq!(stream.lead(), LEAD_DB);
+        stream.is_known = false;
+        stream.run(700, None, -56.0);
+        assert_eq!(stream.lead(), 0.0);
+        // Somebody speaks who does not come here; an open microphone hears that.
+        stream.is_known = true;
+        stream.run(100, SPEECH, -44.0);
+        assert_eq!(stream.lead(), 0.0);
     }
 
     #[test]
