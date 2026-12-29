@@ -1097,7 +1097,8 @@ test('what the headphones get is heard in the browser too @phone', async ({ page
   expect(await player()).toBeNull();
 });
 
-test('a browser that cannot play what comes is told so, and stops asking', async ({ page }) => {
+test('a browser that cannot play what comes is told so, and stops asking', async ({ page, allowed }) => {
+  allowed.push(/\[listen\] EncodingError/);
   // It says that it can, and then takes no packet: some do.
   await page.addInitScript(() => {
     window.AudioDecoder = class extends window.AudioDecoder {
@@ -1112,19 +1113,20 @@ test('a browser that cannot play what comes is told so, and stops asking', async
       }
     };
   });
-  let open = 0;
+  const open = new Set<WebSocketRoute>();
   await page.routeWebSocket('**/ws/listen', (socket) => {
-    open++;
+    open.add(socket);
     const server = socket.connectToServer();
     socket.onClose(() => {
-      open--;
+      open.delete(socket);
       server.close();
     });
   });
   await enter(page);
   const key = page.getByRole('button', { name: 'Listen in this browser' });
   await key.click();
+  await expect.poll(() => open.size).toBe(1);
   await expect(page.getByTestId('hearing')).toContainText('prehrať nevie');
   await expect(key).toHaveAttribute('aria-pressed', 'false');
-  await expect.poll(() => open).toBe(0);
+  await expect.poll(() => open.size).toBe(0);
 });
