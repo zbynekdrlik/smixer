@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use astack_rider::Rider;
 use serde::Deserialize;
+use sx_proto::Fader;
 
 use crate::{hall, live};
 
@@ -33,6 +34,10 @@ pub struct Section {
     /// Without one every program in the network may, but no page in a browser.
     #[serde(default)]
     pub token_file: Option<PathBuf>,
+    /// The faders a service is run with, in the order in which the page shows
+    /// them. Without any it shows every strip.
+    #[serde(default)]
+    pub mix: Vec<Fader>,
 }
 
 fn page_port() -> u16 {
@@ -53,6 +58,8 @@ pub enum SectionError {
     },
     #[error("the site file: {0}")]
     Syntax(#[from] toml::de::Error),
+    #[error("[server]: `mix` has {0:?} twice")]
+    Twice(Fader),
     #[error("[fohmixer]: {0}")]
     Fohmixer(#[from] live::SiteError),
     #[error("[hall.rider]: {0}")]
@@ -101,6 +108,10 @@ impl Site {
         let hall_token = hall.as_mut().map(|hall| &mut hall.token_file);
         for file in server.token_file.iter_mut().chain(hall_token) {
             *file = folder.join(&*file);
+        }
+        let mix = &server.mix;
+        if let Some(twice) = (1..mix.len()).find(|&nth| mix[..nth].contains(&mix[nth])) {
+            return Err(SectionError::Twice(mix[twice].clone()));
         }
         if let Some(section) = &hall {
             Rider::new(&section.rider)?;
@@ -170,6 +181,25 @@ mod tests {
         let track = "[[fohmixer.track]]\nstrip = \"a\"\nname = \"A\"\n";
         let error = site(&format!("[fohmixer]\nport = 1\n{track}{track}")).unwrap_err();
         assert!(error.to_string().starts_with("[fohmixer]: two"), "{error}");
+    }
+
+    #[test]
+    fn the_page_shows_the_faders_that_the_file_names() {
+        assert!(read("").unwrap().mix.is_empty());
+        let mix = |more| {
+            read(&format!(
+                "[server]\nmix = [{{ strip = \"b\" }}, {{ submaster = \"a\" }}, {more}]"
+            ))
+        };
+        let (strip, whole) = (
+            |id: &str| Fader::Strip(id.into()),
+            Fader::Submaster("a".into()),
+        );
+        // A strip and a submaster of the same name are two faders.
+        let said = mix("{ strip = \"a\" }").unwrap().mix;
+        assert_eq!(said, [strip("b"), whole, strip("a")]);
+        let error = mix("{ strip = \"b\" }").unwrap_err().to_string();
+        assert_eq!(error, "[server]: `mix` has Strip(\"b\") twice");
     }
 
     #[test]

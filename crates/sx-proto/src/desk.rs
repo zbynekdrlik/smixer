@@ -149,6 +149,15 @@ pub struct PluginId {
 }
 
 impl Desk {
+    /// Whether there is such a fader.
+    #[must_use]
+    pub fn has(&self, of: &Fader) -> bool {
+        match of {
+            Fader::Strip(id) => self.strips.iter().any(|strip| strip.id == *id),
+            Fader::Submaster(id) => self.submasters.iter().any(|it| it.id == *id),
+        }
+    }
+
     /// Whether whoever mixes in the hall sets how strong it comes: a strip that is
     /// led by the hall, or a submaster with one in it.
     #[must_use]
@@ -324,6 +333,24 @@ mod tests {
             assert_eq!(old.site(), None);
         }
         assert_eq!(read(r#"{"kind":"plugins","names":["a"]}"#).site(), None);
+    }
+
+    #[test]
+    fn a_strip_and_a_submaster_of_the_same_name_are_two_faders() {
+        let desk = Desk {
+            strips: vec![StripView {
+                id: "a".into(),
+                ..StripView::default()
+            }],
+            submasters: vec![SubmasterView {
+                id: "b".into(),
+                ..SubmasterView::default()
+            }],
+            ..Desk::default()
+        };
+        let strip = ["a", "b"].map(|id| desk.has(&Fader::Strip(id.into())));
+        let submaster = ["a", "b"].map(|id| desk.has(&Fader::Submaster(id.into())));
+        assert_eq!((strip, submaster), ([true, false], [false, true]));
     }
 
     #[test]

@@ -199,6 +199,10 @@ plugins = { processors = [1, 2, 3, 4, 5, 6, 7], priority = "below normal" }
 [dante]
 work_margin_ns = 40000000      # 40 ms; at most 42.6 at 96 kHz
 slot = 3
+
+[server]
+# The faders of the page MIX, in their order. Without it: every strip.
+mix = [{ strip = "hand-1" }, { strip = "band" }, { submaster = "hands" }]
 ```
 
 `crates/sx-mixer/examples/rehearsal.rs` writes a whole one with invented sources
