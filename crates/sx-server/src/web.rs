@@ -63,7 +63,8 @@ const GONE: Duration = Duration::from_secs(10);
 /// The longest a message of a page may be: a command is some hundred bytes.
 const LONGEST: usize = 16 * 1024;
 
-/// Trunk starts the page by a script in it, and the page sets styles.
+/// The page itself has a script for when its loader does not come, and it sets
+/// styles.
 const POLICY: &str = "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; \
      style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' ws: wss:; \
      frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
