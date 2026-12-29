@@ -19,7 +19,12 @@ ExecStart=/opt/smixer/current/smixer-engine --site /var/lib/smixer/site/site.tom
 Environment=DISPLAY=:20 WINEPREFIX=/var/lib/smixer/wine WINEDEBUG=-all "WINEDLLOVERRIDES=mscoree=;mshtml="
 Restart=always
 RestartSec=1
-# It ends softly, with its racks. What is left after that is ended.
+# It ends softly, with its racks: they are not told to end by anybody else, or it
+# takes that for a crash and starts them again. What is left after that is ended.
+KillMode=mixed
+# Wine writes what the plug-ins keep in its registry when it is told to end, and
+# not when it is killed: a licence may be in it.
+ExecStopPost=-/usr/bin/timeout 5 sh -c 'pkill -TERM -u smixer -x wineserver && while pgrep -u smixer -x wineserver; do sleep 0.1; done'
 TimeoutStopSec=20
 # Its threads of the sound ask for real-time priority, the racks go before what
 # else the computer does.
@@ -29,6 +34,9 @@ Nice=-10
 # clock on port 319.
 CapabilityBoundingSet=CAP_NET_RAW CAP_NET_BIND_SERVICE
 AmbientCapabilities=CAP_NET_RAW CAP_NET_BIND_SERVICE
+# The plug-ins draw in memory. The graphics card is for others on this computer:
+# OBS lost pictures when many processes of ours opened and left it at once.
+PrivateDevices=yes
 PrivateTmp=yes
 NoNewPrivileges=yes
 ProtectSystem=strict

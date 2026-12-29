@@ -204,7 +204,8 @@ jobs:
           npm ci --no-fund --no-audit
           npx playwright install --with-deps chromium
       - name: The page has the windows of plug-ins that run under Wine
-        run: xvfb-run -a npx playwright test --reporter=list
+        # The display is as in smixer-display.service: without OpenGL.
+        run: xvfb-run -a -s "-screen 0 1280x1024x24 -extension GLX" npx playwright test --reporter=list
         working-directory: e2e
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: failure()
