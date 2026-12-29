@@ -14,7 +14,7 @@ use wstack_listen::play;
 use wstack_listen::rules::{AGAIN_MS, Act, Listen, Phase, VOLUME, gain};
 
 use crate::control::Headphones;
-use crate::link::{Link, address, next};
+use crate::link::{Link, address, next, when_back};
 use crate::logic::words;
 
 /// Whether this browser sounds, and how loud.
@@ -36,7 +36,9 @@ impl Hearing {
         };
         play::set_gain(gain(VOLUME));
         // That there was no server is no news any more.
-        expect_context::<Link>().when_back(move || {
+        let link = expect_context::<Link>();
+        let is_there = Memo::new(move |_| link.status.with(Option::is_some));
+        when_back(is_there, move || {
             if hearing
                 .rules
                 .with_untracked(|rules| *rules.phase() == Phase::NoServer)

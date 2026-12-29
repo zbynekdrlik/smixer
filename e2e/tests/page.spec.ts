@@ -477,9 +477,16 @@ test('plug-ins are taken out and put back, and their time stays', async ({ page 
 
 test('a plug-in without a window says so in the page', async ({ page }) => {
   const connections: WebSocketRoute[] = [];
+  let starts = false;
   await page.routeWebSocket('**/ws', (socket) => {
     connections.push(socket);
-    socket.connectToServer();
+    const server = socket.connectToServer();
+    server.onMessage((message) => {
+      const it = JSON.parse(String(message));
+      // As of an engine that has just begun: its plug-ins still load.
+      if (it.type === 'status' && starts) it.chains = [];
+      socket.send(JSON.stringify(it));
+    });
   });
   let asked = 0;
   await page.routeWebSocket('**/ws/window', (socket) => {
@@ -499,9 +506,15 @@ test('a plug-in without a window says so in the page', async ({ page }) => {
   const window = page.getByRole('dialog', { name: /^The window of/ });
   // The test plug-in has one on Windows only.
   await expect(window.getByRole('status')).toContainText('nepodarilo otvoriť');
-  // A server that was gone is asked for it again.
+  // A mixer that was gone is asked for it again, once its plug-ins are there.
   expect(asked).toBe(1);
+  starts = true;
   await connections[0].close();
+  await expect.poll(() => connections.length).toBe(2);
+  await expect(page.getByText('The server does not answer')).toBeHidden();
+  await page.waitForTimeout(2_500);
+  expect(asked).toBe(1);
+  starts = false;
   await expect.poll(() => asked).toBe(2);
   await expect(window.getByRole('status')).toContainText('nepodarilo otvoriť');
   await window.getByRole('button', { name: 'CLOSE' }).click();
@@ -943,16 +956,18 @@ test('a server that says nothing any more is missed, and found again', async ({ 
     await expect(gone).toBeHidden();
     await expect(page.getByTestId('state')).toHaveText(/ALL IS WELL|LOOK HERE|SOMETHING IS WRONG/);
   };
-  const stays = async (it: Locator) => {
-    const before = await it.elementHandle();
-    await leave();
-    expect(await before!.evaluate((one) => one.isConnected)).toBe(true);
-  };
   await page.getByRole('button', { name: 'MASTERING', exact: true }).click();
-  await stays(page.getByTestId('loudness'));
+  // The line of the last half minute.
+  const line = async () => (await page.getByTestId('loudness').getByTestId('before').getAttribute('d'))!.length;
+  await expect.poll(line).toBeGreaterThan(150);
+  const before = await line();
+  await leave();
+  expect(await line()).toBeGreaterThanOrEqual(before);
   await map(page);
   await open(page, 'HAND 1');
-  await stays(page.getByTestId('strength'));
+  const field = await page.getByTestId('strength').elementHandle();
+  await leave();
+  expect(await field!.evaluate((one) => one.isConnected)).toBe(true);
 });
 
 test('a mixer that comes back as another one is shown as that one', async ({ page }) => {
@@ -963,7 +978,7 @@ test('a mixer that comes back as another one is shown as that one', async ({ pag
     server.onMessage((message) => {
       const it = JSON.parse(String(message));
       // As with a site file that gives the first voice to the hall.
-      if (it.type === 'desk' && connections.length > 1) it.strips[0].led_by_hall = true;
+      if (it.type === 'desk' && connections.length === 2) it.strips[0].led_by_hall = true;
       socket.send(JSON.stringify(it));
     });
   });
@@ -978,6 +993,15 @@ test('a mixer that comes back as another one is shown as that one', async ({ pag
   await expect(input).toContainText('HALL');
   // It was the second strip, and that may be another one now.
   await expect(sheet).toBeHidden();
+  // So may the plug-in be whose window is open.
+  await map(page);
+  await open(page, 'HAND 1');
+  await step(page, /^HAND MICS:/).click();
+  await page.getByRole('button', { name: /^Open the window/ }).first().click();
+  const window = page.getByRole('dialog', { name: /^The window of/ });
+  await expect(window).toBeVisible();
+  await connections[1].close();
+  await expect(window).toBeHidden();
 });
 
 test('a page that stays open over an update loads itself anew, once', async ({ page }) => {
@@ -1049,11 +1073,11 @@ test('a login that the server does not answer is told, and the desk opens as soo
   await page.unroute('**/api/login');
   await page.route('**/api/session', (route) => route.abort());
   await type(page, PIN);
-  const gone = page.getByRole('alert').filter({ hasText: 'does not answer' });
-  await expect(gone).toBeVisible();
+  await expect(page.getByRole('status')).toContainText('Server smixera neodpovedá');
   await expect(page.getByRole('group', { name: 'Keypad' })).toBeHidden();
+  // Of a mixer that nothing is known of yet nothing is said.
+  await expect(page.getByTestId('state')).toBeHidden();
   await page.unroute('**/api/session');
-  await expect(gone).toBeHidden();
   await expect(page.getByTestId('stream')).toHaveText(/\d/);
 });
 
