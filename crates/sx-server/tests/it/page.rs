@@ -573,3 +573,26 @@ fn what_is_no_file_of_the_page_is_not_found() {
     let told = get(server.address, "/nothing").body;
     assert_eq!(told, "there is no such file");
 }
+
+/// The loader is there also in a build without the page; `e2e/` asks for the
+/// page itself.
+#[test]
+fn a_file_of_the_page_comes_once_and_says_what_it_may_do() {
+    let server = Server::start(free_port(), "");
+    let loader = |headers: &[&str]| ask(server.address, "GET /wstack-load.js", headers, "");
+    let first = loader(&[]);
+    assert_eq!(first.code, 200);
+    assert_eq!(first.header("cache-control"), Some("no-cache"));
+    let kind = first.header("content-type").unwrap();
+    assert!(kind.starts_with("text/javascript"), "{kind}");
+    let mark = first.header("etag").unwrap();
+    let again = loader(&[&format!("If-None-Match: {mark}")]);
+    assert_eq!((again.code, again.body.as_str()), (304, ""));
+    for answer in [&first, &again, &get(server.address, "/nothing")] {
+        let policy = answer.header("content-security-policy").unwrap();
+        assert!(policy.contains("frame-ancestors 'none'"), "{policy}");
+        assert!(policy.contains("default-src 'self'"), "{policy}");
+        assert_eq!(answer.header("x-content-type-options"), Some("nosniff"));
+        assert_eq!(answer.header("referrer-policy"), Some("no-referrer"));
+    }
+}

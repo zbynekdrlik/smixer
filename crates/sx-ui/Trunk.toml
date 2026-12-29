@@ -1,3 +1,10 @@
 [build]
 target = "index.html"
 dist = "dist"
+# wstack's loader, which `wstack_page::answer` gives too: Trunk's own leaves the
+# page empty when the program does not come.
+pattern_script = '''
+<script type="module" src="{base}wstack-load.js" data-js="{base}{js}" data-wasm="{base}{wasm}"
+  onerror="document.getElementById('loading').hidden = true; document.getElementById('failed').hidden = false"></script>
+'''
+pattern_preload = '<link rel="modulepreload" href="{base}{js}">'
