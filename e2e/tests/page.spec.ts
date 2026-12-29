@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
-import { expect, type Locator, type Page, type WebSocketRoute } from '@playwright/test';
-import { enter as login, glass, test, type } from './common';
+import { expect, type Locator, type Page, type Route, type WebSocketRoute } from '@playwright/test';
+import { enter as login, glass, PIN, test, type } from './common';
 
 /// Opens the page and goes to the map: the desk has tests of its own.
 async function enter(page: Page) {
@@ -935,6 +935,49 @@ test('a server that says nothing any more is missed, and found again', async ({ 
   frozen = false;
   await expect(gone).toBeHidden();
   await expect(page.getByTestId('state')).toHaveText(/ALL IS WELL|LOOK HERE|SOMETHING IS WRONG/);
+  // What is under somebody's finger meanwhile is the same afterwards.
+  const leave = async () => {
+    frozen = true;
+    await expect(gone).toBeVisible();
+    frozen = false;
+    await expect(gone).toBeHidden();
+    await expect(page.getByTestId('state')).toHaveText(/ALL IS WELL|LOOK HERE|SOMETHING IS WRONG/);
+  };
+  const stays = async (it: Locator) => {
+    const before = await it.elementHandle();
+    await leave();
+    expect(await before!.evaluate((one) => one.isConnected)).toBe(true);
+  };
+  await page.getByRole('button', { name: 'MASTERING', exact: true }).click();
+  await stays(page.getByTestId('loudness'));
+  await map(page);
+  await open(page, 'HAND 1');
+  await stays(page.getByTestId('strength'));
+});
+
+test('a mixer that comes back as another one is shown as that one', async ({ page }) => {
+  const connections: WebSocketRoute[] = [];
+  await page.routeWebSocket('**/ws', (socket) => {
+    connections.push(socket);
+    const server = socket.connectToServer();
+    server.onMessage((message) => {
+      const it = JSON.parse(String(message));
+      // As with a site file that gives the first voice to the hall.
+      if (it.type === 'desk' && connections.length > 1) it.strips[0].led_by_hall = true;
+      socket.send(JSON.stringify(it));
+    });
+  });
+  await login(page);
+  const input = page.getByRole('button', { name: 'Input of HAND 1' });
+  await expect(input).toBeVisible();
+  await expect(input).not.toContainText('HALL');
+  await page.getByRole('button', { name: 'Select HAND 2' }).click();
+  const sheet = page.getByRole('region', { name: 'The way of HAND 2' });
+  await expect(sheet).toBeVisible();
+  await connections[0].close();
+  await expect(input).toContainText('HALL');
+  // It was the second strip, and that may be another one now.
+  await expect(sheet).toBeHidden();
 });
 
 test('a page that stays open over an update loads itself anew, once', async ({ page }) => {
@@ -975,18 +1018,43 @@ test('a page whose server does not answer yet says so, and goes on when it does 
   // The program may come from the browser itself while the network is gone.
   allowed.push(/ERR_FAILED/);
   let session: 'hangs' | 'fails' | 'answers' = 'hangs';
+  const asked: Route[] = [];
   await page.route('**/api/session', async (route) => {
     if (session === 'fails') await route.abort();
-    if (session === 'answers') await route.continue();
+    else if (session === 'answers') await route.continue();
+    else asked.push(route);
   });
   await page.goto('/');
   await expect(page.getByRole('status')).toContainText('Server smixera neodpovedá');
+  // The answer comes after all, and only the one to the first question: a browser keeps every
+  // further question for the same back while that one is open.
+  await page.waitForTimeout(2_000);
+  await asked[0].continue();
+  await expect(page.getByRole('group', { name: 'Keypad' })).toBeVisible();
   session = 'fails';
   await page.reload();
   await expect(page.getByRole('status')).toContainText('Server smixera neodpovedá');
   session = 'answers';
   await expect(page.getByRole('group', { name: 'Keypad' })).toBeVisible();
   await expect(page.getByText('Server smixera neodpovedá')).toHaveCount(0);
+});
+
+test('a login that the server does not answer is told, and the desk opens as soon as it can', async ({ page, allowed }) => {
+  allowed.push(/ERR_FAILED/);
+  await page.goto('/');
+  await page.route('**/api/login', () => {});
+  await type(page, PIN);
+  await expect(page.getByRole('status')).toHaveText('The server does not answer.');
+  // The PIN is taken now, and what comes behind it does not.
+  await page.unroute('**/api/login');
+  await page.route('**/api/session', (route) => route.abort());
+  await type(page, PIN);
+  const gone = page.getByRole('alert').filter({ hasText: 'does not answer' });
+  await expect(gone).toBeVisible();
+  await expect(page.getByRole('group', { name: 'Keypad' })).toBeHidden();
+  await page.unroute('**/api/session');
+  await expect(gone).toBeHidden();
+  await expect(page.getByTestId('stream')).toHaveText(/\d/);
 });
 
 test('a browser keeps the program, and asks for the page itself', async ({ page }) => {
@@ -1116,8 +1184,10 @@ test('a browser that cannot play what comes is told so, and stops asking', async
       }
     };
   });
+  let opened = 0;
   const open = new Set<WebSocketRoute>();
   await page.routeWebSocket('**/ws/listen', (socket) => {
+    opened++;
     open.add(socket);
     const server = socket.connectToServer();
     socket.onClose(() => {
@@ -1128,8 +1198,8 @@ test('a browser that cannot play what comes is told so, and stops asking', async
   await enter(page);
   const key = page.getByRole('button', { name: 'Listen in this browser' });
   await key.click();
-  await expect.poll(() => open.size).toBe(1);
   await expect(page.getByTestId('hearing')).toContainText('prehrať nevie');
   await expect(key).toHaveAttribute('aria-pressed', 'false');
   await expect.poll(() => open.size).toBe(0);
+  expect(opened).toBe(1);
 });
