@@ -15,6 +15,12 @@ use super::mix::Hold;
 use super::window::Over;
 use super::{Way, short};
 
+/// Before it is known who is there.
+pub const LOADS: &str = "Stránka sa načítava…";
+/// The same when the server does not say it.
+pub const NO_SERVER: &str =
+    "Server smixera neodpovedá, stránka ho hľadá. Skontroluj sieť. Zvuk od stránky nezávisí.";
+
 /// Why the strength at the input matters.
 pub const INPUT: [&str; 2] = [
     "Efekty za vstupom sú vyladené na určitú silu. Keď zdroj príde slabší, kompresor nezaberie a hlas sa stratí. Keď príde silnejší, efekt ho pritlačí viac, než má.",

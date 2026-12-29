@@ -86,17 +86,23 @@ impl Link {
 
     async fn keep(self) {
         loop {
-            match page::who().await {
-                Ok(Some(_)) => {
+            let who = page::who();
+            pin_mut!(who);
+            let who = match future::select(who, TimeoutFuture::new(SILENT_MS)).await {
+                Either::Left((who, _)) => who.ok(),
+                Either::Right(_) => None,
+            };
+            match who {
+                Some(Some(_)) => {
                     self.entry.set(Entry::In);
                     self.talk().await;
                     self.gone();
                 }
-                Ok(None) => {
+                Some(None) => {
                     self.there.set(true);
                     return self.entry.set(Entry::Out);
                 }
-                Err(_) => self.there.set(false),
+                None => self.there.set(false),
             }
             TimeoutFuture::new(AGAIN_MS).await;
         }
@@ -181,6 +187,17 @@ impl Link {
                 }
             }
         }
+    }
+
+    /// Does `this` each time the server is back.
+    pub fn when_back(self, this: impl Fn() + 'static) {
+        Effect::new(move |was_there: Option<bool>| {
+            let is_there = self.there.get();
+            if is_there && was_there == Some(false) {
+                this();
+            }
+            is_there
+        });
     }
 
     /// Nothing is known of the engine any more.
