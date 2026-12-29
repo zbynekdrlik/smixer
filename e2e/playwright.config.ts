@@ -17,6 +17,9 @@ const RUN = WINDOWS
   ? `${TARGET}/debug/examples/rehearsal.exe`.replaceAll('/', '\\')
   : `exec ${TARGET}/debug/examples/rehearsal`;
 
+// Only the plug-ins for Windows have windows.
+const tests = (which: string) => new RegExp(`^${WINDOWS || WINE ? '(?=.*@windows)' : '(?!.*@windows)'}${which}`);
+
 export default defineConfig({
   testDir: 'tests',
   workers: 1,
@@ -29,10 +32,10 @@ export default defineConfig({
     {
       name: 'desktop',
       use: { ...devices['Desktop Chrome'], viewport: { width: 1500, height: 1000 } },
-      // Only the plug-ins for Windows have windows.
-      ...(WINDOWS || WINE ? { grep: /@windows/ } : { grepInvert: /@windows/ }),
+      grep: tests('(?!.*@finger)'),
     },
-    ...(WINDOWS || WINE ? [] : [{ name: 'phone', use: { ...devices['Pixel 7'] }, grep: /@phone/ }]),
+    { name: 'phone', use: { ...devices['Pixel 7'] }, grep: tests('.*(@phone|@finger)') },
+    { name: 'tablet', use: { ...devices['Galaxy Tab S9 landscape'] }, grep: tests('.*@finger') },
   ],
   webServer: {
     // Two are for fohmixer: with them it knows its tracks. The last one is the

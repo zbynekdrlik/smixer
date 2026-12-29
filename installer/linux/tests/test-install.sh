@@ -49,6 +49,13 @@ rack() { pgrep -P "$(main engine)" -f 'smixer-engine\.exe'; }
 # nothing against it. It says so once a second, so one look may see what was.
 well() { rack && status '.dante_device != null and (.problems | any(test("the plug-ins of")) | not)'; }
 plays() { well && sleep 1.5 && well; }
+# The unit's program sees no graphics card, and has no driver of one.
+draws_in_memory() {
+  local process
+  process="$(main "$1")"
+  [ ! -e "/proc/$process/root/$card" ] && ! grep -qE 'lib(EGL|GLX_|gallium)' "/proc/$process/maps"
+}
+crashes() { cat $var/logs/engine.*.log | grep -c crashed || true; }
 plays_in_another() { plays && [ "$(rack)" != "$1" ]; }
 
 # The same programs as another version.
@@ -57,6 +64,11 @@ another_package() {
   echo "$1" > "$work/$1/version.txt"
   echo "$work/$1"
 }
+
+# This computer may have no graphics card: something in its place.
+card=/dev/dri/smixer-test
+mkdir -p /dev/dri
+mknod -m 666 $card c 1 3
 
 mkdir -p $var/site /etc/systemd/system/smixer-engine.service.d
 # The engine's Dante device stays on this computer.
@@ -108,6 +120,8 @@ is 'the version is the current one' test "$(current)" = "$version"
 comes 'the engine is there and switched on' status ".engine_version == \"$version\" and .state == \"on\""
 is 'the server has the version of the package' status ".version == \"$version\""
 comes 'the plug-in plays in a rack under Wine' plays
+is 'the mixer and its plug-ins leave the graphics card to others' draws_in_memory engine
+is 'and so does the display' draws_in_memory display
 is 'nobody but smixer reads what was set' test "$(stat -c '%U %a' $var/data)" = 'smixer 750'
 is 'the programs are not its own to change' refused runuser -u smixer -- touch /opt/smixer/current/x
 is 'the server carries its page' grep -q sx-ui <(curl -fsS http://127.0.0.1:8490/)
@@ -176,7 +190,14 @@ is 'only it and the one before are kept' test "$(cd /opt/smixer/app && echo *)" 
 is 'it looks for the next one by itself' systemctl is-active --quiet smixer-update.timer
 
 echo '=== The end'
+comes 'the plug-in plays once more' plays
+crashed="$(crashes)"
+# As a plug-in does with its licence, a moment before the end.
+nsenter --target "$(main engine)" --mount runuser -u smixer -- env WINEPREFIX=$var/wine WINEDEBUG=-all \
+  /opt/smixer/current/wine/bin/wine reg add 'HKCU\Software\SmixerTest' /v kept /d yes /f
 systemctl stop smixer-engine.service smixer-server.service smixer-display.service
+is 'the engine ended its rack, which is no crash' test "$(crashes)" = "$crashed"
+is 'what a plug-in wrote into the registry is kept' grep -qF '"kept"="yes"' $var/wine/user.reg
 is 'nothing of it is left' refused pgrep -u smixer
 is 'and no sound of a rack is left either' test -z "$(find /dev/shm -name 'smixer-*')"
 echo '=== All is well'

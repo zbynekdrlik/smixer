@@ -7,7 +7,7 @@ As of 28.12.2026. It says what smixer is and where it goes, not how it came to b
 - **Čo to je:** vlastný mixér streamu. Z mikrofónov, kapely a sály spraví jeden zosúladený zvuk so správnou hlasitosťou. Ableton už k nemu nepatrí.
 - **Kde sa ovláda:** na jednej stránke. Bohoslužba sa vedie z jej prvého pohľadu MIX.
 - **Pluginy sonible ostávajú.** Sú kúpené, znejú dobre a na Linuxe dávajú ten istý zvuk. Staviame okolo nich.
-- **Kam ide:** celý na Linux, ako iemmixer. Dnešný počítač ostane vedľa, kým nový neukáže, že je spoľahlivý.
+- **Kam ide:** celý na Linux, na počítač, kde už beží OBS streamu. Stream tak bude mať jeden počítač namiesto dvoch (rozhodnutie vlastníka, 28.12.2026). Dnešný počítač ostane vedľa, kým nový neukáže, že to zvládne.
 - **Pomocníci:** smixer postupne preberá prácu, ktorú dnes robí zvukár. Každý pomocník najprv len hovorí, potom ponúka a až keď sa to na bohoslužbách potvrdí, robí sám. Nikdy nevracia späť, čo nastaví zvukár v sále.
 - **Čo ešte zmizne:** napodobenina Abletonu, cez ktorú sa pripája mbcmixer.
 
@@ -95,9 +95,9 @@ What comes after these is read from what an operator still does by hand (the rec
 
 **Today** Windows 11, in the signed-in session, because the plug-ins open windows. What makes sound in time has processors of its own (`[computer]` in the site file): a program that finds none for four seconds is lifted by Windows to the level of the sound.
 
-**Next** Linux, as iemmixer runs (#50): a real-time kernel, processors that belong to the sound, services of systemd, no session of a person. The engine, the server and the network are native programs there. Only the plug-ins live in racks under Wine, on a display nobody sees; their windows are on the page as today. The same program is built for both, and its tests run on both.
+**Next** Linux, on the computer that runs the stream's OBS (#50; the owner, 28.12.2026: two computers for one stream are one too many, as OBS is worked before the stream begins and the mixer after it, and each has a page for any other screen): processors of its own beside OBS, services of systemd, no session of a person. OBS then has the sound without a way over the network. The engine, the server and the network are native programs there. Only the plug-ins live in racks under Wine, on a display nobody sees; their windows are on the page as today. The same program is built for both, and its tests run on both.
 
-Proven: the plug-ins give the same sound there (the largest difference 136 dB below it), the installer brings an empty computer to a running mixer. Open: whether the bought licences can be activated there (zbynekdrlik/astack#8), the computer, and days of running on the real sources.
+Proven: the plug-ins give the same sound there (the largest difference 136 dB below it), the installer brings an empty computer to a running mixer. A bought licence of the plug-ins' maker works under Wine and outlives its restart (zbynekdrlik/astack#8). Open: a free place for that computer in every licence, two to a key; whether that computer, a notebook that OBS alone brings to 86 to 95 °C, carries both without OBS losing by it; days of running on the real sources. It is tried as a second device that nobody hears before anything changes for the stream.
 
 ## 8. What of Live is still here, and when it goes
 
@@ -127,5 +127,5 @@ Proven: the plug-ins give the same sound there (the largest difference 136 dB be
 - [ ] The service of 31.12.2026 from the page MIX (#41)
 - [x] The first helper in the new form: the loudness of speech in the stream, with the mood of the event left in it (#43)
 - [ ] The imitation of Live goes (#48)
-- [ ] The Linux computer beside today's, then in its place (#50)
+- [ ] On the computer of the stream's OBS: first beside today's and heard by nobody, then in its place (#50)
 - [ ] The next helper, chosen from the logs

@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, type Locator, type Page, type WebSocketRoute } from '@playwright/test';
-import { enter as login, test, type } from './common';
+import { enter as login, glass, test, type } from './common';
 
 /// Opens the page and goes to the map: the desk has tests of its own.
 async function enter(page: Page) {
@@ -562,6 +562,24 @@ test("a plug-in's own window is worked in the page @windows", async ({ page }) =
   await expect.poll(() => filled(picture)).toBeCloseTo(0.9, 1);
 });
 
+test("a plug-in's window is worked with a finger @windows @finger", async ({ page }) => {
+  await enter(page);
+  await page.getByRole('button', { name: 'MASTERING', exact: true }).tap();
+  await page.getByRole('button', { name: /^Open the window of/ }).first().tap();
+  const window = page.getByRole('dialog', { name: /^The window of/ });
+  const picture = window.getByRole('img');
+  await expect(picture).toBeVisible();
+  const box = (await picture.boundingBox())!;
+  const middle = box.y + box.height / 2;
+  // A tap puts it where the finger was.
+  await page.touchscreen.tap(box.x + 0.7 * box.width, middle);
+  await expect.poll(() => filled(picture)).toBeCloseTo(0.7, 1);
+  await (await glass(page)).drag([[box.x + 0.6 * box.width, middle]], [-0.3 * box.width, 0]);
+  await expect.poll(() => filled(picture)).toBeCloseTo(0.3, 1);
+  await window.getByRole('button', { name: 'CLOSE' }).tap();
+  await expect(window).toBeHidden();
+});
+
 // The windows of all plug-ins of a group are seen small; only who opens one large
 // works in it. An open window costs as much as many plug-ins, so there is only
 // ever one for the small pictures, and none once they are there.
@@ -776,7 +794,7 @@ test('the mastering of a group is on one page, and its plug-ins learn beside the
   await key('Listen to HAND MICS without devices, as loud').click();
   await expect(ears).toContainText('HAND MICS, without its devices, as loud');
   await key('Listen to HAND MICS with devices').click();
-  await expect(ears).toContainText('HAND MICS');
+  await expect(ears).toContainText('HAND MICS, with its devices');
   await key('Listen to HAND MICS with devices').click();
   await expect(ears).toContainText('the stream');
 
