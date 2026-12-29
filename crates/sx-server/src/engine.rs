@@ -333,7 +333,12 @@ impl Engine {
         let mut more = None;
         match &*news.message {
             ToPage::Server(server) => told.server = server.clone(),
-            ToPage::Desk(desk) => told.desk = Some(desk.clone()),
+            ToPage::Desk(desk) => {
+                for fader in told.server.mix.iter().filter(|it| !desk.has(it)) {
+                    tracing::error!(?fader, "the page is to show what the engine does not have");
+                }
+                told.desk = Some(desk.clone());
+            }
             ToPage::State(state) => {
                 told.state = Some(state.clone());
                 if let Some(desk) = &told.desk {
