@@ -210,6 +210,7 @@ pub fn listening(phase: &Phase) -> Option<(bool, String)> {
         Phase::Stopped => "Prehliadač zvuk zastavil. Ťukni kamkoľvek na stránku.".into(),
         Phase::Fault => "Prehliadač zvuk neprehral. Vypni IN BROWSER a zapni ho znova.".into(),
         Phase::TooOld => "Tento prehliadač je na počúvanie starý. Skús novší.".into(),
+        Phase::NotPlayable => "Tento prehliadač zvuk zo smixera prehrať nevie. Skús iný.".into(),
         Phase::NotSecure => {
             "Prehliadač dovolí zvuk len na stránke, ktorej adresa sa začína https://.".into()
         }
@@ -642,6 +643,7 @@ mod tests {
             Phase::Fault,
             Phase::TooOld,
             Phase::NotSecure,
+            Phase::NotPlayable,
             Phase::NoServer,
             Phase::Ended("else".into()),
         ] {

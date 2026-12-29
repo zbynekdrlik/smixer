@@ -929,6 +929,34 @@ test('a page that stays open over an update loads itself anew, once', async ({ p
   expect(loaded).toBe(2);
 });
 
+test('a page whose program does not come says so, and comes with the next try @phone', async ({ page, allowed }) => {
+  // As on a network that breaks: the page is there, and what it is made of is not.
+  allowed.push(/ERR_FAILED/, /the page did not load/);
+  await page.route('**/*.wasm', (route) => route.abort());
+  await page.goto('/');
+  const failed = page.getByRole('alert');
+  await expect(failed).toContainText('Stránka smixera sa nenačítala.');
+  await expect(page.locator('#loading')).toBeHidden();
+  await page.unroute('**/*.wasm');
+  await failed.getByRole('link', { name: 'TRY AGAIN' }).click();
+  await expect(page.getByRole('group', { name: 'Keypad' })).toBeVisible();
+  await expect(page.locator('#loading, #failed')).toHaveCount(0);
+});
+
+test('a browser keeps the program, and asks for the page itself', async ({ page }) => {
+  await page.goto('/');
+  const first = await page.request.get('/');
+  expect(first.headers()['content-security-policy']).toContain("frame-ancestors 'none'");
+  expect(first.headers()['cache-control']).toBe('no-cache');
+  const mark = first.headers()['etag'];
+  expect((await page.request.get('/', { headers: { 'If-None-Match': mark } })).status()).toBe(304);
+  const { js, wasm } = await page.locator('script[data-wasm]').evaluate((one) => ({ ...(one as HTMLElement).dataset }));
+  for (const file of [js, wasm]) {
+    const kept = await page.request.get(file!);
+    expect(kept.headers()['cache-control'], file).toContain('immutable');
+  }
+});
+
 test('the stream says its target, and is green only near it @phone', async ({ page }) => {
   let loud: number | null = null;
   await page.routeWebSocket('**/ws', (socket) => {

@@ -13,5 +13,12 @@
 </head>
 <body>
 <noscript>The page needs JavaScript and WebAssembly.</noscript>
+<!-- wstack's loader takes both away when the program runs, and shows the second when it does not
+     come. -->
+<p id="loading" class="start" lang="sk">Stránka sa načítava…</p>
+<div id="failed" class="start" lang="sk" role="alert" hidden>
+<p>Stránka smixera sa nenačítala. Skontroluj sieť a skús to znova. Zvuk od stránky nezávisí.</p>
+<a href="" lang="en">TRY AGAIN</a>
+</div>
 </body>
 </html>

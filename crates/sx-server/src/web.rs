@@ -761,48 +761,28 @@ async fn other(State(shared): State<Shared>, request: Request) -> Response {
             Err(never) => match never {},
         };
     }
-    let path = path.trim_start_matches('/');
-    file(if path.is_empty() { "index.html" } else { path })
+    file(&request)
 }
 
-/// How long a browser may keep a file: Trunk names the program and its style by
-/// what is in them. The others are asked for each time, or a new page would run
-/// with an old part of itself.
-fn keep(path: &str) -> &'static str {
-    let name = path.rsplit_once('.').map_or(path, |(name, _)| name);
-    let name = name.strip_suffix("_bg").unwrap_or(name);
-    let is_named_by_content = name.rsplit_once('-').is_some_and(|(_, hash)| {
-        hash.len() >= 12 && hash.bytes().all(|digit| digit.is_ascii_hexdigit())
-    });
-    if is_named_by_content {
-        "public, max-age=86400"
-    } else {
-        "no-cache"
-    }
-}
-
-fn file(path: &str) -> Response {
-    let Some(file) = Page::get(path) else {
-        let why = if path == "index.html" {
+/// A file of the page. What is said with it is stricter than what every page
+/// of ours says.
+fn file(request: &Request) -> Response {
+    let files = |name: &str| Page::get(name).map(|file| file.data);
+    let mut response = wstack_page::answer(files, request).unwrap_or_else(|| {
+        let why = if request.uri().path() == "/" {
             "this server was built without its page"
         } else {
             "there is no such file"
         };
-        return (StatusCode::NOT_FOUND, why).into_response();
-    };
-    let kind = mime_guess::from_path(path).first_or_octet_stream();
-    let mut response = file.data.into_owned().into_response();
-    let headers = response.headers_mut();
-    if let Ok(kind) = HeaderValue::from_str(kind.as_ref()) {
-        headers.insert(header::CONTENT_TYPE, kind);
-    }
+        (StatusCode::NOT_FOUND, why).into_response()
+    });
     for (name, value) in [
-        (header::CACHE_CONTROL, keep(path)),
         (header::CONTENT_SECURITY_POLICY, POLICY),
         (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
         (header::REFERRER_POLICY, "no-referrer"),
     ] {
-        headers.insert(name, HeaderValue::from_static(value));
+        let value = HeaderValue::from_static(value);
+        response.headers_mut().insert(name, value);
     }
     response
 }
@@ -838,25 +818,5 @@ mod tests {
         assert!(!pulse.beat().await);
         pulse.heard();
         assert!(pulse.beat().await);
-    }
-
-    #[test]
-    fn a_new_version_of_the_page_is_seen_at_once() {
-        for asked_for_each_time in [
-            "index.html",
-            "site.webmanifest",
-            "snippets/wstack-listen-0123456789abcdef/player.js",
-            "snippets/wstack-listen-0123456789abcdef/limiter.js",
-            "some-thing.js",
-        ] {
-            assert_eq!(keep(asked_for_each_time), "no-cache");
-        }
-        for kept in [
-            "sx-ui-0123456789abcdef.js",
-            // Trunk leaves out zeros in front.
-            "sx-ui-780ee30855fdb42_bg.wasm",
-        ] {
-            assert_ne!(keep(kept), "no-cache", "{kept}");
-        }
     }
 }

@@ -30,7 +30,6 @@ http-body-util = "0.1"
 hyper = { version = "1", features = ["client", "http1"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 iem-engine-proto.workspace = true
-mime_guess = "2"
 rust-embed = "8"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
@@ -46,6 +45,7 @@ tower-http = { version = "0.7", features = ["compression-gzip"] }
 tracing = "0.1"
 wstack-listen = { workspace = true, features = ["encode", "send"] }
 wstack-login = { workspace = true, features = ["serve"] }
+wstack-page.workspace = true
 
 [dev-dependencies]
 socket2 = "0.6"
