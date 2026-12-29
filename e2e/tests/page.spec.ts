@@ -478,6 +478,7 @@ test('plug-ins are taken out and put back, and their time stays', async ({ page 
 test('a plug-in without a window says so in the page', async ({ page }) => {
   const connections: WebSocketRoute[] = [];
   let starts = false;
+  let died = false;
   await page.routeWebSocket('**/ws', (socket) => {
     connections.push(socket);
     const server = socket.connectToServer();
@@ -485,6 +486,7 @@ test('a plug-in without a window says so in the page', async ({ page }) => {
       const it = JSON.parse(String(message));
       // As of an engine that has just begun: its plug-ins still load.
       if (it.type === 'status' && starts) it.chains = [];
+      if (it.type === 'status' && died) for (const chain of it.chains) chain.state = 'starting';
       socket.send(JSON.stringify(it));
     });
   });
@@ -517,6 +519,26 @@ test('a plug-in without a window says so in the page', async ({ page }) => {
   starts = false;
   await expect.poll(() => asked).toBe(2);
   await expect(window.getByRole('status')).toContainText('nepodarilo otvoriť');
+  // Not when the plug-in alone was gone: it may have died of its window, and would again.
+  const dies = async () => {
+    died = true;
+    await expect(opens).toBeDisabled();
+  };
+  const runs = async () => {
+    died = false;
+    await expect(opens).toBeEnabled();
+    await page.waitForTimeout(500);
+  };
+  await dies();
+  await runs();
+  expect(asked).toBe(2);
+  // Somebody who wants it gets it once it can be had.
+  await dies();
+  await window.getByRole('button', { name: 'RELOAD' }).click();
+  await expect(window).toContainText('Okno sa otvára');
+  expect(asked).toBe(2);
+  await runs();
+  expect(asked).toBe(3);
   await window.getByRole('button', { name: 'CLOSE' }).click();
   await expect(window).toBeHidden();
   await opens.click();
