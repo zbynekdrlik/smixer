@@ -121,10 +121,6 @@ pub fn SmallWindow(opened: Opened) -> impl IntoView {
     // Every try has its own connection.
     let again = Trigger::new();
     let wait = StoredValue::new(AGAIN);
-    expect_context::<Link>().when_back(move || {
-        wait.set_value(AGAIN);
-        again.notify();
-    });
     move || {
         again.track();
         view_small(&opened, again, wait)

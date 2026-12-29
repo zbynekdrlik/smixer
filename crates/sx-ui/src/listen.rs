@@ -11,10 +11,10 @@ use gloo_timers::future::sleep;
 use leptos::prelude::*;
 use wasm_bindgen_futures::spawn_local;
 use wstack_listen::play;
-use wstack_listen::rules::{AGAIN_MS, Act, Listen, VOLUME, gain};
+use wstack_listen::rules::{AGAIN_MS, Act, Listen, Phase, VOLUME, gain};
 
 use crate::control::Headphones;
-use crate::link::{address, next};
+use crate::link::{Link, address, next};
 use crate::logic::words;
 
 /// Whether this browser sounds, and how loud.
@@ -35,6 +35,15 @@ impl Hearing {
             connection: StoredValue::default(),
         };
         play::set_gain(gain(VOLUME));
+        // That there was no server is no news any more.
+        expect_context::<Link>().when_back(move || {
+            if hearing
+                .rules
+                .with_untracked(|rules| *rules.phase() == Phase::NoServer)
+            {
+                hearing.rules.set(Listen::default());
+            }
+        });
         // A browser lets the page sound again only then.
         let events = ["visibilitychange", "pointerup"];
         let events = events.map(|name| window_event_listener_untyped(name, |_| play::resume()));
