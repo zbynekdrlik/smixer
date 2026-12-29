@@ -40,3 +40,4 @@ One line per delivery: date, ticket, pull request, what came of it.
 - 28.12.2026 · #43 · PR #59 · v0.26.1 · what three independent reviews of HOLD found: another microphone is another speaker, turns of up to a minute are one conversation, astack 0.15.0; without the hub it adds nothing
 - 28.12.2026 · #60 · v0.26.2 · dstack 1.5.2: the device starts also when another program holds the info port
 - 29.12.2026 · #62 (closed), #41, #50 (stay open) · PR #63 · v0.27.0 · the approved turquoise look of wstack 0.16.0; the desk is worked with real touches in the tests and on the touch display of the mixing computer; on Linux the plug-ins leave the graphics card alone and an end is no crash, which had cost OBS ten pictures.
+- 29.12.2026 · #48 (stays open) · PR #64 · v0.28.0 · the page has its own list of the faders a service is run with (`[server] mix`), so the imitation of Live can go without touching MIX.
