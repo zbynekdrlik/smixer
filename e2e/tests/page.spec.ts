@@ -794,7 +794,7 @@ test('the mastering of a group is on one page, and its plug-ins learn beside the
   await key('Listen to HAND MICS without devices, as loud').click();
   await expect(ears).toContainText('HAND MICS, without its devices, as loud');
   await key('Listen to HAND MICS with devices').click();
-  await expect(ears).toContainText('HAND MICS');
+  await expect(ears).toContainText('HAND MICS, with its devices');
   await key('Listen to HAND MICS with devices').click();
   await expect(ears).toContainText('the stream');
 
