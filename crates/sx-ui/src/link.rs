@@ -207,18 +207,6 @@ impl Link {
         }
     }
 
-    /// Does `this` each time the engine is back, also when it was the server or
-    /// the network that was gone.
-    pub fn when_back(self, this: impl Fn() + 'static) {
-        Effect::new(move |was_there: Option<bool>| {
-            let is_there = self.status.with(Option::is_some);
-            if is_there && was_there == Some(false) {
-                this();
-            }
-            is_there
-        });
-    }
-
     /// Nothing is known of the engine any more.
     fn silent(self) {
         self.status.set(None);
@@ -372,6 +360,17 @@ pub async fn next(
         Either::Left((message, _)) => message?.ok(),
         Either::Right(_) => None,
     }
+}
+
+/// Does `this` each time `it` is there again.
+pub fn when_back(it: Memo<bool>, this: impl Fn() + 'static) {
+    Effect::new(move |was_there: Option<bool>| {
+        let is_there = it.get();
+        if is_there && was_there == Some(false) {
+            this();
+        }
+        is_there
+    });
 }
 
 /// Where a socket of the server is.

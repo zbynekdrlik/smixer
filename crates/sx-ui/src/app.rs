@@ -93,7 +93,11 @@ pub fn App() -> impl IntoView {
     });
     // A connection that comes back leaves the page as it is, with all that is
     // open in it.
-    let entry = Memo::new(move |_| link.entry.get());
+    let entry = Memo::new(move |_| match link.entry.get() {
+        // Nothing is known of the mixer before the server's first word.
+        Entry::In if link.server.with(|server| server.version.is_empty()) => Entry::Unknown,
+        entry => entry,
+    });
     move || match entry.get() {
         Entry::Unknown => {
             let said = move || {
@@ -103,8 +107,11 @@ pub fn App() -> impl IntoView {
                     words::NO_SERVER
                 }
             };
-            // As late as the loader's words, which it takes the place of.
-            let late = format!("{:.0}ms", 600.0 - now());
+            // As late as the loader's words, which it takes the place of; behind
+            // the PIN it begins anew.
+            let is_behind_pin = link.entry.get_untracked() == Entry::In;
+            let since = if is_behind_pin { 0.0 } else { now() };
+            let late = format!("{:.0}ms", 600.0 - since);
             view! {
                 <p id="waits" role="status" lang="sk" style:animation-delay=late>
                     {said}
@@ -158,6 +165,13 @@ fn Desk() -> impl IntoView {
         }
     });
     on_cleanup(move || escape.remove());
+    // The plug-in may be another one in another mixer.
+    Effect::new(move |before: Option<()>| {
+        link.desk.track();
+        if before.is_some() {
+            place.window.set(None);
+        }
+    });
     let window = move || {
         let opened = place.window.get()?;
         Some(view! { <PluginWindow opened=opened close=move || place.window.set(None) /> })

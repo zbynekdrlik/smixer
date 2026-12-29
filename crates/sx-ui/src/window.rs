@@ -10,12 +10,13 @@ use gloo_net::websocket::{Message, futures::WebSocket};
 use leptos::ev;
 use leptos::html::Img;
 use leptos::prelude::*;
-use sx_proto::{FromWindow, InsertId, Missed, PictureHead, ToWindow, WindowKey};
+use sx_proto::{ChainState, FromWindow, InsertId, Missed, PictureHead, ToWindow, WindowKey};
 use wasm_bindgen_futures::spawn_local;
 use web_sys::{Blob, BlobPropertyBag, Url, js_sys};
 
 use crate::compare::tuning;
-use crate::link::{Link, address, next};
+use crate::link::{Link, address, next, when_back};
+use crate::logic::chain;
 use crate::logic::window::{Over, key, notches, spot};
 use crate::logic::words;
 
@@ -205,11 +206,28 @@ pub fn PluginWindow(
 ) -> impl IntoView {
     // Every try has its own connection.
     let again = Trigger::new();
-    expect_context::<Link>().when_back(move || again.notify());
+    let link = expect_context::<Link>();
+    let is_ready = {
+        let insert = opened.insert.clone();
+        Memo::new(move |_| {
+            link.status.with(|status| {
+                let chain = status.as_ref().and_then(|status| chain(status, &insert));
+                chain.is_some_and(|chain| chain.state != ChainState::Starting)
+            })
+        })
+    };
+    // Asked before that, the engine refuses it; and one that was gone knows
+    // nothing of this window.
+    when_back(is_ready, move || again.notify());
     let title = opened.name.clone();
     let inside = move || {
         again.track();
-        view_window(&opened).into_any()
+        if is_ready.get_untracked() {
+            view_window(&opened).into_any()
+        } else {
+            view! { <div class="glass"><p class="coming">{words::WINDOW_COMES}</p></div> }
+                .into_any()
+        }
     };
     view! {
         <section class="window" role="dialog" aria-label=format!("The window of {title}")>
