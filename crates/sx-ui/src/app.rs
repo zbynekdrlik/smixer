@@ -11,7 +11,7 @@ use crate::link::{Entry, Link};
 use crate::listen::{Hearing, ListenKey, ListenLine};
 use crate::logic::input::{Aim, told};
 use crate::logic::mix::is_silent;
-use crate::logic::{headline, heard};
+use crate::logic::{headline, heard, words};
 use crate::map::Map;
 use crate::master::{LearnsLine, Master};
 use crate::mix::Mix;
@@ -91,8 +91,20 @@ pub fn App() -> impl IntoView {
         group: RwSignal::default(),
         window: RwSignal::default(),
     });
-    move || match link.entry.get() {
-        Entry::Unknown => ().into_any(),
+    // A connection that comes back leaves the desk as it is, with all that is
+    // open in it.
+    let entry = Memo::new(move |_| link.entry.get());
+    move || match entry.get() {
+        Entry::Unknown => {
+            let said = move || {
+                if link.there.get() {
+                    words::LOADS
+                } else {
+                    words::NO_SERVER
+                }
+            };
+            view! { <p id="waits" role="status" lang="sk">{said}</p> }.into_any()
+        }
         // The page that all our mixers have.
         Entry::Out => view! {
             <PinPage

@@ -796,6 +796,9 @@ test('the mastering of a group is on one page, and its plug-ins learn beside the
   await expect(cards.getByText('Ťuknutím otvoríš jeho okno')).toHaveCount(0);
   const wide = () => page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
   expect(await wide()).toBeLessThanOrEqual(0);
+  // The name of a picture and its legend are one line over it.
+  const first = await master.getByTestId('loudness').getByRole('heading').boundingBox();
+  expect(first?.height).toBeLessThan(60);
   // How loud it came and left is a line that grows.
   await expect(master.getByTestId('out')).toContainText(/\d+\.\d LUFS|\d+\.\dLUFS/);
   const loudness = master.getByTestId('loudness');
