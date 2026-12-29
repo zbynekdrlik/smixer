@@ -14,7 +14,7 @@ use wstack_listen::play;
 use wstack_listen::rules::{AGAIN_MS, Act, Listen, Phase, VOLUME, gain};
 
 use crate::control::Headphones;
-use crate::link::{Link, address, next, when_back};
+use crate::link::{Link, address, next};
 use crate::logic::words;
 
 /// Whether this browser sounds, and how loud.
@@ -35,16 +35,16 @@ impl Hearing {
             connection: StoredValue::default(),
         };
         play::set_gain(gain(VOLUME));
-        // That there was no server is no news any more.
+        // Once the mixer is back, that there was no server is no news any more.
         let link = expect_context::<Link>();
-        let is_there = Memo::new(move |_| link.status.with(Option::is_some));
-        when_back(is_there, move || {
-            if hearing
-                .rules
-                .with_untracked(|rules| *rules.phase() == Phase::NoServer)
-            {
+        Effect::new(move |was_there: Option<bool>| {
+            let is_there = link.status.with(Option::is_some);
+            let was_away = is_there && was_there == Some(false);
+            let says_so = |rules: &Listen| *rules.phase() == Phase::NoServer;
+            if was_away && hearing.rules.with_untracked(says_so) {
                 hearing.rules.set(Listen::default());
             }
+            is_there
         });
         // A browser lets the page sound again only then.
         let events = ["visibilitychange", "pointerup"];
