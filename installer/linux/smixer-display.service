@@ -11,7 +11,9 @@ Group=smixer
 ExecStartPre=/usr/bin/mkdir -p -m 1777 /tmp/.X11-unix
 # A display that was killed leaves its lock.
 ExecStartPre=/usr/bin/rm -f /tmp/.X20-lock /tmp/.X11-unix/X20
-ExecStart=/usr/bin/Xvfb :20 -screen 0 3840x2160x24 -nolisten tcp -nolisten local
+# Without OpenGL, for which it would load the drivers of the graphics card:
+# NVIDIA's crash where they find none. The plug-ins do without.
+ExecStart=/usr/bin/Xvfb :20 -screen 0 3840x2160x24 -nolisten tcp -nolisten local -extension GLX
 # The engine starts after this, and finds the display.
 ExecStartPost=-/usr/bin/timeout 5 sh -c 'until [ -S /tmp/.X11-unix/X20 ]; do sleep 0.1; done'
 # Wine's desktop hangs when its display ends, and a plug-in that starts waits
@@ -19,6 +21,7 @@ ExecStartPost=-/usr/bin/timeout 5 sh -c 'until [ -S /tmp/.X11-unix/X20 ]; do sle
 ExecStartPost=-/usr/bin/pkill -KILL -u smixer -f "explorer.exe /desktop"
 Restart=always
 RestartSec=1
+PrivateDevices=yes
 PrivateTmp=yes
 NoNewPrivileges=yes
 ProtectSystem=strict

@@ -192,8 +192,12 @@ is 'it looks for the next one by itself' systemctl is-active --quiet smixer-upda
 echo '=== The end'
 comes 'the plug-in plays once more' plays
 crashed="$(crashes)"
+# As a plug-in does with its licence, a moment before the end.
+nsenter --target "$(main engine)" --mount runuser -u smixer -- env WINEPREFIX=$var/wine WINEDEBUG=-all \
+  /opt/smixer/current/wine/bin/wine reg add 'HKCU\Software\SmixerTest' /v kept /d yes /f
 systemctl stop smixer-engine.service smixer-server.service smixer-display.service
 is 'the engine ended its rack, which is no crash' test "$(crashes)" = "$crashed"
+is 'what a plug-in wrote into the registry is kept' grep -qF '"kept"="yes"' $var/wine/user.reg
 is 'nothing of it is left' refused pgrep -u smixer
 is 'and no sound of a rack is left either' test -z "$(find /dev/shm -name 'smixer-*')"
 echo '=== All is well'
