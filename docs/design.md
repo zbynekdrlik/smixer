@@ -9,7 +9,6 @@ As of 28.12.2026. It says what smixer is and where it goes, not how it came to b
 - **Pluginy sonible ostávajú.** Sú kúpené, znejú dobre a na Linuxe dávajú ten istý zvuk. Staviame okolo nich.
 - **Kam ide:** celý na Linux, na počítač, kde už beží OBS streamu. Stream tak bude mať jeden počítač namiesto dvoch (rozhodnutie vlastníka, 28.12.2026). Dnešný počítač ostane vedľa, kým nový neukáže, že to zvládne.
 - **Pomocníci:** smixer postupne preberá prácu, ktorú dnes robí zvukár. Každý pomocník najprv len hovorí, potom ponúka a až keď sa to na bohoslužbách potvrdí, robí sám. Nikdy nevracia späť, čo nastaví zvukár v sále.
-- **Čo ešte zmizne:** napodobenina Abletonu, cez ktorú sa pripája mbcmixer.
 
 ## 1. What it is for
 
@@ -99,16 +98,12 @@ What comes after these is read from what an operator still does by hand (the rec
 
 Proven: the plug-ins give the same sound there (the largest difference 136 dB below it), the installer brings an empty computer to a running mixer. A bought licence of the plug-ins' maker works under Wine and outlives its restart (zbynekdrlik/astack#8). Open: a free place for that computer in every licence, two to a key; whether that computer, a notebook that OBS alone brings to 86 to 95 °C, carries both without OBS losing by it; days of running on the real sources. It is tried as a second device that nobody hears before anything changes for the stream.
 
-## 8. What of Live is still here, and when it goes
+## 8. What is left of Live
 
 | What | Where | When |
 |---|---|---|
-| the imitation of Live for fohmixer's hub: a set with tracks, its commands and its loudness device | `sx-server/src/live/` (some 2,000 lines), `regular.rs`, `[fohmixer]` in the site file | when the owner has said that mbcmixer goes, asked after the service of 31.12.2026 (#48) |
-| the tests against that hub | `sx-conformance`, a job in CI, `fohmixer-proto` but for the hall's word | with it |
-| who reads through it: camera-box, whether only the synchronous first hand is heard, before its picture test | asks fohmixer's hub today; `heard` in `/api/status` says it since 0.23.0 | asked of it on 28.12.2026: zbynekdrlik/camera-box#1720 |
 | the comparison of two mixes | `sx-record difference` | stays until Linux has taken over: the same question is asked there once more |
 | the names of the first settings' files, after tracks of the set | the private site folder | with the Linux site file |
-| dasio's card on the mixing computer, whose only user was Live | not ours | dasio's own date, 1.1.2027 |
 
 **What looks like Live and stays, because it is ours:** the way of a fader and its top (fohmixer's too, the operators' hands know it); the wait behind the faders (section 4); the order and the names of the strips, which the operators know.
 
@@ -126,6 +121,6 @@ Proven: the plug-ins give the same sound there (the largest difference 136 dB be
 - [x] The plug-ins under Wine, the installer for Linux (#50)
 - [ ] The service of 31.12.2026 from the page MIX (#41)
 - [x] The first helper in the new form: the loudness of speech in the stream, with the mood of the event left in it (#43)
-- [ ] The imitation of Live goes (#48)
+- [x] The imitation of Live, through which mbcmixer moved the faders, gone (#48)
 - [ ] On the computer of the stream's OBS: first beside today's and heard by nobody, then in its place (#50)
 - [ ] The next helper, chosen from the logs

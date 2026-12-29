@@ -18,14 +18,14 @@ The stream mixer on the MBC computer, in the place of Ableton Live. Assignment a
 - What is done to the sound is astack's (zbynekdrlik/astack); listening, login, controls, their look and the icon are wstack's (zbynekdrlik/wstack): a fault or a wish goes there, no copy comes back here.
 - Browser tests with `@windows` in their name need a real plug-in window and run only in the job `windows`; the others run on Linux.
 - `installer/`: Windows PowerShell 5.1, ASCII only; `installer/linux/`: Bash and systemd. Their tests (`tests/Test-Install.ps1`, `linux/tests/test-install.sh`) run in CI on a computer that is thrown away, never here or on the mixing computer.
-- fohmixer: the tag of `fohmixer-proto` in `Cargo.toml` is also the hub that `crates/sx-conformance/run.sh` builds and runs against smixer; `cargo test` leaves these tests out. The tag goes up when the hub on the MBC computer does.
+- fohmixer: `fohmixer-proto` has what the hub in the hall says of what goes on there, and the way of a fader. Its tag goes up when that hub does.
 - plughost stays inside `sx-host`: none of its types leave the crate. `plughost` and `plughost-helper` are pinned to the same exact version and lie in `vendor/` with a few lines changed (`vendor/README.md`): a new version means doing that again.
 - Plug-ins for Windows run on Linux in racks (#50): a rack is the Windows program of any of ours that has plug-ins, under Wine. The CI job `wine` shows how its tests are run here: `SMIXER_TEST_WINE`, `SMIXER_TEST_WINDOWS`, and `cargo test -p sx-host --test live rack`. With both of them and a display (`xvfb-run`) the rehearsal has its plug-ins there too, and `npx playwright test` runs the `@windows` tests on Linux.
 - The tests in `sx-host` run `sx-testplug`, a plug-in of ours that crashes, hangs and stalls on demand. A new test of a live chain judges the sound by what the chain reports, not by the clock: CI computers miss quanta.
 
 ## Tests on the MBC computer
 
-It carries the sound of the stream, alone: Ableton Live is closed since 27.12.2026, 22:36 CET (owner, #9), so the stream has no other source, and a stop of the engine is silence. Before one, dcontroller is told on a ticket. Live's set stays untouched on the disk. What is in smixer only for Live's sake goes with #48.
+It carries the sound of the stream, alone: Ableton Live is closed since 27.12.2026, 22:36 CET (owner, #9), so the stream has no other source, and a stop of the engine is silence. Before one, dcontroller is told on a ticket. Live's set stays untouched on the disk.
 
 - CPU 0 is the network card's alone, 1, 10 and 11 are everyone's, 2-3 are dasio's, 4-9 the mixer's: start whatever runs there without sound with `/affinity C02`. **What makes sound in time runs on 4-11** (`/affinity FF0`; the engine on 4-9 and its plug-ins on 1 and 4-11 below normal, both by `[computer]` in its site file). The reason, dasio#24: a program that finds no CPU for 4 s is lifted by Windows to the level of our sound threads for a moment, and they slept up to 60 ms (26.12.2026). That packets were lost with large transfers was not the layout but dasio's own filter in Windows, exchanged on 28.12.2026. `sx-probe` opens no sound card and no network.
 - `sx-probe live` needs `/normal`: at idle priority its clock starves whenever anything else runs, and it proves nothing.

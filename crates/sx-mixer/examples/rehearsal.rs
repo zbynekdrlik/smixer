@@ -7,9 +7,8 @@
 //! cargo run -p sx-mixer --example rehearsal -- 8490
 //! ```
 //!
-//! The ports are, in this order: the page's, the engine's, the one for
-//! fohmixer, the one where fohmixer's hub takes loudness, and the one of the
-//! hall's hub. Without the third and the fourth nothing is there for fohmixer.
+//! The ports are, in this order: the page's, the engine's, and the one of the
+//! hall's hub.
 //!
 //! The hall's hub says what the last one wanted who asked it for `/say/speech`,
 //! `/say/music` or `/say/none`: `curl http://127.0.0.1:<port>/say/speech`.
@@ -35,7 +34,6 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use fohmixer_proto::stream_proof::HAND1_SYNC;
 use sx_dante::{Block, Process, Section, start};
 use sx_mixer::SiteFile;
 use sx_proto::State;
@@ -166,41 +164,6 @@ const MIX: [(&str, &str); 7] = [
     ("strip", "cg"),
     ("submaster", "hands"),
 ];
-
-/// What fohmixer knows: a strip or a submaster, the track's name, and its
-/// marker.
-const TRACKS: [(&str, &str, &str, &str); 7] = [
-    (
-        "strip",
-        "hand-1",
-        HAND1_SYNC,
-        "\"HAND 1\" +G:MBC:1 +LUFS:-18",
-    ),
-    (
-        "strip",
-        "hand-2",
-        "Hand 2 st",
-        "\"HAND 2\" +G:MBC:2 +LUFS:-18",
-    ),
-    ("strip", "moderator", "Moderator st", "\"MOD\" +G:MBC:3 +MG"),
-    ("strip", "band", "Band st", "\"BAND\" +G:MBC:5 +LUFS"),
-    ("strip", "band-2", "Band 2 st", "\"BAND 2\" +G:MBC:6"),
-    ("strip", "cg", "CG st", "\"CG\" +G:MBC:4 +HOME:-6"),
-    ("submaster", "hands", "Hands grp", "\"ALL HANDS\" +G:MBC:7"),
-];
-
-/// The part of the site file for a hub that comes to `port` and takes loudness
-/// on `loudness`.
-fn fohmixer(port: u16, loudness: u16) -> Result<String, std::fmt::Error> {
-    let mut text = format!("[fohmixer]\nport = {port}\nloudness = \"127.0.0.1:{loudness}\"\n");
-    for (what, id, name, marker) in TRACKS {
-        writeln!(
-            text,
-            "[[fohmixer.track]]\n{what} = \"{id}\"\nname = '{name}'\nmarker = '{marker}'"
-        )?;
-    }
-    Ok(text)
-}
 
 /// The site file for the mixer `name` with the stage `stage`.
 fn site(name: &str, stage: &str, port: u16, engine: u16) -> Result<String, std::fmt::Error> {
@@ -426,10 +389,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut ports = std::env::args().skip(1).map(|port| port.parse::<u16>());
     let port = ports.next().unwrap_or(Ok(8490))?;
     let engine_port = ports.next().unwrap_or(Ok(39301))?;
-    let fohmixer = match (ports.next().transpose()?, ports.next().transpose()?) {
-        (Some(port), Some(loudness)) => fohmixer(port, loudness)?,
-        _ => String::new(),
-    };
     let folder = tempfile::tempdir()?;
     let at = folder.path();
     let hall = match ports.next().transpose()? {
@@ -447,7 +406,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     let file = at.join("site.toml");
     let site = site(&name, &stage, port, engine_port)?;
-    std::fs::write(&file, site + &fohmixer + &hall + &install(at)?)?;
+    std::fs::write(&file, site + &hall + &install(at)?)?;
     let fifty = sx_testplug::Settings {
         gain: 0.9,
         delay: 4_800,
