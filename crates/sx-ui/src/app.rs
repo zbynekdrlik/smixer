@@ -7,7 +7,7 @@ use wstack_look::page::PinPage;
 
 use crate::compare::{CompareKeys, SavedLine};
 use crate::engine::Engine;
-use crate::link::{Entry, Link};
+use crate::link::{Entry, Link, now};
 use crate::listen::{Hearing, ListenKey, ListenLine};
 use crate::logic::input::{Aim, told};
 use crate::logic::mix::is_silent;
@@ -91,7 +91,7 @@ pub fn App() -> impl IntoView {
         group: RwSignal::default(),
         window: RwSignal::default(),
     });
-    // A connection that comes back leaves the desk as it is, with all that is
+    // A connection that comes back leaves the page as it is, with all that is
     // open in it.
     let entry = Memo::new(move |_| link.entry.get());
     move || match entry.get() {
@@ -103,7 +103,14 @@ pub fn App() -> impl IntoView {
                     words::NO_SERVER
                 }
             };
-            view! { <p id="waits" role="status" lang="sk">{said}</p> }.into_any()
+            // As late as the loader's words, which it takes the place of.
+            let late = format!("{:.0}ms", 600.0 - now());
+            view! {
+                <p id="waits" role="status" lang="sk" style:animation-delay=late>
+                    {said}
+                </p>
+            }
+            .into_any()
         }
         // The page that all our mixers have.
         Entry::Out => view! {
@@ -164,12 +171,17 @@ fn Desk() -> impl IntoView {
             <Show when=move || !link.there.get()>
                 <div class="gone" role="alert">"The server does not answer. Looking for it."</div>
             </Show>
-            {move || match view.get() {
-                View::Mix => view! { <Mix /> }.into_any(),
-                View::Map => view! { <Map /> }.into_any(),
-                View::Source(id) => view! { <Source id=id /> }.into_any(),
-                View::Master => view! { <Master /> }.into_any(),
-                View::Engine => view! { <Engine /> }.into_any(),
+            {move || {
+                // Of another mixer everything is another: what was chosen in it,
+                // and what was taken from its site file.
+                link.desk.track();
+                match view.get() {
+                    View::Mix => view! { <Mix /> }.into_any(),
+                    View::Map => view! { <Map /> }.into_any(),
+                    View::Source(id) => view! { <Source id=id /> }.into_any(),
+                    View::Master => view! { <Master /> }.into_any(),
+                    View::Engine => view! { <Engine /> }.into_any(),
+                }
             }}
             {window}
             {refused}
@@ -203,7 +215,10 @@ fn Top() -> impl IntoView {
         }
     };
     let left = move || match place.view.get() {
-        View::Source(id) => view! { <Name id=id /> }.into_any(),
+        View::Source(id) => {
+            link.desk.track();
+            view! { <Name id=id /> }.into_any()
+        }
         _ => view! {
             <span class="brand">
                 "SMIXER"<small data-testid="version">{VERSION}</small>

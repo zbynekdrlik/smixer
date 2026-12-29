@@ -21,6 +21,12 @@ use crate::logic::words;
 const AGAIN_MS: u32 = 1_000;
 /// The server says something every second: after this long it is not there.
 const SILENT_MS: u32 = 5_000;
+/// How long an answer is still waited for after that. A browser keeps the same
+/// question back for 20 s while an earlier one is open: asked again sooner, it
+/// would never be answered.
+const LATE_MS: u32 = 25_000;
+/// How long a login may take.
+const LOGIN_MS: u32 = 10_000;
 
 /// Whether the browser is logged in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -86,13 +92,7 @@ impl Link {
 
     async fn keep(self) {
         loop {
-            let who = page::who();
-            pin_mut!(who);
-            let who = match future::select(who, TimeoutFuture::new(SILENT_MS)).await {
-                Either::Left((who, _)) => who.ok(),
-                Either::Right(_) => None,
-            };
-            match who {
+            match self.who().await {
                 Some(Some(_)) => {
                     self.entry.set(Entry::In);
                     self.talk().await;
@@ -106,6 +106,19 @@ impl Link {
             }
             TimeoutFuture::new(AGAIN_MS).await;
         }
+    }
+
+    /// Who is logged in here, if anybody; nothing when the server does not say it.
+    async fn who(self) -> Option<Option<String>> {
+        let who = page::who();
+        pin_mut!(who);
+        for wait in [SILENT_MS, LATE_MS] {
+            match future::select(&mut who, TimeoutFuture::new(wait)).await {
+                Either::Left((who, _)) => return who.ok(),
+                Either::Right(_) => self.there.set(false),
+            }
+        }
+        None
     }
 
     /// Hands messages on in both directions until the server is gone.
@@ -158,7 +171,12 @@ impl Link {
                 }
                 self.server.set(server);
             }
-            ToPage::Desk(desk) => self.desk.set(desk),
+            // It comes with each connection, and everything is built upon it.
+            ToPage::Desk(desk) => {
+                if self.desk.with_untracked(|now| *now != desk) {
+                    self.desk.set(desk);
+                }
+            }
             ToPage::State(state) => self.state.set(state),
             ToPage::Values(values) => self.values.set(values),
             ToPage::History(history) => self.history.set(history),
@@ -189,10 +207,11 @@ impl Link {
         }
     }
 
-    /// Does `this` each time the server is back.
+    /// Does `this` each time the engine is back, also when it was the server or
+    /// the network that was gone.
     pub fn when_back(self, this: impl Fn() + 'static) {
         Effect::new(move |was_there: Option<bool>| {
-            let is_there = self.there.get();
+            let is_there = self.status.with(Option::is_some);
             if is_there && was_there == Some(false) {
                 this();
             }
@@ -321,8 +340,14 @@ impl Link {
 
     /// Tries to log in with `pin`.
     pub async fn enter(self, pin: String) -> Tried {
-        let tried = page::enter(None, &pin).await;
+        let tried = page::enter(None, &pin);
+        pin_mut!(tried);
+        let tried = match future::select(tried, TimeoutFuture::new(LOGIN_MS)).await {
+            Either::Left((tried, _)) => tried,
+            Either::Right(_) => Tried::NoServer,
+        };
         if matches!(tried, Tried::In(_)) {
+            self.entry.set(Entry::In);
             spawn_local(self.keep());
         }
         tried
@@ -372,7 +397,7 @@ impl Link {
 }
 
 /// The time in milliseconds since the page was opened.
-fn now() -> f64 {
+pub fn now() -> f64 {
     window().performance().map_or(0.0, |clock| clock.now())
 }
 
