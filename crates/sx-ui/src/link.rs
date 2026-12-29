@@ -100,6 +100,8 @@ impl Link {
                 }
                 Some(None) => {
                     self.there.set(true);
+                    // Whoever comes in next waits for what it is then.
+                    self.server.set(ServerView::default());
                     return self.entry.set(Entry::Out);
                 }
                 None => self.there.set(false),
@@ -360,17 +362,6 @@ pub async fn next(
         Either::Left((message, _)) => message?.ok(),
         Either::Right(_) => None,
     }
-}
-
-/// Does `this` each time `it` is there again.
-pub fn when_back(it: Memo<bool>, this: impl Fn() + 'static) {
-    Effect::new(move |was_there: Option<bool>| {
-        let is_there = it.get();
-        if is_there && was_there == Some(false) {
-            this();
-        }
-        is_there
-    });
 }
 
 /// Where a socket of the server is.

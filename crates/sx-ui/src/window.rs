@@ -15,7 +15,7 @@ use wasm_bindgen_futures::spawn_local;
 use web_sys::{Blob, BlobPropertyBag, Url, js_sys};
 
 use crate::compare::tuning;
-use crate::link::{Link, address, next, when_back};
+use crate::link::{Link, address, next};
 use crate::logic::chain;
 use crate::logic::window::{Over, key, notches, spot};
 use crate::logic::words;
@@ -211,22 +211,42 @@ pub fn PluginWindow(
         let insert = opened.insert.clone();
         Memo::new(move |_| {
             link.status.with(|status| {
-                let chain = status.as_ref().and_then(|status| chain(status, &insert));
-                chain.is_some_and(|chain| chain.state != ChainState::Starting)
+                status.as_ref().is_some_and(|status| {
+                    let chain = chain(status, &insert);
+                    // Of a mixer that is switched off the engine says why not.
+                    !status.power || chain.is_some_and(|chain| chain.state != ChainState::Starting)
+                })
             })
         })
     };
-    // Asked before that, the engine refuses it; and one that was gone knows
-    // nothing of this window.
-    when_back(is_ready, move || again.notify());
+    // Asked before that, the engine refuses it, so it is owed until then; and one
+    // that was gone knows nothing of this window. Not when its chain alone was
+    // gone: a plug-in that dies of its window would die again and again.
+    let is_owed = StoredValue::new(false);
+    Effect::new(move |_| {
+        if link.status.with(Option::is_none) {
+            is_owed.set_value(true);
+        }
+        if is_ready.get() && is_owed.get_value() {
+            is_owed.set_value(false);
+            again.notify();
+        }
+    });
     let title = opened.name.clone();
     let inside = move || {
         again.track();
         if is_ready.get_untracked() {
             view_window(&opened).into_any()
         } else {
-            view! { <div class="glass"><p class="coming">{words::WINDOW_COMES}</p></div> }
-                .into_any()
+            is_owed.set_value(true);
+            let said = move || {
+                if link.there.get() {
+                    words::WINDOW_COMES
+                } else {
+                    words::over(Over::Lost)
+                }
+            };
+            view! { <div class="glass"><p class="coming">{said}</p></div> }.into_any()
         }
     };
     view! {
