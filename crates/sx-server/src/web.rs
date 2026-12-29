@@ -112,7 +112,9 @@ impl Server {
         if login.pins().names().map_err(StartError::Logins)?.is_empty() {
             tracing::warn!("there is no PIN: nobody can log in until `smixer-server pin` sets one");
         }
-        let mix = site.fohmixer.as_ref().map(live::Section::mix);
+        // Files from before `mix` have it among what they say for fohmixer.
+        let mix = Some(section.mix.clone()).filter(|mix| !mix.is_empty());
+        let mix = mix.or_else(|| site.fohmixer.as_ref().map(live::Section::mix));
         let held = site.hall.as_ref().and_then(|hall| hall.speech.clone());
         let engine = Engine::new(mix.unwrap_or_default(), held);
         // Without a name the rig's map goes by the address.

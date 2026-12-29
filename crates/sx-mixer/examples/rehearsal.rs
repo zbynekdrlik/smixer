@@ -155,8 +155,20 @@ const STRIPS: [(&str, &str, &str, &[Source]); 7] = [
 /// The one that comes behind the fader of the hall's desk.
 const LED_BY_HALL: &str = "moderator";
 
+/// The faders a service is run with, in the order of the page. AMBIENCE is not
+/// among them.
+const MIX: [(&str, &str); 7] = [
+    ("strip", "hand-1"),
+    ("strip", "hand-2"),
+    ("strip", "moderator"),
+    ("strip", "band"),
+    ("strip", "band-2"),
+    ("strip", "cg"),
+    ("submaster", "hands"),
+];
+
 /// What fohmixer knows: a strip or a submaster, the track's name, and its
-/// marker. AMBIENCE has none.
+/// marker.
 const TRACKS: [(&str, &str, &str, &str); 7] = [
     (
         "strip",
@@ -224,8 +236,10 @@ fn site(name: &str, stage: &str, port: u16, engine: u16) -> Result<String, std::
         }
     }
     dante += "[[dante.transmit]]\nlabel = \"Stream L\"\n[[dante.transmit]]\nlabel = \"Stream R\"\n";
+    let mix = MIX.map(|(what, id)| format!("{{ {what} = \"{id}\" }}"));
+    let mix = mix.join(", ");
     Ok(format!(
-        "{mixer}{dante}[server]\nport = {port}\nengine_port = {engine}\n"
+        "{mixer}{dante}[server]\nport = {port}\nengine_port = {engine}\nmix = [{mix}]\n"
     ))
 }
 
