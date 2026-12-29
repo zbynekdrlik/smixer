@@ -94,12 +94,13 @@ impl Hearing {
                         play::feed(&packet);
                         // Told only when it changes: they come fifty times a
                         // second.
-                        self.rules.try_maybe_update(|rules| {
+                        let acts = self.rules.try_maybe_update(|rules| {
                             let before = rules.clone();
                             rules.opened();
-                            rules.packet(play::player());
-                            (*rules != before, ())
+                            let acts = rules.packet(play::player());
+                            (*rules != before, acts)
                         });
+                        self.act(acts);
                     }
                     Message::Text(why) => {
                         self.rules.try_update(|rules| {
