@@ -1,12 +1,12 @@
 :root { --fine: #2fc79a; }
 /* Dark already before the program is there. */
 html { background: #090913; }
-/* What stands there until the program does; it has no colours yet. */
-.start { max-width: 420px; margin: 30vh auto 0; padding: 0 24px; color: #b5b6c7; font: 17px/1.5 system-ui, sans-serif; text-align: center; }
-.start[hidden] { display: none; }
-/* Nobody reads it when the program is there at once. */
-#loading { animation: late .2s .6s both; } @keyframes late { from { opacity: 0; } }
-.start a { display: inline-block; margin-top: 18px; padding: 14px 26px; border: 1px solid currentColor; border-radius: 10px; color: #4bcfc4; font-weight: 700; text-decoration: none; }
+/* What stands there until the page does; before the program it has no colours yet. By their ids:
+   a class would reach into the page. */
+#loading, #failed, #waits { max-width: 420px; margin: 30vh auto 0; padding: 0 24px; color: #b5b6c7; font: 17px/1.5 system-ui, sans-serif; text-align: center; }
+/* Nobody reads it when the page is there at once. */
+#loading, #waits { animation: late .2s .6s both; } @keyframes late { from { opacity: 0; } }
+#failed a { display: inline-block; margin-top: 18px; padding: 14px 26px; border: 1px solid currentColor; border-radius: 10px; color: #4bcfc4; font-weight: 700; text-decoration: none; }
 /* The place of the moving word, in percent of the way. */
 @property --t { syntax: "<number>"; inherits: true; initial-value: 0; }
 @keyframes word { from { --t: 0; } to { --t: 104; } }

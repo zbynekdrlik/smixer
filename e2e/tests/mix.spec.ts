@@ -389,6 +389,7 @@ test('the desk stays as it is while the server is gone for a moment', async ({ p
   frozen = false;
   await expect(page.getByRole('alert')).toBeHidden();
   await expect(names).toHaveText(before);
+  await expect(sheet).toBeVisible();
 });
 
 test('a group that is muted or lowered elsewhere shows its own fader', async ({ page }) => {
