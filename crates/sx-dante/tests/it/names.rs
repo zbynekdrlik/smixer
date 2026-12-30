@@ -84,12 +84,30 @@ fn a_channel_that_the_site_file_renames_has_its_new_name_and_keeps_its_source() 
     until("the controller's change is there", || known(port)[1].1 == b);
     are(&known(port), &[("One", &a), ("Two", &b), ("Three", &a)]);
     device.stop().unwrap();
-    // `Two` is the third channel's name now.
     let device = receiver(
         folder.path(),
         &name,
-        &[("One", &a), ("Zwei", &a), ("Two", &a)],
+        &[("One", &a), ("Zwei", &a), ("Three", &a)],
     );
-    are(&known(port), &[("One", &a), ("Zwei", &b), ("Two", &a)]);
+    are(&known(port), &[("One", &a), ("Zwei", &b), ("Three", &a)]);
+    device.stop().unwrap();
+}
+
+#[test]
+fn a_channel_that_the_site_file_leaves_out_takes_only_its_own_source_along() {
+    let _one = hold();
+    let folder = tempfile::tempdir().unwrap();
+    let (from, name) = (unique("names-from"), unique("names"));
+    let _sender = sender(folder.path(), &from, "");
+    let (a, b) = (format!("A@{from}"), format!("B@{from}"));
+    let port = next_port();
+    let all = [("One", &*a), ("Gone", &*a), ("Three", &*a), ("Four", &*a)];
+    let device = receiver(folder.path(), &name, &all);
+    control(port, |arc| control::subscribe(arc, 3, "B", &from).unwrap());
+    until("the controller's change is there", || known(port)[2].1 == b);
+    device.stop().unwrap();
+    let left = [("One", &*a), ("Three", &*a), ("Four", &*a)];
+    let device = receiver(folder.path(), &name, &left);
+    are(&known(port), &[("One", &a), ("Three", &b), ("Four", &a)]);
     device.stop().unwrap();
 }
