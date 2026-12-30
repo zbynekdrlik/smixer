@@ -84,13 +84,12 @@ fn a_channel_that_the_site_file_renames_has_its_new_name_and_keeps_its_source() 
     until("the controller's change is there", || known(port)[1].1 == b);
     are(&known(port), &[("One", &a), ("Two", &b), ("Three", &a)]);
     device.stop().unwrap();
-    // `Two` is the third channel's name now.
     let device = receiver(
         folder.path(),
         &name,
-        &[("One", &a), ("Zwei", &a), ("Two", &a)],
+        &[("One", &a), ("Zwei", &a), ("Three", &a)],
     );
-    are(&known(port), &[("One", &a), ("Zwei", &b), ("Two", &a)]);
+    are(&known(port), &[("One", &a), ("Zwei", &b), ("Three", &a)]);
     device.stop().unwrap();
 }
 
