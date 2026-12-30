@@ -1,5 +1,5 @@
-//! Channels that the site file renames, on a device whose state is kept in a
-//! file because a controller has changed something.
+//! Channels that the site file renames or leaves out, on a device whose state is
+//! kept in a file because a controller has changed something.
 
 use std::net::{Ipv4Addr, SocketAddrV4};
 use std::path::Path;
