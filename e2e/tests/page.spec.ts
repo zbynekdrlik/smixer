@@ -535,7 +535,7 @@ test('a plug-in without a window says so in the page', async ({ page }) => {
   // Somebody who wants it gets it once it can be had.
   await dies();
   await window.getByRole('button', { name: 'RELOAD' }).click();
-  await expect(window).toContainText('Okno sa otvára');
+  await expect(window).toContainText('Okno sa otvorí, keď jeho plugin pobeží');
   expect(asked).toBe(2);
   await runs();
   expect(asked).toBe(3);
@@ -1104,9 +1104,7 @@ test('a page whose server does not answer yet says so, and goes on when it does 
   });
   await page.goto('/');
   await expect(page.getByRole('status')).toContainText('Server smixera neodpovedá');
-  // The answer comes after all, and only the one to the first question: a browser keeps every
-  // further question for the same back while that one is open.
-  await page.waitForTimeout(2_000);
+  // The answer comes after all, to the first question, which is given up only after 10 s.
   await asked[0].continue();
   await expect(page.getByRole('group', { name: 'Keypad' })).toBeVisible();
   session = 'fails';
