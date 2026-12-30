@@ -86,19 +86,35 @@ impl Link {
 
     async fn keep(self) {
         loop {
-            match page::who().await {
-                Ok(Some(_)) => {
+            match self.who().await {
+                Some(Some(_)) => {
                     self.entry.set(Entry::In);
                     self.talk().await;
                     self.gone();
                 }
-                Ok(None) => {
+                Some(None) => {
                     self.there.set(true);
+                    // Whoever comes in next waits for what it is then.
+                    self.server.set(ServerView::default());
                     return self.entry.set(Entry::Out);
                 }
-                Err(_) => self.there.set(false),
+                None => self.there.set(false),
             }
             TimeoutFuture::new(AGAIN_MS).await;
+        }
+    }
+
+    /// Who is logged in here, if anybody; nothing when the server does not say it.
+    async fn who(self) -> Option<Option<String>> {
+        let who = page::who();
+        pin_mut!(who);
+        match future::select(who, TimeoutFuture::new(SILENT_MS)).await {
+            Either::Left((who, _)) => who.ok(),
+            // It may still come.
+            Either::Right((_, who)) => {
+                self.there.set(false);
+                who.await.ok()
+            }
         }
     }
 
@@ -152,7 +168,12 @@ impl Link {
                 }
                 self.server.set(server);
             }
-            ToPage::Desk(desk) => self.desk.set(desk),
+            // It comes with each connection, and everything is built upon it.
+            ToPage::Desk(desk) => {
+                if self.desk.with_untracked(|now| *now != desk) {
+                    self.desk.set(desk);
+                }
+            }
             ToPage::State(state) => self.state.set(state),
             ToPage::Values(values) => self.values.set(values),
             ToPage::History(history) => self.history.set(history),
@@ -306,6 +327,7 @@ impl Link {
     pub async fn enter(self, pin: String) -> Tried {
         let tried = page::enter(None, &pin).await;
         if matches!(tried, Tried::In(_)) {
+            self.entry.set(Entry::In);
             spawn_local(self.keep());
         }
         tried
@@ -355,7 +377,7 @@ impl Link {
 }
 
 /// The time in milliseconds since the page was opened.
-fn now() -> f64 {
+pub fn now() -> f64 {
     window().performance().map_or(0.0, |clock| clock.now())
 }
 

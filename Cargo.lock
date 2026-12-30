@@ -1463,8 +1463,8 @@ checksum = "3f9eec918d3f24069decb9af1554cad7c880e2da24a9afd88aca000531ab82c1"
 
 [[package]]
 name = "fohmixer-proto"
-version = "2.8.1"
-source = "git+https://github.com/zbynekdrlik/fohmixer?tag=v2.8.1#0619bc8faaf21c4ff068c06b5d0158fe6b9c253d"
+version = "2.13.1"
+source = "git+https://github.com/zbynekdrlik/fohmixer?tag=v2.13.1#6f476fdf834d37042317d4791eca7d2e4790313a"
 dependencies = [
  "serde",
  "serde_json",
@@ -4374,7 +4374,7 @@ checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 
 [[package]]
 name = "sx-dante"
-version = "0.27.0"
+version = "0.29.2"
 dependencies = [
  "assert_no_alloc",
  "chrono",
@@ -4399,7 +4399,7 @@ dependencies = [
 
 [[package]]
 name = "sx-engine"
-version = "0.27.0"
+version = "0.29.2"
 dependencies = [
  "assert_no_alloc",
  "astack-core",
@@ -4422,7 +4422,7 @@ dependencies = [
 
 [[package]]
 name = "sx-host"
-version = "0.27.0"
+version = "0.29.2"
 dependencies = [
  "assert_no_alloc",
  "astack-core",
@@ -4445,7 +4445,7 @@ dependencies = [
 
 [[package]]
 name = "sx-log"
-version = "0.27.0"
+version = "0.29.2"
 dependencies = [
  "tempfile",
  "tracing",
@@ -4455,7 +4455,7 @@ dependencies = [
 
 [[package]]
 name = "sx-mixer"
-version = "0.27.0"
+version = "0.29.2"
 dependencies = [
  "astack-align",
  "astack-core",
@@ -4488,7 +4488,7 @@ dependencies = [
 
 [[package]]
 name = "sx-proto"
-version = "0.27.0"
+version = "0.29.2"
 dependencies = [
  "astack-core",
  "astack-dynamics",
@@ -4499,7 +4499,7 @@ dependencies = [
 
 [[package]]
 name = "sx-server"
-version = "0.27.0"
+version = "0.29.2"
 dependencies = [
  "astack-core",
  "astack-rider",
@@ -4513,7 +4513,6 @@ dependencies = [
  "hyper",
  "hyper-util",
  "iem-engine-proto",
- "mime_guess",
  "rust-embed",
  "serde",
  "serde_json",
@@ -4531,11 +4530,12 @@ dependencies = [
  "tracing",
  "wstack-listen",
  "wstack-login",
+ "wstack-page",
 ]
 
 [[package]]
 name = "sx-testplug"
-version = "0.27.0"
+version = "0.29.2"
 dependencies = [
  "vst3",
  "windows 0.62.2",
@@ -4543,7 +4543,7 @@ dependencies = [
 
 [[package]]
 name = "sx-tray"
-version = "0.27.0"
+version = "0.29.2"
 dependencies = [
  "clap",
  "serde",
@@ -4556,7 +4556,7 @@ dependencies = [
 
 [[package]]
 name = "sx-ui"
-version = "0.27.0"
+version = "0.29.2"
 dependencies = [
  "console_error_panic_hook",
  "fohmixer-proto",
@@ -4576,7 +4576,7 @@ dependencies = [
 
 [[package]]
 name = "sx-window"
-version = "0.27.0"
+version = "0.29.2"
 dependencies = [
  "jpeg-decoder",
  "jpeg-encoder",
@@ -5733,8 +5733,8 @@ checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 
 [[package]]
 name = "wstack-listen"
-version = "0.16.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.16.0#1d025a6de0be76e8ebe2b10e3d902a752c1e009c"
+version = "0.24.1"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.24.1#4784be2bc7384b4f40ede695b8fd9ac1e033127b"
 dependencies = [
  "js-sys",
  "opus",
@@ -5745,12 +5745,13 @@ dependencies = [
 
 [[package]]
 name = "wstack-login"
-version = "0.16.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.16.0#1d025a6de0be76e8ebe2b10e3d902a752c1e009c"
+version = "0.24.1"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.24.1#4784be2bc7384b4f40ede695b8fd9ac1e033127b"
 dependencies = [
  "argon2",
  "axum",
  "gloo-net",
+ "gloo-timers",
  "hmac",
  "local-ip-address",
  "serde",
@@ -5759,12 +5760,13 @@ dependencies = [
  "thiserror 2.0.24",
  "tokio",
  "tracing",
+ "web-sys",
 ]
 
 [[package]]
 name = "wstack-look"
-version = "0.16.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.16.0#1d025a6de0be76e8ebe2b10e3d902a752c1e009c"
+version = "0.24.1"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.24.1#4784be2bc7384b4f40ede695b8fd9ac1e033127b"
 dependencies = [
  "js-sys",
  "leptos",
@@ -5773,12 +5775,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "wstack-page"
+version = "0.24.1"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.24.1#4784be2bc7384b4f40ede695b8fd9ac1e033127b"
+dependencies = [
+ "axum",
+]
+
+[[package]]
 name = "wstack-tray"
-version = "0.16.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.16.0#1d025a6de0be76e8ebe2b10e3d902a752c1e009c"
+version = "0.24.1"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.24.1#4784be2bc7384b4f40ede695b8fd9ac1e033127b"
 dependencies = [
  "arboard",
  "gtk",
+ "libappindicator",
+ "png",
  "serde",
  "tracing",
  "tray-icon",

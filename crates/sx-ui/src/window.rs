@@ -10,12 +10,13 @@ use gloo_net::websocket::{Message, futures::WebSocket};
 use leptos::ev;
 use leptos::html::Img;
 use leptos::prelude::*;
-use sx_proto::{FromWindow, InsertId, Missed, PictureHead, ToWindow, WindowKey};
+use sx_proto::{ChainState, FromWindow, InsertId, Missed, PictureHead, ToWindow, WindowKey};
 use wasm_bindgen_futures::spawn_local;
 use web_sys::{Blob, BlobPropertyBag, Url, js_sys};
 
 use crate::compare::tuning;
 use crate::link::{Link, address, next};
+use crate::logic::chain;
 use crate::logic::window::{Over, key, notches, spot};
 use crate::logic::words;
 
@@ -205,10 +206,48 @@ pub fn PluginWindow(
 ) -> impl IntoView {
     // Every try has its own connection.
     let again = Trigger::new();
+    let link = expect_context::<Link>();
+    let is_ready = {
+        let insert = opened.insert.clone();
+        Memo::new(move |_| {
+            link.status.with(|status| {
+                status.as_ref().is_some_and(|status| {
+                    let chain = chain(status, &insert);
+                    // Of a mixer that is switched off the engine says why not.
+                    !status.power || chain.is_some_and(|chain| chain.state != ChainState::Starting)
+                })
+            })
+        })
+    };
+    // Asked before that, the engine refuses it, so it is owed until then; and one
+    // that was gone knows nothing of this window. Not when its chain alone was
+    // gone: a plug-in that dies of its window would die again and again.
+    let is_owed = StoredValue::new(false);
+    Effect::new(move |_| {
+        if link.status.with(Option::is_none) {
+            is_owed.set_value(true);
+        }
+        if is_ready.get() && is_owed.get_value() {
+            is_owed.set_value(false);
+            again.notify();
+        }
+    });
     let title = opened.name.clone();
     let inside = move || {
         again.track();
-        view_window(&opened).into_any()
+        if is_ready.get_untracked() {
+            view_window(&opened).into_any()
+        } else {
+            is_owed.set_value(true);
+            let said = move || {
+                if link.there.get() {
+                    words::WINDOW_WAITS
+                } else {
+                    words::over(Over::Lost)
+                }
+            };
+            view! { <div class="glass"><p class="coming">{said}</p></div> }.into_any()
+        }
     };
     view! {
         <section class="window" role="dialog" aria-label=format!("The window of {title}")>

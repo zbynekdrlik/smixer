@@ -7,11 +7,11 @@ use wstack_look::page::PinPage;
 
 use crate::compare::{CompareKeys, SavedLine};
 use crate::engine::Engine;
-use crate::link::{Entry, Link};
+use crate::link::{Entry, Link, now};
 use crate::listen::{Hearing, ListenKey, ListenLine};
 use crate::logic::input::{Aim, told};
 use crate::logic::mix::is_silent;
-use crate::logic::{headline, heard};
+use crate::logic::{headline, heard, words};
 use crate::map::Map;
 use crate::master::{LearnsLine, Master};
 use crate::mix::Mix;
@@ -91,8 +91,34 @@ pub fn App() -> impl IntoView {
         group: RwSignal::default(),
         window: RwSignal::default(),
     });
-    move || match link.entry.get() {
-        Entry::Unknown => ().into_any(),
+    // A connection that comes back leaves the page as it is, with all that is
+    // open in it.
+    let entry = Memo::new(move |_| match link.entry.get() {
+        // Nothing is known of the mixer before the server's first word.
+        Entry::In if link.server.with(|server| server.version.is_empty()) => Entry::Unknown,
+        entry => entry,
+    });
+    move || match entry.get() {
+        Entry::Unknown => {
+            let said = move || {
+                if link.there.get() {
+                    words::LOADS
+                } else {
+                    words::NO_SERVER
+                }
+            };
+            // As late as the loader's words, which it takes the place of; behind
+            // the PIN it begins anew.
+            let is_behind_pin = link.entry.get_untracked() == Entry::In;
+            let since = if is_behind_pin { 0.0 } else { now() };
+            let late = format!("{:.0}ms", 600.0 - since);
+            view! {
+                <p id="waits" role="status" lang="sk" style:animation-delay=late>
+                    {said}
+                </p>
+            }
+            .into_any()
+        }
         // The page that all our mixers have.
         Entry::Out => view! {
             <PinPage
@@ -139,6 +165,13 @@ fn Desk() -> impl IntoView {
         }
     });
     on_cleanup(move || escape.remove());
+    // The plug-in may be another one in another mixer.
+    Effect::new(move |before: Option<()>| {
+        link.desk.track();
+        if before.is_some() {
+            place.window.set(None);
+        }
+    });
     let window = move || {
         let opened = place.window.get()?;
         Some(view! { <PluginWindow opened=opened close=move || place.window.set(None) /> })
@@ -152,12 +185,17 @@ fn Desk() -> impl IntoView {
             <Show when=move || !link.there.get()>
                 <div class="gone" role="alert">"The server does not answer. Looking for it."</div>
             </Show>
-            {move || match view.get() {
-                View::Mix => view! { <Mix /> }.into_any(),
-                View::Map => view! { <Map /> }.into_any(),
-                View::Source(id) => view! { <Source id=id /> }.into_any(),
-                View::Master => view! { <Master /> }.into_any(),
-                View::Engine => view! { <Engine /> }.into_any(),
+            {move || {
+                // Of another mixer everything is another: what was chosen in it,
+                // and what was taken from its site file.
+                link.desk.track();
+                match view.get() {
+                    View::Mix => view! { <Mix /> }.into_any(),
+                    View::Map => view! { <Map /> }.into_any(),
+                    View::Source(id) => view! { <Source id=id /> }.into_any(),
+                    View::Master => view! { <Master /> }.into_any(),
+                    View::Engine => view! { <Engine /> }.into_any(),
+                }
             }}
             {window}
             {refused}
@@ -191,7 +229,10 @@ fn Top() -> impl IntoView {
         }
     };
     let left = move || match place.view.get() {
-        View::Source(id) => view! { <Name id=id /> }.into_any(),
+        View::Source(id) => {
+            link.desk.track();
+            view! { <Name id=id /> }.into_any()
+        }
         _ => view! {
             <span class="brand">
                 "SMIXER"<small data-testid="version">{VERSION}</small>

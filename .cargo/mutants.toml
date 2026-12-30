@@ -30,6 +30,7 @@ exclude_re = [
   # What is written into the log, and whether once or each time.
   "crates/sx-server/src/phones.rs.* replace != with == in Phones::run",
   "crates/sx-server/src/engine.rs.* (!= with == in Engine::keep|guard status.success\\(\\))",
+  "crates/sx-server/src/engine.rs.* delete ! in Engine::hand_on",
   "crates/sx-server/src/web.rs.* delete ! in Server::open",
   "crates/sx-server/src/hall.rs.* replace \\|\\| with && in hear\\b",
   # A recording has no gap after which its plug-ins would begin anew.

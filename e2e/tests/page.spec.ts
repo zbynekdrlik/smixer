@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
-import { expect, type Locator, type Page, type WebSocketRoute } from '@playwright/test';
-import { enter as login, glass, test, type } from './common';
+import { expect, type Locator, type Page, type Route, type WebSocketRoute } from '@playwright/test';
+import { enter as login, glass, PIN, test, type } from './common';
 
 /// Opens the page and goes to the map: the desk has tests of its own.
 async function enter(page: Page) {
@@ -114,6 +114,9 @@ test('the map shows every way, and leads into it', async ({ page }) => {
   await expect(hands.getByTestId('row')).toHaveCount(3);
   await expect(hands).toContainText('30 ms neskôr');
   await expect(hands).toContainText(/čaká \d+ ms/);
+  // The axis of the time says where the ways begin and end.
+  await expect(page.getByText('pódium', { exact: true })).toBeInViewport({ ratio: 1 });
+  await expect(page.getByText(/^stream \d+ ms$/)).toBeInViewport({ ratio: 1 });
   // The word goes along every way, unless somebody wants no movement.
   await expect(hands.locator('.word').first()).toBeVisible();
   await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -473,6 +476,30 @@ test('plug-ins are taken out and put back, and their time stays', async ({ page 
 });
 
 test('a plug-in without a window says so in the page', async ({ page }) => {
+  const connections: WebSocketRoute[] = [];
+  let starts = false;
+  let died = false;
+  await page.routeWebSocket('**/ws', (socket) => {
+    connections.push(socket);
+    const server = socket.connectToServer();
+    server.onMessage((message) => {
+      const it = JSON.parse(String(message));
+      // As of an engine that has just begun: its plug-ins still load.
+      if (it.type === 'status' && starts) it.chains = [];
+      if (it.type === 'status' && died) for (const chain of it.chains) chain.state = 'starting';
+      socket.send(JSON.stringify(it));
+    });
+  });
+  let asked = 0;
+  await page.routeWebSocket('**/ws/window', (socket) => {
+    const server = socket.connectToServer();
+    socket.onMessage((message) => {
+      // The small ones beside it are asked for on their own.
+      const it = JSON.parse(String(message));
+      if (it.do === 'show' && !it.small) asked++;
+      server.send(message);
+    });
+  });
   await enter(page);
   await open(page, 'HAND 1');
   await step(page, /^HAND MICS:/).click();
@@ -481,6 +508,37 @@ test('a plug-in without a window says so in the page', async ({ page }) => {
   const window = page.getByRole('dialog', { name: /^The window of/ });
   // The test plug-in has one on Windows only.
   await expect(window.getByRole('status')).toContainText('nepodarilo otvoriť');
+  // A mixer that was gone is asked for it again, once its plug-ins are there.
+  expect(asked).toBe(1);
+  starts = true;
+  await connections[0].close();
+  await expect.poll(() => connections.length).toBe(2);
+  await expect(page.getByText('The server does not answer')).toBeHidden();
+  await page.waitForTimeout(2_500);
+  expect(asked).toBe(1);
+  starts = false;
+  await expect.poll(() => asked).toBe(2);
+  await expect(window.getByRole('status')).toContainText('nepodarilo otvoriť');
+  // Not when the plug-in alone was gone: it may have died of its window, and would again.
+  const dies = async () => {
+    died = true;
+    await expect(opens).toBeDisabled();
+  };
+  const runs = async () => {
+    died = false;
+    await expect(opens).toBeEnabled();
+    await page.waitForTimeout(500);
+  };
+  await dies();
+  await runs();
+  expect(asked).toBe(2);
+  // Somebody who wants it gets it once it can be had.
+  await dies();
+  await window.getByRole('button', { name: 'RELOAD' }).click();
+  await expect(window).toContainText('Okno sa otvorí, keď jeho plugin pobeží');
+  expect(asked).toBe(2);
+  await runs();
+  expect(asked).toBe(3);
   await window.getByRole('button', { name: 'CLOSE' }).click();
   await expect(window).toBeHidden();
   await opens.click();
@@ -773,6 +831,9 @@ test('the mastering of a group is on one page, and its plug-ins learn beside the
   await expect(cards.getByText('Ťuknutím otvoríš jeho okno')).toHaveCount(0);
   const wide = () => page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
   expect(await wide()).toBeLessThanOrEqual(0);
+  // The name of a picture and its legend are one line over it.
+  const first = await master.getByTestId('loudness').getByRole('heading').boundingBox();
+  expect(first?.height).toBeLessThan(60);
   // How loud it came and left is a line that grows.
   await expect(master.getByTestId('out')).toContainText(/\d+\.\d LUFS|\d+\.\dLUFS/);
   const loudness = master.getByTestId('loudness');
@@ -909,6 +970,92 @@ test('a server that says nothing any more is missed, and found again', async ({ 
   frozen = false;
   await expect(gone).toBeHidden();
   await expect(page.getByTestId('state')).toHaveText(/ALL IS WELL|LOOK HERE|SOMETHING IS WRONG/);
+  // What is under somebody's finger meanwhile is the same afterwards.
+  const leave = async () => {
+    frozen = true;
+    await expect(gone).toBeVisible();
+    frozen = false;
+    await expect(gone).toBeHidden();
+    await expect(page.getByTestId('state')).toHaveText(/ALL IS WELL|LOOK HERE|SOMETHING IS WRONG/);
+  };
+  await page.getByRole('button', { name: 'MASTERING', exact: true }).click();
+  // The line of the last half minute.
+  const line = async () => (await page.getByTestId('loudness').getByTestId('before').getAttribute('d'))!.length;
+  await expect.poll(line).toBeGreaterThan(150);
+  const before = await line();
+  await leave();
+  expect(await line()).toBeGreaterThanOrEqual(before);
+  await map(page);
+  await open(page, 'HAND 1');
+  const field = await page.getByTestId('strength').elementHandle();
+  await leave();
+  expect(await field!.evaluate((one) => one.isConnected)).toBe(true);
+});
+
+test('a mixer that comes back as another one is shown as that one', async ({ page }) => {
+  const connections: WebSocketRoute[] = [];
+  await page.routeWebSocket('**/ws', (socket) => {
+    connections.push(socket);
+    const server = socket.connectToServer();
+    server.onMessage((message) => {
+      const it = JSON.parse(String(message));
+      // As with a site file that gives the first voice to the hall.
+      if (it.type === 'desk' && connections.length === 2) it.strips[0].led_by_hall = true;
+      socket.send(JSON.stringify(it));
+    });
+  });
+  await login(page);
+  const input = page.getByRole('button', { name: 'Input of HAND 1' });
+  await expect(input).toBeVisible();
+  await expect(input).not.toContainText('HALL');
+  await page.getByRole('button', { name: 'Select HAND 2' }).click();
+  const sheet = page.getByRole('region', { name: 'The way of HAND 2' });
+  await expect(sheet).toBeVisible();
+  await connections[0].close();
+  await expect(input).toContainText('HALL');
+  // It was the second strip, and that may be another one now.
+  await expect(sheet).toBeHidden();
+  // So may the plug-in be whose window is open.
+  await map(page);
+  await open(page, 'HAND 1');
+  await step(page, /^HAND MICS:/).click();
+  await page.getByRole('button', { name: /^Open the window/ }).first().click();
+  const window = page.getByRole('dialog', { name: /^The window of/ });
+  await expect(window).toBeVisible();
+  await connections[1].close();
+  await expect(window).toBeHidden();
+});
+
+test('a value that is typed only in part when its field goes away is not set', async ({ page }) => {
+  const connections: WebSocketRoute[] = [];
+  const sent: string[] = [];
+  await page.routeWebSocket('**/ws', (socket) => {
+    connections.push(socket);
+    const server = socket.connectToServer();
+    socket.onMessage((message) => {
+      sent.push(String(message));
+      server.send(message);
+    });
+    server.onMessage((message) => {
+      const it = JSON.parse(String(message));
+      // Another mixer, which draws the page anew.
+      if (it.type === 'desk' && connections.length === 2) it.strips[0].led_by_hall = true;
+      socket.send(JSON.stringify(it));
+    });
+  });
+  await enter(page);
+  await open(page, 'BAND 2');
+  await step(page, /^SYNC/).click();
+  const late = page.getByLabel('Arrives late by', { exact: true });
+  await expect(late).toBeVisible();
+  const field = await late.elementHandle();
+  await late.fill('7');
+  const before = sent.length;
+  await connections[0].close();
+  await expect.poll(() => field!.evaluate((one) => one.isConnected)).toBe(false);
+  await expect(page.getByTestId('state')).toHaveText(/ALL IS WELL|LOOK HERE|SOMETHING IS WRONG/);
+  await page.waitForTimeout(500);
+  expect(sent.slice(before)).toEqual([]);
 });
 
 test('a page that stays open over an update loads itself anew, once', async ({ page }) => {
@@ -927,6 +1074,77 @@ test('a page that stays open over an update loads itself anew, once', async ({ p
   await expect(page.getByTestId('state')).toHaveText(/ALL IS WELL|LOOK HERE|SOMETHING IS WRONG/);
   await expect(page.getByTestId('stream')).toHaveText(/\d/);
   expect(loaded).toBe(2);
+});
+
+test('a page whose program does not come says so, and comes with the next try @phone', async ({ page, allowed }) => {
+  // As on a network that breaks: the page is there, and what it is made of is not.
+  allowed.push(/ERR_FAILED/, /the page did not load/);
+  for (const missing of ['**/wstack-load.js', '**/sx-ui-*.js', '**/*.wasm']) {
+    await page.route(missing, (route) => route.abort());
+    await page.goto('/');
+    const failed = page.getByRole('alert');
+    await expect(failed, missing).toContainText('Stránka smixera sa nenačítala.');
+    await expect(page.locator('#loading')).toBeHidden();
+    await page.unroute(missing);
+    await failed.getByRole('link', { name: 'TRY AGAIN' }).click();
+    await expect(page.getByRole('group', { name: 'Keypad' })).toBeVisible();
+    await expect(page.locator('#loading, #failed')).toHaveCount(0);
+  }
+});
+
+test('a page whose server does not answer yet says so, and goes on when it does @phone', async ({ page, allowed }) => {
+  // The program may come from the browser itself while the network is gone.
+  allowed.push(/ERR_FAILED/);
+  let session: 'hangs' | 'fails' | 'answers' = 'hangs';
+  const asked: Route[] = [];
+  await page.route('**/api/session', async (route) => {
+    if (session === 'fails') await route.abort();
+    else if (session === 'answers') await route.continue();
+    else asked.push(route);
+  });
+  await page.goto('/');
+  await expect(page.getByRole('status')).toContainText('Server smixera neodpovedá');
+  // The answer comes after all, to the first question, which is given up only after 10 s.
+  await asked[0].continue();
+  await expect(page.getByRole('group', { name: 'Keypad' })).toBeVisible();
+  session = 'fails';
+  await page.reload();
+  await expect(page.getByRole('status')).toContainText('Server smixera neodpovedá');
+  session = 'answers';
+  await expect(page.getByRole('group', { name: 'Keypad' })).toBeVisible();
+  await expect(page.getByText('Server smixera neodpovedá')).toHaveCount(0);
+});
+
+test('a login that the server does not answer is told, and the desk opens as soon as it can', async ({ page, allowed }) => {
+  allowed.push(/ERR_FAILED/);
+  await page.goto('/');
+  await page.route('**/api/login', () => {});
+  await type(page, PIN);
+  await expect(page.getByRole('status')).toHaveText('The server does not answer.');
+  // The PIN is taken now, and what comes behind it does not.
+  await page.unroute('**/api/login');
+  await page.route('**/api/session', (route) => route.abort());
+  await type(page, PIN);
+  await expect(page.getByRole('status')).toContainText('Server smixera neodpovedá');
+  await expect(page.getByRole('group', { name: 'Keypad' })).toBeHidden();
+  // Of a mixer that nothing is known of yet nothing is said.
+  await expect(page.getByTestId('state')).toBeHidden();
+  await page.unroute('**/api/session');
+  await expect(page.getByTestId('stream')).toHaveText(/\d/);
+});
+
+test('a browser keeps the program, and asks for the page itself', async ({ page }) => {
+  await page.goto('/');
+  const first = await page.request.get('/');
+  expect(first.headers()['content-security-policy']).toContain("frame-ancestors 'none'");
+  expect(first.headers()['cache-control']).toBe('no-cache');
+  const mark = first.headers()['etag'];
+  expect((await page.request.get('/', { headers: { 'If-None-Match': mark } })).status()).toBe(304);
+  const { js, wasm } = await page.locator('script[data-wasm]').evaluate((one) => ({ ...(one as HTMLElement).dataset }));
+  for (const file of [js, wasm]) {
+    const kept = await page.request.get(file!);
+    expect(kept.headers()['cache-control'], file).toContain('immutable');
+  }
 });
 
 test('the stream says its target, and is green only near it @phone', async ({ page }) => {
@@ -960,6 +1178,11 @@ test('the stream says its target, and is green only near it @phone', async ({ pa
 
 test('what the headphones get is heard in the browser too @phone', async ({ page }) => {
   const connections: WebSocketRoute[] = [];
+  const pages: WebSocketRoute[] = [];
+  await page.routeWebSocket('**/ws', (socket) => {
+    pages.push(socket);
+    socket.connectToServer();
+  });
   let deaf = false;
   await page.routeWebSocket('**/ws/listen', (socket) => {
     connections.push(socket);
@@ -998,6 +1221,15 @@ test('what the headphones get is heard in the browser too @phone', async ({ page
   await expect(line).toContainText('Spojenie vypadlo');
   deaf = false;
   await expect(line).toContainText('Počuješ to');
+  // The connection of the page itself is none of its business.
+  const heard = connections.length;
+  await pages[0].close();
+  await expect(page.getByRole('alert').filter({ hasText: 'does not answer' })).toBeVisible();
+  await expect.poll(() => pages.length).toBe(2);
+  await expect(page.getByRole('alert')).toBeHidden();
+  await expect(key).toHaveAttribute('aria-pressed', 'true');
+  await expect(line).toContainText('Počuješ to');
+  expect(connections).toHaveLength(heard);
 
   await page.getByRole('button', { name: 'ENGINE', exact: true }).click();
   await page.getByRole('button', { name: 'SWITCH OFF' }).click();
@@ -1010,4 +1242,40 @@ test('what the headphones get is heard in the browser too @phone', async ({ page
   await expect(key).toHaveAttribute('aria-pressed', 'false');
   await expect(line).toBeHidden();
   expect(await player()).toBeNull();
+});
+
+test('a browser that cannot play what comes is told so, and stops asking', async ({ page, allowed }) => {
+  allowed.push(/\[listen\] EncodingError/);
+  // It says that it can, and then takes no packet: some do.
+  await page.addInitScript(() => {
+    window.AudioDecoder = class extends window.AudioDecoder {
+      private tell: WebCodecsErrorCallback;
+      constructor(init: AudioDecoderInit) {
+        super(init);
+        this.tell = init.error;
+      }
+      decode() {
+        this.close();
+        this.tell(new DOMException('Decoding error.', 'EncodingError'));
+      }
+    };
+  });
+  let opened = 0;
+  const open = new Set<WebSocketRoute>();
+  await page.routeWebSocket('**/ws/listen', (socket) => {
+    opened++;
+    open.add(socket);
+    const server = socket.connectToServer();
+    socket.onClose(() => {
+      open.delete(socket);
+      server.close();
+    });
+  });
+  await enter(page);
+  const key = page.getByRole('button', { name: 'Listen in this browser' });
+  await key.click();
+  await expect(page.getByTestId('hearing')).toContainText('prehrať nevie');
+  await expect(key).toHaveAttribute('aria-pressed', 'false');
+  await expect.poll(() => open.size).toBe(0);
+  expect(opened).toBe(1);
 });

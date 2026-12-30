@@ -15,6 +15,12 @@ use super::mix::Hold;
 use super::window::Over;
 use super::{Way, short};
 
+/// Before it is known who is there.
+pub const LOADS: &str = "Stránka sa načítava…";
+/// The same when the server does not say it.
+pub const NO_SERVER: &str =
+    "Server smixera neodpovedá, stránka ho hľadá. Skontroluj sieť. Zvuk od stránky nezávisí.";
+
 /// Why the strength at the input matters.
 pub const INPUT: [&str; 2] = [
     "Efekty za vstupom sú vyladené na určitú silu. Keď zdroj príde slabší, kompresor nezaberie a hlas sa stratí. Keď príde silnejší, efekt ho pritlačí viac, než má.",
@@ -41,6 +47,8 @@ pub const LAG: &str = "Smixer to vie zmerať. Ťukni na zdroj, v ktorom práve p
 pub const WINDOW: &str =
     "Toto je okno pluginu na mixážnom počítači. Čo v ňom zmeníš, počuť hneď a smixer si to uloží.";
 pub const WINDOW_COMES: &str = "Okno sa otvára…";
+/// While the plug-in cannot have one: it loads, or the mixer does not run.
+pub const WINDOW_WAITS: &str = "Okno sa otvorí, keď jeho plugin pobeží.";
 /// Why nothing can be changed in it while the saved tuning is heard.
 pub const WINDOW_SAVED: &str =
     "Práve počuješ uložený zvuk, preto sa v okne nič nemení. Zatvor ho a daj BACK TO NOW.";
@@ -210,6 +218,7 @@ pub fn listening(phase: &Phase) -> Option<(bool, String)> {
         Phase::Stopped => "Prehliadač zvuk zastavil. Ťukni kamkoľvek na stránku.".into(),
         Phase::Fault => "Prehliadač zvuk neprehral. Vypni IN BROWSER a zapni ho znova.".into(),
         Phase::TooOld => "Tento prehliadač je na počúvanie starý. Skús novší.".into(),
+        Phase::NotPlayable => "Tento prehliadač zvuk zo smixera prehrať nevie. Skús iný.".into(),
         Phase::NotSecure => {
             "Prehliadač dovolí zvuk len na stránke, ktorej adresa sa začína https://.".into()
         }
@@ -642,6 +651,7 @@ mod tests {
             Phase::Fault,
             Phase::TooOld,
             Phase::NotSecure,
+            Phase::NotPlayable,
             Phase::NoServer,
             Phase::Ended("else".into()),
         ] {
