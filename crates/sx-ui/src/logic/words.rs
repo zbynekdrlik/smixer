@@ -47,6 +47,8 @@ pub const LAG: &str = "Smixer to vie zmerať. Ťukni na zdroj, v ktorom práve p
 pub const WINDOW: &str =
     "Toto je okno pluginu na mixážnom počítači. Čo v ňom zmeníš, počuť hneď a smixer si to uloží.";
 pub const WINDOW_COMES: &str = "Okno sa otvára…";
+/// While the plug-in cannot have one: it loads, or the mixer does not run.
+pub const WINDOW_WAITS: &str = "Okno sa otvorí, keď jeho plugin pobeží.";
 /// Why nothing can be changed in it while the saved tuning is heard.
 pub const WINDOW_SAVED: &str =
     "Práve počuješ uložený zvuk, preto sa v okne nič nemení. Zatvor ho a daj BACK TO NOW.";
