@@ -241,7 +241,7 @@ pub fn PluginWindow(
             is_owed.set_value(true);
             let said = move || {
                 if link.there.get() {
-                    words::WINDOW_COMES
+                    words::WINDOW_WAITS
                 } else {
                     words::over(Over::Lost)
                 }

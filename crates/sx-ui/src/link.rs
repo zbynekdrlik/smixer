@@ -21,12 +21,6 @@ use crate::logic::words;
 const AGAIN_MS: u32 = 1_000;
 /// The server says something every second: after this long it is not there.
 const SILENT_MS: u32 = 5_000;
-/// How long an answer is still waited for after that. A browser keeps the same
-/// question back for 20 s while an earlier one is open: asked again sooner, it
-/// would never be answered.
-const LATE_MS: u32 = 25_000;
-/// How long a login may take.
-const LOGIN_MS: u32 = 10_000;
 
 /// Whether the browser is logged in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -114,13 +108,14 @@ impl Link {
     async fn who(self) -> Option<Option<String>> {
         let who = page::who();
         pin_mut!(who);
-        for wait in [SILENT_MS, LATE_MS] {
-            match future::select(&mut who, TimeoutFuture::new(wait)).await {
-                Either::Left((who, _)) => return who.ok(),
-                Either::Right(_) => self.there.set(false),
+        match future::select(who, TimeoutFuture::new(SILENT_MS)).await {
+            Either::Left((who, _)) => who.ok(),
+            // It may still come.
+            Either::Right((_, who)) => {
+                self.there.set(false);
+                who.await.ok()
             }
         }
-        None
     }
 
     /// Hands messages on in both directions until the server is gone.
@@ -330,12 +325,7 @@ impl Link {
 
     /// Tries to log in with `pin`.
     pub async fn enter(self, pin: String) -> Tried {
-        let tried = page::enter(None, &pin);
-        pin_mut!(tried);
-        let tried = match future::select(tried, TimeoutFuture::new(LOGIN_MS)).await {
-            Either::Left((tried, _)) => tried,
-            Either::Right(_) => Tried::NoServer,
-        };
+        let tried = page::enter(None, &pin).await;
         if matches!(tried, Tried::In(_)) {
             self.entry.set(Entry::In);
             spawn_local(self.keep());

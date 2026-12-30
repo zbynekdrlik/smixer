@@ -535,7 +535,7 @@ test('a plug-in without a window says so in the page', async ({ page }) => {
   // Somebody who wants it gets it once it can be had.
   await dies();
   await window.getByRole('button', { name: 'RELOAD' }).click();
-  await expect(window).toContainText('Okno sa otvára');
+  await expect(window).toContainText('Okno sa otvorí, keď jeho plugin pobeží');
   expect(asked).toBe(2);
   await runs();
   expect(asked).toBe(3);
@@ -1026,6 +1026,38 @@ test('a mixer that comes back as another one is shown as that one', async ({ pag
   await expect(window).toBeHidden();
 });
 
+test('a value that is typed only in part when its field goes away is not set', async ({ page }) => {
+  const connections: WebSocketRoute[] = [];
+  const sent: string[] = [];
+  await page.routeWebSocket('**/ws', (socket) => {
+    connections.push(socket);
+    const server = socket.connectToServer();
+    socket.onMessage((message) => {
+      sent.push(String(message));
+      server.send(message);
+    });
+    server.onMessage((message) => {
+      const it = JSON.parse(String(message));
+      // Another mixer, which draws the page anew.
+      if (it.type === 'desk' && connections.length === 2) it.strips[0].led_by_hall = true;
+      socket.send(JSON.stringify(it));
+    });
+  });
+  await enter(page);
+  await open(page, 'BAND 2');
+  await step(page, /^SYNC/).click();
+  const late = page.getByLabel('Arrives late by', { exact: true });
+  await expect(late).toBeVisible();
+  const field = await late.elementHandle();
+  await late.fill('7');
+  const before = sent.length;
+  await connections[0].close();
+  await expect.poll(() => field!.evaluate((one) => one.isConnected)).toBe(false);
+  await expect(page.getByTestId('state')).toHaveText(/ALL IS WELL|LOOK HERE|SOMETHING IS WRONG/);
+  await page.waitForTimeout(500);
+  expect(sent.slice(before)).toEqual([]);
+});
+
 test('a page that stays open over an update loads itself anew, once', async ({ page }) => {
   await page.routeWebSocket('**/ws', (socket) => {
     const server = socket.connectToServer();
@@ -1072,9 +1104,7 @@ test('a page whose server does not answer yet says so, and goes on when it does 
   });
   await page.goto('/');
   await expect(page.getByRole('status')).toContainText('Server smixera neodpovedá');
-  // The answer comes after all, and only the one to the first question: a browser keeps every
-  // further question for the same back while that one is open.
-  await page.waitForTimeout(2_000);
+  // The answer comes after all, to the first question, which is given up only after 10 s.
   await asked[0].continue();
   await expect(page.getByRole('group', { name: 'Keypad' })).toBeVisible();
   session = 'fails';
