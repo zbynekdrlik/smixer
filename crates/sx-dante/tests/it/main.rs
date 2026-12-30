@@ -8,6 +8,7 @@
 // clippy.toml allows these in test functions; here all is test code.
 #![allow(clippy::unwrap_used, clippy::panic)]
 
+mod names;
 mod network;
 mod program;
 mod recorder;
