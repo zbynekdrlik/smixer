@@ -1026,6 +1026,38 @@ test('a mixer that comes back as another one is shown as that one', async ({ pag
   await expect(window).toBeHidden();
 });
 
+test('a value that is typed only in part when its field goes away is not set', async ({ page }) => {
+  const connections: WebSocketRoute[] = [];
+  const sent: string[] = [];
+  await page.routeWebSocket('**/ws', (socket) => {
+    connections.push(socket);
+    const server = socket.connectToServer();
+    socket.onMessage((message) => {
+      sent.push(String(message));
+      server.send(message);
+    });
+    server.onMessage((message) => {
+      const it = JSON.parse(String(message));
+      // Another mixer, which draws the page anew.
+      if (it.type === 'desk' && connections.length === 2) it.strips[0].led_by_hall = true;
+      socket.send(JSON.stringify(it));
+    });
+  });
+  await enter(page);
+  await open(page, 'BAND 2');
+  await step(page, /^SYNC/).click();
+  const late = page.getByLabel('Arrives late by', { exact: true });
+  await expect(late).toBeVisible();
+  const field = await late.elementHandle();
+  await late.fill('7');
+  const before = sent.length;
+  await connections[0].close();
+  await expect.poll(() => field!.evaluate((one) => one.isConnected)).toBe(false);
+  await expect(page.getByTestId('state')).toHaveText(/ALL IS WELL|LOOK HERE|SOMETHING IS WRONG/);
+  await page.waitForTimeout(500);
+  expect(sent.slice(before)).toEqual([]);
+});
+
 test('a page that stays open over an update loads itself anew, once', async ({ page }) => {
   await page.routeWebSocket('**/ws', (socket) => {
     const server = socket.connectToServer();
