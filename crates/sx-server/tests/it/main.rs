@@ -4,6 +4,7 @@
 // clippy.toml allows these in test functions; here all is test code.
 #![allow(clippy::unwrap_used, clippy::panic)]
 
+mod elsewhere;
 mod engine;
 #[path = "../../../../tests-common/free_port.rs"]
 mod free_port;

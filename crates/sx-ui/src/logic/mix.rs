@@ -4,7 +4,7 @@
 use fohmixer_proto::volume::{value2db, volume_of};
 use sx_proto::{
     Desk, FADER_MAX_DB, FADER_MIN_DB, Fader, HallKind, HallView, KNOWS_LEAD, LEAD_DB, ServerView,
-    State, StripView, Values,
+    State, Status, StripView, Values,
 };
 use wstack_look::{Scale, Setting, Unit};
 
@@ -217,6 +217,15 @@ pub fn is_silent(state: &State, strip: &StripView) -> bool {
     own.is_none_or(|set| set.muted) || group.is_some_and(|set| set.muted)
 }
 
+/// Why nobody hears a strip in the stream though it and its submaster are open;
+/// nothing when that is not so.
+#[must_use]
+pub fn kept_silent(status: Option<&Status>, state: &State, strip: &StripView) -> Option<String> {
+    let why = status?.silenced.get(&strip.id)?;
+    let service = strip.silent_while.as_ref()?;
+    (!is_silent(state, strip)).then(|| words::kept_silent(service, *why))
+}
+
 /// A fader's place in words; closed it lets nothing through.
 #[must_use]
 pub fn fader_words(db: f64) -> String {
@@ -305,8 +314,8 @@ pub fn hint(loud: Option<f64>, aim: f64) -> String {
 mod tests {
     use super::*;
     use sx_proto::{
-        EngineView, HallKind, Loud, SoundValues, StripState, StripValues, StripView,
-        SubmasterState, SubmasterView,
+        EngineView, HallKind, Loud, Service, Silenced, SoundValues, StripState, StripValues,
+        StripView, SubmasterState, SubmasterView,
     };
 
     fn desk() -> Desk {
@@ -582,6 +591,32 @@ mod tests {
         assert!(is_silent(&group, &strip("one", "hall")));
         assert!(!is_silent(&group, &strip("one", "other")));
         assert!(is_silent(&open, &strip("gone", "hall")));
+    }
+
+    #[test]
+    fn a_strip_that_nobody_muted_says_why_it_is_silent() {
+        let strip = StripView {
+            id: "one".into(),
+            submaster: "hall".into(),
+            silent_while: Some(Service {
+                says: "v slúchadlách niekto hovorí".into(),
+                ..Service::default()
+            }),
+            ..StripView::default()
+        };
+        let status = |why: Option<Silenced>| Status {
+            silenced: why.map(|why| ("one".into(), why)).into_iter().collect(),
+            ..Status::default()
+        };
+        let says = |muted, why| kept_silent(Some(&status(why)), &state(0.0, muted), &strip);
+        assert_eq!(says(false, None), None);
+        let runs = Some(Silenced::Runs);
+        assert_eq!(says(false, runs).unwrap(), "v slúchadlách niekto hovorí");
+        let unknown = says(false, Some(Silenced::Unknown));
+        assert_eq!(unknown.unwrap(), "nevie sa, či v slúchadlách niekto hovorí");
+        // Its own mute says enough.
+        assert_eq!(says(true, runs), None);
+        assert_eq!(kept_silent(None, &state(0.0, false), &strip), None);
     }
 
     #[test]

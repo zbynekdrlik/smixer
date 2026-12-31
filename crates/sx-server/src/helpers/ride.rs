@@ -908,6 +908,7 @@ mod tests {
                 Word::Do(asked) => format!("{:?}", asked.command),
                 Word::Alone(_) => "alone".into(),
                 Word::Lead { submaster, db } => format!("{submaster} {db}"),
+                Word::Service { strip, runs } => format!("{strip} {runs}"),
             });
         }
         task.abort();

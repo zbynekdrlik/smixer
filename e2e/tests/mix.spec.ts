@@ -179,6 +179,54 @@ test('a muted sound that is there calls, and one out of use is folded away @phon
   await expect(band).not.toContainText('MUTED');
 });
 
+test('a strip that is kept silent says why, and is heard again by itself @phone', async ({ page, baseURL }) => {
+  const other = new URL(baseURL!);
+  other.port = String(Number(other.port) + 5);
+  const say = (active: string) => page.request.get(new URL(`/say/${active}`, other).href);
+  const heard = async () => (await (await page.request.get('/api/status')).json()).heard;
+  await enter(page);
+  const cg = strip(page, 'CG');
+  const why = cg.getByTestId('why');
+  try {
+    await expect(cg.getByTestId('loud')).toBeVisible();
+    await expect(cg).not.toContainText('SILENT');
+    expect(await heard()).toContain('cg');
+
+    await say('active');
+    await expect(why).toHaveText('v slúchadlách kamery je intercom');
+    await expect(cg).toContainText('SILENT');
+    // All of it can be read, and the fader stands beside the others as before.
+    expect(await why.evaluate((it) => it.scrollHeight - it.clientHeight)).toBeLessThanOrEqual(0);
+    const top = async (name: string) => (await fader(page, name).boundingBox())!.y;
+    expect(await top('CG')).toBeCloseTo(await top('BAND 2'), 0);
+    await expect.poll(heard).not.toContain('cg');
+    // The mute is as it was, and says enough when it is on.
+    await expect(mute(page, 'CG')).toHaveAttribute('aria-pressed', 'false');
+    await mute(page, 'CG').click();
+    await expect(cg).toContainText('MUTED');
+    await expect(cg).not.toContainText('SILENT');
+    await expect(why).toHaveCount(0);
+    await mute(page, 'CG').click();
+    await expect(why).toBeVisible();
+
+    // It says so on its own page too.
+    await cg.getByRole('button', { name: 'Input of CG' }).click();
+    await expect(page.getByText('V streame ticho: v slúchadlách kamery je intercom')).toBeVisible();
+    await page.getByRole('button', { name: /BACK TO MIX/ }).click();
+
+    // What is not clear is told as that.
+    await say('unknown');
+    await expect(why).toHaveText('nevie sa, či v slúchadlách kamery je intercom');
+    const problem = async () => (await (await page.request.get('/api/status')).json()).problems;
+    await expect.poll(problem).toContainEqual(expect.stringContaining('CG is open and silent: nobody knows'));
+  } finally {
+    await say('inactive');
+  }
+  await expect(why).toHaveCount(0);
+  await expect(cg.getByTestId('loud')).toBeVisible();
+  await expect.poll(heard).toContain('cg');
+});
+
 test('a sound that comes too strong is mended from its strip', async ({ page }) => {
   await enter(page);
   const input = page.getByRole('button', { name: 'Input of HAND 2' });

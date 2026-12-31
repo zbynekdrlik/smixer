@@ -1,5 +1,6 @@
 //! The engine as the server sees it. The test says what it answers.
 
+use std::collections::BTreeMap;
 use std::io::{BufReader, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -8,7 +9,7 @@ use std::time::Duration;
 use iem_engine_proto::{MediaHeader, read_frame, write_frame, write_media};
 use sx_proto::{
     ChainStatus, Command, DanteStatus, Desk, DeviceState, Fader, FromEngine, Health, PROTO,
-    Sending, SourceId, SourceView, State, Status, StripState, StripView, SubmasterState,
+    Sending, Silenced, SourceId, SourceView, State, Status, StripState, StripView, SubmasterState,
     SubmasterView, ToEngine, Values,
 };
 
@@ -100,6 +101,10 @@ pub struct Now {
     pub alone: Vec<Vec<SourceId>>,
     /// What it was told to lead, each time.
     pub leads: Vec<(String, f64)>,
+    /// Whether what keeps a strip silent runs, as it was told each time.
+    pub services: Vec<(String, bool)>,
+    /// The strips that it keeps silent.
+    pub silenced: BTreeMap<String, Silenced>,
     stream: Option<TcpStream>,
 }
 
@@ -136,6 +141,7 @@ impl Now {
             health: Health::Ok,
             dante: (self.power || self.ending).then_some(dante),
             chains: self.chains.clone(),
+            silenced: self.silenced.clone(),
             ..Status::default()
         })
     }
@@ -214,6 +220,8 @@ impl Engine {
                 version: "7.7.7".into(),
                 alone: Vec::new(),
                 leads: Vec::new(),
+                services: Vec::new(),
+                silenced: BTreeMap::new(),
                 stream: None,
             })),
         };
@@ -353,6 +361,10 @@ impl Engine {
                     let mut now = self.lock();
                     now.values.leads_db = vec![db as f32];
                     now.leads.push((submaster, db));
+                    continue;
+                }
+                Ok(ToEngine::Service { strip, runs }) => {
+                    self.lock().services.push((strip, runs));
                     continue;
                 }
                 _ => panic!("not a command"),

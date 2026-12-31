@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use astack_core::SettingError;
 use serde::{Deserialize, Serialize};
 use sx_proto::{CompressorSettings, DeviceSettings, EqualiserSettings, GateSettings};
-use sx_proto::{InsertId, LATE_MS, Listen, Place, TRIM_DB};
+use sx_proto::{InsertId, LATE_MS, Listen, Place, Service, TRIM_DB};
 
 /// The mixer of one site. The order of strips and submasters is the order in
 /// which they are shown.
@@ -64,6 +64,11 @@ pub struct StripSite {
     /// itself.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub led_by_hall: bool,
+    /// While this runs the strip is silent in the stream, whatever its mute says,
+    /// and also while nobody knows whether it does: the same cable brings
+    /// something then that must not be in the stream.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub silent_while: Option<Service>,
     #[serde(default, rename = "insert", skip_serializing_if = "Vec::is_empty")]
     pub inserts: Vec<InsertSite>,
     /// The places the strip's sound can come from: per venue, per way it
@@ -175,6 +180,10 @@ pub enum SiteError {
     Channels { who: String, found: usize },
     #[error("{who} takes the input channel {channel:?}, which does not exist")]
     NoChannel { who: String, channel: String },
+    #[error(
+        "the strip {strip:?} is silent while something runs at {at:?}, which is no address with a port"
+    )]
+    NoAddress { strip: String, at: String },
     #[error("{who}: {what} {value} is not between {from} and {to}")]
     Range {
         who: String,
@@ -222,6 +231,12 @@ fn unique<'a>(what: &'static str, ids: impl Iterator<Item = &'a String>) -> Resu
         return Err(SiteError::Nothing(what));
     }
     Ok(())
+}
+
+/// Whether `at` is a name or an address, and a port.
+fn is_address(at: &str) -> bool {
+    let parts = at.rsplit_once(':');
+    parts.is_some_and(|(host, port)| !host.is_empty() && port.parse::<u16>().is_ok())
 }
 
 fn check_inserts(
@@ -297,6 +312,14 @@ impl Site {
                 false,
             )?;
             self.submaster(&strip.submaster, || format!("the strip {:?}", strip.id))?;
+            if let Some(service) = &strip.silent_while
+                && !is_address(&service.at)
+            {
+                return Err(SiteError::NoAddress {
+                    strip: strip.id.clone(),
+                    at: service.at.clone(),
+                });
+            }
             if strip.sources.is_empty() {
                 return Err(SiteError::NoSource(strip.id.clone()));
             }
@@ -564,6 +587,33 @@ mod tests {
                 toml::from_str::<Site>(&TEXT.replace(from, to)).is_err(),
                 "{to}"
             );
+        }
+    }
+
+    #[test]
+    fn what_a_strip_is_silent_for_has_an_address() {
+        let runs_at = |at: &str| {
+            let table = format!(
+                "[strip.silent_while]\nat = \"{at}\"\nservice = \"talk\"\nsays = \"they talk\"\n"
+            );
+            let source = "[[strip.source]]\n        id = \"cable\"";
+            let text = TEXT.replacen(source, &(table + source), 1);
+            toml::from_str::<Site>(&text).unwrap()
+        };
+        let site = runs_at("camera.example:8893");
+        let service = site.strips[0].silent_while.as_ref().unwrap();
+        assert_eq!((&*service.service, &*service.says), ("talk", "they talk"));
+        assert_eq!(site.strips[1].silent_while, None);
+        for at in ["10.0.0.1:1", "[::1]:8893", "camera.example:8893"] {
+            assert_eq!(runs_at(at).check(&inputs()), Ok(()), "{at}");
+        }
+        for at in ["camera.example", ":8893", "camera.example:", "camera:70000"] {
+            let said = runs_at(at).check(&inputs()).unwrap_err().to_string();
+            let expected = format!(
+                "the strip \"voice\" is silent while something runs at {at:?}, which is no \
+                 address with a port"
+            );
+            assert_eq!(said, expected);
         }
     }
 

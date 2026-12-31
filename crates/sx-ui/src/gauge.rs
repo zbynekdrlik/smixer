@@ -8,7 +8,7 @@ use wstack_look::page::Level;
 
 use crate::link::Link;
 use crate::logic::input::{FINE, Input, along, arriving, lately, signed, spring, told};
-use crate::logic::mix::{Held, Hold, hold};
+use crate::logic::mix::{Held, Hold, hold, kept_silent};
 use crate::logic::words;
 
 /// The trim of the source that a strip is heard from.
@@ -16,6 +16,16 @@ pub fn trim_of(link: Link, strip: &StripView) -> f64 {
     link.state.with(|state| {
         let source = strip.sources.get(state.chosen(strip));
         source.map_or(0.0, |source| state.trim_db(&strip.id, source))
+    })
+}
+
+/// Why a strip that nobody muted is silent in the stream.
+pub fn kept(link: Link, strip: StripView) -> Memo<Option<String>> {
+    Memo::new(move |_| {
+        link.status.with(|status| {
+            link.state
+                .with(|state| kept_silent(status.as_ref(), state, &strip))
+        })
     })
 }
 

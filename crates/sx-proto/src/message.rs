@@ -33,12 +33,19 @@ pub enum ToEngine {
     /// It is there after a second, and stays until something else is told or
     /// the mixer starts anew. For engines from [`KNOWS_LEAD`] on.
     Lead { submaster: String, db: f64 },
+    /// Whether what keeps a strip silent runs
+    /// ([`StripView::silent_while`](crate::StripView::silent_while)). It holds for
+    /// two seconds; after them nobody knows, and the strip is silent. For
+    /// engines from [`KNOWS_SERVICE`] on.
+    Service { strip: String, runs: bool },
 }
 
 /// The first version of the engine that understands [`ToEngine::Alone`].
 pub const KNOWS_ALONE: (u32, u32) = (0, 18);
 /// The same of [`ToEngine::Lead`] and [`Command::Hold`].
 pub const KNOWS_LEAD: (u32, u32) = (0, 26);
+/// The same of [`ToEngine::Service`]. One from before has no such strips.
+pub const KNOWS_SERVICE: (u32, u32) = (0, 30);
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
@@ -99,6 +106,13 @@ mod tests {
                 }],
             },
             r#"{"type":"alone","sources":[{"strip":"voice","source":"cable"}]}"#,
+        );
+        there_and_back(
+            &ToEngine::Service {
+                strip: "voice".into(),
+                runs: true,
+            },
+            r#"{"type":"service","strip":"voice","runs":true}"#,
         );
         there_and_back(
             &ask(Command::Fader {

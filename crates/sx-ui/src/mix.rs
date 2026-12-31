@@ -11,7 +11,7 @@ use wstack_look::page::{Fader, Level};
 
 use crate::app::{Place, Step, stream_loud};
 use crate::control::{asked, listening};
-use crate::gauge::{group_input, held, mending, strip_input};
+use crate::gauge::{group_input, held, kept, mending, strip_input};
 use crate::link::Link;
 use crate::logic::input::{Aim, FINE, Input, now, number, on_target, signed, told};
 use crate::logic::map::{Block, Group, map};
@@ -268,6 +268,12 @@ fn view_strip(
             .with(|values| shown(values, sound, stands.get()))
     });
     let loud = Memo::new(move |_| level.get().loud.map_or("\u{2212}\u{221e}".into(), number));
+    // A submaster has nothing that keeps it silent.
+    let kept = match sound {
+        Sound::Strip(nth) => desk.strips.get(nth).map(|strip| kept(link, strip.clone())),
+        Sound::Submaster(_) => None,
+    };
+    let kept = Signal::derive(move || kept.and_then(|kept| kept.get()));
     let of = strip.of.clone();
     let mute = move |_| {
         link.ask(Command::Mute {
@@ -305,9 +311,24 @@ fn view_strip(
             >
                 {name.clone()}
                 {move || muted.get().then(|| view! { <small>"MUTED"</small> })}
+                {move || {
+                    kept.with(Option::is_some).then(|| view! { <small class="kept">"SILENT"</small> })
+                }}
             </button>
             <span class="db">{move || fader_words(db.shown())}</span>
-            <span class="loud" data-testid="loud">{loud}<small>"LUFS"</small></span>
+            {move || match kept.get() {
+                // It is another sound then: how loud that is concerns nobody.
+                Some(why) => {
+                    let title = format!("V streame ticho: {why}");
+                    view! { <span class="why" title=title data-testid="why">{why}</span> }.into_any()
+                }
+                None => {
+                    view! {
+                        <span class="loud" data-testid="loud">{loud}<small>"LUFS"</small></span>
+                    }
+                        .into_any()
+                }
+            }}
             {view_strength(desk, strip)}
             <Fader
                 label=format!("Fader {name}")
@@ -372,7 +393,10 @@ fn view_strength(desk: &Desk, strip: &Strip) -> impl IntoView + use<> {
             let id = of.id.clone();
             let input = strip_input(link, nth, &of);
             let (by, mend) = mending(link, of.clone(), input);
-            let is_silent = Memo::new(move |_| link.state.with(|state| is_silent(state, &of)));
+            let kept = kept(link, of.clone());
+            let is_silent = Memo::new(move |_| {
+                link.state.with(|state| is_silent(state, &of)) || kept.with(Option::is_some)
+            });
             let by = Signal::derive(move || by.get().filter(|_| !is_silent.get()));
             let press = move || {
                 if by.get_untracked().is_some() {

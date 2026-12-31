@@ -23,6 +23,7 @@ pub mod render;
 mod running;
 mod seat;
 pub mod serve;
+mod silence;
 mod site;
 mod turns;
 mod view;

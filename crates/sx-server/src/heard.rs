@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
-use sx_proto::{Desk, DeviceState, State};
+use sx_proto::{Desk, DeviceState};
 
 use crate::engine::Told;
 
@@ -18,10 +18,9 @@ const MORE_MS: f64 = 100.0;
 pub struct Closed(BTreeMap<String, Instant>);
 
 impl Closed {
-    /// `state` came at `now`. A strip that is closed in the first one may have
-    /// been closed just before it.
-    pub fn set(&mut self, now: Instant, desk: &Desk, state: &State) {
-        let open = state.open(desk).unwrap_or_default();
+    /// Only the strips `open` let something through at `now`. One that does not
+    /// the first time may have been closed just before it.
+    fn set(&mut self, now: Instant, desk: &Desk, open: &[&str]) {
         self.0.retain(|strip, _| !open.contains(&&**strip));
         for strip in &desk.strips {
             if !open.contains(&&*strip.id) {
@@ -32,6 +31,25 @@ impl Closed {
 }
 
 impl Told {
+    /// The strips that let something through: they are open, and nothing keeps
+    /// them silent.
+    fn open(&self) -> Option<Vec<&str>> {
+        let mut open = self.state.as_ref()?.open(self.desk.as_ref()?)?;
+        if let Some(status) = &self.status {
+            open.retain(|strip| !status.silenced.contains_key(*strip));
+        }
+        Some(open)
+    }
+
+    /// The state or the status came at `now`.
+    pub fn close(&mut self, now: Instant) {
+        let mut closed = std::mem::take(&mut self.closed);
+        if let Some(desk) = &self.desk {
+            closed.set(now, desk, &self.open().unwrap_or_default());
+        }
+        self.closed = closed;
+    }
+
     /// The strips that can be heard in the stream at `now`: those that are open,
     /// and those whose last sound may not have left yet. `None` when nobody
     /// knows, and when nothing is sent.
@@ -41,7 +59,7 @@ impl Told {
             return None;
         }
         let desk = self.desk.as_ref()?;
-        let open = self.state.as_ref()?.open(desk)?;
+        let open = self.open()?;
         let way = Duration::try_from_secs_f64((desk.total_ms + MORE_MS) / 1000.0).ok()?;
         let leaves = |strip: &str| {
             let since = self.closed.0.get(strip);
@@ -59,7 +77,8 @@ impl Told {
 #[cfg(test)]
 mod tests {
     use sx_proto::{
-        DanteStatus, FADER_MIN_DB, Status, StripState, StripView, SubmasterState, SubmasterView,
+        DanteStatus, FADER_MIN_DB, Silenced, State, Status, StripState, StripView, SubmasterState,
+        SubmasterView,
     };
 
     use super::*;
@@ -126,8 +145,15 @@ mod tests {
 
     impl Told {
         fn comes(&mut self, now: Instant, state: State) {
-            self.closed.set(now, &desk(), &state);
             self.state = Some(state);
+            self.close(now);
+        }
+
+        /// The strip `voice` is kept silent from `now` on, or not any more.
+        fn silence(&mut self, now: Instant, is_silent: bool) {
+            let why = is_silent.then(|| ("voice".to_owned(), Silenced::Runs));
+            self.status.as_mut().unwrap().silenced = why.into_iter().collect();
+            self.close(now);
         }
     }
 
@@ -156,6 +182,23 @@ mod tests {
         told.comes(again + 100 * MS, open(&["band"]));
         assert_eq!(told.heard(again + 699 * MS).unwrap(), ["voice", "band"]);
         assert_eq!(told.heard(again + 700 * MS).unwrap(), ["band"]);
+    }
+
+    #[test]
+    fn what_is_kept_silent_is_heard_as_long_as_after_a_mute() {
+        let begun = Instant::now();
+        let mut told = told();
+        told.comes(begun, open(&["voice", "band"]));
+        let silent = begun + 1000 * MS;
+        told.silence(silent, true);
+        assert_eq!(told.heard(silent + 599 * MS).unwrap(), ["voice", "band"]);
+        assert_eq!(told.heard(silent + 600 * MS).unwrap(), ["band"]);
+        // It says so again and again.
+        told.silence(silent + 500 * MS, true);
+        assert_eq!(told.heard(silent + 600 * MS).unwrap(), ["band"]);
+        let again = silent + 1000 * MS;
+        told.silence(again, false);
+        assert_eq!(told.heard(again).unwrap(), ["voice", "band"]);
     }
 
     #[test]

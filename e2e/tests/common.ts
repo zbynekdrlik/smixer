@@ -31,10 +31,11 @@ export async function enter(page: Page) {
   // The device and its plug-ins take a moment to start.
   await expect(page.getByTestId('state')).toHaveText(/ALL IS WELL|LOOK HERE|SOMETHING IS WRONG/);
   // Only once the sources come in is it known how long the network takes, which
-  // is part of the times that the page tells.
+  // is part of the times that the page tells; and a strip that goes by another
+  // computer is silent until that has answered.
   const missing = async () => {
     const status = await (await page.request.get('/api/status')).json();
-    return status.problems.filter((one: string) => /(comes from|waits for) the network|engine/.test(one));
+    return status.problems.filter((one: string) => /(comes from|waits for) the network|engine|nobody knows/.test(one));
   };
   await expect.poll(missing).toEqual([]);
 }

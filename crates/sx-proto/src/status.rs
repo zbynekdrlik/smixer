@@ -1,6 +1,8 @@
 //! How the engine and everything around it is, once a second and whenever
 //! something changes.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::desk::{InsertId, PluginId, SourceId};
@@ -45,6 +47,11 @@ pub struct Status {
     pub cut: Vec<Vec<bool>>,
     /// What the sound of every strip waits behind its fader, in milliseconds.
     pub held_ms: Vec<f64>,
+    /// The strips that are silent in the stream whatever their mute says
+    /// ([`StripView::silent_while`](crate::StripView::silent_while)), by their
+    /// ids, and why.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub silenced: BTreeMap<String, Silenced>,
     /// Nothing from an engine that cannot save a tuning.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tuning: Option<TuningStatus>,
@@ -55,6 +62,16 @@ pub struct Status {
     /// The two sources that are compared, or were last.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lag: Option<Box<LagStatus>>,
+}
+
+/// Why a strip is silent in the stream whatever its mute says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Silenced {
+    /// What it is silent for runs.
+    Runs,
+    /// Nobody knows whether that runs.
+    Unknown,
 }
 
 /// How much later one source hears what another one does

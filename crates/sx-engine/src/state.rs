@@ -216,6 +216,7 @@ mod tests {
                 name: "Voice".into(),
                 submaster: "speech".into(),
                 led_by_hall: false,
+                silent_while: None,
                 inserts: Vec::new(),
                 sources: vec![source("cable"), source("radio")],
             }],
