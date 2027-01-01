@@ -37,8 +37,24 @@ pub struct StripView {
     pub submaster: String,
     /// Whoever mixes in the hall sets how strong it is: it cannot have AUTO.
     pub led_by_hall: bool,
+    /// While this runs it is silent in the stream, whatever its mute says.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub silent_while: Option<Service>,
     pub inserts: Vec<InsertView>,
     pub sources: Vec<SourceView>,
+}
+
+/// Something that runs on another machine of the rig, which tells of it by the
+/// rig's service contract.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Service {
+    /// The machine's address, and the port where it tells what runs there.
+    pub at: String,
+    /// The id of the service there.
+    pub service: String,
+    /// What it is like while that runs, in words for the page, which come
+    /// behind "because" and behind "nobody knows whether".
+    pub says: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

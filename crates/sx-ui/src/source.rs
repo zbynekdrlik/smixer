@@ -14,7 +14,7 @@ use crate::app::{Place, Step, View, stream_loud};
 use crate::card::Device;
 use crate::compare::{can_tune, tuning};
 use crate::control::{Headphones, Upright, asked, listening};
-use crate::gauge::{Mend, Spring, auto_of, group_input, is_fine, strip_input, trim_of};
+use crate::gauge::{Mend, Spring, auto_of, group_input, is_fine, kept, strip_input, trim_of};
 use crate::link::Link;
 use crate::logic::input::{
     ABOVE, BELOW, FINE, Input, as_point, down, is_silent, lines, now, number, signed,
@@ -337,6 +337,7 @@ fn view_gain(desk: &Desk, one: &One, nth: usize) -> impl IntoView + use<> {
             .with(|state| state.submasters.get(&group).is_some_and(|set| set.muted));
         muted.then(|| view! { <small class="bad">"THE GROUP IS MUTED"</small> })
     };
+    let kept = kept(link, one.strip.clone());
     let of = Of::Strip(one.strip.id.clone());
     let mute = move |_| {
         link.ask(Command::Mute {
@@ -384,6 +385,10 @@ fn view_gain(desk: &Desk, one: &One, nth: usize) -> impl IntoView + use<> {
             {move || if muted.get() { "MUTED" } else { "MUTE" }}
         </button>
         {group_muted}
+        {move || {
+            kept.get()
+                .map(|why| view! { <small class="kept">{words::silent_in_stream(&why)}</small> })
+        }}
         <small>"INPUT GAIN"</small>
         {gain}
         {sources}

@@ -180,7 +180,7 @@ pub fn build(
     let block = on.block.max(1);
     let state = state_for(site, saved);
     let network = Network::new(site, on);
-    let settings = control::settings(site, &state, &network, &[], &[]);
+    let settings = control::settings(site, &state, &network, &[], &[], &control::silenced(site));
     let ahead = usize::try_from(look_ahead(rate)).unwrap_or(0);
     let limiter = Limiter::new(rate, 10_f64.powf(CEILING_DB / 20.0), ahead);
     // A source may turn out to be early by as much as it may be set. The lines

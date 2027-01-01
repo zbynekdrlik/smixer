@@ -1,13 +1,16 @@
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::thread::JoinHandle;
+use std::time::Duration;
 
 use iem_engine_proto::write_frame;
 use sx_mixer::SiteFile;
 use sx_mixer::desk::{End, Mixer, Options};
 use sx_proto::{
-    ChainState, Command, DeviceState, Fader, FromEngine, Health, InsertId, PROTO, Place, SourceId,
-    StripValues, ToEngine,
+    ChainState, Command, DeviceState, Fader, FromEngine, Health, InsertId, PROTO, Place, Silenced,
+    SourceId, StripValues, ToEngine,
 };
 
 use crate::client::Client;
@@ -335,6 +338,79 @@ fn a_changed_microphone_is_brought_back_and_somebody_is_told_to_look_at_it() {
     let status = client.status(|status| status.cut == [[true]]);
     let said = "Voice (Cable) comes too loud and is cut off";
     assert!(status.problems.iter().any(|it| it.starts_with(said)));
+    engine.stop();
+    stage.stop();
+}
+
+#[test]
+fn a_strip_is_heard_only_while_somebody_says_that_it_may_be() {
+    let _one = hold();
+    let folder = tempfile::tempdir().unwrap();
+    let (mixer, stage) = (unique("mixer"), unique("stage"));
+    let guard = "silent_while = { at = \"camera:8893\", service = \"talk\", says = \"they talk\" }";
+    let site = write_site(folder.path(), &mixer, &stage, guard);
+    let stage = Stage::start(folder.path(), &stage, &mixer);
+    let engine = Engine::start(&site, &folder.path().join("data"));
+    let mut client = Client::listening(engine.address);
+    let desk = client.wait(|message| match message {
+        FromEngine::Desk(desk) => Some(desk),
+        _ => None,
+    });
+    let service = desk.strips[0].silent_while.as_ref().unwrap();
+    assert_eq!((&*service.at, &*service.service), ("camera:8893", "talk"));
+    // While it starts it takes no orders.
+    client.status(|status| {
+        let dante = status.dante.as_ref();
+        dante.is_some_and(|d| d.receive[0].receiving)
+    });
+    client.ask(open(voice())).unwrap();
+    client.ask(open(Fader::Submaster("speech".into()))).unwrap();
+    // Nobody has said anything yet, and it says so.
+    let why = |status: &sx_proto::Status| status.silenced.get("voice").copied();
+    let unknown = "Voice is open and silent: nobody knows whether talk runs at camera:8893";
+    client.status(|status| {
+        why(status) == Some(Silenced::Unknown)
+            && status.problems.iter().any(|problem| problem == unknown)
+    });
+    assert!(stage.silent(), "nobody knows whether it may be heard");
+
+    // Its word holds only for a while: it is said again and again.
+    let mut line = client.stream.try_clone().unwrap();
+    let (runs, end) = (
+        Arc::new(AtomicBool::new(false)),
+        Arc::new(AtomicBool::new(false)),
+    );
+    let (says, ends) = (Arc::clone(&runs), Arc::clone(&end));
+    let server = std::thread::spawn(move || {
+        while !ends.load(Relaxed) {
+            let word = ToEngine::Service {
+                strip: "voice".into(),
+                runs: says.load(Relaxed),
+            };
+            write_frame(&mut line, &word).unwrap();
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    });
+    client.status(|status| status.silenced.is_empty());
+    stage.next();
+    runs.store(true, Relaxed);
+    client.status(|status| why(status) == Some(Silenced::Runs));
+    // What was already behind its fader is still heard.
+    std::thread::sleep(Duration::from_secs(1));
+    assert!(stage.silent(), "it runs");
+    // The mute is as somebody set it.
+    let state = client.state.clone().unwrap();
+    assert!(!state.strips["voice"].muted);
+    runs.store(false, Relaxed);
+    client.status(|status| status.silenced.is_empty());
+    stage.next();
+
+    // Whoever says so is gone.
+    end.store(true, Relaxed);
+    server.join().unwrap();
+    client.status(|status| why(status) == Some(Silenced::Unknown));
+    std::thread::sleep(Duration::from_secs(1));
+    assert!(stage.silent(), "nobody knows any more");
     engine.stop();
     stage.stop();
 }

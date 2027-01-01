@@ -53,6 +53,7 @@ pub fn desk(site: &Site) -> Desk {
             name: strip.name.clone(),
             submaster: strip.submaster.clone(),
             led_by_hall: strip.led_by_hall,
+            silent_while: strip.silent_while.clone(),
             inserts: inserts(&strip.inserts),
             sources: sources.collect(),
         }

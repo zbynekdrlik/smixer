@@ -1,9 +1,11 @@
 //! What is wrong, in words, for whoever looks: the worst first.
 
+use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use sx_proto::{
-    AUTO_DB, ChainState, ChainStatus, DanteStatus, Desk, DeviceState, Health, State, Status,
+    AUTO_DB, ChainState, ChainStatus, DanteStatus, Desk, DeviceState, Health, Silenced, State,
+    Status,
 };
 
 /// What was lost is told for this long.
@@ -79,9 +81,11 @@ impl Judge {
     ) {
         let mut found: Vec<(Health, String)> = Vec::new();
         let mut say = |health, text: String| found.push((health, text));
+        let silenced = &status.silenced;
         if let Some(dante) = &status.dante {
             device(dante, &mut say);
-            sources(desk, state, dante, &mut say);
+            unknown(desk, state, silenced, &mut say);
+            sources(desk, state, silenced, dante, &mut say);
             if self.blocks.rose(now, dante.lost_blocks) {
                 say(
                     Health::Bad,
@@ -105,8 +109,8 @@ impl Judge {
         for chain in &status.chains {
             plugins(chain, &mut say);
         }
-        waits(desk, state, &status.waits_ms, &mut say);
-        inputs(desk, state, &status.cut, added_db, &mut say);
+        waits(desk, state, silenced, &status.waits_ms, &mut say);
+        inputs(desk, state, silenced, &status.cut, added_db, &mut say);
         if self.lost.rose(now, status.lost_frames) {
             say(
                 Health::Warn,
@@ -159,11 +163,22 @@ fn device(dante: &DanteStatus, say: &mut impl FnMut(Health, String)) {
     }
 }
 
-/// The strips that should be heard: open, and their submaster too.
+/// The strips that are silent whatever their mute says, and why.
+pub(crate) type Silent = BTreeMap<String, Silenced>;
+
+/// The strips that should be heard: open, and their submaster too, and nothing
+/// keeps them silent.
 pub(crate) fn open<'a>(
     desk: &'a Desk,
     state: &'a State,
+    silenced: &'a Silent,
 ) -> impl Iterator<Item = (usize, usize)> + 'a {
+    let strips = opened(desk, state);
+    strips.filter(|(place, _)| !silenced.contains_key(&desk.strips[*place].id))
+}
+
+/// The strips that somebody opened, and their submaster.
+fn opened<'a>(desk: &'a Desk, state: &'a State) -> impl Iterator<Item = (usize, usize)> + 'a {
     desk.strips.iter().enumerate().filter_map(|(place, strip)| {
         let set = state.strips.get(&strip.id)?;
         let submaster = state.submasters.get(&strip.submaster)?;
@@ -182,11 +197,35 @@ fn named(desk: &Desk, strip: usize, source: usize) -> String {
     )
 }
 
-fn sources(desk: &Desk, state: &State, dante: &DanteStatus, say: &mut impl FnMut(Health, String)) {
+/// The strips that would be heard if somebody knew that they may be.
+fn unknown(desk: &Desk, state: &State, silenced: &Silent, say: &mut impl FnMut(Health, String)) {
+    for (place, _) in opened(desk, state) {
+        let strip = &desk.strips[place];
+        if let (Some(Silenced::Unknown), Some(service)) =
+            (silenced.get(&strip.id), &strip.silent_while)
+        {
+            say(
+                Health::Warn,
+                format!(
+                    "{} is open and silent: nobody knows whether {} runs at {}",
+                    strip.name, service.service, service.at
+                ),
+            );
+        }
+    }
+}
+
+fn sources(
+    desk: &Desk,
+    state: &State,
+    silenced: &Silent,
+    dante: &DanteStatus,
+    say: &mut impl FnMut(Health, String),
+) {
     if dante.state != DeviceState::Running {
         return;
     }
-    for (place, nth) in open(desk, state) {
+    for (place, nth) in open(desk, state, silenced) {
         let strip = desk.strips.get(place);
         let source = strip.and_then(|strip| strip.sources.get(nth));
         let channels = source.map_or(&[][..], |source| &source.channels);
@@ -224,8 +263,14 @@ fn plugins(chain: &ChainStatus, say: &mut impl FnMut(Health, String)) {
     }
 }
 
-fn waits(desk: &Desk, state: &State, waits: &[Vec<f64>], say: &mut impl FnMut(Health, String)) {
-    for (place, nth) in open(desk, state) {
+fn waits(
+    desk: &Desk,
+    state: &State,
+    silenced: &Silent,
+    waits: &[Vec<f64>],
+    say: &mut impl FnMut(Health, String),
+) {
+    for (place, nth) in open(desk, state, silenced) {
         let wait = waits.get(place).and_then(|strip| strip.get(nth));
         if let Some(wait) = wait.filter(|wait| **wait < 0.0) {
             let name = named(desk, place, nth);
@@ -241,11 +286,12 @@ fn waits(desk: &Desk, state: &State, waits: &[Vec<f64>], say: &mut impl FnMut(He
 fn inputs(
     desk: &Desk,
     state: &State,
+    silenced: &Silent,
     cut: &[Vec<bool>],
     added_db: &[f64],
     say: &mut impl FnMut(Health, String),
 ) {
-    for (place, nth) in open(desk, state) {
+    for (place, nth) in open(desk, state, silenced) {
         let is_cut = cut.get(place).and_then(|strip| strip.get(nth));
         if is_cut.is_some_and(|cut| *cut) {
             let name = named(desk, place, nth);
@@ -272,7 +318,7 @@ fn inputs(
 mod tests {
     use super::*;
     use sx_proto::{
-        InsertId, Place, Receiving, SourceView, StripState, StripView, SubmasterState,
+        InsertId, Place, Receiving, Service, SourceView, StripState, StripView, SubmasterState,
         SubmasterView,
     };
 
@@ -419,6 +465,40 @@ mod tests {
             Judge::default().judge(Instant::now(), &desk, &state, &[], &mut status);
             assert_eq!(status.health, Health::Ok);
         }
+    }
+
+    #[test]
+    fn a_strip_that_is_kept_silent_is_nobodys_concern_unless_nobody_knows_why() {
+        let (mut desk, mut state) = site();
+        desk.strips[0].silent_while = Some(Service {
+            at: "camera:8893".into(),
+            service: "talk".into(),
+            says: "they talk".into(),
+        });
+        let said = |state: &State, why: Option<Silenced>| {
+            let mut status = with(|dante| dante.receive.clear());
+            status.waits_ms = vec![vec![-5.0]];
+            status.cut = vec![vec![true]];
+            status.silenced = why.map(|why| ("voice".into(), why)).into_iter().collect();
+            Judge::default().judge(Instant::now(), &desk, state, &[12.0], &mut status);
+            (status.health, status.problems)
+        };
+        let (health, problems) = said(&state, None);
+        assert_eq!((health, problems.len()), (Health::Bad, 4), "{problems:?}");
+        assert_eq!(said(&state, Some(Silenced::Runs)), (Health::Ok, vec![]));
+        let text = "Voice is open and silent: nobody knows whether talk runs at camera:8893";
+        let unknown = Some(Silenced::Unknown);
+        assert_eq!(said(&state, unknown), (Health::Warn, vec![text.into()]));
+        // Switched off it is silent like all the others.
+        let mut off = Status {
+            silenced: [("voice".into(), Silenced::Unknown)].into(),
+            ..Status::default()
+        };
+        Judge::default().judge(Instant::now(), &desk, &state, &[], &mut off);
+        assert_eq!((off.health, off.problems), (Health::Ok, vec![]));
+        // Muted it would be silent anyway.
+        state.strips.get_mut("voice").unwrap().muted = true;
+        assert_eq!(said(&state, unknown), (Health::Ok, vec![]));
     }
 
     #[test]

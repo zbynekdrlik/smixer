@@ -62,6 +62,8 @@ p { color: var(--soft); }
 .strip.mut .name { background: none; color: var(--faint); } .strip.calls .name { background: var(--mute); color: #fff; } .strip.calls .name small { color: #fff; }
 .strip .db { padding-top: 6px; text-align: center; font: 600 15px/1 var(--mono); color: var(--fine); }
 .strip .loud { padding-top: 7px; text-align: center; font: 700 24px/1 var(--display); font-variant-numeric: tabular-nums; } .strip .loud small { display: block; margin-top: 2px; font: 600 11.5px/1 var(--ui); color: var(--muted); }
+.name small.kept { color: var(--yellow); }
+.because { box-sizing: border-box; display: grid; align-content: center; height: 44.5px; margin: 0 3px; overflow: hidden; text-align: center; font: 600 11.5px/11px var(--ui); letter-spacing: -.1px; color: var(--yellow); }
 .strip.mut .db, .strip.mut .loud, .strip.mut .points { opacity: .5; }
 .points { flex: none; height: 40px; margin: 7px 5px 0; padding: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--track); font: 700 13px/1.1 var(--display); letter-spacing: .2px; color: var(--muted); white-space: nowrap; }
 .points b { display: block; font: 600 14px/1.1 var(--mono); letter-spacing: -.4px; } .points:hover:enabled { background: var(--hi); }
@@ -193,7 +195,7 @@ p { color: var(--soft); }
 .power { min-width: 64px; } .ws-key.power.ws-on, .ws-key.power.ws-on:hover:enabled { background: var(--c); color: var(--page); box-shadow: none; border-color: var(--c); }
 
 .gain { align-items: center; }
-.gain > small { font-size: 13px; line-height: 1; color: var(--muted); }
+.gain > small { font-size: 13px; line-height: 1; color: var(--muted); } .gain > small.kept { color: var(--yellow); }
 .mute { width: 100%; min-height: 44px; border: 1px solid var(--line); border-left: 4px solid var(--c); border-radius: 8px; background: var(--section); font: 700 20px/1 var(--display); }
 .mute:hover { background: var(--hi); } .mute.on { background: var(--mute); border-color: var(--mute); }
 .gain .db { font: 600 20px/1 var(--mono); color: #b8f0cf; }
