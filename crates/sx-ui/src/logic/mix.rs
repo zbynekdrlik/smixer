@@ -613,7 +613,12 @@ mod tests {
         let runs = Some(Silenced::Runs);
         assert_eq!(says(false, runs).unwrap(), "v slúchadlách niekto hovorí");
         let unknown = says(false, Some(Silenced::Unknown));
-        assert_eq!(unknown.unwrap(), "nevie sa, či v slúchadlách niekto hovorí");
+        let unknown = unknown.unwrap();
+        assert_eq!(unknown, "nevie sa, či v slúchadlách niekto hovorí");
+        assert_eq!(
+            words::silent_in_stream(&unknown),
+            "V streame ticho: nevie sa, či v slúchadlách niekto hovorí"
+        );
         // Its own mute says enough.
         assert_eq!(says(true, runs), None);
         assert_eq!(kept_silent(None, &state(0.0, false), &strip), None);
