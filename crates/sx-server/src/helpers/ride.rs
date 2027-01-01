@@ -1029,21 +1029,36 @@ mod tests {
     }
 
     #[test]
-    fn of_a_group_that_is_closed_nothing_is_heard() {
+    fn of_a_closed_group_nobody_is_heard_and_what_comes_to_it_is_known() {
         let (engine, _asked) = engine(false, Some(-21.0));
-        let of = |muted, fader_db| {
+        let speaks = Hall::saying(Happening {
+            kind: HappeningKind::Speech,
+            ..Happening::default()
+        });
+        let mut of = |muted, fader_db| {
             let mut told = engine.told();
             let groups = &mut told.state.as_mut().unwrap().submasters;
             let hands = groups.get_mut("hands").unwrap();
             (hands.muted, hands.fader_db) = (muted, fader_db);
             drop(engine.stand_in(told));
-            let group = engine.group("hands", Instant::now()).unwrap();
-            (group.loud, group.words)
+            let mut turn = Turn::default();
+            let heard = super::hear(&engine, &speaks, &mut turn, Some("hands"), Instant::now());
+            // The stream is as soft as this fader makes the group.
+            let heard = Heard {
+                loud: heard.loud + fader_db,
+                ..heard
+            };
+            (voice(&heard, &heard.group.unwrap()), is_over_a_band(&heard))
         };
-        let is_heard = (Some(-21.0), Some(-19.5));
-        assert_eq!(of(false, FADER_MIN_DB + 0.1), is_heard);
-        assert_eq!(of(false, FADER_MIN_DB), (None, None));
-        assert_eq!(of(true, 0.0), (None, None));
+        // It is all of the stream, and somebody speaks.
+        let alone = (Voice::Speaks(-19.5), false);
+        assert_eq!(
+            (of(false, 0.0), of(false, FADER_MIN_DB + 0.1)),
+            (alone, alone)
+        );
+        // What is in the stream comes from elsewhere.
+        let closed = (Voice::Other(-21.0), true);
+        assert_eq!((of(true, 0.0), of(false, FADER_MIN_DB)), (closed, closed));
     }
 
     #[tokio::test]
