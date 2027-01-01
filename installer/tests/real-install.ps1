@@ -68,8 +68,24 @@ function New-Package([string]$Version, [string]$Broken) {
     $folder
 }
 
+# What the next update finds, in place of a release on GitHub.
+function Publish([string]$Folder) {
+    $version = Get-BundleVersion $Folder
+    $name = "smixer-windows-$version.zip"
+    Compress-Archive (Join-Path $Folder '*') "$web\$name"
+    Set-Content "$web\SHA256SUMS" "$((Get-FileHash "$web\$name").Hash.ToLower())  $name"
+    $files = foreach ($file in $name, 'SHA256SUMS') { @{ name = $file; browser_download_url = "http://127.0.0.1:8099/$file" } }
+    @{ tag_name = "v$version"; assets = @($files) } | ConvertTo-Json -Depth 4 | Set-Content "$web\latest.json"
+}
+# As its task starts it, but now.
+function Invoke-Update([string]$By, [string[]]$More = @()) {
+    Invoke-Script "$root\app\$By\update.ps1" (@('-Root', $root, '-User', $user, '-Release', 'http://127.0.0.1:8099/latest.json', '-Now') + $More)
+}
+
+$web = Join-Path $work 'web'
+$python = $null
 try {
-    New-Item -ItemType Directory -Force $work, "$root\site" | Out-Null
+    New-Item -ItemType Directory -Force $work, $web, "$root\site" | Out-Null
     # The engine's Dante device stays on this computer.
     [Environment]::SetEnvironmentVariable('DSTACK_TEST_LOOPBACK', '1', 'Machine')
     Copy-Item $Plugin "$root\site\sx-testplug.vst3"
@@ -126,24 +142,12 @@ start_engine = ["schtasks", "/run", "/tn", '\smixer\engine']
 
     Write-Host '=== It updates itself to this one'
     $engine = Get-Ids 'smixer-engine'
-    $web = Join-Path $work 'web'
-    New-Item -ItemType Directory $web | Out-Null
-    $name = "smixer-windows-$version.zip"
-    Compress-Archive (Join-Path $Package '*') "$web\$name"
-    Set-Content "$web\SHA256SUMS" "$((Get-FileHash "$web\$name").Hash.ToLower())  $name"
-    $files = foreach ($file in $name, 'SHA256SUMS') { @{ name = $file; browser_download_url = "http://127.0.0.1:8099/$file" } }
-    @{ tag_name = "v$version"; assets = @($files) } | ConvertTo-Json -Depth 4 | Set-Content "$web\latest.json"
+    Publish $Package
     $python = Start-Process python -ArgumentList '-m', 'http.server', '8099', '--bind', '127.0.0.1', '--directory', "`"$web`"" -PassThru
-    try {
-        Wait-Until 'the release can be fetched' {
-            try { (Invoke-WebRequest 'http://127.0.0.1:8099/latest.json' -UseBasicParsing -TimeoutSec 3).StatusCode -eq 200 } catch { $false }
-        }
-        # As its task starts it, but now.
-        $update = '-User', $user, '-Root', $root, '-LogonType', 'Interactive', '-Release', 'http://127.0.0.1:8099/latest.json', '-Now'
-        Assert ((Invoke-Script "$root\app\0.30.1\update.ps1" $update) -eq 0) 'it is done'
-    } finally {
-        Stop-Process -Id $python.Id -Force
+    Wait-Until 'the release can be fetched' {
+        try { (Invoke-WebRequest 'http://127.0.0.1:8099/latest.json' -UseBasicParsing -TimeoutSec 3).StatusCode -eq 200 } catch { $false }
     }
+    Assert ((Invoke-Update '0.30.1' '-LogonType', 'Interactive') -eq 0) 'it is done'
     Assert ((Get-CurrentVersion $app) -eq $version) 'the version is noted'
     Assert ((Get-Status).version -eq $version) 'the server is the new one'
     Wait-Until 'and has the engine' { Test-On }
@@ -156,6 +160,9 @@ start_engine = ["schtasks", "/run", "/tn", '\smixer\engine']
     Assert (@($tasks.TaskName | Sort-Object) -join ' ' -eq 'engine server tray update') 'the tasks have the names of before'
     $other = @($tasks.Actions | Where-Object { "$($_.Execute) $($_.Arguments)" -notlike "*$root\app\$version\*" })
     Assert ($other.Count -eq 0) 'and all are of this version'
+    $let = @(Get-NetFirewallRule -Group 'smixer' | Get-NetFirewallApplicationFilter | ForEach-Object Program | Sort-Object)
+    $want = "$root\app\0.30.1\smixer-engine.exe", "$root\app\$version\smixer-engine.exe", "$root\app\$version\smixer-server.exe"
+    Assert ("$let" -eq "$want") "the network reaches the engine that runs, the next one and the server: $let"
     Assert ((Get-FileHash "$root\site\site.toml").Hash -eq $site) 'the site file is as it was'
     $entered = Invoke-WebRequest "$api/login" -Method Post -Body '{"pin":"2468"}' -ContentType 'application/json' -UseBasicParsing
     Assert ($entered.StatusCode -eq 200) 'the PIN still opens the page'
@@ -169,9 +176,14 @@ start_engine = ["schtasks", "/run", "/tn", '\smixer\engine']
     Wait-Until 'with its plug-in' { @(Get-All 'smixer-engine').Count -ge 2 }
     Assert (-not ((Get-Status).problems -match 'plug-ins')) 'and nothing is wrong with that'
 
-    Write-Host '=== A version whose server does not run'
+    Write-Host '=== An update to a version whose server does not run'
     $engine = Get-Ids 'smixer-engine'
-    Assert ((Install (New-Package '99.0.0' 'smixer-server.exe')) -ne 0) 'it is refused'
+    Assert ($app.Update.Release -eq "https://api.github.com/repos/$env:GITHUB_REPOSITORY/releases/latest") 'updates come from the releases of this repository'
+    Publish (New-Package '99.0.0' 'smixer-server.exe')
+    Assert ((Invoke-Update $version) -ne 0) 'it is refused'
+    $said = (Get-Content "$root\logs\install.log" -Raw) -split 'installing 99\.0\.0'
+    Assert ($said.Count -eq 2 -and $said[1] -match 'going back to') 'after it was tried'
+    Assert ($said[1] -notmatch 'stopping smixer-tray') 'the icon ended when it was asked'
     Assert ((Get-CurrentVersion $app) -eq $version) 'the version before is the current one'
     Assert ((Get-Status).version -eq $version) 'and its server answers'
     Wait-Until 'it has the engine' { Test-On }
@@ -195,4 +207,6 @@ start_engine = ["schtasks", "/run", "/tn", '\smixer\engine']
         Get-Content $log.FullName -Tail 60 | Out-Host
     }
     throw
+} finally {
+    if ($python) { Stop-Process -Id $python.Id -Force }
 }

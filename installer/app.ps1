@@ -3,6 +3,8 @@
 #   site           the site file (site.toml) and the settings of the plug-ins
 #   data           what was set, the PIN and the logins
 #   logs           what the programs say, and the installation
+# A version works when its server answers. An engine that does not run is no reason to go back: the
+# page says what is wrong with it.
 @{
     Name = 'smixer'
     Programs = @(
@@ -31,8 +33,6 @@
         $site = Join-Path $App.Root 'site\site.toml'
         if (-not (Test-Path $site)) { throw "there is no site file: $site" }
     }
-    # It works when the server answers. An engine that does not run is no reason to go back: the page
-    # says what is wrong with it.
     Update = @{
         Release = 'https://api.github.com/repos/zbynekdrlik/smixer/releases/latest'
         File = 'smixer-windows-{version}.zip'
