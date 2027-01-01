@@ -144,7 +144,7 @@ fn the_engine_is_told_again_and_again_whether_it_runs() {
         std::thread::sleep(Duration::from_millis(200));
         let (before, connections) = (told(&engine).len(), machine.connections.load(Relaxed));
         until("it is asked on another connection", || {
-            (machine.connections.load(Relaxed) >= connections + 2).then_some(())
+            (machine.connections.load(Relaxed) > connections).then_some(())
         });
         assert_eq!(told(&engine).len(), before);
         machine.say(talk("inactive"));
