@@ -43,10 +43,14 @@ fn main() -> ExitCode {
         return ended;
     }
     let cli = Cli::parse();
-    if let Err(error) = sx_log::start("engine", cli.log.as_deref()) {
-        eprintln!("the log cannot be written: {error}");
-        return ExitCode::FAILURE;
-    }
+    let version = env!("CARGO_PKG_VERSION");
+    let _log = match wstack_log::start("engine", version, cli.log.as_deref(), "info") {
+        Ok(log) => log,
+        Err(error) => {
+            eprintln!("the log cannot be written: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
     match run(cli) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
@@ -72,7 +76,6 @@ fn place(computer: &Computer) {
 }
 
 fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
-    tracing::info!(version = env!("CARGO_PKG_VERSION"), "smixer-engine");
     let site = SiteFile::read(&cli.site)?;
     place(&site.computer);
     let options = Options {

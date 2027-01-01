@@ -26,7 +26,8 @@
 //! home in racks. Then the page can show their windows too, on the display that
 //! `DISPLAY` names.
 //!
-//! The PIN is 2468. Everything it writes is in a folder that goes with it. The
+//! The PIN is 2468, and the key of the programs with faders of their own
+//! `a-key-for-the-rehearsal`. Everything it writes is in a folder that goes with it. The
 //! engine is started again whenever it ends, as on the real computer.
 
 use std::error::Error;
@@ -44,6 +45,8 @@ use sx_mixer::SiteFile;
 use sx_proto::State;
 
 const PIN: &str = "2468";
+/// Of the programs that work the faders from a page of their own.
+const KEY: &str = "a-key-for-the-rehearsal";
 
 /// A submaster: its id, its name, what is said about it, and its inserts.
 type Group = (&'static str, &'static str, &'static str, &'static str);
@@ -261,7 +264,8 @@ fn site(
     let mix = MIX.map(|(what, id)| format!("{{ {what} = \"{id}\" }}"));
     let mix = mix.join(", ");
     Ok(format!(
-        "{mixer}{dante}[server]\nport = {port}\nengine_port = {engine}\nmix = [{mix}]\n"
+        "{mixer}{dante}[server]\nport = {port}\nengine_port = {engine}\nmix = [{mix}]\n\
+         surface_key_file = \"key\"\n"
     ))
 }
 
@@ -520,6 +524,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         ..astack_testplug::Settings::default()
     };
     std::fs::write(at.join("fifty"), fifty.to_state())?;
+    std::fs::write(at.join("key"), KEY)?;
     let data = at.join("data");
     std::fs::create_dir_all(&data)?;
     let mut state = sx_engine::state_for(&SiteFile::read(&file)?.mixer, &State::default());

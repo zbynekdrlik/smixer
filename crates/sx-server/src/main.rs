@@ -46,10 +46,14 @@ fn main() -> ExitCode {
         Command::Run { log, .. } => log.as_deref(),
         Command::Pin { .. } => None,
     };
-    if let Err(error) = sx_log::start("server", log) {
-        eprintln!("the log cannot be written: {error}");
-        return ExitCode::FAILURE;
-    }
+    let version = env!("CARGO_PKG_VERSION");
+    let _log = match wstack_log::start("server", version, log, "info") {
+        Ok(log) => log,
+        Err(error) => {
+            eprintln!("the log cannot be written: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
     let done = match command {
         Command::Run { site, data, .. } => run(&site, &data),
         Command::Pin { data } => pin(&data),
@@ -71,7 +75,6 @@ fn pin(data: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
 }
 
 fn run(site: &std::path::Path, data: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
-    tracing::info!(version = env!("CARGO_PKG_VERSION"), "smixer-server");
     let site = Site::read(site)?;
     let runtime = tokio::runtime::Runtime::new()?;
     runtime.block_on(async {

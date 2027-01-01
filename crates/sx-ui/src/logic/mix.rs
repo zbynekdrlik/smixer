@@ -259,11 +259,8 @@ pub fn shown(values: &Values, sound: Sound, (db, muted): (f64, bool)) -> Shown {
             ..Shown::default()
         };
     };
-    let higher = |[left, right]: [f32; 2]| f64::from(left.max(right));
-    let peak = match sound.before.filter(|_| muted) {
-        Some(before) => higher(before) + db,
-        None => higher(sound.peak),
-    };
+    let [left, right] = sound.shown(db, muted);
+    let peak = f64::from(left.max(right));
     let loud = sound.loud.short_term;
     Shown {
         peak: peak.max(FADER_MIN_DB),

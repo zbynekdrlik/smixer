@@ -124,6 +124,16 @@ fn plan<'a>(desk: &Desk, section: &'a Section) -> Vec<Plan<'a>> {
     tracks
 }
 
+/// By what fohmixer's pages find each fader today: by the place of its track
+/// and by the track's name.
+pub(crate) fn names(desk: &Desk, section: &Section) -> Vec<(Fader, [String; 2])> {
+    let tracks = plan(desk, section).into_iter().enumerate();
+    let names = |place, name| [format!("tracks {place}"), format!("tracks[name={name}]")];
+    tracks
+        .filter_map(|(place, track)| Some((track.fader?, names(place, track.name))))
+        .collect()
+}
+
 /// Where a track's sound goes: the kind of the output, and its channel.
 fn output(track: &Plan<'_>) -> (Is, Is) {
     match (track.group, track.foldable) {
