@@ -320,7 +320,7 @@ fn view_strip(
                 // It is another sound then: how loud that is concerns nobody.
                 Some(why) => {
                     let title = format!("V streame ticho: {why}");
-                    view! { <span class="why" title=title data-testid="why">{why}</span> }.into_any()
+                    view! { <span class="because" title=title data-testid="why">{why}</span> }.into_any()
                 }
                 None => {
                     view! {

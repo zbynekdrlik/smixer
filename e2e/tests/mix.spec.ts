@@ -193,10 +193,11 @@ test('a strip that is kept silent says why, and is heard again by itself @phone'
     expect(await heard()).toContain('cg');
 
     await say('active');
-    await expect(why).toHaveText('v slúchadlách kamery je intercom');
+    await expect(why).toHaveText('v jacku kamery je interkom');
     await expect(cg).toContainText('SILENT');
     // All of it can be read, and the fader stands beside the others as before.
-    expect(await why.evaluate((it) => it.scrollHeight - it.clientHeight)).toBeLessThanOrEqual(0);
+    const fits = async () => expect(await why.evaluate((it) => it.scrollHeight - it.clientHeight)).toBe(0);
+    await fits();
     const top = async (name: string) => (await fader(page, name).boundingBox())!.y;
     expect(await top('CG')).toBeCloseTo(await top('BAND 2'), 0);
     await expect.poll(heard).not.toContain('cg');
@@ -211,12 +212,13 @@ test('a strip that is kept silent says why, and is heard again by itself @phone'
 
     // It says so on its own page too.
     await cg.getByRole('button', { name: 'Input of CG' }).click();
-    await expect(page.getByText('V streame ticho: v slúchadlách kamery je intercom')).toBeVisible();
+    await expect(page.getByText('V streame ticho: v jacku kamery je interkom')).toBeVisible();
     await page.getByRole('button', { name: /BACK TO MIX/ }).click();
 
     // What is not clear is told as that.
     await say('unknown');
-    await expect(why).toHaveText('nevie sa, či v slúchadlách kamery je intercom');
+    await expect(why).toHaveText('nevie sa, či v jacku kamery je interkom');
+    await fits();
     const problem = async () => (await (await page.request.get('/api/status')).json()).problems;
     await expect.poll(problem).toContainEqual(expect.stringContaining('CG is open and silent: nobody knows'));
   } finally {

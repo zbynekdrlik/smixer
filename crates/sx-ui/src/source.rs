@@ -387,7 +387,7 @@ fn view_gain(desk: &Desk, one: &One, nth: usize) -> impl IntoView + use<> {
         {group_muted}
         {move || {
             kept.get()
-                .map(|why| view! { <small class="bad">{format!("V streame ticho: {why}")}</small> })
+                .map(|why| view! { <small class="kept">{format!("V streame ticho: {why}")}</small> })
         }}
         <small>"INPUT GAIN"</small>
         {gain}

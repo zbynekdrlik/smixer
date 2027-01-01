@@ -162,7 +162,7 @@ const LED_BY_HALL: &str = "moderator";
 /// computer.
 const SILENT_WHILE: &str = "cg";
 /// What the page says of it then.
-const SAYS: &str = "v slúchadlách kamery je intercom";
+const SAYS: &str = "v jacku kamery je interkom";
 
 /// The faders a service is run with, in the order of the page. AMBIENCE is not
 /// among them.
