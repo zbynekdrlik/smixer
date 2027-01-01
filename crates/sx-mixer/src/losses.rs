@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use sx_dante::Lost;
 use sx_proto::{ChainStatus, DanteStatus, Desk, DeviceState, FADER_MIN_DB, Place, State, Status};
 
-use crate::health::open;
+use crate::health::{Silent, open};
 
 /// So long after a device has started nothing that is lost is a fault.
 const BEGINS: Duration = Duration::from_secs(10);
@@ -126,7 +126,7 @@ impl Losses {
         let mut late = 0;
         for (chain, before) in status.chains.iter().zip(&mut self.dry) {
             let more = rise(before, chain.dry);
-            late += if is_heard(desk, state, chain) {
+            late += if is_heard(desk, state, &status.silenced, chain) {
                 more
             } else {
                 0
@@ -168,9 +168,9 @@ impl Losses {
 }
 
 /// Whether the stream has the sound that goes through the chain.
-fn is_heard(desk: &Desk, state: &State, chain: &ChainStatus) -> bool {
+fn is_heard(desk: &Desk, state: &State, silenced: &Silent, chain: &ChainStatus) -> bool {
     let is_up = |fader_db| fader_db > FADER_MIN_DB;
-    open(desk, state).any(|(strip, source)| {
+    open(desk, state, silenced).any(|(strip, source)| {
         let strip = &desk.strips[strip];
         if !is_up(state.strips[&strip.id].fader_db)
             || !is_up(state.submasters[&strip.submaster].fader_db)
@@ -191,7 +191,7 @@ fn is_heard(desk: &Desk, state: &State, chain: &ChainStatus) -> bool {
 #[cfg(test)]
 mod tests {
     use sx_proto::{
-        ChainState, InsertId, Receiving, SourceState, SourceView, StripState, StripView,
+        ChainState, InsertId, Receiving, Silenced, SourceState, SourceView, StripState, StripView,
         SubmasterState, SubmasterView,
     };
 
@@ -311,6 +311,14 @@ mod tests {
             assert_eq!(count(later, 5), lost(2 * heard, 0, 3 * heard));
             assert_eq!(count(later, 5), lost(2 * heard, 0, 3 * heard), "{at}");
         }
+        // Nobody hears what is kept silent.
+        let silent = status(|status, _| {
+            status.chains = vec![chain(Place::Strip("voice".into()), 2)];
+            status.silenced = [("voice".into(), Silenced::Runs)].into();
+        });
+        let mut losses = Losses::default();
+        losses.count(start, &desk, &state, &silent);
+        assert_eq!(losses.lost(), Lost::default());
     }
 
     #[test]

@@ -4,7 +4,7 @@
 
 use sx_proto::{
     ChainState, ChainStatus, Ended, HallKind, InsertView, LessonState, LessonStatus, Missed,
-    NO_SOUND, POINT_LUFS, Place, PluginStatus, Unheard,
+    NO_SOUND, POINT_LUFS, Place, PluginStatus, Service, Silenced, Unheard,
 };
 use wstack_listen::rules::Phase;
 
@@ -32,6 +32,21 @@ pub const AUTO: &str = "Smixer drží vstup na jeho bode sám: pomaly a najviac 
 
 /// Why there is no such thing where the hall sets the strength.
 pub const LED_BY_HALL: &str = "Silu tu nastavuje zvukár v sále svojím fadrom, podľa toho, čo sa deje. Smixer mu do nej nezasahuje: HOLD drží len priemer reči, pre všetky mikrofóny naraz.";
+
+/// Why a strip is silent in the stream that nobody muted.
+#[must_use]
+pub fn kept_silent(service: &Service, why: Silenced) -> String {
+    match why {
+        Silenced::Runs => service.says.clone(),
+        Silenced::Unknown => format!("nevie sa, či {}", service.says),
+    }
+}
+
+/// The same as a sentence of its own.
+#[must_use]
+pub fn silent_in_stream(why: &str) -> String {
+    format!("V streame ticho: {why}")
+}
 
 /// Why the sounds wait for each other.
 pub const SYNC: [&str; 2] = [

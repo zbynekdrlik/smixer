@@ -179,6 +179,8 @@ pub struct Control {
     holds: Vec<Vec<Hold>>,
     /// What HOLD adds at each submaster.
     leads_db: Vec<f64>,
+    /// The strips that are silent in the stream whatever their mute says.
+    silenced: Vec<bool>,
     /// A whole tuning on its way into the stream.
     turn: Option<Turn>,
 }
@@ -211,20 +213,29 @@ fn chosen(strip: &StripSite, set: Option<&StripState>) -> usize {
     place.unwrap_or(0)
 }
 
+/// Which strips are silent until somebody says that they need not be.
+pub(crate) fn silenced(site: &Site) -> Vec<bool> {
+    let strips = site.strips.iter();
+    strips.map(|strip| strip.silent_while.is_some()).collect()
+}
+
 /// What the sound thread has to know of `state`, with what the `holds` of AUTO
-/// add to the trims, and what HOLD adds at each submaster.
+/// add to the trims, what HOLD adds at each submaster, and the strips that are
+/// `silenced` whatever their mute says.
 pub(crate) fn settings(
     site: &Site,
     state: &State,
     network: &Network,
     holds: &[Vec<Hold>],
     leads_db: &[f64],
+    silenced: &[bool],
 ) -> Settings {
     let strips = site.strips.iter().enumerate().map(|(place, strip)| {
         let set = state.strips.get(&strip.id);
         let (left, right) = gains(set.map_or(0.0, |s| s.pan));
+        let is_silenced = silenced.get(place).copied().unwrap_or_default();
         let gain = match set {
-            Some(set) if !set.muted => fader(set.fader_db),
+            Some(set) if !set.muted && !is_silenced => fader(set.fader_db),
             _ => 0.0,
         };
         let holds = holds.get(place).filter(|_| set.is_some_and(|set| set.auto));
@@ -304,6 +315,7 @@ impl Control {
                 .map(|strip| vec![Hold::default(); strip.sources.len()])
                 .collect(),
             leads_db: vec![0.0; site.submasters.len()],
+            silenced: silenced(&site),
             site,
             state,
             network,
@@ -394,6 +406,7 @@ impl Control {
                 &self.network,
                 &self.holds,
                 &self.leads_db,
+                &self.silenced,
             )
         }
     }
@@ -571,6 +584,24 @@ impl Control {
     pub fn mute_strip(&mut self, strip: &str, muted: bool) -> Result<(), ChangeError> {
         self.strip(strip)?.muted = muted;
         self.tell();
+        Ok(())
+    }
+
+    /// Has a strip silent in the stream whatever its mute says, or lets the mute
+    /// count again. One that the site file has
+    /// [silent while something runs](StripSite::silent_while) begins silent.
+    ///
+    /// # Errors
+    ///
+    /// Fails when there is no such strip.
+    pub fn silence(&mut self, strip: &str, is_silent: bool) -> Result<(), ChangeError> {
+        let place = self.site.strips.iter().position(|it| it.id == strip);
+        let silenced = place.and_then(|place| self.silenced.get_mut(place));
+        let silenced = silenced.ok_or_else(|| unknown("strip", strip))?;
+        if *silenced != is_silent {
+            *silenced = is_silent;
+            self.tell();
+        }
         Ok(())
     }
 
@@ -759,15 +790,16 @@ impl Control {
 
     /// What was heard at the inputs of the strips, `seconds` after the last
     /// call: AUTO goes by that. It rests where a strip has no point, and where
-    /// nobody hears it, because it is muted or closed.
+    /// nobody hears it, because it is muted or closed or kept silent.
     pub fn hold_inputs(&mut self, inputs: &[Loud], seconds: f64) {
         let mut is_other = false;
         for hold in self.holds.iter_mut().flatten() {
             hold.pass(seconds);
         }
         let strips = self.site.strips.iter().zip(&mut self.holds);
-        for ((site, holds), input) in strips.zip(inputs) {
-            let Some(set) = self.state.strips.get(&site.id) else {
+        for (((site, holds), is_silenced), input) in strips.zip(&self.silenced).zip(inputs) {
+            let set = self.state.strips.get(&site.id);
+            let Some(set) = set.filter(|_| !is_silenced) else {
                 continue;
             };
             let group = self.state.submasters.get(&site.submaster);

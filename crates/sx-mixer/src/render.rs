@@ -239,7 +239,12 @@ pub fn render(
         chains.push((id.clone(), Arc::clone(&chain)));
         Ok(Box::new(Watched(chain)) as Box<dyn Insert>)
     };
-    let (mut engine, mut control, mut loudness) = build(&site.mixer, &state, on, &mut maker)?;
+    // What ran elsewhere no recording says: the mutes alone count.
+    let mut mixer = site.mixer.clone();
+    for strip in &mut mixer.strips {
+        strip.silent_while = None;
+    }
+    let (mut engine, mut control, mut loudness) = build(&mixer, &state, on, &mut maker)?;
 
     let mut files = Vec::new();
     let mut writers = Vec::new();

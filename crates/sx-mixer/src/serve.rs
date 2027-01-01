@@ -54,6 +54,11 @@ pub enum Event {
         submaster: String,
         db: f64,
     },
+    /// See [`ToEngine::Service`].
+    Service {
+        strip: String,
+        runs: bool,
+    },
     Gone(u64),
 }
 
@@ -281,6 +286,7 @@ impl Hello {
                 },
                 Ok(ToEngine::Alone { sources }) => Event::Alone(sources),
                 Ok(ToEngine::Lead { submaster, db }) => Event::Lead { submaster, db },
+                Ok(ToEngine::Service { strip, runs }) => Event::Service { strip, runs },
                 Ok(ToEngine::Hello { .. } | ToEngine::Hear { .. }) => continue,
                 Err(error) => match serde_json::from_slice(&body) {
                     Ok(Asked { id: ask }) => Event::Unknown {

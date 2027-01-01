@@ -26,6 +26,7 @@ use crate::moves;
 use crate::phones::Phones;
 use crate::running::{Places, Running, StartError};
 use crate::serve::{self, Peer};
+use crate::silence::Guards;
 use crate::site::SiteFile;
 use crate::view;
 
@@ -193,6 +194,7 @@ pub struct Mixer {
     /// Since when nobody compares any more, while the plug-ins with the saved
     /// settings are still ready.
     ready: Option<Instant>,
+    guards: Guards,
     judge: Judge,
     ending: bool,
     begun: Instant,
@@ -222,8 +224,10 @@ impl Mixer {
         let run = format!("{:x}", started.unwrap_or_default().as_nanos());
         let address = serve::listen(options.port, &run, &phones, &tell, Event::Peers)?;
         tracing::info!(%address, run, "listening");
+        let desk = view::desk(&site.mixer);
         Ok(Self {
-            desk: view::desk(&site.mixer),
+            guards: Guards::new(&desk),
+            desk,
             site,
             places: Places {
                 plugins,
@@ -392,6 +396,11 @@ impl Mixer {
                 {
                     tracing::warn!(%error, "HOLD is not done");
                 }
+            }
+            Event::Peers(serve::Event::Service { strip, runs }) => {
+                let now = Instant::now();
+                self.guards.hear(now, &strip, runs);
+                self.keep_silent(now);
             }
             Event::Peers(serve::Event::Asked {
                 peer,
@@ -1217,7 +1226,23 @@ impl Mixer {
         }
     }
 
+    /// Has the strips silent in the stream that are to be so now.
+    fn keep_silent(&mut self, now: Instant) {
+        let changed = self.guards.settle(now);
+        if let Phase::On(running) = &mut self.phase {
+            for (strip, is_silent) in self.guards.each() {
+                if let Err(error) = running.control.silence(strip, is_silent) {
+                    tracing::error!(%error, "a strip is not kept silent");
+                }
+            }
+        }
+        if changed {
+            self.tell_status(now);
+        }
+    }
+
     fn round(&mut self, now: Instant, round: u32) {
+        self.keep_silent(now);
         if let Phase::On(running) = &mut self.phase {
             running.follow_network();
             if self.ready.is_some_and(|since| now >= since + READY) {
@@ -1284,6 +1309,7 @@ impl Mixer {
             uptime_s: self.begun.elapsed().as_secs(),
             tuning: Some(self.tuning()),
             lag: self.lag.as_ref().map(|lag| Box::new(lag.told.clone())),
+            silenced: self.guards.silenced(),
             ..Status::default()
         };
         let mut added_db = Vec::new();

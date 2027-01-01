@@ -1556,8 +1556,9 @@ fn auto_holds_a_voice_on_its_point_and_leaves_the_trim_alone() {
     rig.control.set_point(&point, Some(-23.0)).unwrap();
     rig.run(100_000, &voice);
     let before = rig.stream(99_000);
-    for (muted, wanted) in [(true, 0.0), (false, 3.0)] {
+    for (muted, silenced, wanted) in [(true, false, 0.0), (false, true, 0.0), (false, false, 3.0)] {
         rig.control.mute_strip("voice", muted).unwrap();
+        rig.control.silence("voice", silenced).unwrap();
         tell_auto(&mut rig.control, -26.0, 0.0, 60);
         close(&rig.control.auto_db(), [wanted, 0.0, 0.0]);
     }
@@ -1629,6 +1630,45 @@ fn nobody_takes_back_the_strength_that_the_hall_sets() {
         ["voice", "band"].map(|id| state.strips[id].auto)
     };
     assert_eq!((on(&led), on(&site())), ([false, true], [true, true]));
+}
+
+#[test]
+fn a_strip_is_silent_until_it_is_known_that_it_need_not_be() {
+    let guarded = common::SITE.replacen(
+        "name = \"Voice\"",
+        "name = \"Voice\"\nsilent_while = { at = \"cam:1\", service = \"talk\", says = \"they talk\" }",
+        1,
+    );
+    let mut rig = rig(&toml::from_str(&guarded).unwrap(), &[]);
+    let hall = |input: &str, _: u64| if input == "Hall L" { 0.1 } else { 0.0 };
+    // Nobody has said anything yet. It is open all the same, and heard in the
+    // headphones.
+    rig.control.listen(Listen::Strip("voice".into())).unwrap();
+    rig.run(99_968, &voice);
+    assert_eq!(rig.stream(99_967), [0.0; 2]);
+    assert!(rig.phones()[0].abs() > 0.01, "{:?}", rig.phones());
+    assert!(!rig.control.state().strips["voice"].muted);
+
+    rig.control.silence("voice", false).unwrap();
+    rig.run(199_968, &voice);
+    let open = rig.stream(199_967);
+    assert!(open[0] > 0.05, "{open:?}");
+    // The mute counts then.
+    rig.control.mute_strip("voice", true).unwrap();
+    rig.run(299_968, &voice);
+    assert_eq!(rig.stream(299_967), [0.0; 2]);
+    rig.control.mute_strip("voice", false).unwrap();
+    rig.run(399_968, &voice);
+    assert!(near(rig.stream(399_967), open), "{open:?}");
+
+    // Silent again, and only this one.
+    rig.control.silence("voice", true).unwrap();
+    rig.run(499_968, &voice);
+    assert_eq!(rig.stream(499_967), [0.0; 2]);
+    rig.run(599_968, &hall);
+    assert!(rig.stream(599_967)[0].abs() > 0.01);
+    let error = rig.control.silence("nobody", true).unwrap_err();
+    assert!(error.to_string().contains("there is no strip"), "{error}");
 }
 
 #[test]
