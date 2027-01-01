@@ -27,8 +27,8 @@ pub enum Command {
         db: f64,
     },
     /// Several moves of faders, mutes and pans at once: one change for the sound,
-    /// one line in the log and one state for everybody. What cannot be done of
-    /// it is told, and the rest is done all the same.
+    /// one line in the log and one state for everybody. When one of them cannot
+    /// be done, none is.
     AtOnce {
         all: Vec<Command>,
     },

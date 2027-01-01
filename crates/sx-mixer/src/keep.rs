@@ -123,11 +123,10 @@ impl Keep {
     /// Writes what changed once it has settled. When it fails it is tried again
     /// after the same time.
     pub fn tick(&mut self, now: Instant) -> io::Result<()> {
-        if *self.content() == self.written {
-            // It is as it was before the change that waits, if one does.
-            return self.file.due().map_or(Ok(()), |_| self.write_at(now));
+        // A change that went back to what is in the file is settled all the same.
+        if *self.content() != self.written {
+            self.file.changed(now);
         }
-        self.file.changed(now);
         if self.file.is_due(now) {
             return self.write_at(now);
         }
@@ -203,6 +202,7 @@ mod tests {
         keep.tick(at(1_000)).unwrap();
         keep.saved.power = false;
         keep.tick(at(1_100)).unwrap();
+        keep.tick(at(1_500)).unwrap();
         keep.saved.power = true;
         keep.tick(at(9_000)).unwrap();
         assert!(!Keep::open(file.clone()).unwrap().0.saved.power);
@@ -332,6 +332,25 @@ mod tests {
         keep.saved.state.strips.insert("voice".into(), voice);
         keep.write().unwrap_err();
         assert_eq!(Keep::open(file).unwrap().0.saved, changed());
+    }
+
+    /// Each time is a line in the log.
+    #[test]
+    fn what_could_not_be_written_is_tried_again_after_a_while_also_when_it_went_back() {
+        let folder = tempfile::tempdir().unwrap();
+        let place = folder.path().join("place");
+        std::fs::create_dir(&place).unwrap();
+        let (mut keep, _) = Keep::open(place.join("state.json")).unwrap();
+        std::fs::remove_dir(&place).unwrap();
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        keep.saved = changed();
+        keep.tick(start).unwrap();
+        keep.tick(at(500)).unwrap_err();
+        keep.saved = Saved::default();
+        keep.tick(at(566)).unwrap();
+        keep.tick(at(1_000)).unwrap_err();
+        keep.tick(at(1_066)).unwrap();
     }
 
     #[test]

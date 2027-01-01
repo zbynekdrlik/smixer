@@ -41,8 +41,10 @@ pub(crate) fn change(control: &mut Control, command: &Command) -> Option<Result<
             if !all.iter().all(moves) {
                 return None;
             }
-            let done = all.iter().filter_map(|it| change(control, it));
-            done.fold(Ok(()), Result::and)
+            control.at_once(|control| {
+                let mut all = all.iter().filter_map(|it| change(control, it));
+                all.try_for_each(|done| done)
+            })
         }
         Command::Mute { of, muted } => match of {
             Fader::Strip(strip) => control.mute_strip(strip, *muted),
@@ -264,7 +266,7 @@ mod tests {
         // Somebody has moved them since.
         change(control, &both).unwrap().unwrap();
         assert_eq!(at(control), (-4.0, -5.0));
-        // What is not there is told, and the rest is done.
+        // What is not there is told, and nothing of the rest is done.
         let fader = |of: &Fader, db| Command::Fader { of: of.clone(), db };
         let all = vec![
             fader(&voice, -1.0),
@@ -274,7 +276,9 @@ mod tests {
         let some = Command::AtOnce { all };
         assert!(!some.glides());
         change(control, &some).unwrap().unwrap_err();
-        assert_eq!(at(control), (-1.0, -2.0));
+        assert_eq!(at(control), (-4.0, -5.0));
+        let all = vec![fader(&voice, -1.0), fader(&speech, -2.0)];
+        change(control, &Command::AtOnce { all }).unwrap().unwrap();
         // Only what is moved in a mix, and then nothing of it.
         let all = vec![fader(&voice, -9.0), Command::MeasureAgain];
         assert!(change(control, &Command::AtOnce { all }).is_none());
