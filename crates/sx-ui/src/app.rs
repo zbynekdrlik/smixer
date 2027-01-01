@@ -10,7 +10,7 @@ use crate::engine::Engine;
 use crate::link::{Entry, Link, now};
 use crate::listen::{Hearing, ListenKey, ListenLine};
 use crate::logic::input::{Aim, told};
-use crate::logic::mix::is_silent;
+use crate::logic::mix::{is_silent, kept_silent};
 use crate::logic::{headline, heard, words};
 use crate::map::Map;
 use crate::master::{LearnsLine, Master};
@@ -345,7 +345,10 @@ fn inputs_off(link: Link) -> Memo<usize> {
         link.desk.with(|desk| {
             let strips = desk.strips.iter().enumerate();
             let off = strips.filter(|(nth, strip)| {
-                let is_silent = link.state.with(|state| is_silent(state, strip));
+                let is_silent = link.state.with(|state| {
+                    let is_kept = |status: &Option<_>| kept_silent(status.as_ref(), state, strip);
+                    is_silent(state, strip) || link.status.with(is_kept).is_some()
+                });
                 !is_silent && crate::gauge::strip_lately(link, *nth, strip).is_off()
             });
             off.count()

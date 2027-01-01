@@ -46,3 +46,4 @@ One line per delivery: date, ticket, pull request, what came of it.
 - 30.12.2026 · #67 · v0.29.2 · wstack 0.24.1: a value typed only in part when the desk becomes another one no longer stops the page; our own limits around the login are gone.
 - 30.12.2026 · #71 · v0.29.3 · dstack 1.6.1: a channel that the site file renames has its new name. Found on the way: one taken out gives those behind it their neighbours' sound (dstack#726).
 - 30.12.2026 · #71 · v0.29.4 · dstack 1.6.3: a channel that the site file leaves out takes only its own source along, so #48 needs no way around it. 0.29.3 never ran as the engine on the mixing computer.
+- 1.1.2027 · #74 (open until it is seen on the mixing computer) · PR #75 · v0.30.0 · a strip is silent in the stream while something runs on another machine (`silent_while`), or while nobody knows. An independent review found that a machine which hangs up after each answer was never understood, and that a render left such a strip out.

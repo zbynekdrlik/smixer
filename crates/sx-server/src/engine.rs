@@ -10,7 +10,8 @@ use axum::extract::ws::Utf8Bytes;
 use iem_engine_proto::{FrameError, MAX_FRAME, negotiate, write_frame};
 use sx_proto::{
     Command, Desk, EngineView, FADER_MIN_DB, Fader, FromEngine, HallView, History, KNOWS_ALONE,
-    KNOWS_LEAD, PROTO, ServerView, SourceId, State, Status, ToEngine, ToPage, Values,
+    KNOWS_LEAD, KNOWS_SERVICE, PROTO, ServerView, SourceId, State, Status, ToEngine, ToPage,
+    Values,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
@@ -20,7 +21,7 @@ use tokio::time::timeout;
 
 use crate::heard::Closed;
 use crate::helpers::hold;
-use crate::lately::Lately;
+use crate::lately::{Lately, Silent};
 use crate::lock;
 
 /// Between two tries to connect.
@@ -59,6 +60,14 @@ impl Told {
     fn knows(&self, since: (u32, u32)) -> bool {
         let engine = self.server.engine.as_ref();
         engine.is_some_and(|engine| engine.is_from(since))
+    }
+
+    /// The strips that are kept silent, and why.
+    pub fn silenced(&self) -> &Silent {
+        static NONE: Silent = Silent::new();
+        self.status
+            .as_ref()
+            .map_or(&NONE, |status| &status.silenced)
     }
 }
 
@@ -99,6 +108,11 @@ pub enum Word {
     Lead {
         submaster: String,
         db: f64,
+    },
+    /// See [`ToEngine::Service`].
+    Service {
+        strip: String,
+        runs: bool,
     },
 }
 
@@ -166,6 +180,16 @@ impl Engine {
             self.say(Word::Lead {
                 submaster: submaster.to_owned(),
                 db,
+            });
+        }
+    }
+
+    /// Whether what keeps `strip` silent runs. It holds for two seconds there.
+    pub fn tell_service(&self, strip: &str, runs: bool) {
+        if lock(&self.told).knows(KNOWS_SERVICE) {
+            self.say(Word::Service {
+                strip: strip.to_owned(),
+                runs,
             });
         }
     }
@@ -338,10 +362,10 @@ impl Engine {
             }
             ToPage::State(state) => {
                 told.state = Some(state.clone());
+                let now = Instant::now();
+                told.close(now);
                 if let Some(desk) = &told.desk {
-                    let now = Instant::now();
-                    told.closed.set(now, desk, state);
-                    more = lock(&self.lately).set(now, desk, state);
+                    more = lock(&self.lately).set(now, desk, state, told.silenced());
                 }
             }
             ToPage::Status(status) => {
@@ -349,12 +373,13 @@ impl Engine {
                     told.values = None;
                 }
                 told.status = Some(status.clone());
+                told.close(Instant::now());
             }
             ToPage::Values(values) => {
                 let now = Instant::now();
                 told.values = Some((now, values.clone()));
                 if let (Some(desk), Some(state)) = (&told.desk, &told.state) {
-                    more = lock(&self.lately).hear(now, desk, state, values);
+                    more = lock(&self.lately).hear(now, desk, state, told.silenced(), values);
                 }
             }
             ToPage::History(_) | ToPage::Heard(_) | ToPage::Done { .. } => {}
@@ -457,6 +482,12 @@ impl Engine {
                     Word::Lead { submaster, db } => {
                         writer
                             .write_all(&frame(&ToEngine::Lead { submaster, db })?)
+                            .await?;
+                        continue;
+                    }
+                    Word::Service { strip, runs } => {
+                        writer
+                            .write_all(&frame(&ToEngine::Service { strip, runs })?)
                             .await?;
                         continue;
                     }

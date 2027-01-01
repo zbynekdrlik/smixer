@@ -30,6 +30,7 @@ use tower_http::compression::CompressionLayer;
 use wstack_listen::send::{Beat, Line, newest, within};
 use wstack_login::{Door, Login};
 
+use crate::elsewhere;
 use crate::engine::Engine;
 use crate::hall::{self, Hall};
 use crate::helpers::ride::{self, Ride, Would};
@@ -183,20 +184,21 @@ impl Server {
             start_engine,
             ..
         } = self.section;
-        let mut hall = JoinSet::new();
+        let mut aside = JoinSet::new();
         if let Some((section, heard, would)) = self.hall {
             let ride =
                 Ride::new(&section.rider, section.speech.clone()).map_err(std::io::Error::other)?;
             let engine = Arc::clone(&self.engine);
-            hall.spawn(ride::along(engine, heard.subscribe(), ride, would));
+            aside.spawn(ride::along(engine, heard.subscribe(), ride, would));
             let microphones = section.microphones.clone();
             let engine = Arc::clone(&self.engine);
             let played = section.played.clone();
             let speech = section.speech.clone();
             let heard_too = heard.subscribe();
-            hall.spawn(hall::tell(engine, heard_too, microphones, played, speech));
-            hall.spawn(hall::listen(section, heard));
+            aside.spawn(hall::tell(engine, heard_too, microphones, played, speech));
+            aside.spawn(hall::listen(section, heard));
         }
+        aside.spawn(elsewhere::look(Arc::clone(&self.engine)));
         let engine = tokio::spawn(self.engine.keep(engine_port, start_engine));
         // A program that is started here must not hold our connections open.
         let listener = self.listener.tap_io(|stream| {

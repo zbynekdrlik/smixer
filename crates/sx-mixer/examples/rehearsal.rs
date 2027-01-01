@@ -7,11 +7,13 @@
 //! cargo run -p sx-mixer --example rehearsal -- 8490
 //! ```
 //!
-//! The ports are, in this order: the page's, the engine's, and the one of the
-//! hall's hub.
+//! The ports are, in this order: the page's, the engine's, the one of the hall's
+//! hub, and the one of another computer that a strip goes by.
 //!
 //! The hall's hub says what the last one wanted who asked it for `/say/speech`,
-//! `/say/music` or `/say/none`: `curl http://127.0.0.1:<port>/say/speech`.
+//! `/say/music` or `/say/none`: `curl http://127.0.0.1:<port>/say/speech`. The
+//! other computer does the same: after `/say/active` the strip is silent in the
+//! stream, after `/say/inactive` it is not.
 //!
 //! A program that was built and is started by itself wants
 //! `DSTACK_TEST_LOOPBACK=1`, which `cargo run` sets: the devices of a rehearsal
@@ -27,7 +29,7 @@
 
 use std::error::Error;
 use std::fmt::Write as _;
-use std::io::{BufRead as _, BufReader, Write as _};
+use std::io::{BufRead, BufReader, Write as _};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -153,6 +155,12 @@ const STRIPS: [(&str, &str, &str, &[Source]); 7] = [
 /// The one that comes behind the fader of the hall's desk.
 const LED_BY_HALL: &str = "moderator";
 
+/// The one whose cable brings something else while `talk` runs on another
+/// computer.
+const SILENT_WHILE: &str = "cg";
+/// What the page says of it then.
+const SAYS: &str = "v jacku kamery je interkom";
+
 /// The faders a service is run with, in the order of the page. AMBIENCE is not
 /// among them.
 const MIX: [(&str, &str); 7] = [
@@ -165,8 +173,15 @@ const MIX: [(&str, &str); 7] = [
     ("submaster", "hands"),
 ];
 
-/// The site file for the mixer `name` with the stage `stage`.
-fn site(name: &str, stage: &str, port: u16, engine: u16) -> Result<String, std::fmt::Error> {
+/// The site file for the mixer `name` with the stage `stage`. `camera` is the
+/// port of the computer that a strip goes by.
+fn site(
+    name: &str,
+    stage: &str,
+    port: u16,
+    engine: u16,
+    camera: Option<u16>,
+) -> Result<String, std::fmt::Error> {
     let mut mixer = "[mixer]\nrate = 96000\ntotal_ms = 500.0\nfaders_ahead_ms = 200.0\n".to_owned();
     let mut dante = format!(
         "[dante]\nname = \"{name}\"\nstate = \"{name}.toml\"\naddress = \"127.0.0.1\"\n\
@@ -185,6 +200,12 @@ fn site(name: &str, stage: &str, port: u16, engine: u16) -> Result<String, std::
              led_by_hall = {}",
             id == LED_BY_HALL
         )?;
+        if let Some(camera) = camera.filter(|_| id == SILENT_WHILE) {
+            writeln!(
+                mixer,
+                "silent_while = {{ at = \"127.0.0.1:{camera}\", service = \"talk\", says = \"{SAYS}\" }}"
+            )?;
+        }
         for (source, name, late, inserts) in sources {
             let label = format!("{id} {source}");
             writeln!(
@@ -295,15 +316,55 @@ fn hall(port: u16) -> std::io::Result<()> {
     Ok(())
 }
 
-fn hear_or_say(mut stream: &TcpStream, kind: &Mutex<String>) -> std::io::Result<()> {
-    let mut asked = String::new();
+/// Another computer, as far as it is asked here: it says whether `talk` runs
+/// there. At first it does not.
+fn camera(port: u16) -> std::io::Result<()> {
+    let computer = TcpListener::bind((Ipv4Addr::LOCALHOST, port))?;
+    let active = Arc::new(Mutex::new("inactive".to_owned()));
+    std::thread::spawn(move || {
+        for stream in computer.incoming().flatten() {
+            let active = Arc::clone(&active);
+            // Whoever hangs up ends it.
+            std::thread::spawn(move || drop(ask_or_say(&stream, &active)));
+        }
+    });
+    Ok(())
+}
+
+fn ask_or_say(mut stream: &TcpStream, active: &Mutex<String>) -> std::io::Result<()> {
     let mut lines = BufReader::new(stream);
-    lines.read_line(&mut asked)?;
+    loop {
+        let path = path_asked(&mut lines)?;
+        let mut active = active.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(wanted) = path.strip_prefix("/say/") {
+            wanted.clone_into(&mut active);
+        }
+        let said = serde_json::json!({ "services": [{ "id": "talk", "active": *active }] });
+        drop(active);
+        let said = said.to_string();
+        let length = said.len();
+        write!(
+            stream,
+            "HTTP/1.1 200 OK\r\ncontent-length: {length}\r\n\r\n{said}"
+        )?;
+    }
+}
+
+/// Reads what is asked for: its path.
+fn path_asked(lines: &mut impl BufRead) -> std::io::Result<String> {
+    let mut asked = String::new();
+    if lines.read_line(&mut asked)? == 0 {
+        return Err(std::io::ErrorKind::UnexpectedEof.into());
+    }
     let mut head = String::new();
     while lines.read_line(&mut head)? > 2 {
         head.clear();
     }
-    let path = asked.split(' ').nth(1).unwrap_or_default();
+    Ok(asked.split(' ').nth(1).unwrap_or_default().to_owned())
+}
+
+fn hear_or_say(mut stream: &TcpStream, kind: &Mutex<String>) -> std::io::Result<()> {
+    let path = path_asked(&mut BufReader::new(stream))?;
     if let Some(wanted) = path.strip_prefix("/say/") {
         wanted.clone_into(&mut kind.lock().unwrap_or_else(PoisonError::into_inner));
         return write!(
@@ -401,11 +462,15 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
         None => String::new(),
     };
+    let other = ports.next().transpose()?;
+    if let Some(port) = other {
+        camera(port)?;
+    }
     let id = std::process::id();
     let (name, stage) = (format!("rehearsal-{id}"), format!("stage-{id}"));
 
     let file = at.join("site.toml");
-    let site = site(&name, &stage, port, engine_port)?;
+    let site = site(&name, &stage, port, engine_port, other)?;
     std::fs::write(&file, site + &hall + &install(at)?)?;
     let fifty = sx_testplug::Settings {
         gain: 0.9,

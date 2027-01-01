@@ -125,6 +125,27 @@ nobody to bring it to its point; its gain can still be set by hand. A lesson tak
 it comes. A submaster with such a strip in it is treated the same. An engine older than 0.25 does
 not start with that line: install first, and take the line out before going back.
 
+A cable that brings another sound at times, which must not be in the stream, is told
+to its strip in the site file:
+
+```toml
+[mixer.strip.silent_while]
+at = "camera:8893"                        # the computer that decides it, and the port of its status
+service = "intercom"                      # the id of what runs there then
+says = "v jacku kamery je interkom"       # for the page: "silent because ...", "nobody knows whether ..."
+```
+
+The server asks that computer twice a second for `/api/status`, the service contract
+of the rig, and looks at `active` of that service. The strip is silent in the stream
+while that runs, starts or ends, whatever its mute says, and as soon as nobody has
+known for two seconds that it does not: the computer, the network or the server is
+gone, or an engine has just started. The mute stays as it was set and counts again
+afterwards; the headphones hear the strip all the time. The page says on the strip why
+it is silent, `heard` in `/api/status` leaves it out, and a strip that is open while
+nobody knows is a problem to look at. When that service starts under an open strip, as
+much of it is heard as its computer takes to say so, less what the sound waits before
+the fader. An engine older than 0.30 does not start with these lines.
+
 How late a source arrives is set at its SYNC, and measured there too: a press on
 another source that hears the same, such as the other microphone of the same
 person, compares the two as they come in, before gain and mute, and what is heard

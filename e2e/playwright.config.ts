@@ -38,8 +38,9 @@ export default defineConfig({
     { name: 'tablet', use: { ...devices['Galaxy Tab S9 landscape'] }, grep: tests('.*@finger') },
   ],
   webServer: {
-    // The page's, the engine's and the hall's.
-    command: `${BUILD} && ${RUN} ${PORT} ${PORT + 1} ${PORT + 2}`,
+    // The page's, the engine's, the hall's, and that of another computer that a
+    // strip goes by.
+    command: `${BUILD} && ${RUN} ${[0, 1, 2, 3].map((nth) => PORT + nth).join(' ')}`,
     // What cargo runs has it from .cargo/config.toml: no Dante device of a test
     // shows up in the network.
     env: { DSTACK_TEST_LOOPBACK: '1', SX_TESTPLUG_WINDOW: '1' },
