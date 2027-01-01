@@ -6,7 +6,7 @@
 //! belong to whoever mixes.
 
 use std::sync::Arc;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
 use dstack_endpoint::contract::Service;
 use serde_json::{Map, Value, json};
@@ -318,7 +318,7 @@ impl Service for Rig {
         let now = Instant::now();
         let mut status = status_of(&self.engine.told(), now);
         let https = self.https.borrow().clone();
-        let trouble = https.and_then(|https| https::trouble(&https, SystemTime::now()));
+        let trouble = https.as_ref().and_then(https::trouble);
         if let Some(trouble) = trouble {
             add(&mut status, trouble);
         }

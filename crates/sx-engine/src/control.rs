@@ -183,6 +183,8 @@ pub struct Control {
     silenced: Vec<bool>,
     /// A whole tuning on its way into the stream.
     turn: Option<Turn>,
+    /// Several changes are being made, and the sound is told of none yet.
+    together: bool,
 }
 
 /// What AUTO heard and what it adds, for every source.
@@ -328,6 +330,7 @@ impl Control {
             ears_db: 0.0,
             shared,
             turn: None,
+            together: false,
         }
     }
 
@@ -411,7 +414,31 @@ impl Control {
         }
     }
 
+    /// Makes several changes of faders, mutes and pans one change for the sound:
+    /// no block has only some of them.
+    ///
+    /// # Errors
+    ///
+    /// Fails when one of them does, and then none is made.
+    pub fn at_once(
+        &mut self,
+        changes: impl FnOnce(&mut Self) -> Result<(), ChangeError>,
+    ) -> Result<(), ChangeError> {
+        let before = self.state.clone();
+        self.together = true;
+        let changed = changes(self);
+        self.together = false;
+        if changed.is_err() {
+            self.state = before;
+        }
+        self.tell();
+        changed
+    }
+
     fn tell(&mut self) {
+        if self.together {
+            return;
+        }
         self.end_turn();
         let mut settings = self.settings();
         settings.turn.clone_from(&self.turn);

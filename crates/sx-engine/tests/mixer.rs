@@ -11,6 +11,7 @@ use common::{
     BELL, DUCKING, Dice, INPUTS, LOUDER, NETWORK, RATE, RECEIVE, Rig, SEND, TOTAL, WALL, insert,
     inserts, open, rig, site, try_rig,
 };
+use dstack_audio_io::{Block, Process};
 use sx_engine::{
     ChangeError, DeviceSet, Fader, Heard, InsertId, Listen, Loud, Pair, Place, State, StripState,
 };
@@ -431,6 +432,48 @@ fn faders_pans_and_trims_do_what_they_say() {
         (set["cable"].trim_db, set["cable"].late_ms),
         (Some(0.0), None)
     );
+}
+
+#[test]
+fn several_changes_are_one_for_the_sound() {
+    let mut rig = rig(&site(), &[]);
+    rig.run(99_968, &voice);
+    let was = rig.stream(99_967)[0];
+    let input: Vec<f64> = INPUTS.iter().flat_map(|it| [voice(it, 0); 128]).collect();
+    let common::Rig {
+        engine,
+        control,
+        at,
+        ..
+    } = &mut rig;
+    let changed = control.at_once(|control| {
+        control.set_strip_fader("voice", -20.0)?;
+        control.mute_strip("band", true)?;
+        // A block that comes in between has nothing of it.
+        let mut output = vec![9.0; 4 * 128];
+        engine.process(&mut Block::new(128, &input, &mut output).at(*at));
+        *at += 128;
+        assert!(output[..128].iter().all(|x| (x - was).abs() < 1e-9));
+        control.set_submaster_fader("speech", -20.0)
+    });
+    changed.unwrap();
+    rig.run(200_000, &voice);
+    assert!((rig.stream(199_999)[0] - was * 0.01).abs() < 1e-9);
+
+    // When one of them cannot be done, none is.
+    let before = rig.control.state().clone();
+    let changed = rig.control.at_once(|control| {
+        control.set_strip_fader("voice", 0.0)?;
+        control.mute_strip("nobody", true)
+    });
+    assert!(matches!(changed, Err(ChangeError::Unknown { .. })));
+    assert_eq!(*rig.control.state(), before);
+    rig.run(300_000, &voice);
+    assert!((rig.stream(299_999)[0] - was * 0.01).abs() < 1e-9);
+    // And the next one is heard again by itself.
+    rig.control.set_submaster_fader("speech", 0.0).unwrap();
+    rig.run(400_000, &voice);
+    assert!((rig.stream(399_999)[0] - was * 0.1).abs() < 1e-9);
 }
 
 #[test]

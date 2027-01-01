@@ -209,8 +209,8 @@ name = "mixer.example.org"
 smixer-server token --data <the folder of --data>     # the token on the standard input
 ```
 
-When nobody gets in, or the certificate ends in two weeks and there is no new one,
-`/api/status` says so among its problems.
+When nobody gets in, or a newer certificate cannot be got (it is tried for a month
+before the old one ends), `/api/status` says so among its problems.
 
 All three read one site file: `[mixer]`, `[dante]` and `[server]`.
 On a computer that other sound programs use too, `[computer]` says what the mixer

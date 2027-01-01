@@ -1,7 +1,6 @@
 //! The page under its public name, with a certificate of its own.
 
 use std::path::Path;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use axum::Router;
 use serde::Deserialize;
@@ -10,9 +9,6 @@ use wstack_https::{Https, Store, Token};
 
 /// The folder of the certificate and the token, in the one for the data.
 const FOLDER: &str = "https";
-/// A certificate that ends later can still be renewed by itself: it is tried
-/// again for a month.
-const SOON: u64 = 14 * 24 * 60 * 60;
 
 /// The section `[server.https]`.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -59,36 +55,30 @@ pub(crate) async fn serve(
     match wstack_https::serve(site, store, page, tell).await {}
 }
 
-/// What somebody has to do something about, as the page does not open under its
-/// name or soon will not.
-pub(crate) fn trouble(https: &Https, now: SystemTime) -> Option<String> {
-    let now = now.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+/// What is wrong with it: nobody gets in under the name, or there is no newer
+/// certificate, for which there are weeks left at first.
+pub(crate) fn trouble(https: &Https) -> Option<String> {
     let error = https.error.as_ref()?;
-    let lasts = https.until.is_some_and(|until| until > now + SOON);
-    (!lasts).then(|| format!("https://{}: {error}", https.name))
+    Some(format!("https://{}: {error}", https.name))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
 
     #[test]
-    fn a_certificate_that_is_good_for_weeks_is_no_trouble() {
-        let now = UNIX_EPOCH + Duration::from_secs(1_800_000_000);
+    fn whatever_is_wrong_is_told() {
         let https = |until, error: Option<&str>| Https {
             name: "page.example.org".into(),
             until,
             error: error.map(Into::into),
         };
-        let told = Some("https://page.example.org: no answer".to_owned());
-        for (left, expected) in [(-1, &told), (SOON as i64, &told), (SOON as i64 + 1, &None)] {
-            let until = 1_800_000_000_u64.saturating_add_signed(left);
-            let https = https(Some(until), Some("no answer"));
-            assert_eq!(&trouble(&https, now), expected, "{left}");
+        // The port can be another program's also while the certificate is good.
+        for until in [None, Some(0), Some(u64::MAX)] {
+            let told = Some("https://page.example.org: the port is taken".to_owned());
+            assert_eq!(trouble(&https(until, Some("the port is taken"))), told);
+            // Without an error it is well, or being got for the first time.
+            assert_eq!(trouble(&https(until, None)), None);
         }
-        // It is being got for the first time.
-        assert_eq!(trouble(&https(None, None), now), None);
-        assert_eq!(trouble(&https(None, Some("no answer")), now), told);
     }
 }
