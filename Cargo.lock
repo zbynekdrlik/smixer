@@ -5747,13 +5747,13 @@ checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 
 [[package]]
 name = "wstack-install"
-version = "0.29.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.29.0#d1a77033e19a9a5371df107c51c8d589feefcd3e"
+version = "0.30.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.30.0#01d3fba6da5dfc8bf704318461b92a2ac7f08061"
 
 [[package]]
 name = "wstack-listen"
-version = "0.29.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.29.0#d1a77033e19a9a5371df107c51c8d589feefcd3e"
+version = "0.30.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.30.0#01d3fba6da5dfc8bf704318461b92a2ac7f08061"
 dependencies = [
  "js-sys",
  "opus",
@@ -5764,8 +5764,8 @@ dependencies = [
 
 [[package]]
 name = "wstack-login"
-version = "0.29.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.29.0#d1a77033e19a9a5371df107c51c8d589feefcd3e"
+version = "0.30.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.30.0#01d3fba6da5dfc8bf704318461b92a2ac7f08061"
 dependencies = [
  "argon2",
  "axum",
@@ -5784,8 +5784,8 @@ dependencies = [
 
 [[package]]
 name = "wstack-look"
-version = "0.29.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.29.0#d1a77033e19a9a5371df107c51c8d589feefcd3e"
+version = "0.30.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.30.0#01d3fba6da5dfc8bf704318461b92a2ac7f08061"
 dependencies = [
  "js-sys",
  "leptos",
@@ -5795,16 +5795,16 @@ dependencies = [
 
 [[package]]
 name = "wstack-page"
-version = "0.29.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.29.0#d1a77033e19a9a5371df107c51c8d589feefcd3e"
+version = "0.30.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.30.0#01d3fba6da5dfc8bf704318461b92a2ac7f08061"
 dependencies = [
  "axum",
 ]
 
 [[package]]
 name = "wstack-tray"
-version = "0.29.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.29.0#d1a77033e19a9a5371df107c51c8d589feefcd3e"
+version = "0.30.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.30.0#01d3fba6da5dfc8bf704318461b92a2ac7f08061"
 dependencies = [
  "arboard",
  "gtk",

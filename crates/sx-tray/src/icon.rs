@@ -53,7 +53,7 @@ pub fn main() -> ExitCode {
 }
 
 fn run(site: &Path) -> Result<Ended, Box<dyn std::error::Error>> {
-    tracing::info!(version = env!("CARGO_PKG_VERSION"), NAME);
+    tracing::info!(version = env!("CARGO_PKG_VERSION"), "smixer-tray");
     let place = Place::parse(&std::fs::read_to_string(site)?)?;
     let status = place.status();
     let ended = Tray::new(NAME, shown(None)).click(Do::Open).run(

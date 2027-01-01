@@ -22,6 +22,8 @@
             Arguments = '--site "{root}\site\site.toml" --log "{root}\logs"'
         }
     )
+    # Started by people and by scripts: a recording of a service runs for hours.
+    Others = 'sx-record.exe', 'sx-probe.exe', 'sx-render.exe'
     Port = @{ File = 'site\site.toml'; Section = 'server'; Key = 'port'; Default = 8490 }
     Folders = @{ 'site' = 'User'; 'data' = 'User'; 'logs' = 'User' }
     Prepare = {
