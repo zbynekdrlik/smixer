@@ -35,9 +35,8 @@ impl Told {
     /// them silent.
     fn open(&self) -> Option<Vec<&str>> {
         let mut open = self.state.as_ref()?.open(self.desk.as_ref()?)?;
-        if let Some(status) = &self.status {
-            open.retain(|strip| !status.silenced.contains_key(*strip));
-        }
+        let silenced = self.silenced();
+        open.retain(|strip| !silenced.contains_key(*strip));
         Some(open)
     }
 

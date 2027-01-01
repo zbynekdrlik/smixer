@@ -154,6 +154,19 @@ fn a_recording_becomes_the_stream_half_a_second_later() {
 }
 
 #[test]
+fn what_ran_elsewhere_is_not_in_a_recording_so_the_mute_alone_counts() {
+    let sound = sound();
+    let silent = "[mixer.strip.silent_while]\nat = \"camera:8893\"\nservice = \"talk\"\n\
+                  says = \"they talk\"\n";
+    let stage = Stage::new(silent, &sound, RATE);
+    let (done, said) = stage.render();
+    assert!(done, "{said}");
+    for side in stage.stream() {
+        assert_later(&side, &sound, 1.0);
+    }
+}
+
+#[test]
 fn its_plug_ins_are_heard_as_they_were_set_and_not_when_they_are_off() {
     let sound = sound();
     let stage = Stage::new(&plugin("settings = \"half\""), &sound, RATE);

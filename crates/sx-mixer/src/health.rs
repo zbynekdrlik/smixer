@@ -82,9 +82,9 @@ impl Judge {
         let mut found: Vec<(Health, String)> = Vec::new();
         let mut say = |health, text: String| found.push((health, text));
         let silenced = &status.silenced;
-        unknown(desk, state, silenced, &mut say);
         if let Some(dante) = &status.dante {
             device(dante, &mut say);
+            unknown(desk, state, silenced, &mut say);
             sources(desk, state, silenced, dante, &mut say);
             if self.blocks.rose(now, dante.lost_blocks) {
                 say(
@@ -489,6 +489,13 @@ mod tests {
         let text = "Voice is open and silent: nobody knows whether talk runs at camera:8893";
         let unknown = Some(Silenced::Unknown);
         assert_eq!(said(&state, unknown), (Health::Warn, vec![text.into()]));
+        // Switched off it is silent like all the others.
+        let mut off = Status {
+            silenced: [("voice".into(), Silenced::Unknown)].into(),
+            ..Status::default()
+        };
+        Judge::default().judge(Instant::now(), &desk, &state, &[], &mut off);
+        assert_eq!((off.health, off.problems), (Health::Ok, vec![]));
         // Muted it would be silent anyway.
         state.strips.get_mut("voice").unwrap().muted = true;
         assert_eq!(said(&state, unknown), (Health::Ok, vec![]));

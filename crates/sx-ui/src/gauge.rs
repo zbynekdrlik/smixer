@@ -29,6 +29,16 @@ pub fn kept(link: Link, strip: StripView) -> Memo<Option<String>> {
     })
 }
 
+/// Beside the name of a strip that is kept silent: that it is, and why.
+#[component]
+pub fn Silent(why: Memo<Option<String>>) -> impl IntoView {
+    move || {
+        why.get().map(|why| {
+            view! { <small class="no" title=words::silent_in_stream(&why)>"SILENT"</small> }
+        })
+    }
+}
+
 /// What AUTO adds to the trim of the strip `nth` right now; nothing while it is
 /// off.
 pub fn auto_of(link: Link, nth: usize, strip: &StripView) -> Option<f64> {
@@ -195,16 +205,18 @@ pub fn Arriving(strip: usize, source: usize) -> impl IntoView {
 }
 
 /// By how much the input is to change, in dB, when the sound was off its point
-/// lately and AUTO does not bring it there; and what does it.
+/// lately and AUTO does not bring it there; and what does it. Nothing while the
+/// strip is kept silent: it is another sound then.
 pub fn mending(
     link: Link,
     strip: StripView,
     input: Signal<Input>,
 ) -> (Memo<Option<f64>>, impl Fn() + Copy + 'static) {
+    let kept = kept(link, strip.clone());
     let strip = StoredValue::new(strip);
     let mended = Memo::new(move |_| {
         let input = input.get();
-        if !input.needs_hand() {
+        if !input.needs_hand() || kept.with(Option::is_some) {
             return None;
         }
         let trim = strip.with_value(|strip| trim_of(link, strip));

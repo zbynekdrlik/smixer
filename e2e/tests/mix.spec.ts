@@ -214,6 +214,11 @@ test('a strip that is kept silent says why, and is heard again by itself @phone'
     await cg.getByRole('button', { name: 'Input of CG' }).click();
     await expect(page.getByText('V streame ticho: v jacku kamery je interkom')).toBeVisible();
     await page.getByRole('button', { name: /BACK TO MIX/ }).click();
+    const view = (name: string) => page.getByRole('button', { name, exact: true }).first();
+    await view('MAP').click();
+    const row = page.getByTestId('row').filter({ hasText: 'CG' });
+    await expect(row.getByText('SILENT')).toHaveAttribute('title', 'V streame ticho: v jacku kamery je interkom');
+    await view('MIX').click();
 
     // What is not clear is told as that.
     await say('unknown');

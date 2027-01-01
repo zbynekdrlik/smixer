@@ -319,7 +319,7 @@ fn view_strip(
             {move || match kept.get() {
                 // It is another sound then: how loud that is concerns nobody.
                 Some(why) => {
-                    let title = format!("V streame ticho: {why}");
+                    let title = words::silent_in_stream(&why);
                     view! { <span class="because" title=title data-testid="why">{why}</span> }.into_any()
                 }
                 None => {
@@ -393,10 +393,7 @@ fn view_strength(desk: &Desk, strip: &Strip) -> impl IntoView + use<> {
             let id = of.id.clone();
             let input = strip_input(link, nth, &of);
             let (by, mend) = mending(link, of.clone(), input);
-            let kept = kept(link, of.clone());
-            let is_silent = Memo::new(move |_| {
-                link.state.with(|state| is_silent(state, &of)) || kept.with(Option::is_some)
-            });
+            let is_silent = Memo::new(move |_| link.state.with(|state| is_silent(state, &of)));
             let by = Signal::derive(move || by.get().filter(|_| !is_silent.get()));
             let press = move || {
                 if by.get_untracked().is_some() {

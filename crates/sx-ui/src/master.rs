@@ -11,7 +11,7 @@ use sx_proto::{
 use crate::app::{Place, Step, View, stream_loud};
 use crate::compare::{at_time, learning, tuning};
 use crate::control::{Headphones, listening};
-use crate::gauge::{Lead, Mend, Spring, auto_of, group_input, is_fine, strip_input};
+use crate::gauge::{Lead, Mend, Silent, Spring, auto_of, group_input, is_fine, kept, strip_input};
 use crate::link::Link;
 use crate::logic::input::{Input, now as strength_now, number, on_target, signed, told};
 use crate::logic::master::{Card, Kind, Lately, cards, group, groups, height, lesson, progress};
@@ -186,16 +186,18 @@ fn view_input(nth: usize, strip: &StripView) -> impl IntoView + use<> {
     let link = expect_context::<Link>();
     let place = expect_context::<Place>();
     let input = strip_input(link, nth, strip);
-    let kept = StoredValue::new(strip.clone());
+    let here = StoredValue::new(strip.clone());
+    let kept = kept(link, strip.clone());
+    let is_kept = Memo::new(move |_| kept.with(Option::is_some));
     let late = move || {
-        let ms = kept.with_value(|strip| {
+        let ms = here.with_value(|strip| {
             link.state
                 .with(|state| late_ms_of(state, strip, state.chosen(strip)))
         });
         format!("{} ms", number(ms))
     };
     let silent = Memo::new(move |_| {
-        kept.with_value(|strip| {
+        here.with_value(|strip| {
             let chosen = link.state.with(|state| state.chosen(strip));
             let source = strip.sources.get(chosen);
             let there = link
@@ -205,12 +207,16 @@ fn view_input(nth: usize, strip: &StripView) -> impl IntoView + use<> {
         })
     });
     let muted = Memo::new(move |_| {
-        kept.with_value(|strip| {
+        here.with_value(|strip| {
             link.state
                 .with(|state| state.strips.get(&strip.id).is_some_and(|set| set.muted))
         })
     });
-    let auto = move || kept.with_value(|strip| auto_of(link, nth, strip));
+    // It rests while the strip is kept silent.
+    let auto = move || {
+        here.with_value(|strip| auto_of(link, nth, strip))
+            .filter(|_| !is_kept.get())
+    };
     let open = |step: Step| {
         let id = strip.id.clone();
         move |_| place.open(&id, step.clone())
@@ -227,7 +233,11 @@ fn view_input(nth: usize, strip: &StripView) -> impl IntoView + use<> {
         <div class="in" data-testid="input" class:mut=muted>
             <button class="nm" on:click=open(Step::Input) aria-label=format!("Input of {}", strip.name)>
                 {strip.name.clone()}
-                {move || silent.get().then(|| view! { <small class="no">"NO SIGNAL"</small> })}
+                {move || {
+                    let is_lost = silent.get() && !is_kept.get();
+                    is_lost.then(|| view! { <small class="no">"NO SIGNAL"</small> })
+                }}
+                <Silent why=kept />
                 {move || (muted.get() && !silent.get()).then(|| view! { <small>"MUTED"</small> })}
             </button>
             <button class="late-by" title="Koľko zdroj mešká, ako je to nastavené" on:click=open(Step::Sync)>

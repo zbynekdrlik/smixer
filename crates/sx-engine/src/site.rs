@@ -235,8 +235,18 @@ fn unique<'a>(what: &'static str, ids: impl Iterator<Item = &'a String>) -> Resu
 
 /// Whether `at` is a name or an address, and a port.
 fn is_address(at: &str) -> bool {
-    let parts = at.rsplit_once(':');
-    parts.is_some_and(|(host, port)| !host.is_empty() && port.parse::<u16>().is_ok())
+    let Some((host, port)) = at.rsplit_once(':') else {
+        return false;
+    };
+    let inside = host.strip_prefix('[').and_then(|it| it.strip_suffix(']'));
+    let is_host = inside.map_or_else(
+        || {
+            let fits = |c: char| c.is_ascii_alphanumeric() || "-._".contains(c);
+            !host.is_empty() && host.chars().all(fits)
+        },
+        |six| six.parse::<std::net::Ipv6Addr>().is_ok(),
+    );
+    is_host && port.parse::<std::num::NonZeroU16>().is_ok()
 }
 
 fn check_inserts(
@@ -607,7 +617,17 @@ mod tests {
         for at in ["10.0.0.1:1", "[::1]:8893", "camera.example:8893"] {
             assert_eq!(runs_at(at).check(&inputs()), Ok(()), "{at}");
         }
-        for at in ["camera.example", ":8893", "camera.example:", "camera:70000"] {
+        for at in [
+            "camera.example",
+            ":8893",
+            "camera.example:",
+            "camera:70000",
+            "camera:0",
+            "http://camera:8893",
+            "camera :8893",
+            "::1",
+            "[camera]:8893",
+        ] {
             let said = runs_at(at).check(&inputs()).unwrap_err().to_string();
             let expected = format!(
                 "the strip \"voice\" is silent while something runs at {at:?}, which is no \

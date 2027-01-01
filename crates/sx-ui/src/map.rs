@@ -7,7 +7,7 @@ use sx_proto::{Command, Desk, Fader, InsertView, Listen, Place as At, SILENCE_DB
 
 use crate::app::{Place, Step, stream_loud};
 use crate::control::{Upright, listening};
-use crate::gauge::{Arriving, Lead, Mend, Spring, is_fine, kept, strip_input};
+use crate::gauge::{Arriving, Lead, Mend, Silent, Spring, is_fine, kept, strip_input};
 use crate::link::Link;
 use crate::logic::input::{now, number, on_target};
 use crate::logic::map::{Block, Group, Row, line, map, times};
@@ -174,13 +174,13 @@ fn view_row(desk: &Desk, row: &Row) -> impl IntoView + use<> {
     let kept = kept(link, strip.clone());
     let is_kept = Memo::new(move |_| kept.with(Option::is_some));
     let id = strip.id.clone();
-    let held = Memo::new(move |_| input.with(|input| input.auto.is_some() && !input.needs_hand()));
+    let held = Memo::new(move |_| {
+        input.with(|input| input.auto.is_some() && !input.needs_hand()) && !is_kept.get()
+    });
     let mend = (!muted).then(|| {
         let of = strip.clone();
         view! {
-            <Show when=move || !is_kept.get()>
-                <Mend strip=of.clone() input=input />
-            </Show>
+            <Mend strip=of input=input />
             <Show when=move || held.get()>
                 <small class="auto" title=words::AUTO>"AUTO"</small>
             </Show>
@@ -204,7 +204,7 @@ fn view_row(desk: &Desk, row: &Row) -> impl IntoView + use<> {
                 <Show when=move || silent.get() && !muted && !is_kept.get()>
                     <small class="no">"NO SIGNAL"</small>
                 </Show>
-                {move || kept.get().map(|why| view! { <small class="no" title=why>"SILENT"</small> })}
+                <Silent why=kept />
             </button>
             <button
                 class="gauge"

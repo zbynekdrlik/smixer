@@ -8,6 +8,7 @@
 //!
 //! [`StripView::silent_while`]: sx_proto::StripView::silent_while
 
+use std::convert::Infallible;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -43,8 +44,6 @@ enum Fault {
     NoAddress(#[from] hyper::http::Error),
     #[error("the connection broke off: {0}")]
     Broken(#[from] hyper::Error),
-    #[error("the connection has ended")]
-    Ended,
     #[error("the machine answers {0}")]
     Answer(StatusCode),
     #[error("its answer does not come whole: {0}")]
@@ -128,21 +127,20 @@ async fn follow(engine: Arc<Engine>, strip: String, service: Service) {
         }
     };
     loop {
-        let Err(fault) = ask(&service, |runs| {
+        let asked = ask(&service, |runs| {
             engine.tell_service(&strip, runs);
             news(Ok(runs));
-        })
-        .await;
-        news(Err(fault.to_string()));
-        tokio::time::sleep(EVERY).await;
+        });
+        if let Err(fault) = asked.await {
+            news(Err(fault.to_string()));
+            tokio::time::sleep(EVERY).await;
+        }
     }
 }
 
-/// Asks on one connection until something is wrong. `tell` gets each answer.
-async fn ask(
-    service: &Service,
-    mut tell: impl FnMut(bool),
-) -> Result<std::convert::Infallible, Fault> {
+/// Asks on one connection until the machine ends it, which it may after each
+/// answer. `tell` gets what it answered.
+async fn ask(service: &Service, mut tell: impl FnMut(bool)) -> Result<(), Fault> {
     let stream = timeout(SILENT, TcpStream::connect(&service.at)).await;
     let stream = stream.map_err(|_| Fault::Silent)?.map_err(Fault::Away)?;
     let (mut sender, connection) = http1::handshake(TokioIo::new(stream)).await?;
@@ -152,12 +150,20 @@ async fn ask(
             let answer = answer.map_err(|_| Fault::Silent)??;
             tell(runs(&answer, &service.service)?);
             tokio::time::sleep(EVERY).await;
+            if sender.is_closed() {
+                return Ok(());
+            }
         }
     };
-    tokio::pin!(connection);
+    // It may end in the moment in which the answer is there: what is wrong, if
+    // anything is, the question says.
+    let carrying = async {
+        let _ = connection.await;
+        std::future::pending::<Infallible>().await
+    };
     tokio::select! {
         asked = asking => asked,
-        ended = &mut connection => Err(ended.map_or_else(Fault::Broken, |()| Fault::Ended)),
+        never = carrying => match never {},
     }
 }
 

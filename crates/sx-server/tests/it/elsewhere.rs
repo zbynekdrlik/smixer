@@ -19,6 +19,8 @@ struct Machine {
     port: u16,
     /// The status and the body of its answer; nothing while it says nothing.
     says: Arc<Mutex<Option<(u16, String)>>>,
+    /// Hangs up after each answer.
+    is_short: bool,
     connections: Arc<AtomicUsize>,
     answers: Arc<AtomicUsize>,
 }
@@ -33,10 +35,15 @@ fn talk(active: &str) -> Option<(u16, String)> {
 
 impl Machine {
     fn start() -> Self {
+        Self::which(false)
+    }
+
+    fn which(is_short: bool) -> Self {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let machine = Self {
             port: listener.local_addr().unwrap().port(),
             says: Arc::new(Mutex::new(talk("inactive"))),
+            is_short,
             connections: Arc::default(),
             answers: Arc::default(),
         };
@@ -65,11 +72,19 @@ impl Machine {
                 continue;
             };
             let length = body.len();
-            let head = format!("HTTP/1.1 {code} Any\r\ncontent-length: {length}\r\n\r\n");
+            let ends = if self.is_short {
+                "connection: close\r\n"
+            } else {
+                ""
+            };
+            let head = format!("HTTP/1.1 {code} Any\r\n{ends}content-length: {length}\r\n\r\n");
             if stream.write_all((head + &body).as_bytes()).is_err() {
                 return;
             }
             self.answers.fetch_add(1, Relaxed);
+            if self.is_short {
+                return;
+            }
         }
     }
 
@@ -172,6 +187,19 @@ fn the_engine_is_told_again_and_again_whether_it_runs() {
     let before = other.answers.load(Relaxed);
     std::thread::sleep(Duration::from_secs(1));
     assert_eq!(other.answers.load(Relaxed), before);
+}
+
+#[test]
+fn a_machine_that_hangs_up_after_each_answer_is_understood_as_well() {
+    let machine = Machine::which(true);
+    let engine = engine(&format!("127.0.0.1:{}", machine.port));
+    engine.change(|now| now.version = "0.30.0".into());
+    let _server = Server::start(engine.port, "");
+    until("the engine is told of each answer", || {
+        (told(&engine).len() >= 5).then_some(())
+    });
+    // One more may be on its way.
+    assert!(machine.answers.load(Relaxed) <= told(&engine).len() + 1);
 }
 
 #[test]

@@ -21,7 +21,7 @@ use tokio::time::timeout;
 
 use crate::heard::Closed;
 use crate::helpers::hold;
-use crate::lately::Lately;
+use crate::lately::{Lately, Silent};
 use crate::lock;
 use crate::regular::Regular;
 
@@ -61,6 +61,14 @@ impl Told {
     fn knows(&self, since: (u32, u32)) -> bool {
         let engine = self.server.engine.as_ref();
         engine.is_some_and(|engine| engine.is_from(since))
+    }
+
+    /// The strips that are kept silent, and why.
+    pub fn silenced(&self) -> &Silent {
+        static NONE: Silent = Silent::new();
+        self.status
+            .as_ref()
+            .map_or(&NONE, |status| &status.silenced)
     }
 }
 
@@ -360,7 +368,7 @@ impl Engine {
                 let now = Instant::now();
                 told.close(now);
                 if let Some(desk) = &told.desk {
-                    more = lock(&self.lately).set(now, desk, state);
+                    more = lock(&self.lately).set(now, desk, state, told.silenced());
                 }
             }
             ToPage::Status(status) => {
@@ -376,7 +384,7 @@ impl Engine {
                 told.values = Some((now, values.clone()));
                 self.heard(now);
                 if let (Some(desk), Some(state)) = (&told.desk, &told.state) {
-                    more = lock(&self.lately).hear(now, desk, state, values);
+                    more = lock(&self.lately).hear(now, desk, state, told.silenced(), values);
                 }
             }
             ToPage::History(_) | ToPage::Heard(_) | ToPage::Done { .. } => {}

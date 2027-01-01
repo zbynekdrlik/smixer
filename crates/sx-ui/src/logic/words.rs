@@ -42,6 +42,12 @@ pub fn kept_silent(service: &Service, why: Silenced) -> String {
     }
 }
 
+/// The same as a sentence of its own.
+#[must_use]
+pub fn silent_in_stream(why: &str) -> String {
+    format!("V streame ticho: {why}")
+}
+
 /// Why the sounds wait for each other.
 pub const SYNC: [&str; 2] = [
     "Každý zdroj prichádza inokedy: kábel hneď, Wi-Fi neskôr, hotový mix z iného počítača ešte neskôr. Skoršie počkajú na najneskorší, aby v streame zazneli spolu.",
