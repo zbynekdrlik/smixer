@@ -3,7 +3,9 @@
 
 use std::time::Duration;
 
-use sx_proto::{Command, Fader, Loud, SoundValues, StreamValues, StripState, StripValues, Values};
+use sx_proto::{
+    Command, Fader, Loud, PROTO, SoundValues, StreamValues, StripState, StripValues, Values,
+};
 use tokio::runtime::Runtime;
 use tokio::sync::mpsc::Receiver;
 use tokio::time::timeout;
@@ -48,7 +50,8 @@ impl Rig {
             live,
             runtime,
         };
-        rig.until(|state| state.mixer.ready);
+        let first = rig.until(|state| state.mixer.ready);
+        assert!(!first.strips.is_empty(), "ready, and nothing to work with");
         rig
     }
 
@@ -244,6 +247,34 @@ fn a_fader_goes_to_a_level_in_its_time() {
     rig.at(VOICE, |now| now.fader == here);
 }
 
+/// A mute that is undone long after it was asked for opens a microphone that
+/// nobody expects.
+#[test]
+fn what_nobody_waits_for_is_not_done() {
+    let rig = Rig::start("");
+    rig.engine.change(|now| now.deaf = true);
+    let none = |muted| {
+        until("it is asked for in vain", || {
+            match rig.set(&[(VOICE, What::Mute(muted))]) {
+                Err(NotDone::NobodyKnows) => Some(()),
+                // It was never sent: the connection is made anew.
+                Err(NotDone::Away(_)) => None,
+                other => panic!("{other:?}"),
+            }
+        });
+    };
+    // The engine got the first and says nothing. The second waits behind it.
+    none(true);
+    none(false);
+    rig.engine.answer();
+    until("something else is done", || {
+        rig.set(&[(VOICE, db(-1.0))]).ok()
+    });
+    let asked = rig.engine.asked().into_iter();
+    let mutes = asked.filter(|(_, command)| matches!(command, Command::Mute { .. }));
+    assert_eq!(mutes.count(), 1);
+}
+
 #[test]
 fn a_surface_sees_the_levels() {
     let mut rig = Rig::start("");
@@ -308,18 +339,19 @@ fn without_an_engine_it_says_so() {
     let rig = Rig::start("");
     let list = rig.until(|_| true).mixer.set_up.version;
     rig.ramp(Level::Down, 60_000);
-    rig.engine.cut();
-    // What was on its way does not go on when it is back.
-    let gone = End::Failed("the engine does not run".into());
-    rig.at(VOICE, |now| {
-        now.ramp.as_ref().and_then(|ramp| ramp.end.as_ref()) == Some(&gone)
-    });
-    rig.until(|state| state.mixer.ready);
-    rig.engine.change(|now| now.silent = true);
+    // One that nobody here understands is none.
+    rig.engine.change(|now| now.proto = PROTO + 1);
     rig.engine.cut();
     let gone = rig.until(|state| !state.mixer.ready);
-    assert_eq!(gone.mixer.because.unwrap(), "the engine does not run");
-    // It comes back by itself, with the same list.
+    let why = "the engine does not run";
+    assert_eq!(gone.mixer.because.unwrap(), why);
+    assert_eq!(gone.mixer.set_up.version, list);
+    // What was on its way does not go on when it is back.
+    let failed = |end: &Option<End>| matches!(end, Some(End::Failed(_)));
+    rig.at(VOICE, |now| {
+        now.ramp.as_ref().is_some_and(|ramp| failed(&ramp.end))
+    });
+    rig.engine.change(|now| now.proto = PROTO);
     rig.until(|state| state.mixer.ready);
     // Another strip makes it another one.
     rig.engine.change(|now| {

@@ -85,6 +85,8 @@ pub struct Now {
     pub silent: bool,
     /// Whether it leaves whoever asks without an answer.
     pub deaf: bool,
+    /// What it was asked meanwhile.
+    owed: Vec<u64>,
     /// Whether its device is still there when it is switched off already.
     pub ending: bool,
     /// The version it speaks.
@@ -210,6 +212,7 @@ impl Engine {
                 clock: true,
                 silent: false,
                 deaf: false,
+                owed: Vec::new(),
                 ending: false,
                 proto: PROTO,
                 power: true,
@@ -265,6 +268,15 @@ impl Engine {
         }
         now.tell(&FromEngine::State(now.state.clone()));
         now.tell(&now.status());
+    }
+
+    /// It was deaf, and now answers at last.
+    pub fn answer(&self) {
+        let mut now = self.lock();
+        now.deaf = false;
+        for id in std::mem::take(&mut now.owed) {
+            now.tell(&FromEngine::Done { id, error: None });
+        }
     }
 
     /// Cuts the connection.
@@ -372,6 +384,7 @@ impl Engine {
             let mut now = self.lock();
             now.asked.push((by, command.clone()));
             if now.deaf {
+                now.owed.push(id);
                 continue;
             }
             let error = now.carry_out(command).err();

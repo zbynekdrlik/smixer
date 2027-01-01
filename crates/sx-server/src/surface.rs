@@ -108,7 +108,13 @@ impl Surfaces {
     /// come after what a surface did meanwhile.
     fn look(&mut self) {
         let told = self.engine.told();
-        self.desk.ready(ready(&told));
+        let ready = ready(&told);
+        self.tell(told);
+        // At last: whoever reads that it is ready asks for what is in the list.
+        self.desk.ready(ready);
+    }
+
+    fn tell(&mut self, told: Told) {
         let (Some(desk), Some(state)) = (told.desk, told.state) else {
             return;
         };
