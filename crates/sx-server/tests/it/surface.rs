@@ -65,13 +65,17 @@ impl Rig {
 
     fn seen(&self, is: impl Fn(&Seen) -> bool) -> Seen {
         let mut seen = self.surface.seen();
-        let found = async { timeout(BOUND, seen.wait_for(is)).await };
+        // A copy: what is found locks it, and who looks a second time while
+        // something new comes waits for ever.
+        let found = async {
+            let found = timeout(BOUND, seen.wait_for(is)).await;
+            found.map(|found| found.unwrap().clone())
+        };
         let found = self.runtime.block_on(found);
-        let last = self.surface.seen().borrow().clone();
-        found
-            .unwrap_or_else(|_| panic!("waited in vain: {last:?}"))
-            .unwrap()
-            .clone()
+        found.unwrap_or_else(|_| {
+            let last = self.surface.seen().borrow().clone();
+            panic!("waited in vain: {last:?}")
+        })
     }
 
     fn at(&self, strip: &str, is: impl Fn(&Now) -> bool) -> Now {
@@ -99,13 +103,21 @@ impl Rig {
     /// What the engine was asked for by `who`, a fader's levels alone.
     fn moved(&self, who: &str) -> Vec<f64> {
         let asked = self.engine.asked().into_iter();
-        asked
-            .filter(|(by, _)| by == who)
-            .filter_map(|(_, command)| match command {
-                Command::Fader { db, .. } => Some(db),
+        let all = asked.filter(|(by, _)| by == who);
+        all.flat_map(|(_, command)| each(command))
+            .filter_map(|command| match command {
+                Command::Fader { db, .. } | Command::Glide { db, .. } => Some(db),
                 _ => None,
             })
             .collect()
+    }
+}
+
+/// What is asked for at once, one by one.
+fn each(command: Command) -> Vec<Command> {
+    match command {
+        Command::AtOnce { all } => all,
+        command => vec![command],
     }
 }
 
@@ -162,7 +174,7 @@ fn a_fader_goes_there_and_back() {
         .unwrap();
     let asked = rig.engine.asked();
     let of = Fader::Strip("voice".into());
-    let all = [
+    let all = vec![
         Command::Fader { of, db: -6.5 },
         Command::Mute {
             of: Fader::Submaster("speech".into()),
@@ -173,7 +185,11 @@ fn a_fader_goes_there_and_back() {
             pan: -0.5,
         },
     ];
-    assert_eq!(asked, all.map(|command| ("a finger".to_owned(), command)));
+    assert_eq!(
+        asked,
+        [("a finger".to_owned(), Command::AtOnce { all })],
+        "one change for the sound"
+    );
     // It stands there with the name of who did it, also once the engine says it.
     let by = |level| Some(Value::by(level, "a finger"));
     rig.engine.change(|_| {});
@@ -207,6 +223,20 @@ fn what_cannot_be_is_refused() {
     let off = rig.until(|state| !state.mixer.ready);
     assert_eq!(off.mixer.because.unwrap(), "the mixer is switched off");
     assert_eq!(code(&[(VOICE, db(-3.0))]), Reason::Failed);
+    rig.engine.change(|now| {
+        now.power = true;
+        now.problems = vec!["the device does not open".into()];
+    });
+    let broken = |state: &State| state.mixer.because.as_deref() == Some("the device does not open");
+    assert!(!rig.until(broken).mixer.ready);
+    let list = rig.until(|_| true).mixer.set_up.version;
+    let ramp = rig.surface.ramp(list, "a scene", VOICE, Level::Down, 100);
+    rig.runtime.block_on(ramp).unwrap_err();
+    // One from before would hang up at what it does not know.
+    rig.engine.change(|now| now.version = "0.30.9".into());
+    rig.engine.cut();
+    let old = |why: &str| why.contains("older than the page");
+    rig.until(|state| state.mixer.because.as_deref().is_some_and(old));
     // Without the key nobody gets in.
     let (other, _live) = surface(&rig.runtime, &rig.server, "a-key-that-was-guessed");
     let mut seen = other.seen();
@@ -228,7 +258,7 @@ fn a_fader_goes_to_a_level_in_its_time() {
     let end = |end| move |now: &Now| now.ramp.as_ref().is_some_and(|ramp| ramp.end == end);
     let there = rig.at(VOICE, end(Some(End::Reached)));
     assert_eq!(there.fader, Some(Value::by(Level::Db(-12.0), "a scene")));
-    let moved = rig.moved("a scene");
+    let moved = rig.moved("ramps");
     assert!(moved.len() > 2, "{moved:?}");
     assert!(moved.is_sorted_by(|a, b| a > b), "{moved:?}");
     assert_eq!(moved.last(), Some(&-12.0));
@@ -238,18 +268,17 @@ fn a_fader_goes_to_a_level_in_its_time() {
     rig.set(&[(VOICE, db(-1.0))]).unwrap();
     let taken = rig.at(VOICE, end(Some(End::Ended("a finger".into()))));
     assert_eq!(taken.fader, Some(Value::by(Level::Db(-1.0), "a finger")));
-    rig.ramp(Level::Down, 60_000);
-    // A finger moves on and on: one move alone could come just when the next step
-    // of the ramp is on its way already.
-    let ended = end(Some(End::Ended("smixer".into())));
-    until("the ramp ends", || {
+    // One move is enough, also when a step of the ramp is on its way just then.
+    for nth in 0..10 {
+        rig.ramp(Level::Down, 60_000);
+        rig.at(VOICE, end(None));
+        std::thread::sleep(Duration::from_millis(40 + 4 * nth));
         rig.engine.change(voice(|voice| voice.fader_db = 3.0));
-        let seen = rig.surface.seen();
-        let state = seen.borrow().state.clone()?;
-        ended(&state.at[VOICE]).then_some(())
-    });
-    let here = Some(Value::by(Level::Db(3.0), "smixer"));
-    rig.at(VOICE, |now| now.fader == here);
+        rig.at(VOICE, end(Some(End::Ended("smixer".into()))));
+        let here = Some(Value::by(Level::Db(3.0), "smixer"));
+        rig.at(VOICE, |now| now.fader == here);
+        rig.set(&[(VOICE, db(-1.0))]).unwrap();
+    }
 }
 
 /// A mute that is undone long after it was asked for opens a microphone that
@@ -276,7 +305,8 @@ fn what_nobody_waits_for_is_not_done() {
         rig.set(&[(VOICE, db(-1.0))]).ok()
     });
     let asked = rig.engine.asked().into_iter();
-    let mutes = asked.filter(|(_, command)| matches!(command, Command::Mute { .. }));
+    let all = asked.flat_map(|(_, command)| each(command));
+    let mutes = all.filter(|command| matches!(command, Command::Mute { .. }));
     assert_eq!(mutes.count(), 1);
 }
 

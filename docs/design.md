@@ -34,7 +34,7 @@ Sources in different states come at different times and strengths: hand micropho
 |---|---|---|
 | `smixer-engine` | mixes; a Dante device of its own on the control ports of its slot (on the highest free ones, and with a warning, when another program has them); keeps the settings; AUTO | the stream is silent for some 5 s until it runs again |
 | a process for each chain of plug-ins, or a *rack* under Wine | loads the plug-ins with their settings, shows their windows | its path goes on dry, it starts again |
-| `smixer-server` | the page and its login, the faders for the pages of other mixers (`wstack-mixer`), what the rig asks, what the hall says, the helpers | the sound goes on, the page comes back |
+| `smixer-server` | the page and its login, also under a public name of its own (`wstack-https`), the faders for the pages of other mixers (`wstack-mixer`), what the rig asks, what the hall says, the helpers | the sound goes on, the page comes back |
 | `smixer-tray` (Windows) | shows by its colour how the mixer does | nothing |
 | the updater | installs what was released, at night or by hand | the version of now stays |
 

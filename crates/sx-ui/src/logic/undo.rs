@@ -88,8 +88,10 @@ pub fn back(
             of: fader.clone(),
             db: fader_db(fader)?,
         },
-        // Pans are moved in fohmixer.
+        // These are moved in fohmixer.
         Command::Pan { .. }
+        | Command::Glide { .. }
+        | Command::AtOnce { .. }
         | Command::Listen { .. }
         | Command::MeasureAgain
         | Command::SaveTuning

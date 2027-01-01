@@ -58,7 +58,7 @@ pub struct Told {
 
 impl Told {
     /// Whether the engine is there and understands what came with this version.
-    fn knows(&self, since: (u32, u32)) -> bool {
+    pub fn knows(&self, since: (u32, u32)) -> bool {
         let engine = self.server.engine.as_ref();
         engine.is_some_and(|engine| engine.is_from(since))
     }

@@ -408,10 +408,15 @@ impl Mixer {
                 by,
                 command,
             }) => {
+                let glides = command.glides();
                 let asked = format!("{command:?}");
                 match self.change(peer, id, command) {
                     Ok(true) => {
-                        tracing::info!(by, asked, "done");
+                        if glides {
+                            tracing::debug!(by, asked, "done");
+                        } else {
+                            tracing::info!(by, asked, "done");
+                        }
                         self.tell_state();
                         self.done(peer, id, Ok(()));
                     }
@@ -609,7 +614,7 @@ impl Mixer {
         }
         match moves::change(control, &command) {
             Some(changed) => changed.map_err(|error| error.to_string())?,
-            None => return Ok(true),
+            None => return Err("that is no move".into()),
         }
         if self.keep.saved.state != *control.state() {
             self.keep.saved.state = control.state().clone();
