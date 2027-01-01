@@ -77,7 +77,7 @@ pub enum RenderError {
     Plugins {
         insert: InsertId,
         frame: u64,
-        source: HostError,
+        source: Box<HostError>,
     },
     #[error("loudness: {0}")]
     Loudness(#[from] ebur128::Error),
@@ -291,7 +291,7 @@ pub fn render(
             chain.check().map_err(|source| RenderError::Plugins {
                 insert: insert.clone(),
                 frame: done,
-                source,
+                source: Box::new(source),
             })?;
         }
         for ((writer, path), channel) in writers.iter_mut().zip(&files).zip(leaving.chunks(now)) {

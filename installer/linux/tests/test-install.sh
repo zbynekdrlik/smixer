@@ -95,7 +95,7 @@ name = "Cable"
 channels = ["Voice"]
 
 [computer]
-rack = ["wine/bin/wine", "windows/smixer-engine.exe"]
+rack = ["chrt", "--idle", "0", "wine/bin/wine", "windows/smixer-engine.exe"]
 
 [dante]
 name = "smixer-ci"
