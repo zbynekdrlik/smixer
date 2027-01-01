@@ -98,8 +98,9 @@ impl Surfaces {
                     _ if job.is_abandoned() => {}
                     Job::Step(step) => self.step(step).await,
                     Job::Ramp(ramp) => self.begin(ramp),
-                    // The list is made here, and levels cost nothing.
-                    Job::List(_) | Job::Wanted(_) => {}
+                    // The list is made here, and levels cost nothing. No strip says
+                    // that it takes sound from a surface, so none is sent.
+                    Job::List(_) | Job::Wanted(_) | Job::Play(_) => {}
                 },
                 _ = ramps.tick(), if !self.ramps.is_empty() => self.go_on().await,
             }
