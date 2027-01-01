@@ -182,6 +182,7 @@ const NOT_LOUD: sx_proto::Loud = sx_proto::Loud {
     momentary: None,
     short_term: None,
     voice: None,
+    words: None,
 };
 
 /// Where a fader stands at `db`. From -18 dB up its way is a straight one, so

@@ -10,7 +10,7 @@ use axum::extract::ws::Utf8Bytes;
 use iem_engine_proto::{FrameError, MAX_FRAME, negotiate, write_frame};
 use sx_proto::{
     Command, Desk, EngineView, FADER_MIN_DB, Fader, FromEngine, HallView, History, KNOWS_ALONE,
-    KNOWS_LEAD, KNOWS_SERVICE, PROTO, ServerView, SourceId, State, Status, ToEngine, ToPage,
+    KNOWS_LEAD, KNOWS_SERVICE, Loud, PROTO, ServerView, SourceId, State, Status, ToEngine, ToPage,
     Values,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt, BufReader};
@@ -120,9 +120,14 @@ pub enum Word {
 /// What the engine tells of the submaster of those who speak.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Group {
-    /// How loud it was in the last three seconds before its fader, in LUFS;
-    /// nothing while it is silent, and while nothing of it is in the stream.
+    /// Whether it is in the stream: neither muted nor its fader all the way
+    /// down.
+    pub is_open: bool,
+    /// How loud it was in the last three seconds before its fader, in LUFS, open
+    /// or not; nothing while it is silent.
     pub loud: Option<f64>,
+    /// The same of the words in it, without the pauses between them.
+    pub words: Option<f64>,
     pub fader_db: f64,
     /// How much louder HOLD makes what comes to its devices, in dB.
     pub lead_db: f64,
@@ -242,10 +247,11 @@ impl Engine {
         let desk = told.desk.as_ref()?;
         let place = desk.submasters.iter().position(|it| it.id == id)?;
         let state = told.state.as_ref()?.submasters.get(id)?;
-        let is_open = !state.muted && state.fader_db > FADER_MIN_DB;
-        let loud = values.submasters.get(place)?.loud.short_term;
+        let loud = values.submasters.get(place)?.loud;
         Some(Group {
-            loud: loud.filter(|_| is_open).map(f64::from),
+            is_open: !state.muted && state.fader_db > FADER_MIN_DB,
+            loud: loud.short_term.map(f64::from),
+            words: words(loud).map(f64::from),
             fader_db: state.fader_db,
             lead_db: values
                 .leads_db
@@ -257,13 +263,14 @@ impl Engine {
         })
     }
 
-    /// How loud the stream was in the three seconds before `now`, in LUFS;
-    /// nothing while it is silent, or no engine says it.
-    pub fn stream_loud(&self, now: Instant) -> Option<f32> {
+    /// How loud the stream was in the three seconds before `now`, and the words
+    /// in it, in LUFS; nothing while it is silent, or no engine says it.
+    pub fn stream_loud(&self, now: Instant) -> Option<[f32; 2]> {
         let told = lock(&self.told);
         let (when, values) = told.values.as_ref()?;
-        let loud = values.stream.sound.loud.short_term;
-        loud.filter(|_| now.saturating_duration_since(*when) < SILENT)
+        let loud = values.stream.sound.loud;
+        let both = [loud.short_term?, words(loud)?];
+        (now.saturating_duration_since(*when) < SILENT).then_some(both)
     }
 
     /// Whether something is heard now in one of these strips, muted or not, or
@@ -602,6 +609,12 @@ async fn read(reader: &mut (impl AsyncReadExt + Unpin)) -> Result<Option<FromEng
         .ok())
 }
 
+/// How loud the words are. An engine older than 0.30.1 knows it only with the
+/// pauses between them.
+fn words(loud: Loud) -> Option<f32> {
+    loud.words.or(loud.short_term)
+}
+
 /// A connection to what listens on `port` of this computer.
 async fn connect(port: u16) -> std::io::Result<TcpStream> {
     tokio::time::timeout(CONNECTS, TcpStream::connect((Ipv4Addr::LOCALHOST, port)))
@@ -640,12 +653,24 @@ mod tests {
         assert_eq!(engine.stream_loud(now), None);
         let mut values = Values::default();
         values.stream.sound.loud.short_term = Some(-26.0);
+        values.stream.sound.loud.words = Some(-24.5);
         lock(&engine.told).values = Some((now, values));
         let at = |ms| engine.stream_loud(now + Duration::from_millis(ms));
-        assert_eq!(
-            (at(0), at(4_999), at(5_000)),
-            (Some(-26.0), Some(-26.0), None)
-        );
+        let both = Some([-26.0, -24.5]);
+        assert_eq!((at(0), at(4_999), at(5_000)), (both, both, None));
+    }
+
+    #[test]
+    fn an_engine_from_before_knows_the_words_with_their_pauses() {
+        let of = |short_term, words_alone| {
+            words(Loud {
+                short_term,
+                words: words_alone,
+                ..Loud::default()
+            })
+        };
+        assert_eq!(of(Some(-26.0), Some(-24.5)), Some(-24.5));
+        assert_eq!((of(Some(-26.0), None), of(None, None)), (Some(-26.0), None));
     }
 
     #[test]

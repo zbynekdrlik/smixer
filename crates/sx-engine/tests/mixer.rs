@@ -1344,6 +1344,7 @@ fn levels_and_loudness_are_told() {
     is(loud.strips[0].momentary, -18.0);
     is(loud.strips[0].short_term, -18.0);
     is(loud.strips[0].voice, -18.0);
+    is(loud.strips[0].words, -18.0);
     is(loud.submasters[1].momentary, -38.0);
     is(loud.stream.now.momentary, -38.0);
     is(loud.stream.now.short_term, -38.0);
@@ -1378,6 +1379,30 @@ fn levels_and_loudness_are_told() {
     same(peaks.stream[0], level / 10.0);
     same(peaks.limiter, 1.0);
     assert_eq!(rig.control.take_peaks().stream, [0.0; 2]);
+}
+
+#[test]
+fn a_pause_between_words_does_not_count_as_words() {
+    let site = site();
+    let mut rig = try_rig(&site, &open(&site), &[]).unwrap();
+    let level = 10_f64.powf(-30.0 / 20.0);
+    // A second of words, and one without.
+    let sound = |input: &str, at: u64| match input {
+        "Voice" if (at / 96_000).is_multiple_of(2) => {
+            level * (std::f64::consts::TAU * at as f64 / 96.0).sin()
+        }
+        _ => 0.0,
+    };
+    let mut loud = rig.loudness.update().unwrap();
+    for _ in 0..50 {
+        let end = rig.at + 9_600;
+        rig.run(end, &sound);
+        loud = rig.loudness.update().unwrap();
+    }
+    for it in [loud.strips[0], loud.strip_inputs[0], loud.stream.now] {
+        let (words, all) = (it.words.unwrap(), it.short_term.unwrap());
+        assert!(words > all + 1.0, "{it:?}");
+    }
 }
 
 #[test]

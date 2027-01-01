@@ -96,6 +96,7 @@ mod tests {
             momentary: Some(-1.0),
             short_term: Some(-17.96),
             voice: Some(-14.2),
+            words: Some(-13.1),
         };
         let datagram = encode(&reading(&meter, loud));
         let read = fohmixer_proto::lufs::wire::parse(&datagram).unwrap();

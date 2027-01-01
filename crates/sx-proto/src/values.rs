@@ -86,6 +86,10 @@ pub struct Loud {
     pub short_term: Option<f32>,
     /// Of the voice in the three seconds, without its pauses.
     pub voice: Option<f32>,
+    /// Of the three seconds as EBU R128 has a whole programme: the pauses
+    /// between words do not count, however loud somebody speaks. Nothing from an
+    /// engine older than 0.30.1.
+    pub words: Option<f32>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
