@@ -120,7 +120,7 @@ impl Hold {
         self.raws = Lately::default();
         // The settings were good enough for the first one.
         if let Ok(mut rider) = Rider::at(&self.settings, lead_db) {
-            // A rest of that is in the first seconds of whoever speaks now.
+            // What is heard first of whoever speaks now may hold a rest of that.
             rider.second(None, self.newest);
             self.rider = rider;
         }
@@ -380,6 +380,27 @@ mod tests {
         }
     }
 
+    /// After a silence there is no such rest, and he does not have to wait.
+    #[test]
+    fn whoever_speaks_after_a_silence_is_followed_a_second_sooner() {
+        let waits = |before: fn(f64) -> Voice, is_held| {
+            let mut one = Speaker::new(0.0);
+            one.is_held = is_held;
+            for _ in 0..REST {
+                one.hear(1, before(one.loud(-12.0)));
+            }
+            one.is_held = true;
+            let next = one.gave.len();
+            one.speaks(20, -29.0);
+            one.gave[next..].iter().position(|db| *db > 0.0).unwrap()
+        };
+        for is_held in [true, false] {
+            let after_silence = waits(|_| Voice::Nobody, is_held);
+            let after_a_song = waits(Voice::Other, is_held);
+            assert_eq!(after_a_song, after_silence + 1, "{is_held}");
+        }
+    }
+
     #[test]
     fn it_knows_how_loud_the_newest_second_was_without_what_is_added() {
         for (voice, newest) in [
@@ -389,6 +410,8 @@ mod tests {
             (Voice::Nobody, SILENCE_DB.into()),
         ] {
             let mut one = Speaker::new(3.0);
+            one.hear(1, Voice::Other(-10.0));
+            one.hold.leads_db = [3.0; 4];
             one.hear(1, voice);
             assert_eq!(one.hold.newest, newest, "{voice:?}");
         }
