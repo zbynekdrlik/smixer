@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
-use sx_server::{Server, Site, set_pin};
+use sx_server::{Server, Site, set_pin, set_token};
 
 /// smixer's page, and what the rig asks of the mixer.
 #[derive(Parser)]
@@ -38,13 +38,20 @@ enum Command {
         #[arg(long)]
         data: PathBuf,
     },
+    /// Reads the token of Cloudflare from the standard input. By it the
+    /// certificate of `[server.https]` is proven and renewed.
+    Token {
+        /// The folder for the PIN and the logins.
+        #[arg(long)]
+        data: PathBuf,
+    },
 }
 
 fn main() -> ExitCode {
     let command = Cli::parse().command;
     let log = match &command {
         Command::Run { log, .. } => log.as_deref(),
-        Command::Pin { .. } => None,
+        Command::Pin { .. } | Command::Token { .. } => None,
     };
     let version = env!("CARGO_PKG_VERSION");
     let _log = match wstack_log::start("server", version, log, "info") {
@@ -57,6 +64,7 @@ fn main() -> ExitCode {
     let done = match command {
         Command::Run { site, data, .. } => run(&site, &data),
         Command::Pin { data } => pin(&data),
+        Command::Token { data } => token(&data),
     };
     match done {
         Ok(()) => ExitCode::SUCCESS,
@@ -72,6 +80,10 @@ fn pin(data: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
     std::io::stdin().lock().read_line(&mut line)?;
     set_pin(data, &line)?;
     Ok(())
+}
+
+fn token(data: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
+    Ok(set_token(data, std::io::stdin().lock())?)
 }
 
 fn run(site: &std::path::Path, data: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {

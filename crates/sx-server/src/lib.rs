@@ -15,6 +15,7 @@ mod engine;
 mod hall;
 mod heard;
 mod helpers;
+mod https;
 mod lately;
 mod live;
 mod phones;
@@ -29,6 +30,7 @@ mod window;
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
+pub use https::set_token;
 pub use pin::{PinError, set_pin};
 pub use site::{Section, SectionError, Site};
 pub use web::{Server, StartError};
