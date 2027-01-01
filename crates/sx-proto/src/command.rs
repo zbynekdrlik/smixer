@@ -194,3 +194,27 @@ impl Command {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_steps_of_faders_on_their_way_glide() {
+        let of = Fader::Strip("voice".into());
+        let glide = Command::Glide {
+            of: of.clone(),
+            from: 0.0,
+            db: -1.0,
+        };
+        let fader = Command::Fader { of, db: -1.0 };
+        let both = |one: &Command, two: &Command| Command::AtOnce {
+            all: vec![one.clone(), two.clone()],
+        };
+        assert!(glide.glides());
+        assert!(both(&glide, &glide).glides());
+        assert!(!fader.glides());
+        assert!(!both(&glide, &fader).glides());
+        assert!(!Command::MeasureAgain.glides());
+    }
+}
