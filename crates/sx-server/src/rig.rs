@@ -10,13 +10,17 @@ use std::time::{Duration, Instant};
 
 use dstack_endpoint::contract::Service;
 use serde_json::{Map, Value, json};
-use sx_proto::{ChainState, Command, Desk, InsertId, LATE_MS, Place, State, Status, TRIM_DB};
+use sx_proto::{
+    ChainState, Command, Desk, Health, InsertId, LATE_MS, Place, State, Status, TRIM_DB,
+};
 use tokio::runtime::Handle;
 use tokio::sync::watch;
+use wstack_https::Https;
 
 use crate::engine::{Engine, Told};
 use crate::hall::Hall;
 use crate::helpers::ride::Would;
+use crate::https;
 
 /// The shape of the config. Raised when a field changes its meaning.
 const SHAPE: u64 = 1;
@@ -31,6 +35,8 @@ pub struct Rig {
     /// What goes on in the hall, when the site says where that is heard.
     pub hall: Option<watch::Receiver<Hall>>,
     pub would: watch::Receiver<Would>,
+    /// How it stands with the page under its public name, when it has one.
+    pub https: watch::Receiver<Option<Https>>,
 }
 
 /// Makes the command that sets a value; `None` when it is of another kind.
@@ -277,6 +283,16 @@ fn status_of(told: &Told, now: Instant) -> Map<String, Value> {
     map
 }
 
+/// Adds a problem that is not the engine's: the sound is as good as before.
+fn add(status: &mut Map<String, Value>, problem: String) {
+    if let Some(problems) = status.get_mut("problems").and_then(Value::as_array_mut) {
+        problems.push(problem.into());
+    }
+    if status.get("health") == Some(&json!(Health::Ok)) {
+        status.insert("health".into(), json!(Health::Warn));
+    }
+}
+
 /// What goes on in the hall, what a rider wants now that knows it, and what HOLD
 /// does of that.
 fn hall_of(hall: &Hall, now: Instant, would: Would) -> Value {
@@ -301,6 +317,11 @@ impl Service for Rig {
     fn status(&self) -> Map<String, Value> {
         let now = Instant::now();
         let mut status = status_of(&self.engine.told(), now);
+        let https = self.https.borrow().clone();
+        let trouble = https.as_ref().and_then(https::trouble);
+        if let Some(trouble) = trouble {
+            add(&mut status, trouble);
+        }
         if let Some(hall) = &self.hall {
             let told = hall_of(&hall.borrow(), now, *self.would.borrow());
             status.insert("hall".into(), told);

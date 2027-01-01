@@ -10,9 +10,11 @@ mod engine;
 mod free_port;
 mod hall;
 mod http;
+mod https;
 mod live;
 mod page;
 mod rig;
+mod surface;
 
 use std::io::Write;
 use std::net::{Ipv4Addr, SocketAddr};
@@ -52,14 +54,19 @@ fn program() -> Command {
 }
 
 fn set_pin(data: &Path, pin: &str) -> bool {
+    keep("pin", data, pin)
+}
+
+/// Gives it a secret as an operator does.
+fn keep(what: &str, data: &Path, secret: &str) -> bool {
     let mut process = program()
-        .args(["pin", "--data"])
+        .args([what, "--data"])
         .arg(data)
         .stdin(Stdio::piped())
         .spawn()
         .unwrap();
     let mut input = process.stdin.take().unwrap();
-    writeln!(input, "{pin}").unwrap();
+    writeln!(input, "{secret}").unwrap();
     drop(input);
     process.wait().unwrap().success()
 }
@@ -71,6 +78,7 @@ impl Server {
         let folder = tempfile::tempdir().unwrap();
         assert!(set_pin(&folder.path().join("data"), PIN));
         std::fs::write(folder.path().join("token"), "the token\n").unwrap();
+        std::fs::write(folder.path().join("key"), "a-key-that-nobody-guesses\n").unwrap();
         let port = free_port();
         let site = format!("[server]\nport = {port}\nengine_port = {engine_port}\n{more}\n");
         std::fs::write(folder.path().join("site.toml"), site).unwrap();

@@ -19,6 +19,19 @@ pub enum Command {
         of: Fader,
         db: f64,
     },
+    /// Moves a fader that is on its way, if it still stands at `from`: whoever
+    /// moved it meanwhile has it, and the state says so.
+    Glide {
+        of: Fader,
+        from: f64,
+        db: f64,
+    },
+    /// Several moves of faders, mutes and pans at once: one change for the sound,
+    /// one line in the log and one state for everybody. When one of them cannot
+    /// be done, none is.
+    AtOnce {
+        all: Vec<Command>,
+    },
     Mute {
         of: Fader,
         muted: bool,
@@ -138,6 +151,17 @@ fn is_not(it: &bool) -> bool {
 }
 
 impl Command {
+    /// Whether it is nothing but a step of faders on their way: there are 25 of
+    /// them a second.
+    #[must_use]
+    pub fn glides(&self) -> bool {
+        match self {
+            Self::Glide { .. } => true,
+            Self::AtOnce { all } => all.iter().all(Self::glides),
+            _ => false,
+        }
+    }
+
     /// Whether it changes what is saved and compared ([`crate::Tuning`]).
     #[must_use]
     pub fn tunes(&self) -> bool {
@@ -149,6 +173,8 @@ impl Command {
             | Self::Plugins { .. }
             | Self::Device { .. } => true,
             Self::Fader { .. }
+            | Self::Glide { .. }
+            | Self::AtOnce { .. }
             | Self::Mute { .. }
             | Self::Pan { .. }
             | Self::Choose { .. }
@@ -166,5 +192,29 @@ impl Command {
             | Self::Power { .. }
             | Self::End => false,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_steps_of_faders_on_their_way_glide() {
+        let of = Fader::Strip("voice".into());
+        let glide = Command::Glide {
+            of: of.clone(),
+            from: 0.0,
+            db: -1.0,
+        };
+        let fader = Command::Fader { of, db: -1.0 };
+        let both = |one: &Command, two: &Command| Command::AtOnce {
+            all: vec![one.clone(), two.clone()],
+        };
+        assert!(glide.glides());
+        assert!(both(&glide, &glide).glides());
+        assert!(!fader.glides());
+        assert!(!both(&glide, &fader).glides());
+        assert!(!Command::MeasureAgain.glides());
     }
 }

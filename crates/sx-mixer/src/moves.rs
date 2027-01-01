@@ -17,6 +17,35 @@ pub(crate) fn change(control: &mut Control, command: &Command) -> Option<Result<
             Fader::Strip(strip) => control.set_strip_fader(strip, *db),
             Fader::Submaster(submaster) => control.set_submaster_fader(submaster, *db),
         },
+        Command::Glide { of, from, db } => {
+            let now = match of {
+                Fader::Strip(id) => control.state().strips.get(id).map(|it| it.fader_db),
+                Fader::Submaster(id) => (control.state().submasters.get(id)).map(|it| it.fader_db),
+            };
+            if now.is_some_and(|now| now != *from) {
+                return Some(Ok(()));
+            }
+            let (of, db) = (of.clone(), *db);
+            return change(control, &Command::Fader { of, db });
+        }
+        Command::AtOnce { all } => {
+            let moves = |it: &Command| {
+                matches!(
+                    it,
+                    Command::Fader { .. }
+                        | Command::Glide { .. }
+                        | Command::Mute { .. }
+                        | Command::Pan { .. }
+                )
+            };
+            if !all.iter().all(moves) {
+                return None;
+            }
+            control.at_once(|control| {
+                let mut all = all.iter().filter_map(|it| change(control, it));
+                all.try_for_each(|done| done)
+            })
+        }
         Command::Mute { of, muted } => match of {
             Fader::Strip(strip) => control.mute_strip(strip, *muted),
             Fader::Submaster(submaster) => control.mute_submaster(submaster, *muted),
@@ -213,6 +242,49 @@ mod tests {
         channels = ["Voice"]
     "#;
 
+    /// Leaves everything as it was.
+    fn several_at_once(control: &mut Control) {
+        let before = control.state().clone();
+        let at = |control: &Control| {
+            let speech = &control.state().submasters["speech"];
+            (control.state().strips["voice"].fader_db, speech.fader_db)
+        };
+        let glide = |of: &Fader, from, db| {
+            let of = of.clone();
+            Command::Glide { of, from, db }
+        };
+        let (voice, speech) = (
+            Fader::Strip("voice".into()),
+            Fader::Submaster("speech".into()),
+        );
+        let gone = Fader::Strip("gone".into());
+        let all = vec![glide(&voice, -1.0, -4.0), glide(&speech, -2.0, -5.0)];
+        let both = Command::AtOnce { all };
+        assert!(both.glides());
+        change(control, &both).unwrap().unwrap();
+        assert_eq!(at(control), (-4.0, -5.0));
+        // Somebody has moved them since.
+        change(control, &both).unwrap().unwrap();
+        assert_eq!(at(control), (-4.0, -5.0));
+        // What is not there is told, and nothing of the rest is done.
+        let fader = |of: &Fader, db| Command::Fader { of: of.clone(), db };
+        let all = vec![
+            fader(&voice, -1.0),
+            glide(&gone, 0.0, -1.0),
+            fader(&speech, -2.0),
+        ];
+        let some = Command::AtOnce { all };
+        assert!(!some.glides());
+        change(control, &some).unwrap().unwrap_err();
+        assert_eq!(at(control), (-4.0, -5.0));
+        let all = vec![fader(&voice, -1.0), fader(&speech, -2.0)];
+        change(control, &Command::AtOnce { all }).unwrap().unwrap();
+        // Only what is moved in a mix, and then nothing of it.
+        let all = vec![fader(&voice, -9.0), Command::MeasureAgain];
+        assert!(change(control, &Command::AtOnce { all }).is_none());
+        assert_eq!(*control.state(), before);
+    }
+
     #[test]
     fn each_command_changes_what_it_says() {
         let site: Site = toml::from_str(SITE).unwrap();
@@ -265,6 +337,7 @@ mod tests {
         for command in &commands {
             change(&mut control, command).unwrap().unwrap();
         }
+        several_at_once(&mut control);
         let is = control.state();
         let voice = &is.strips["voice"];
         assert_eq!(

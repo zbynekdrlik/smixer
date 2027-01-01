@@ -6,8 +6,9 @@ use std::path::{Path, PathBuf};
 use astack_rider::Rider;
 use serde::Deserialize;
 use sx_proto::Fader;
+use wstack_mixer::serve::Keys;
 
-use crate::{hall, live};
+use crate::{hall, https, live};
 
 /// What the server is told by the site file.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -34,6 +35,14 @@ pub struct Section {
     /// Without one every program in the network may, but no page in a browser.
     #[serde(default)]
     pub token_file: Option<PathBuf>,
+    /// A file with the key of the programs that work the faders from a page of
+    /// their own, such as the mixer of the hall: 20 characters or more. Without
+    /// one there is nothing for them.
+    #[serde(default)]
+    pub surface_key_file: Option<PathBuf>,
+    /// The page over HTTPS under its public name, beside [`port`](Self::port).
+    #[serde(default)]
+    pub https: Option<https::Section>,
     /// The faders a service is run with, in the order in which the page shows
     /// them. Without any it shows every strip.
     #[serde(default)]
@@ -60,6 +69,8 @@ pub enum SectionError {
     Syntax(#[from] toml::de::Error),
     #[error("[server]: `mix` has {0:?} twice")]
     Twice(Fader),
+    #[error("[server.https]: {0:?} is no public name")]
+    Name(String),
     #[error("[fohmixer]: {0}")]
     Fohmixer(#[from] live::SiteError),
     #[error("[hall.rider]: {0}")]
@@ -106,8 +117,13 @@ impl Site {
         };
         let folder = path.parent().unwrap_or(Path::new(""));
         let hall_token = hall.as_mut().map(|hall| &mut hall.token_file);
-        for file in server.token_file.iter_mut().chain(hall_token) {
+        let ours = [&mut server.token_file, &mut server.surface_key_file];
+        for file in ours.into_iter().flatten().chain(hall_token) {
             *file = folder.join(&*file);
+        }
+        let name = server.https.as_ref().map(|https| &https.name);
+        if let Some(name) = name.filter(|name| !wstack_https::is_public(name)) {
+            return Err(SectionError::Name(name.clone()));
         }
         let mix = &server.mix;
         if let Some(twice) = (1..mix.len()).find(|&nth| mix[..nth].contains(&mix[nth])) {
@@ -130,15 +146,27 @@ impl Site {
 impl Section {
     /// The token, when there is to be one.
     pub(crate) fn token(&self) -> std::io::Result<Option<String>> {
-        let Some(file) = &self.token_file else {
-            return Ok(None);
-        };
-        let token = std::fs::read_to_string(file)?.trim().to_owned();
-        if token.is_empty() {
-            return Err(std::io::Error::other("the token is empty"));
-        }
-        Ok(Some(token))
+        secret(self.token_file.as_deref())
     }
+
+    /// The key of the surfaces, when there are to be any.
+    pub(crate) fn surface_key(&self) -> std::io::Result<Option<Keys>> {
+        let key = secret(self.surface_key_file.as_deref())?;
+        let keys = key.map(|key| Keys::new(key, None)).transpose();
+        keys.map_err(std::io::Error::other)
+    }
+}
+
+/// What the file says, without the end of its line.
+fn secret(file: Option<&Path>) -> std::io::Result<Option<String>> {
+    let Some(file) = file else {
+        return Ok(None);
+    };
+    let secret = std::fs::read_to_string(file)?.trim().to_owned();
+    if secret.is_empty() {
+        return Err(std::io::Error::other("it is empty"));
+    }
+    Ok(Some(secret))
 }
 
 #[cfg(test)]

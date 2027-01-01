@@ -25,6 +25,6 @@ wstack-install.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 clap = { version = "4.5", features = ["derive"] }
-sx-log = { path = "../sx-log" }
 tracing = "0.1"
+wstack-log.workspace = true
 wstack-tray.workspace = true

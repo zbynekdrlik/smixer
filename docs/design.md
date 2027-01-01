@@ -9,7 +9,7 @@ As of 28.12.2026. It says what smixer is and where it goes, not how it came to b
 - **Pluginy sonible ostávajú.** Sú kúpené, znejú dobre a na Linuxe dávajú ten istý zvuk. Staviame okolo nich.
 - **Kam ide:** celý na Linux, na počítač, kde už beží OBS streamu. Stream tak bude mať jeden počítač namiesto dvoch (rozhodnutie vlastníka, 28.12.2026). Dnešný počítač ostane vedľa, kým nový neukáže, že to zvládne.
 - **Pomocníci:** smixer postupne preberá prácu, ktorú dnes robí zvukár. Každý pomocník najprv len hovorí, potom ponúka a až keď sa to na bohoslužbách potvrdí, robí sám. Nikdy nevracia späť, čo nastaví zvukár v sále.
-- **Čo ešte zmizne:** napodobenina Abletonu, cez ktorú sa pripája mbcmixer.
+- **Čo ešte zmizne:** napodobenina Abletonu a s ňou `mbcmixer`. Stránka sály (fohmixer) dnes ide cez ne. Bude sa pýtať priamo smixera (rozhodnutie vlastníka, 1.1.2027).
 
 ## 1. What it is for
 
@@ -26,7 +26,7 @@ Sources in different states come at different times and strengths: hand micropho
 3. **No plug-in in the mixer's process.** Without its plug-ins a path goes on dry, in its place in time.
 4. **Every setting has one home** (section 5), and what is heard is what is kept.
 5. **Nothing changes the sound of the stream behind the operator's back.** What is tuned is heard first (COMPARE) and can be undone.
-6. **What is general is not here.** Processing is astack's, the page's basics and listening are wstack's, Dante is dstack's.
+6. **What is general is not here.** Processing is astack's, the page's basics, listening, the log and the kept file are wstack's, Dante is dstack's.
 
 ## 3. The parts
 
@@ -34,7 +34,7 @@ Sources in different states come at different times and strengths: hand micropho
 |---|---|---|
 | `smixer-engine` | mixes; a Dante device of its own on the control ports of its slot (on the highest free ones, and with a warning, when another program has them); keeps the settings; AUTO | the stream is silent for some 5 s until it runs again |
 | a process for each chain of plug-ins, or a *rack* under Wine | loads the plug-ins with their settings, shows their windows | its path goes on dry, it starts again |
-| `smixer-server` | the page and its login, what the rig asks, what the hall says, the helpers | the sound goes on, the page comes back |
+| `smixer-server` | the page and its login, also under a public name of its own (`wstack-https`), the faders for the pages of other mixers (`wstack-mixer`), what the rig asks, what the hall says, the helpers | the sound goes on, the page comes back |
 | `smixer-tray` (Windows) | shows by its colour how the mixer does | nothing |
 | the updater | installs what was released, at night or by hand | the version of now stays |
 
@@ -103,9 +103,8 @@ Proven: the plug-ins give the same sound there (the largest difference 136 dB be
 
 | What | Where | When |
 |---|---|---|
-| the imitation of Live for fohmixer's hub: a set with tracks, its commands and its loudness device | `sx-server/src/live/` (some 2,000 lines), `regular.rs`, `[fohmixer]` in the site file | when the owner has said that mbcmixer goes, asked after the service of 31.12.2026 (#48) |
+| the imitation of Live for fohmixer's hub: a set with tracks, its commands and its loudness device | `sx-server/src/live/` (some 2,000 lines), `regular.rs`, `[fohmixer]` in the site file | when the hall's page has the stream's faders and loudness straight from smixer (zbynekdrlik/fohmixer#379) over `sx-server/src/surface.rs`; the owner's word of 1.1.2027 (#48) |
 | the tests against that hub | `sx-conformance`, a job in CI, `fohmixer-proto` but for the hall's word | with it |
-| who reads through it: camera-box, whether only the synchronous first hand is heard, before its picture test | asks fohmixer's hub today; `heard` in `/api/status` says it since 0.23.0 | asked of it on 28.12.2026: zbynekdrlik/camera-box#1720 |
 | the comparison of two mixes | `sx-record difference` | stays until Linux has taken over: the same question is asked there once more |
 | the names of the first settings' files, after tracks of the set | the private site folder | with the Linux site file |
 | dasio's card on the mixing computer, whose only user was Live | not ours | dasio's own date, 1.1.2027 |

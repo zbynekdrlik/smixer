@@ -3,7 +3,7 @@ members = ["crates/*"]
 resolver = "2"
 
 [workspace.package]
-version = "0.30.3"
+version = "0.31.0"
 edition = "2024"
 authors = ["smixer contributors"]
 license = "MIT OR Apache-2.0"
@@ -35,12 +35,16 @@ astack-window = { git = "https://github.com/zbynekdrlik/astack", tag = "v0.18.0"
 # What fohmixer's hub and Live's control script say to each other.
 fohmixer-proto = { git = "https://github.com/zbynekdrlik/fohmixer", tag = "v2.14.0" }
 # The shared parts around a page, all of wstack from one tag.
-wstack-install = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.30.0" }
-wstack-listen = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.30.0" }
-wstack-login = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.30.0" }
-wstack-look = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.30.0" }
-wstack-page = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.30.0" }
-wstack-tray = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.30.0" }
+wstack-https = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.32.0" }
+wstack-install = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.32.0" }
+wstack-keep = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.32.0" }
+wstack-listen = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.32.0" }
+wstack-log = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.32.0" }
+wstack-login = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.32.0" }
+wstack-look = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.32.0" }
+wstack-mixer = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.32.0" }
+wstack-page = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.32.0" }
+wstack-tray = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.32.0" }
 assert_no_alloc = { version = "1.1.2", default-features = false, features = ["warn_debug", "warn_release"] }
 
 # Sound is computed in time also while it is tried here, and the tests, which

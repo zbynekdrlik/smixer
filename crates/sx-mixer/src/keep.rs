@@ -2,18 +2,23 @@
 
 use std::borrow::Cow;
 use std::collections::BTreeSet;
-use std::fs::File;
-use std::io::{self, Write};
-use std::path::{Path, PathBuf};
+use std::io;
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use sx_engine::Trimmed;
 use sx_proto::{InsertId, Listen, State, Tuning};
+use wstack_keep::{Found, Pace};
 
 /// A change is written this long after it was made, together with those that
-/// followed it: a fader on its way makes hundreds.
+/// followed it: a fader on its way makes hundreds. It is not waited until the
+/// fader rests, so that a crash takes no more than this.
 const SETTLE: Duration = Duration::from_millis(500);
+const PACE: Pace = Pace {
+    rest: SETTLE,
+    most: SETTLE,
+};
 
 /// Everything that was set.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -51,7 +56,7 @@ impl Default for Saved {
 
 /// The file with what was set, and what is not written yet.
 pub struct Keep {
-    file: PathBuf,
+    file: wstack_keep::Keep,
     pub saved: Saved,
     /// The tuning of now, while the saved one is heard and stands in
     /// [`saved`](Self::saved). The file always has this one: whoever starts
@@ -62,20 +67,6 @@ pub struct Keep {
     /// were before.
     pub trimmed: Vec<Trimmed>,
     written: Saved,
-    since: Option<Instant>,
-}
-
-/// Writes a file whole or not at all: whoever reads it finds the old content or
-/// the new one, also after a loss of power.
-pub fn replace(file: &Path, content: &[u8]) -> io::Result<()> {
-    let mut new = file.as_os_str().to_owned();
-    new.push(".new");
-    let new = PathBuf::from(new);
-    let mut writer = File::create(&new)?;
-    writer.write_all(content)?;
-    writer.sync_all()?;
-    drop(writer);
-    std::fs::rename(&new, file)
 }
 
 impl Keep {
@@ -83,22 +74,17 @@ impl Keep {
     /// understood is put aside, and the second value says so: the mixer starts
     /// all the same.
     pub fn open(file: PathBuf) -> io::Result<(Self, Option<String>)> {
-        let (saved, problem) = match std::fs::read(&file) {
-            Ok(content) => match serde_json::from_slice(&content) {
-                Ok(saved) => (saved, None),
-                Err(error) => {
-                    let mut aside = file.as_os_str().to_owned();
-                    aside.push(".unreadable");
-                    std::fs::rename(&file, &aside)?;
-                    let problem = format!(
-                        "the saved settings could not be read ({error}): everything is as in the site file, and muted. They are kept as {}",
-                        aside.display()
-                    );
-                    (Saved::default(), Some(problem))
-                }
-            },
-            Err(error) if error.kind() == io::ErrorKind::NotFound => (Saved::default(), None),
-            Err(error) => return Err(error),
+        let (file, found) = wstack_keep::Keep::open(file, PACE)?;
+        let (saved, problem) = match found {
+            Found::State(saved) => (saved, None),
+            Found::Nothing => (Saved::default(), None),
+            Found::Unreadable { aside, why } => {
+                let problem = format!(
+                    "the saved settings could not be read ({why}): everything is as in the site file, and muted. They are kept as {}",
+                    aside.display()
+                );
+                (Saved::default(), Some(problem))
+            }
         };
         let keep = Self {
             file,
@@ -106,7 +92,6 @@ impl Keep {
             saved,
             now: None,
             trimmed: Vec::new(),
-            since: None,
         };
         Ok((keep, problem))
     }
@@ -135,36 +120,37 @@ impl Keep {
         self.trimmed.clear();
     }
 
-    /// Writes what changed once it has settled.
+    /// Writes what changed once it has settled. When it fails it is tried again
+    /// after the same time.
     pub fn tick(&mut self, now: Instant) -> io::Result<()> {
-        if *self.content() == self.written {
-            self.since = None;
-            return Ok(());
+        // A change that went back to what is in the file is settled all the same.
+        if *self.content() != self.written {
+            self.file.changed(now);
         }
-        let since = *self.since.get_or_insert(now);
-        if now.saturating_duration_since(since) < SETTLE {
-            return Ok(());
+        if self.file.is_due(now) {
+            return self.write_at(now);
         }
-        // Tried again after the same time when it fails.
-        self.since = None;
-        self.write()
+        Ok(())
     }
 
     /// Writes what changed at once.
     pub fn write(&mut self) -> io::Result<()> {
-        let content = self.content();
-        if *content != self.written {
-            let content = content.into_owned();
-            let mut saved = content.clone();
-            // An engine before 0.9 does not know the places inside a path, and
-            // would put the whole file aside.
-            if let Listen::Inside { .. } | Listen::Alike { .. } = saved.state.listen {
-                saved.state.listen = Listen::Stream;
-            }
-            let text = serde_json::to_vec_pretty(&saved).map_err(io::Error::other)?;
-            replace(&self.file, &text)?;
-            self.written = content;
+        if *self.content() == self.written {
+            return Ok(());
         }
+        self.write_at(Instant::now())
+    }
+
+    fn write_at(&mut self, now: Instant) -> io::Result<()> {
+        let content = self.content().into_owned();
+        let mut saved = content.clone();
+        // An engine before 0.9 does not know the places inside a path, and
+        // would put the whole file aside.
+        if let Listen::Inside { .. } | Listen::Alike { .. } = saved.state.listen {
+            saved.state.listen = Listen::Stream;
+        }
+        self.file.write(&saved, now)?;
+        self.written = content;
         Ok(())
     }
 }
@@ -211,7 +197,15 @@ mod tests {
         assert_eq!(Keep::open(file.clone()).unwrap().0.saved, changed());
         assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 1);
 
+        // What goes back to where it was leaves nothing for the next change.
         keep.saved.power = true;
+        keep.tick(at(1_000)).unwrap();
+        keep.saved.power = false;
+        keep.tick(at(1_100)).unwrap();
+        keep.tick(at(1_500)).unwrap();
+        keep.saved.power = true;
+        keep.tick(at(9_000)).unwrap();
+        assert!(!Keep::open(file.clone()).unwrap().0.saved.power);
         keep.write().unwrap();
         assert!(Keep::open(file).unwrap().0.saved.power);
     }
@@ -311,10 +305,52 @@ mod tests {
         std::fs::write(&file, "{\"power\": fal").unwrap();
         let (keep, problem) = Keep::open(file.clone()).unwrap();
         assert_eq!(keep.saved, Saved::default());
-        let aside = folder.path().join("state.json.unreadable");
+        let aside = folder.path().join("state.json.unreadable1");
         assert!(problem.unwrap().contains(aside.to_str().unwrap()));
         assert_eq!(std::fs::read(aside).unwrap(), b"{\"power\": fal");
         assert!(!file.exists());
+    }
+
+    /// JSON has no infinite number: the file would be there, and at the next
+    /// start nothing of it would be read.
+    #[test]
+    fn what_could_not_be_read_again_is_not_written() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("state.json");
+        let (mut keep, _) = Keep::open(file.clone()).unwrap();
+        keep.saved = changed();
+        keep.write().unwrap();
+        let voice = StripState {
+            fader_db: f64::NEG_INFINITY,
+            pan: 0.0,
+            muted: false,
+            source: "cable".into(),
+            sources: [("cable".into(), SourceState::default())].into(),
+            point_lufs: None,
+            auto: false,
+        };
+        keep.saved.state.strips.insert("voice".into(), voice);
+        keep.write().unwrap_err();
+        assert_eq!(Keep::open(file).unwrap().0.saved, changed());
+    }
+
+    /// Each time is a line in the log.
+    #[test]
+    fn what_could_not_be_written_is_tried_again_after_a_while_also_when_it_went_back() {
+        let folder = tempfile::tempdir().unwrap();
+        let place = folder.path().join("place");
+        std::fs::create_dir(&place).unwrap();
+        let (mut keep, _) = Keep::open(place.join("state.json")).unwrap();
+        std::fs::remove_dir(&place).unwrap();
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        keep.saved = changed();
+        keep.tick(start).unwrap();
+        keep.tick(at(500)).unwrap_err();
+        keep.saved = Saved::default();
+        keep.tick(at(566)).unwrap();
+        keep.tick(at(1_000)).unwrap_err();
+        keep.tick(at(1_066)).unwrap();
     }
 
     #[test]

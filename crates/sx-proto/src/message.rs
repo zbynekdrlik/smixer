@@ -46,6 +46,8 @@ pub const KNOWS_ALONE: (u32, u32) = (0, 18);
 pub const KNOWS_LEAD: (u32, u32) = (0, 26);
 /// The same of [`ToEngine::Service`]. One from before has no such strips.
 pub const KNOWS_SERVICE: (u32, u32) = (0, 30);
+/// The same of [`Command::AtOnce`] and [`Command::Glide`].
+pub const KNOWS_AT_ONCE: (u32, u32) = (0, 31);
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]

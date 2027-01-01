@@ -85,8 +85,12 @@ pub struct Now {
     pub silent: bool,
     /// Whether it leaves whoever asks without an answer.
     pub deaf: bool,
+    /// What it was asked meanwhile.
+    owed: Vec<u64>,
     /// Whether its device is still there when it is switched off already.
     pub ending: bool,
+    /// Why it does not play although it is switched on.
+    pub problems: Vec<String>,
     /// The version it speaks.
     pub proto: u16,
     pub power: bool,
@@ -139,7 +143,8 @@ impl Now {
         FromEngine::Status(Status {
             power: self.power,
             health: Health::Ok,
-            dante: (self.power || self.ending).then_some(dante),
+            problems: self.problems.clone(),
+            dante: (self.power && self.problems.is_empty() || self.ending).then_some(dante),
             chains: self.chains.clone(),
             silenced: self.silenced.clone(),
             ..Status::default()
@@ -161,6 +166,18 @@ impl Now {
                 Fader::Strip(id) => state.strips.get_mut(&id).unwrap().fader_db = db,
                 Fader::Submaster(id) => state.submasters.get_mut(&id).unwrap().fader_db = db,
             },
+            Command::Glide { of, from, db } => {
+                let now = match &of {
+                    Fader::Strip(id) => state.strips[id].fader_db,
+                    Fader::Submaster(id) => state.submasters[id].fader_db,
+                };
+                if now == from {
+                    return self.carry_out(Command::Fader { of, db });
+                }
+            }
+            Command::AtOnce { all } => {
+                return all.into_iter().try_for_each(|it| self.carry_out(it));
+            }
             Command::Mute { of, muted } => match of {
                 Fader::Strip(id) => state.strips.get_mut(&id).unwrap().muted = muted,
                 Fader::Submaster(id) => state.submasters.get_mut(&id).unwrap().muted = muted,
@@ -210,7 +227,9 @@ impl Engine {
                 clock: true,
                 silent: false,
                 deaf: false,
+                owed: Vec::new(),
                 ending: false,
+                problems: Vec::new(),
                 proto: PROTO,
                 power: true,
                 hears: 1,
@@ -265,6 +284,15 @@ impl Engine {
         }
         now.tell(&FromEngine::State(now.state.clone()));
         now.tell(&now.status());
+    }
+
+    /// It was deaf, and now answers at last.
+    pub fn answer(&self) {
+        let mut now = self.lock();
+        now.deaf = false;
+        for id in std::mem::take(&mut now.owed) {
+            now.tell(&FromEngine::Done { id, error: None });
+        }
     }
 
     /// Cuts the connection.
@@ -372,6 +400,7 @@ impl Engine {
             let mut now = self.lock();
             now.asked.push((by, command.clone()));
             if now.deaf {
+                now.owed.push(id);
                 continue;
             }
             let error = now.carry_out(command).err();

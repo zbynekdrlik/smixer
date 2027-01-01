@@ -1,7 +1,7 @@
 //! The page over HTTP, its login and its WebSocket.
 
 use std::net::SocketAddr;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -13,7 +13,7 @@ use axum::extract::{ConnectInfo, DefaultBodyLimit, Request, State};
 use axum::handler::Handler as _;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{any, get};
 use axum::serve::ListenerExt as _;
 use dstack_endpoint::contract::{self, Info, machine};
 use futures_util::{FutureExt, SinkExt, StreamExt};
@@ -27,6 +27,7 @@ use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::Interval;
 use tower::ServiceExt as _;
 use tower_http::compression::CompressionLayer;
+use wstack_https::Https;
 use wstack_listen::send::{Beat, Line, newest, within};
 use wstack_login::{Door, Login};
 
@@ -34,11 +35,13 @@ use crate::elsewhere;
 use crate::engine::Engine;
 use crate::hall::{self, Hall};
 use crate::helpers::ride::{self, Ride, Would};
+use crate::https;
 use crate::live::{self, Service};
 use crate::phones::{Heard, Phones};
 use crate::pin::{self, WHOSE};
 use crate::rig::Rig;
 use crate::stills::Sends;
+use crate::surface::Surfaces;
 use crate::window::{self, Look, Of, View, Windows};
 use crate::{Section, Site};
 
@@ -79,6 +82,8 @@ pub enum StartError {
     Logins(std::io::Error),
     #[error("the token: {0}")]
     Token(std::io::Error),
+    #[error("the key of the surfaces: {0}")]
+    SurfaceKey(std::io::Error),
 }
 
 #[derive(Clone)]
@@ -97,7 +102,9 @@ pub struct Server {
     router: Router,
     engine: Arc<Engine>,
     section: Section,
+    https: Option<(https::Section, PathBuf, watch::Sender<Option<Https>>)>,
     fohmixer: Option<Service>,
+    surfaces: Option<Surfaces>,
     hall: Option<(hall::Section, watch::Sender<Hall>, watch::Sender<Would>)>,
 }
 
@@ -134,14 +141,22 @@ impl Server {
         let token = section.token().map_err(StartError::Token)?;
         let (hall, heard) = watch::channel(Hall::default());
         let (would, does) = watch::channel(Would::default());
+        let (https, how) = watch::channel(None);
         let service = Rig {
             engine: Arc::clone(&engine),
             runtime: tokio::runtime::Handle::current(),
             hall: site.hall.is_some().then_some(heard),
             would: does,
+            https: how,
         };
         let hall = site.hall.map(|section| (section, hall, would));
         let door = Door::new(Arc::new(login), "smixer", |_| vec![WHOSE.into()]);
+        let keys = section.surface_key().map_err(StartError::SurfaceKey)?;
+        let surfaces = keys.map(|keys| {
+            let surfaces = Surfaces::new(Arc::clone(&engine), site.fohmixer.clone());
+            (surfaces.router(keys), surfaces)
+        });
+        let (for_surfaces, surfaces) = surfaces.unzip();
         // First what the page does not show: once the page is there, all is.
         let fohmixer = match site.fohmixer {
             Some(section) => {
@@ -171,14 +186,23 @@ impl Server {
             .with_state(shared)
             .merge(door.routes())
             .layer(DefaultBodyLimit::max(LONGEST));
+        let router = match for_surfaces {
+            Some(ours) => {
+                let ours = move |request: Request| ours.clone().oneshot(request);
+                router.route("/api/v1/{*all}", any(ours))
+            }
+            None => router,
+        };
         tracing::info!(%address, "listening");
         Ok(Self {
             listener,
             address,
             router,
             engine,
+            https: section.https.clone().map(|name| (name, data.into(), https)),
             section,
             fohmixer,
+            surfaces,
             hall,
         })
     }
@@ -214,9 +238,20 @@ impl Server {
             aside.spawn(hall::listen(section, heard));
         }
         aside.spawn(elsewhere::look(Arc::clone(&self.engine)));
+        if let Some(surfaces) = self.surfaces {
+            aside.spawn(surfaces.work());
+        }
+        if let Some((name, data, told)) = self.https {
+            let page = self.router.clone();
+            aside.spawn(async move { https::serve(name, &data, page, told).await });
+        }
         let engine = tokio::spawn(self.engine.keep(engine_port, start_engine));
-        // A program that is started here must not hold our connections open.
         let listener = self.listener.tap_io(|stream| {
+            // Else an answer waits until what was said before it is confirmed.
+            if let Err(error) = stream.set_nodelay(true) {
+                tracing::warn!(%error, "a connection may be slow");
+            }
+            // A program that is started here must not hold our connections open.
             if let Err(error) = dstack::winsock::not_inherited(stream) {
                 tracing::warn!(%error, "a started program may hold a connection");
             }
