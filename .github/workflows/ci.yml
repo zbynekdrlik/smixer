@@ -47,16 +47,12 @@ jobs:
       # The rig's contract of sx-server is in a crate that also plays sound.
       - name: ALSA's headers
         if: runner.os == 'Linux'
-        run: sudo apt-get update -qq && sudo apt-get install -qq --no-install-recommends libasound2-dev xvfb
+        run: sudo apt-get update -qq && sudo apt-get install -qq --no-install-recommends libasound2-dev
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           key: ${{ matrix.part }}
       - if: matrix.part == 'others'
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
-      # Windows scales a large screen only, and one test needs it scaled.
-      - name: A large screen
-        if: runner.os == 'Windows'
-        run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
       - run: cargo test --locked ${{ matrix.part == 'mixer' && '-p sx-mixer' || '--workspace --exclude sx-mixer' }} --no-fail-fast
 
   # The page, in a real browser on the whole of smixer.
@@ -128,7 +124,7 @@ jobs:
           name: windows-traces
           path: e2e/test-results
 
-  # Plug-ins for Windows on Linux: racks under Wine, the engine's side beside it.
+  # The page with plug-ins for Windows on Linux, at home in racks under Wine.
   wine:
     needs: [page]
     runs-on: ubuntu-24.04
@@ -153,17 +149,10 @@ jobs:
           "$wine/bin/wineboot" --init
           "$wine/bin/wineserver" --wait
           echo "SMIXER_TEST_WINE=$wine/bin/wine" >> "$GITHUB_ENV"
+      # The test plug-in is only there for who builds something that uses it.
       - run: |
-          cargo build --locked --target x86_64-pc-windows-gnu -p sx-window --example window
-          cargo build --locked --target x86_64-pc-windows-gnu -p sx-host -p sx-mixer -p sx-testplug
+          cargo build --locked --target x86_64-pc-windows-gnu -p sx-mixer -p astack-testplug --lib --bins --example rehearsal
           echo "SMIXER_TEST_WINDOWS=$PWD/target/x86_64-pc-windows-gnu/debug" >> "$GITHUB_ENV"
-      - name: A chain in a rack under Wine does what it does at home
-        run: cargo test --locked -p sx-host --test live rack
-      - run: cargo clippy --locked -p sx-window -p sx-host --all-targets --features sx-window/wine,sx-host/wine -- -D warnings
-      - name: Windows under Wine are shown and worked from outside
-        run: |
-          xvfb-run -a cargo test --locked -p sx-window --features wine --test wine
-          xvfb-run -a cargo test --locked -p sx-host --features wine --test wine
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: page
@@ -201,24 +190,38 @@ jobs:
         with:
           name: page
           path: crates/sx-ui/dist
-      - run: cargo build --locked --release -p sx-host -p sx-dante -p sx-mixer -p sx-server -p sx-tray -p sx-testplug
+      - run: cargo build --locked --release -p sx-dante -p sx-mixer -p sx-server -p sx-tray
       - name: The package
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
           New-Item -ItemType Directory package | Out-Null
-          foreach ($name in 'smixer-engine', 'smixer-server', 'smixer-tray', 'sx-probe', 'sx-record', 'sx-render') {
+          foreach ($name in 'smixer-engine', 'smixer-server', 'smixer-tray', 'sx-record', 'sx-render') {
             Copy-Item "target/release/$name.exe" package
           }
-          Copy-Item installer/*.ps1, installer/*.psm1 package
-          Set-Content package/version.txt $version
+          Copy-Item installer/app.ps1 package
+          # The installer and version.txt: wstack-install of the version in Cargo.lock.
+          cargo run --locked --release -p sx-tray --example bundle -- package
+          if ($LASTEXITCODE -ne 0) { throw 'the installer is not written' }
           $zip = "smixer-windows-$version.zip"
           Compress-Archive package/* $zip
           "$((Get-FileHash $zip -Algorithm SHA256).Hash.ToLower())  $zip" | Set-Content SHA256SUMS
-      - name: It installs, changes its version, and goes back from a broken one
+      - name: The last release with an installer of our own
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          gh release download v0.30.1 --pattern smixer-windows-0.30.1.zip --dir before
+          if ($LASTEXITCODE -ne 0) { throw 'it does not come' }
+          Expand-Archive before/smixer-windows-0.30.1.zip before/package
+      # By itself: what is released is built without what only tests use.
+      - name: The plug-in of the tests
+        run: cargo build --locked --release -p sx-mixer -p astack-testplug --lib --example rehearsal
+      - name: It comes after the release before, leaves the engine alone, and goes back from a broken one
         shell: powershell
-        run: installer/tests/Test-Install.ps1 -Package "$PWD\package" -Plugin "$PWD\target\release\sx_testplug.dll"
+        run: installer/tests/real-install.ps1 -Package "$PWD\package" -Plugin "$PWD\target\release\astack_testplug.dll" -Before "$PWD\before\package"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: smixer-windows
@@ -229,7 +232,7 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: test-plug-in
-          path: target/release/sx_testplug.dll
+          path: target/release/astack_testplug.dll
           if-no-files-found: error
 
   # What is installed on a computer with Linux: the plug-ins are in racks there,
@@ -261,21 +264,21 @@ jobs:
         with:
           name: test-plug-in
           path: plug-in
-      - run: cargo build --locked --release -p sx-host -p sx-dante -p sx-mixer -p sx-server --bins
+      - run: cargo build --locked --release -p sx-dante -p sx-mixer -p sx-server --bins
       - name: The package
         run: |
           set -euo pipefail
           version="$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)"
           mkdir package
-          for name in smixer-engine smixer-server sx-probe sx-record sx-render; do
+          for name in smixer-engine smixer-server sx-record sx-render; do
             cp "target/release/$name" package
           done
-          unzip -q "windows/smixer-windows-$version.zip" smixer-engine.exe sx-probe.exe -d package/windows
+          unzip -q "windows/smixer-windows-$version.zip" smixer-engine.exe -d package/windows
           cp installer/linux/*.sh installer/linux/*.service installer/linux/*.timer package
           echo "$version" > package/version.txt
           tar -C package --owner=0 --group=0 -czf "smixer-linux-$version.tar.gz" .
       - name: It installs, comes back when it is killed, changes its version, and goes back from a broken one
-        run: sudo installer/linux/tests/test-install.sh package plug-in/sx_testplug.dll
+        run: sudo installer/linux/tests/test-install.sh package plug-in/astack_testplug.dll
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: smixer-linux
@@ -385,7 +388,7 @@ jobs:
         run: rustup toolchain install
       # The rig's contract of sx-server is in a crate that also plays sound.
       - name: ALSA's headers
-        run: sudo apt-get update -qq && sudo apt-get install -qq --no-install-recommends libasound2-dev xvfb
+        run: sudo apt-get update -qq && sudo apt-get install -qq --no-install-recommends libasound2-dev
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           shared-key: mutation

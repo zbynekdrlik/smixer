@@ -73,7 +73,7 @@ mknod -m 666 $card c 1 3
 mkdir -p $var/site /etc/systemd/system/smixer-engine.service.d
 # The engine's Dante device stays on this computer.
 printf '[Service]\nEnvironment=DSTACK_TEST_LOOPBACK=1\n' > /etc/systemd/system/smixer-engine.service.d/test.conf
-cp "$plugin" $var/site/sx-testplug.vst3
+cp "$plugin" $var/site/astack-testplug.vst3
 cat > $var/site/site.toml << 'SITE'
 [mixer]
 rate = 96000
@@ -88,7 +88,7 @@ submaster = "speech"
 [[mixer.strip.insert]]
 kind = "plugins"
 [[mixer.strip.insert.plugin]]
-file = "sx-testplug.vst3"
+file = "astack-testplug.vst3"
 [[mixer.strip.source]]
 id = "cable"
 name = "Cable"
@@ -199,5 +199,5 @@ systemctl stop smixer-engine.service smixer-server.service smixer-display.servic
 is 'the engine ended its rack, which is no crash' test "$(crashes)" = "$crashed"
 is 'what a plug-in wrote into the registry is kept' grep -qF '"kept"="yes"' $var/wine/user.reg
 is 'nothing of it is left' refused pgrep -u smixer
-is 'and no sound of a rack is left either' test -z "$(find /dev/shm -name 'smixer-*')"
+is 'and no sound of a rack is left either' test -z "$(find /dev/shm -name 'astack-*')"
 echo '=== All is well'

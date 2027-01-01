@@ -76,6 +76,18 @@ pub struct SoundValues {
     pub input: Loud,
 }
 
+impl SoundValues {
+    /// What a meter shows, left and right, in dB: the levels behind the fader,
+    /// and of one that is muted what they would be with the fader at `db`.
+    #[must_use]
+    pub fn shown(&self, db: f64, muted: bool) -> [f32; 2] {
+        match self.before.filter(|_| muted) {
+            Some(before) => before.map(|peak| peak + db as f32),
+            None => self.peak,
+        }
+    }
+}
+
 /// Loudness in LUFS; nothing for silence and before enough was heard.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -86,6 +98,10 @@ pub struct Loud {
     pub short_term: Option<f32>,
     /// Of the voice in the three seconds, without its pauses.
     pub voice: Option<f32>,
+    /// Of the three seconds as EBU R128 has a whole programme: the pauses
+    /// between words do not count, however loud somebody speaks. Nothing from an
+    /// engine older than 0.30.1.
+    pub words: Option<f32>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -128,5 +144,22 @@ mod tests {
         for silent in [1e-9, 0.0, -1.0, f64::NAN] {
             assert_eq!(level(silent), SILENCE_DB);
         }
+    }
+
+    #[test]
+    fn a_muted_sound_shows_what_it_would_be() {
+        let sound = SoundValues {
+            peak: [-20.0, -10.0],
+            before: Some([-8.0, -5.0]),
+            ..SoundValues::default()
+        };
+        assert_eq!(sound.shown(-6.0, false), [-20.0, -10.0]);
+        assert_eq!(sound.shown(-6.0, true), [-14.0, -11.0]);
+        // An older engine does not say what comes to the fader.
+        let sound = SoundValues {
+            before: None,
+            ..sound
+        };
+        assert_eq!(sound.shown(-6.0, true), [-20.0, -10.0]);
     }
 }

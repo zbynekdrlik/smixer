@@ -895,7 +895,7 @@ mod tests {
             ("smart:limit", "špičky"),
             ("smart:EQ 4", "profilu"),
             ("smart:deess", "sykavky"),
-            ("sx-testplug", "Plugin"),
+            ("astack-testplug", "Plugin"),
         ] {
             assert!(of(name).contains(word), "{name}");
         }

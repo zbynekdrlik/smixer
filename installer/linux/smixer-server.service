@@ -18,6 +18,8 @@ RestartSec=1
 TimeoutStopSec=20
 PrivateTmp=yes
 NoNewPrivileges=yes
+# Port 443, for the page under its public name.
+AmbientCapabilities=CAP_NET_BIND_SERVICE
 ProtectSystem=strict
 ProtectHome=yes
 ReadWritePaths=/var/lib/smixer

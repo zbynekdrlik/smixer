@@ -408,10 +408,15 @@ impl Mixer {
                 by,
                 command,
             }) => {
+                let glides = command.glides();
                 let asked = format!("{command:?}");
                 match self.change(peer, id, command) {
                     Ok(true) => {
-                        tracing::info!(by, asked, "done");
+                        if glides {
+                            tracing::debug!(by, asked, "done");
+                        } else {
+                            tracing::info!(by, asked, "done");
+                        }
                         self.tell_state();
                         self.done(peer, id, Ok(()));
                     }
@@ -609,7 +614,7 @@ impl Mixer {
         }
         match moves::change(control, &command) {
             Some(changed) => changed.map_err(|error| error.to_string())?,
-            None => return Ok(true),
+            None => return Err("that is no move".into()),
         }
         if self.keep.saved.state != *control.state() {
             self.keep.saved.state = control.state().clone();
@@ -1426,6 +1431,7 @@ fn told(loud: Loud) -> sx_proto::Loud {
         momentary: tenth(loud.momentary),
         short_term: tenth(loud.short_term),
         voice: tenth(loud.voice),
+        words: tenth(loud.words),
     }
 }
 
@@ -1740,6 +1746,25 @@ mod tests {
         mixer.end().end();
         mixer.run();
         assert!(stopped.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn each_loudness_is_told_as_what_it_is() {
+        let loud = told(Loud {
+            momentary: Some(-17.04),
+            short_term: Some(-20.96),
+            voice: None,
+            words: Some(-18.5),
+        });
+        assert_eq!(
+            loud,
+            sx_proto::Loud {
+                momentary: Some(-17.0),
+                short_term: Some(-21.0),
+                voice: None,
+                words: Some(-18.5),
+            }
+        );
     }
 
     #[test]

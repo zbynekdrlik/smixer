@@ -32,21 +32,25 @@ fn main() -> ExitCode {
     // The plug-ins run in further processes of this program. There, on the
     // thread of their windows and before there is one: without the answers a
     // plug-in still runs.
-    if let Err(error) = sx_window::answers::serve() {
+    if let Err(error) = astack_window::answers::serve() {
         eprintln!("the plug-ins' windows can only be worked in part: {error}");
     }
     #[cfg(windows)]
-    if let Err(error) = sx_window::wine::mend() {
+    if let Err(error) = astack_window::wine::mend() {
         eprintln!("the plug-ins' windows may stay open: {error}");
     }
-    if let Some(ended) = sx_host::run_if_helper() {
+    if let Some(ended) = astack_host::run_if_helper() {
         return ended;
     }
     let cli = Cli::parse();
-    if let Err(error) = sx_log::start("engine", cli.log.as_deref()) {
-        eprintln!("the log cannot be written: {error}");
-        return ExitCode::FAILURE;
-    }
+    let version = env!("CARGO_PKG_VERSION");
+    let _log = match wstack_log::start("engine", version, cli.log.as_deref(), "info") {
+        Ok(log) => log,
+        Err(error) => {
+            eprintln!("the log cannot be written: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
     match run(cli) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
@@ -72,7 +76,6 @@ fn place(computer: &Computer) {
 }
 
 fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
-    tracing::info!(version = env!("CARGO_PKG_VERSION"), "smixer-engine");
     let site = SiteFile::read(&cli.site)?;
     place(&site.computer);
     let options = Options {

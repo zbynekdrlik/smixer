@@ -30,7 +30,9 @@ pub use desk::{
     SubmasterView,
 };
 pub use device::DeviceSettings;
-pub use message::{FromEngine, KNOWS_ALONE, KNOWS_LEAD, KNOWS_SERVICE, PROTO, ToEngine};
+pub use message::{
+    FromEngine, KNOWS_ALONE, KNOWS_AT_ONCE, KNOWS_LEAD, KNOWS_SERVICE, PROTO, ToEngine,
+};
 pub use page::{
     Ask, EngineView, HEARD_S, HISTORY_S, HallKind, HallView, Heard, History, PIN_DIGITS,
     ServerView, ToPage,

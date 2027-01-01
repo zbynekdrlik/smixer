@@ -43,7 +43,7 @@ export default defineConfig({
     command: `${BUILD} && ${RUN} ${[0, 1, 2, 3].map((nth) => PORT + nth).join(' ')}`,
     // What cargo runs has it from .cargo/config.toml: no Dante device of a test
     // shows up in the network.
-    env: { DSTACK_TEST_LOOPBACK: '1', SX_TESTPLUG_WINDOW: '1' },
+    env: { DSTACK_TEST_LOOPBACK: '1', ASTACK_TESTPLUG_WINDOW: '1' },
     url: `http://127.0.0.1:${PORT}/`,
     timeout: 120_000,
     gracefulShutdown: { signal: 'SIGTERM', timeout: 10_000 },

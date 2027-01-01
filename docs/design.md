@@ -25,7 +25,7 @@ Sources in different states come at different times and strengths: hand micropho
 3. **No plug-in in the mixer's process.** Without its plug-ins a path goes on dry, in its place in time.
 4. **Every setting has one home** (section 5), and what is heard is what is kept.
 5. **Nothing changes the sound of the stream behind the operator's back.** What is tuned is heard first (COMPARE) and can be undone.
-6. **What is general is not here.** Processing is astack's, the page's basics and listening are wstack's, Dante is dstack's.
+6. **What is general is not here.** Processing is astack's, the page's basics, listening, the log and the kept file are wstack's, Dante is dstack's.
 
 ## 3. The parts
 
@@ -33,11 +33,11 @@ Sources in different states come at different times and strengths: hand micropho
 |---|---|---|
 | `smixer-engine` | mixes; a Dante device of its own on the control ports of its slot (on the highest free ones, and with a warning, when another program has them); keeps the settings; AUTO | the stream is silent for some 5 s until it runs again |
 | a process for each chain of plug-ins, or a *rack* under Wine | loads the plug-ins with their settings, shows their windows | its path goes on dry, it starts again |
-| `smixer-server` | the page and its login, what the rig asks, what the hall says, the helpers | the sound goes on, the page comes back |
+| `smixer-server` | the page and its login, also under a public name of its own (`wstack-https`), the faders for the pages of other mixers (`wstack-mixer`), what the rig asks, what the hall says, the helpers | the sound goes on, the page comes back |
 | `smixer-tray` (Windows) | shows by its colour how the mixer does | nothing |
 | the updater | installs what was released, at night or by hand | the version of now stays |
 
-`sx-proto` is all they say to each other, `sx-engine` the mixer without any computer around it, `sx-host` the only crate that knows plug-ins, `sx-window` their windows, `sx-dante` the network and the recorder, `sx-ui` the page.
+`sx-proto` is all they say to each other, `sx-engine` the mixer without any computer around it, `astack-host` the only crate that knows plug-ins, `astack-window` their windows, `sx-dante` the network and the recorder, `sx-ui` the page.
 
 Rejected: plug-ins inside the engine (one crash silences the stream); a sound card between (`dlink` does it without one); iemmixer's engine with buses added (a fault there would reach the band's ears).
 
@@ -75,7 +75,7 @@ What an engineer does for the stream by hand, smixer takes over piece by piece. 
 | the loudness of music in the stream | the same | says when it is far off for long | #43 |
 | how late a source is | two sources that hear the same | measures when asked, a press takes it | #36 |
 
-**What the hall's engineer does is not taken back** (owner, 28.12.2026). The hand microphones come behind the fader and the effects of the hall in every case: its engineer knows what has to be open when, and gives a voice the strength that carries the mood of the event. So a helper never works against that fader. The strength of such an input is left alone (`led_by_hall`): no AUTO, no lesson that changes its gain, no word on the page that asks for it. When the stream is far off for long, the page asks for the fader of the whole group and shows it. And it gets no equaliser of its own (#51: one would be learned from the hall's settings of that day, on top of the hall's). How loud speech is in the stream is another matter: it averages -19 LUFS whoever speaks (owner, 28.12.2026), and HOLD sees to it for the whole group at once, slowly, so that a good part of the difference between soft and loud stays (#43). It acts before the group's compressor and limiter, because they are tuned for a strength; behind them the stream would be louder but not better.
+**What the hall's engineer does is not taken back** (owner, 28.12.2026). The hand microphones come behind the fader and the effects of the hall in every case: its engineer knows what has to be open when, and gives a voice the strength that carries the mood of the event. So a helper never works against that fader. The strength of such an input is left alone (`led_by_hall`): no AUTO, no lesson that changes its gain, no word on the page that asks for it. When the stream is far off for long, the page asks for the fader of the whole group and shows it. And it gets no equaliser of its own (#51: one would be learned from the hall's settings of that day, on top of the hall's). How loud speech is in the stream is another matter: it averages -19 LUFS whoever speaks (owner, 28.12.2026), measured as EBU R128 has it, without the pauses between the words, and HOLD sees to it for the whole group at once, slowly, so that a good part of the difference between soft and loud stays (#43). It acts before the group's compressor and limiter, because they are tuned for a strength; behind them the stream would be louder but not better.
 
 **The next one is built in one form, and the others move into it when they are touched:**
 

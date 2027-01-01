@@ -36,7 +36,7 @@ struct Cli {
 
 fn main() -> ExitCode {
     // The plug-ins run in further processes of this program.
-    if let Some(ended) = sx_host::run_if_helper() {
+    if let Some(ended) = astack_host::run_if_helper() {
         return ended;
     }
     match run(Cli::parse()) {
@@ -52,7 +52,7 @@ fn main() -> ExitCode {
 }
 
 fn run(cli: Cli) -> Result<Rendered, Box<dyn Error>> {
-    sx_log::start("render", None)?;
+    let _log = wstack_log::start("render", env!("CARGO_PKG_VERSION"), None, "info")?;
     let site = SiteFile::read(&cli.site)?;
     std::fs::create_dir_all(&cli.out)?;
     let plan = Plan {

@@ -190,8 +190,27 @@ for five minutes gives up.
 The key IN BROWSER plays in the page what the operator's headphones get, a few
 tenths of a second later; whoever chooses another place to listen to chooses it
 for all. A browser lets only a page sound that was opened with `https://` (or on
-the mixing computer itself), so the page needs a way in that has it, such as a
-tunnel.
+the mixing computer itself), so the page needs a way in that has it: a tunnel, or a
+public name of its own.
+
+With `[server.https]` in the site file the page is there under that name too, on
+port 443, with a certificate of Let's Encrypt that the server gets and renews by
+itself. Nobody has to reach the computer from the internet for it, but the name's
+zone has to be at Cloudflare, and a token that may write its records is given to the
+server once. Other programs of the computer that have their pages from `wstack-https`
+can be at the same port:
+
+```toml
+[server.https]
+name = "mixer.example.org"
+```
+
+```
+smixer-server token --data <the folder of --data>     # the token on the standard input
+```
+
+When nobody gets in, or the certificate ends in two weeks and there is no new one,
+`/api/status` says so among its problems.
 
 All three read one site file: `[mixer]`, `[dante]` and `[server]`.
 On a computer that other sound programs use too, `[computer]` says what the mixer
@@ -248,7 +267,11 @@ powershell -ExecutionPolicy Bypass -File install.ps1 -User <user of the desktop>
 From then on it looks for a newer release by itself and installs it between 3 and
 5 in the morning; `C:\ProgramData\smixer\update.off` stops that. An engine that
 runs is never touched: its new version begins with its next start, which the page
-offers. A version that does not answer is taken back.
+offers. A version that does not answer is taken back. To go back by hand, to 0.30.2
+or a later one, run the `install.ps1` in `C:\ProgramData\smixer\app\<version>`; the
+updates then leave out the version you went back from. All of it is `wstack-install`
+of [wstack](https://github.com/zbynekdrlik/wstack); `installer/app.ps1` tells it what
+there is of smixer.
 
 ### On Linux, with plug-ins for Windows
 
@@ -364,6 +387,29 @@ softer for a minute of speech or music, and not because HOLD is still on its way
 the page says so over the faders, with how much (`off_db` in `/api/status`; `rider_db` is what is missing now, or was before a pause, `hold_db`
 what HOLD adds). Without `speech` that is all that is done. `[hall.rider]` sets where
 speech and music belong; whoever writes it writes all of it.
+
+## The faders on another page
+
+Programs with a page of their own, such as the mixer of the hall, show and work
+smixer's faders over `/api/v1` on the page's port, in the language of all our
+mixers (`wstack-mixer` of zbynekdrlik/wstack, whose `follow` is their half of it).
+A file with a key turns it on, at least 20 characters without a space:
+
+```toml
+[server]
+surface_key_file = "surface-key"  # beside this file
+```
+
+They get every strip, every submaster and the stream with their levels, and may
+write faders and mutes, and the pan of a strip. The stream has no fader: its
+loudness is set at the submaster that is off. A fader that is sent somewhere in a
+time of its own stops as soon as somebody moves it, there or here. What is asked
+for in one step is one change for the sound. Who moved
+something last is told beside the value, and is `smixer` for all that was done on
+smixer's page.
+
+The ids are `strip:` or `submaster:` and the id in the site file, and `stream`.
+The rehearsal (above) has the key `a-key-for-the-rehearsal`.
 
 ## The stream from a recording
 
