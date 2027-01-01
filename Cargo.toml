@@ -20,18 +20,18 @@ dstack-resample = { git = "https://github.com/zbynekdrlik/dstack", tag = "v1.7.4
 iem-engine-proto = { git = "https://github.com/zbynekdrlik/iemmixer", tag = "v3.3.12" }
 # What is done to the sound, the plug-ins' hosting and their windows, all of
 # astack from one tag.
-astack-align = { git = "https://github.com/zbynekdrlik/astack", tag = "v0.17.0" }
-astack-core = { git = "https://github.com/zbynekdrlik/astack", tag = "v0.17.0" }
-astack-delay = { git = "https://github.com/zbynekdrlik/astack", tag = "v0.17.0" }
-astack-dynamics = { git = "https://github.com/zbynekdrlik/astack", tag = "v0.17.0" }
-astack-eq = { git = "https://github.com/zbynekdrlik/astack", tag = "v0.17.0" }
-astack-host = { git = "https://github.com/zbynekdrlik/astack", tag = "v0.17.0" }
-astack-loudness = { git = "https://github.com/zbynekdrlik/astack", tag = "v0.17.0" }
-astack-pan = { git = "https://github.com/zbynekdrlik/astack", tag = "v0.17.0" }
-astack-rider = { git = "https://github.com/zbynekdrlik/astack", tag = "v0.17.0" }
-astack-spectrum = { git = "https://github.com/zbynekdrlik/astack", tag = "v0.17.0" }
-astack-testplug = { git = "https://github.com/zbynekdrlik/astack", tag = "v0.17.0" }
-astack-window = { git = "https://github.com/zbynekdrlik/astack", tag = "v0.17.0" }
+astack-align = { git = "https://github.com/zbynekdrlik/astack", tag = "v0.18.0" }
+astack-core = { git = "https://github.com/zbynekdrlik/astack", tag = "v0.18.0" }
+astack-delay = { git = "https://github.com/zbynekdrlik/astack", tag = "v0.18.0" }
+astack-dynamics = { git = "https://github.com/zbynekdrlik/astack", tag = "v0.18.0" }
+astack-eq = { git = "https://github.com/zbynekdrlik/astack", tag = "v0.18.0" }
+astack-host = { git = "https://github.com/zbynekdrlik/astack", tag = "v0.18.0" }
+astack-loudness = { git = "https://github.com/zbynekdrlik/astack", tag = "v0.18.0" }
+astack-pan = { git = "https://github.com/zbynekdrlik/astack", tag = "v0.18.0" }
+astack-rider = { git = "https://github.com/zbynekdrlik/astack", tag = "v0.18.0" }
+astack-spectrum = { git = "https://github.com/zbynekdrlik/astack", tag = "v0.18.0" }
+astack-testplug = { git = "https://github.com/zbynekdrlik/astack", tag = "v0.18.0" }
+astack-window = { git = "https://github.com/zbynekdrlik/astack", tag = "v0.18.0" }
 # What fohmixer's hub and Live's control script say to each other.
 fohmixer-proto = { git = "https://github.com/zbynekdrlik/fohmixer", tag = "v2.14.0" }
 # The shared parts around a page, all of wstack from one tag.
