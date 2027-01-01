@@ -192,10 +192,11 @@ fn the_engine_is_told_who_speaks_alone() {
     assert_eq!(count(&engine), told);
 }
 
-#[test]
-fn speech_is_held_where_it_belongs() {
+/// An engine of this version, a server that leads the group of those who speak,
+/// and what the hub says to it.
+fn held(version: &str) -> (Engine, Server, TcpStream) {
     let engine = Engine::start(0);
-    engine.change(|now| now.version = "0.26.0".into());
+    engine.change(|now| now.version = version.into());
     let hub = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     let port = hub.local_addr().unwrap().port();
     let hall =
@@ -203,6 +204,37 @@ fn speech_is_held_where_it_belongs() {
     let server = Server::start(engine.port, &hall);
     let (mut stream, _) = come(&hub);
     answer(&mut stream, "200 OK\r\ntransfer-encoding: chunked");
+    (engine, server, stream)
+}
+
+#[test]
+fn nobody_is_made_louder_for_the_pauses_between_the_words() {
+    let (engine, server, mut stream) = held("0.30.1");
+    for _ in 0..80 {
+        say_all(&mut stream, "speech", &[]);
+        engine.change(|now| {
+            let db = now.leads.last().map_or(0.0, |(_, db)| *db as f32);
+            let mut group = SoundValues::default();
+            // The words are as loud as speech belongs, and softer with the pauses.
+            group.loud.words = Some(-19.0 + db);
+            group.loud.short_term = Some(-22.0 + db);
+            now.values.stream.sound.loud = group.loud;
+            now.values.submasters = vec![group];
+        });
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    let mut last = None;
+    engine.change(|now| last = now.leads.last().cloned());
+    let (_, db) = last.unwrap();
+    assert!(db.abs() < 0.1, "{db}");
+    let status = get(server.address, "/api/status").json();
+    let hall = &status["hall"];
+    assert!(hall["rider_db"].as_f64().unwrap().abs() < 0.1, "{status}");
+}
+
+#[test]
+fn speech_is_held_where_it_belongs() {
+    let (engine, server, mut stream) = held("0.26.0");
     let speaks = |stream: &mut TcpStream| say_all(stream, "speech", &[]);
     // Somebody speaks through the group, 2 dB too softly without it.
     let lead = |engine: &Engine| {
