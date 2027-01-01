@@ -140,7 +140,12 @@ fn a_surface_sees_the_mixer() {
     assert_eq!(strips, all);
     assert_eq!(state.strips[0].into, [SPEECH]);
     assert_eq!(state.strips[1].into, ["stream"]);
-    assert_eq!(state.strips[0].replaces, ["tracks[name=Hand]"]);
+    // So fohmixer's pages find what they had: the bus is the first track.
+    assert_eq!(state.strips[0].replaces, ["tracks 2", "tracks[name=Hand]"]);
+    assert_eq!(
+        state.strips[1].replaces,
+        ["tracks 1", "tracks[name=Speech]"]
+    );
     let open = &state.at[VOICE];
     assert_eq!(open.fader, Some(Value::is(Level::Db(0.0))));
     assert_eq!(open.mute, Some(Value::is(false)));

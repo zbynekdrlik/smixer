@@ -9,8 +9,6 @@ use fohmixer_proto::stream_proof::{BUS, STREAM_TRACK};
 use serde::Deserialize;
 use sx_proto::Fader;
 
-use crate::surface::Before;
-
 /// Names that mean something else to fohmixer: the group and the track of the
 /// stream, and what a device says that is on no track.
 pub(super) const RESERVED: [&str; 4] = [BUS, STREAM_TRACK, NO_PARENT, ""];
@@ -110,12 +108,6 @@ impl Section {
     pub(crate) fn mix(&self) -> Vec<Fader> {
         let shown = self.tracks.iter().filter(|track| track.marker.is_some());
         shown.map(|track| track.of.clone()).collect()
-    }
-
-    /// By what fohmixer's pages find the strips they had.
-    pub(crate) fn names(&self) -> Before {
-        let name = |track: &Track| (track.of.clone(), format!("tracks[name={}]", track.name));
-        self.tracks.iter().map(name).collect()
     }
 
     /// # Errors

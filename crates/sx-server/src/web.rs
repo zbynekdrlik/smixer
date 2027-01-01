@@ -148,8 +148,7 @@ impl Server {
         let door = Door::new(Arc::new(login), "smixer", |_| vec![WHOSE.into()]);
         let keys = section.surface_key().map_err(StartError::SurfaceKey)?;
         let surfaces = keys.map(|keys| {
-            let before = site.fohmixer.as_ref().map(live::Section::names);
-            let surfaces = Surfaces::new(Arc::clone(&engine), before.unwrap_or_default());
+            let surfaces = Surfaces::new(Arc::clone(&engine), site.fohmixer.clone());
             (surfaces.router(keys), surfaces)
         });
         let (for_surfaces, surfaces) = surfaces.unzip();

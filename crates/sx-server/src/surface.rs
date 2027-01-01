@@ -5,7 +5,7 @@
 //! What is asked for goes to the engine as from the page, and what is told of
 //! the strips is read from what the engine told last.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -22,15 +22,13 @@ use wstack_mixer::{
 };
 
 use crate::engine::{Engine, Told};
+use crate::live::{self, Section};
 
 /// What a fader on its way is given.
 const RAMPS: Duration = Duration::from_millis(40);
 /// Who it was when somebody moved something here and not on a surface.
 const HERE: &str = "smixer";
 const STREAM: &str = "stream";
-
-/// What surfaces called these faders in the mixer before this one.
-pub(crate) type Before = Vec<(Fader, String)>;
 
 /// A fader on its way.
 #[derive(Debug)]
@@ -48,7 +46,8 @@ struct Ramp {
 /// The mixer's end of every surface.
 pub(crate) struct Surfaces {
     engine: Arc<Engine>,
-    before: Before,
+    /// By it surfaces find what they had while smixer stood in for Live.
+    before: Option<Section>,
     desk: serve::Desk,
     jobs: UnboundedReceiver<Job>,
     /// What the list was made for, and its version.
@@ -57,7 +56,7 @@ pub(crate) struct Surfaces {
 }
 
 impl Surfaces {
-    pub fn new(engine: Arc<Engine>, before: Before) -> Self {
+    pub fn new(engine: Arc<Engine>, before: Option<Section>) -> Self {
         let (desk, jobs) = serve::Desk::new("smixer", env!("CARGO_PKG_VERSION"));
         Self {
             engine,
@@ -119,7 +118,7 @@ impl Surfaces {
             return;
         };
         if self.list.as_ref().is_none_or(|(of, _)| *of != desk) {
-            match self.desk.list("", strips(&desk, &self.before)) {
+            match self.desk.list("", strips(&desk, self.before.as_ref())) {
                 Ok(version) => self.list = Some((desk, version)),
                 Err(error) => return tracing::error!(error, "surfaces get no list of the strips"),
             }
@@ -291,14 +290,16 @@ fn faders(desk: &Desk) -> Vec<Fader> {
 }
 
 /// What surfaces get of the mixer.
-fn strips(desk: &Desk, before: &Before) -> Vec<Strip> {
+fn strips(desk: &Desk, before: Option<&Section>) -> Vec<Strip> {
+    let before = before.map(|section| live::names(desk, section));
+    let before: HashMap<_, _> = before.into_iter().flatten().collect();
     let usual = |of: &Fader, name: &str| {
-        let replaces = before.iter().filter(|(it, _)| it == of);
+        let replaces = before.get(of);
         Strip {
             id: id(of),
             name: name.into(),
             channels: 2,
-            replaces: replaces.map(|(_, name)| name.clone()).collect(),
+            replaces: replaces.map(|names| names.to_vec()).unwrap_or_default(),
             can: Can {
                 fader: Some(Range::new(FADER_MIN_DB, FADER_MAX_DB)),
                 mute: Some(Muting {}),
@@ -512,7 +513,7 @@ mod tests {
         };
         let (peaks, loudness) = levels(&desk, &state, &values).unwrap();
         // Each strip has two sides and one place of its loudness.
-        let list = strips(&desk, &Vec::new());
+        let list = strips(&desk, None);
         let sides = list.iter().map(|strip| usize::from(strip.channels));
         assert_eq!(peaks.len(), sides.sum::<usize>());
         let places = list.iter().map(|strip| strip.loudness.len());
