@@ -124,7 +124,8 @@ impl Keep {
     /// after the same time.
     pub fn tick(&mut self, now: Instant) -> io::Result<()> {
         if *self.content() == self.written {
-            return Ok(());
+            // It is as it was before the change that waits, if one does.
+            return self.file.due().map_or(Ok(()), |_| self.write_at(now));
         }
         self.file.changed(now);
         if self.file.is_due(now) {
@@ -197,7 +198,14 @@ mod tests {
         assert_eq!(Keep::open(file.clone()).unwrap().0.saved, changed());
         assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 1);
 
+        // What goes back to where it was leaves nothing for the next change.
         keep.saved.power = true;
+        keep.tick(at(1_000)).unwrap();
+        keep.saved.power = false;
+        keep.tick(at(1_100)).unwrap();
+        keep.saved.power = true;
+        keep.tick(at(9_000)).unwrap();
+        assert!(!Keep::open(file.clone()).unwrap().0.saved.power);
         keep.write().unwrap();
         assert!(Keep::open(file).unwrap().0.saved.power);
     }

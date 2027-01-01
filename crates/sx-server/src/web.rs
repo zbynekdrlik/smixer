@@ -1,7 +1,7 @@
 //! The page over HTTP, its login and its WebSocket.
 
 use std::net::SocketAddr;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -27,6 +27,7 @@ use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::Interval;
 use tower::ServiceExt as _;
 use tower_http::compression::CompressionLayer;
+use wstack_https::Https;
 use wstack_listen::send::{Beat, Line, newest, within};
 use wstack_login::{Door, Login};
 
@@ -34,6 +35,7 @@ use crate::elsewhere;
 use crate::engine::Engine;
 use crate::hall::{self, Hall};
 use crate::helpers::ride::{self, Ride, Would};
+use crate::https;
 use crate::live::{self, Service};
 use crate::phones::{Heard, Phones};
 use crate::pin::{self, WHOSE};
@@ -100,6 +102,7 @@ pub struct Server {
     router: Router,
     engine: Arc<Engine>,
     section: Section,
+    https: Option<(https::Section, PathBuf, watch::Sender<Option<Https>>)>,
     fohmixer: Option<Service>,
     surfaces: Option<Surfaces>,
     hall: Option<(hall::Section, watch::Sender<Hall>, watch::Sender<Would>)>,
@@ -138,11 +141,13 @@ impl Server {
         let token = section.token().map_err(StartError::Token)?;
         let (hall, heard) = watch::channel(Hall::default());
         let (would, does) = watch::channel(Would::default());
+        let (https, how) = watch::channel(None);
         let service = Rig {
             engine: Arc::clone(&engine),
             runtime: tokio::runtime::Handle::current(),
             hall: site.hall.is_some().then_some(heard),
             would: does,
+            https: how,
         };
         let hall = site.hall.map(|section| (section, hall, would));
         let door = Door::new(Arc::new(login), "smixer", |_| vec![WHOSE.into()]);
@@ -194,6 +199,7 @@ impl Server {
             address,
             router,
             engine,
+            https: section.https.clone().map(|name| (name, data.into(), https)),
             section,
             fohmixer,
             surfaces,
@@ -234,6 +240,10 @@ impl Server {
         aside.spawn(elsewhere::look(Arc::clone(&self.engine)));
         if let Some(surfaces) = self.surfaces {
             aside.spawn(surfaces.work());
+        }
+        if let Some((name, data, told)) = self.https {
+            let page = self.router.clone();
+            aside.spawn(async move { https::serve(name, &data, page, told).await });
         }
         let engine = tokio::spawn(self.engine.keep(engine_port, start_engine));
         let listener = self.listener.tap_io(|stream| {

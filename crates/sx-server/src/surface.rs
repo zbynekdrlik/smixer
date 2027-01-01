@@ -11,7 +11,8 @@ use std::time::{Duration, Instant};
 
 use axum::Router;
 use sx_proto::{
-    Command, Desk, FADER_MAX_DB, FADER_MIN_DB, Fader, SILENCE_DB, State, ToPage, Values,
+    Command, Desk, FADER_MAX_DB, FADER_MIN_DB, Fader, KNOWS_AT_ONCE, SILENCE_DB, State, ToPage,
+    Values,
 };
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -28,6 +29,8 @@ use crate::live::{self, Section};
 const RAMPS: Duration = Duration::from_millis(40);
 /// Who it was when somebody moved something here and not on a surface.
 const HERE: &str = "smixer";
+/// Who it is for the engine, as one step moves the faders of several.
+const RAMP: &str = "ramps";
 const STREAM: &str = "stream";
 
 /// A fader on its way.
@@ -148,39 +151,38 @@ impl Surfaces {
         }
     }
 
-    /// Hands all of it to the engine, and then waits for what came of it.
+    /// All of it is one change for the engine.
     async fn step(&mut self, step: Step) {
-        let mut begun = Vec::new();
         for write in &step.writes {
-            let command = command(&write.strip, &write.what);
             if matches!(write.what, What::Fader(_)) {
                 self.end(&write.strip, End::Ended(step.by.clone()));
             }
-            begun.push(match command {
-                Some(command) => self.engine.begin(&step.by, command).await,
-                None => Err("it has nothing like this".into()),
-            });
         }
-        let mut each = Vec::new();
-        for (begun, write) in begun.into_iter().zip(&step.writes) {
-            let done = match begun {
-                Ok(begun) => begun.wait().await,
-                Err(why) => Err(why),
-            };
-            each.push(done.map(|()| taken(&write.what)).map_err(no));
-        }
+        let writes = step.writes.iter();
+        let all = writes.map(|write| command(&write.strip, &write.what));
+        let done = match all.collect() {
+            Some(all) => self.engine.ask(&step.by, Command::AtOnce { all }).await,
+            None => Err("it has nothing like this".into()),
+        };
+        let each = step.writes.iter().map(|write| match &done {
+            Ok(()) => Ok(taken(&write.what)),
+            Err(why) => Err(no(why.clone())),
+        });
+        let each = each.collect();
         step.answered(each);
     }
 
     fn begin(&mut self, asked: RampStep) {
-        let of = fader(&asked.strip);
         let told = self.engine.told();
-        let stands = of.zip(told.state).and_then(|(of, state)| {
+        if let Err(why) = ready(&told) {
+            return asked.refused(no(why));
+        }
+        let stands = fader(&asked.strip).zip(told.state).and_then(|(of, state)| {
             let stands = stands(&state, &of)?;
             Some((of, stands))
         });
-        let Some((of, stands)) = stands.filter(|_| told.server.engine.is_some()) else {
-            return asked.refused(no("the engine does not run".into()));
+        let Some((of, stands)) = stands else {
+            return asked.refused(no("it has nothing like this".into()));
         };
         let ramp = Ramp {
             of,
@@ -191,46 +193,45 @@ impl Surfaces {
             began: Instant::now(),
             last: stands.db,
         };
+        tracing::info!(by = asked.by, strip = asked.strip, to = ?asked.to, ms = asked.ms, "a fader goes on its way");
         self.ramps.insert(asked.strip.clone(), ramp);
         asked.started();
     }
 
-    /// Every fader on its way goes on a little.
+    /// Every fader on its way goes on a little. Whether somebody has moved one
+    /// meanwhile is known to the engine alone: here it could be on its way.
     async fn go_on(&mut self) {
-        let Some(state) = self.engine.told().state else {
-            return;
-        };
         let now = Instant::now();
-        let mut begun = Vec::new();
+        let mut all = Vec::new();
+        let mut steps = Vec::new();
         for (strip, ramp) in &mut self.ramps {
-            // Whoever moved it meanwhile has it.
-            if stands(&state, &ramp.of).is_none_or(|stands| stands.db != ramp.last) {
-                begun.push((strip.clone(), Err(End::Ended(HERE.into()))));
-                continue;
-            }
             let passed = now.duration_since(ramp.began).as_secs_f64() * 1000.0;
             let ms = f64::from(ramp.ms);
             let to = ramp.to.on_the_way(ramp.from, FADER_MIN_DB, passed, ms);
-            ramp.last = db(to);
-            let of = ramp.of.clone();
-            let command = Command::Fader { of, db: ramp.last };
-            let asked = self.engine.begin(&ramp.by, command).await;
-            begun.push((strip.clone(), Ok((asked, to, passed >= ms))));
+            all.push(Command::Glide {
+                of: ramp.of.clone(),
+                from: std::mem::replace(&mut ramp.last, db(to)),
+                db: db(to),
+            });
+            steps.push((strip.clone(), to, passed >= ms));
         }
-        for (strip, begun) in begun {
-            let end = match begun {
-                Err(end) => Some(end),
-                Ok((asked, to, is_there)) => {
-                    let done = match asked {
-                        Ok(asked) => asked.wait().await,
-                        Err(why) => Err(why),
-                    };
-                    if let (Ok(()), Some(ramp)) = (&done, self.ramps.get(&strip)) {
-                        let fader = Value::by(to, &ramp.by);
-                        self.desk.now(&strip, |now| now.fader = Some(fader));
-                    }
-                    let failed = done.err().map(End::Failed);
-                    failed.or_else(|| is_there.then_some(End::Reached))
+        let done = self.engine.ask(RAMP, Command::AtOnce { all }).await;
+        let state = self.engine.told().state;
+        for (strip, to, is_there) in steps {
+            let Some(ramp) = self.ramps.get(&strip) else {
+                continue;
+            };
+            let stands = state.as_ref().and_then(|state| stands(state, &ramp.of));
+            let end = match &done {
+                Err(why) => Some(End::Failed(why.clone())),
+                // Whoever moved it has it.
+                Ok(()) if stands.is_none_or(|stands| stands.db != db(to)) => {
+                    Some(End::Ended(HERE.into()))
+                }
+                Ok(()) => {
+                    let fader = Value::by(to, &ramp.by);
+                    self.desk.now(&strip, |now| now.fader = Some(fader));
+                    is_there.then_some(End::Reached)
                 }
             };
             if let Some(end) = end {
@@ -256,10 +257,16 @@ fn ready(told: &Told) -> Result<(), String> {
     if told.server.engine.is_none() {
         return Err("the engine does not run".into());
     }
+    if !told.knows(KNOWS_AT_ONCE) {
+        return Err("the engine is older than the page: it has to be started anew".into());
+    }
     match &told.status {
-        Some(status) if status.power => Ok(()),
-        Some(_) => Err("the mixer is switched off".into()),
-        None => Err("it starts".into()),
+        Some(status) if !status.power => Err("the mixer is switched off".into()),
+        Some(status) if status.dante.is_some() => Ok(()),
+        status => {
+            let problem = status.as_ref().and_then(|status| status.problems.first());
+            Err(problem.cloned().unwrap_or("it starts".into()))
+        }
     }
 }
 
