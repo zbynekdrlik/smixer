@@ -128,7 +128,7 @@ dependencies = [
  "objc2-foundation",
  "parking_lot",
  "percent-encoding",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
  "x11rb",
 ]
 
@@ -1376,7 +1376,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1729,7 +1729,7 @@ dependencies = [
  "gobject-sys",
  "libc",
  "system-deps",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2726,7 +2726,7 @@ checksum = "6ad15f50a17d7e86af5786f050dac3c624d55d4a0ce932af5252d5c74fc87248"
 dependencies = [
  "libc",
  "neli",
- "windows-sys 0.52.0",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -3952,7 +3952,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.52.0",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -4374,7 +4374,7 @@ checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 
 [[package]]
 name = "sx-conformance"
-version = "0.30.1"
+version = "0.30.2"
 dependencies = [
  "fohmixer-proto",
  "serde_json",
@@ -4386,7 +4386,7 @@ dependencies = [
 
 [[package]]
 name = "sx-dante"
-version = "0.30.1"
+version = "0.30.2"
 dependencies = [
  "assert_no_alloc",
  "chrono",
@@ -4411,7 +4411,7 @@ dependencies = [
 
 [[package]]
 name = "sx-engine"
-version = "0.30.1"
+version = "0.30.2"
 dependencies = [
  "assert_no_alloc",
  "astack-core",
@@ -4434,7 +4434,7 @@ dependencies = [
 
 [[package]]
 name = "sx-host"
-version = "0.30.1"
+version = "0.30.2"
 dependencies = [
  "assert_no_alloc",
  "astack-core",
@@ -4457,7 +4457,7 @@ dependencies = [
 
 [[package]]
 name = "sx-log"
-version = "0.30.1"
+version = "0.30.2"
 dependencies = [
  "tempfile",
  "tracing",
@@ -4467,7 +4467,7 @@ dependencies = [
 
 [[package]]
 name = "sx-mixer"
-version = "0.30.1"
+version = "0.30.2"
 dependencies = [
  "astack-align",
  "astack-core",
@@ -4501,7 +4501,7 @@ dependencies = [
 
 [[package]]
 name = "sx-proto"
-version = "0.30.1"
+version = "0.30.2"
 dependencies = [
  "astack-core",
  "astack-dynamics",
@@ -4512,7 +4512,7 @@ dependencies = [
 
 [[package]]
 name = "sx-server"
-version = "0.30.1"
+version = "0.30.2"
 dependencies = [
  "astack-core",
  "astack-rider",
@@ -4548,7 +4548,7 @@ dependencies = [
 
 [[package]]
 name = "sx-testplug"
-version = "0.30.1"
+version = "0.30.2"
 dependencies = [
  "vst3",
  "windows 0.62.2",
@@ -4556,7 +4556,7 @@ dependencies = [
 
 [[package]]
 name = "sx-tray"
-version = "0.30.1"
+version = "0.30.2"
 dependencies = [
  "clap",
  "serde",
@@ -4564,12 +4564,13 @@ dependencies = [
  "sx-log",
  "toml 1.2.3+spec-1.1.0",
  "tracing",
+ "wstack-install",
  "wstack-tray",
 ]
 
 [[package]]
 name = "sx-ui"
-version = "0.30.1"
+version = "0.30.2"
 dependencies = [
  "console_error_panic_hook",
  "fohmixer-proto",
@@ -4589,7 +4590,7 @@ dependencies = [
 
 [[package]]
 name = "sx-window"
-version = "0.30.1"
+version = "0.30.2"
 dependencies = [
  "jpeg-decoder",
  "jpeg-encoder",
@@ -4705,7 +4706,7 @@ dependencies = [
  "getrandom 0.4.4",
  "once_cell",
  "rustix",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5452,7 +5453,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5745,9 +5746,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 
 [[package]]
+name = "wstack-install"
+version = "0.30.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.30.0#01d3fba6da5dfc8bf704318461b92a2ac7f08061"
+
+[[package]]
 name = "wstack-listen"
-version = "0.24.1"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.24.1#4784be2bc7384b4f40ede695b8fd9ac1e033127b"
+version = "0.30.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.30.0#01d3fba6da5dfc8bf704318461b92a2ac7f08061"
 dependencies = [
  "js-sys",
  "opus",
@@ -5758,8 +5764,8 @@ dependencies = [
 
 [[package]]
 name = "wstack-login"
-version = "0.24.1"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.24.1#4784be2bc7384b4f40ede695b8fd9ac1e033127b"
+version = "0.30.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.30.0#01d3fba6da5dfc8bf704318461b92a2ac7f08061"
 dependencies = [
  "argon2",
  "axum",
@@ -5778,8 +5784,8 @@ dependencies = [
 
 [[package]]
 name = "wstack-look"
-version = "0.24.1"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.24.1#4784be2bc7384b4f40ede695b8fd9ac1e033127b"
+version = "0.30.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.30.0#01d3fba6da5dfc8bf704318461b92a2ac7f08061"
 dependencies = [
  "js-sys",
  "leptos",
@@ -5789,16 +5795,16 @@ dependencies = [
 
 [[package]]
 name = "wstack-page"
-version = "0.24.1"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.24.1#4784be2bc7384b4f40ede695b8fd9ac1e033127b"
+version = "0.30.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.30.0#01d3fba6da5dfc8bf704318461b92a2ac7f08061"
 dependencies = [
  "axum",
 ]
 
 [[package]]
 name = "wstack-tray"
-version = "0.24.1"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.24.1#4784be2bc7384b4f40ede695b8fd9ac1e033127b"
+version = "0.30.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.30.0#01d3fba6da5dfc8bf704318461b92a2ac7f08061"
 dependencies = [
  "arboard",
  "gtk",

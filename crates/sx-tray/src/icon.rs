@@ -6,26 +6,41 @@ use std::process::ExitCode;
 
 use clap::Parser;
 use sx_tray::{Place, SIZE, Status, picture, view};
-use wstack_tray::{Ended, Line, Picture, Shown, Tray, ask, copy, open, own_address};
+use wstack_tray::{Ended, Line, Picture, Shown, Tray, ask, copy, end, open, own_address};
 
 /// smixer's icon in the taskbar.
 #[derive(Parser)]
 #[command(version)]
 struct Cli {
     /// The site file, for the page's address.
-    #[arg(long)]
-    site: PathBuf,
+    #[arg(long, required_unless_present = "end")]
+    site: Option<PathBuf>,
     /// The folder for the log.
     #[arg(long)]
     log: Option<PathBuf>,
+    /// Has the icon that is there end, as an installation does.
+    #[arg(long)]
+    end: bool,
 }
+
+/// Another icon of this name ends the one that is there.
+const NAME: &str = "smixer-tray";
 
 pub fn main() -> ExitCode {
     let cli = Cli::parse();
     if sx_log::start("tray", cli.log.as_deref()).is_err() {
         return ExitCode::FAILURE;
     }
-    match run(&cli.site) {
+    let Some(site) = cli.site.filter(|_| !cli.end) else {
+        return match end(NAME) {
+            Ok(_) => ExitCode::SUCCESS,
+            Err(error) => {
+                tracing::error!(%error, "the icon that is there does not end");
+                ExitCode::FAILURE
+            }
+        };
+    };
+    match run(&site) {
         Ok(ended) => {
             tracing::info!(?ended, "the icon is gone");
             ExitCode::SUCCESS
@@ -41,7 +56,7 @@ fn run(site: &Path) -> Result<Ended, Box<dyn std::error::Error>> {
     tracing::info!(version = env!("CARGO_PKG_VERSION"), "smixer-tray");
     let place = Place::parse(&std::fs::read_to_string(site)?)?;
     let status = place.status();
-    let ended = Tray::new("smixer-tray", shown(None)).click(Do::Open).run(
+    let ended = Tray::new(NAME, shown(None)).click(Do::Open).run(
         move || shown(ask(&status).ok().as_ref()),
         move |what| {
             match what {
