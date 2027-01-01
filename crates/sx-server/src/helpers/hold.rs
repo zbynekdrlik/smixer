@@ -70,6 +70,8 @@ pub struct Hold {
     leads_db: [f64; 4],
     /// How loud this one was lately without that.
     raws: Lately,
+    /// How loud the newest second was without that, whoever it was.
+    newest: f64,
     /// For so many seconds nobody spoke, as far as is known.
     nobody: u32,
     /// For so many seconds something unknown was louder than whom it followed.
@@ -101,6 +103,7 @@ impl Hold {
             rider: Rider::at(&settings, lead_db)?,
             leads_db: [lead_db; 4],
             raws: Lately::default(),
+            newest: SILENCE_DB.into(),
             nobody: 0,
             louder: 0,
             was_held: true,
@@ -116,7 +119,9 @@ impl Hold {
     fn begin_at(&mut self, lead_db: f64) {
         self.raws = Lately::default();
         // The settings were good enough for the first one.
-        if let Ok(rider) = Rider::at(&self.settings, lead_db) {
+        if let Ok(mut rider) = Rider::at(&self.settings, lead_db) {
+            // A rest of that is in the first seconds of whoever speaks now.
+            rider.second(None, self.newest);
             self.rider = rider;
         }
     }
@@ -137,13 +142,19 @@ impl Hold {
     /// Once a second. Gives what the group should get, in dB.
     pub fn second(&mut self, voice: Voice, is_held: bool) -> f64 {
         let [_, second, third, last] = self.leads_db;
-        let is_heard = matches!(voice, Voice::Speaks(_) | Voice::Unknown(_));
-        if is_held && !self.was_held || is_heard && self.nobody >= REST {
+        // Without the hub it may be somebody who speaks.
+        let may_speak = matches!(voice, Voice::Speaks(_) | Voice::Unknown(_));
+        if is_held && !self.was_held || may_speak && self.nobody >= REST {
             self.begin();
         }
         self.was_held = is_held;
-        // Without the hub it may be somebody who speaks.
-        self.nobody = if is_heard {
+        // The rider wants to know how loud it is without what is added here.
+        let added = self.leads_db.iter().sum::<f64>() / self.leads_db.len() as f64;
+        self.newest = match voice {
+            Voice::Speaks(loud) | Voice::Other(loud) | Voice::Unknown(loud) => loud - added,
+            Voice::Nobody => SILENCE_DB.into(),
+        };
+        self.nobody = if may_speak {
             0
         } else {
             self.nobody.saturating_add(1)
@@ -159,35 +170,26 @@ impl Hold {
     }
 
     fn follow(&mut self, voice: Voice, last: f64) -> f64 {
-        // The rider wants to know how loud it is without what is added here.
-        let added = self.leads_db.iter().sum::<f64>() / self.leads_db.len() as f64;
-        match voice {
-            Voice::Speaks(loud) => {
-                self.louder = 0;
-                self.raws.push(loud - added);
-                self.rider.second(Some(Kind::Speech), loud - added)
-            }
-            // A rest of that is in the first seconds of whoever speaks next.
-            Voice::Other(loud) => {
-                self.louder = 0;
-                self.rider.second(None, loud - added)
-            }
-            Voice::Nobody => {
-                self.louder = 0;
-                self.rider.second(None, SILENCE_DB.into())
-            }
-            Voice::Unknown(loud) => self.give_way(loud - added, last),
+        if let Voice::Unknown(_) = voice {
+            return self.give_way(last);
+        }
+        self.louder = 0;
+        if let Voice::Speaks(_) = voice {
+            self.raws.push(self.newest);
+            self.rider.second(Some(Kind::Speech), self.newest)
+        } else {
+            self.rider.second(None, self.newest)
         }
     }
 
     /// Takes away what was added as long as what is heard is too loud with it:
     /// that was for somebody else.
-    fn give_way(&mut self, raw: f64, last: f64) -> f64 {
-        let over = raw + last - self.settings.speech.to_lufs;
+    fn give_way(&mut self, last: f64) -> f64 {
+        let over = self.newest + last - self.settings.speech.to_lufs;
         let is_louder = over > if self.louder < LOUDER { LOUDER_DB } else { 0.0 };
         self.louder = if is_louder { self.louder + 1 } else { 0 };
         if self.louder < LOUDER {
-            return self.rider.second(None, raw);
+            return self.rider.second(None, self.newest);
         }
         let lead = last - over.min(last).clamp(0.0, MOST_DB);
         self.begin_at(lead);
@@ -379,6 +381,20 @@ mod tests {
     }
 
     #[test]
+    fn it_knows_how_loud_the_newest_second_was_without_what_is_added() {
+        for (voice, newest) in [
+            (Voice::Speaks(-20.0), -23.0),
+            (Voice::Other(-20.0), -23.0),
+            (Voice::Unknown(-20.0), -23.0),
+            (Voice::Nobody, SILENCE_DB.into()),
+        ] {
+            let mut one = Speaker::new(3.0);
+            one.hear(1, voice);
+            assert_eq!(one.hold.newest, newest, "{voice:?}");
+        }
+    }
+
+    #[test]
     fn it_knows_what_it_will_still_add() {
         let mut one = Speaker::new(0.0);
         assert_eq!(one.hold.still_db(), 0.0);
@@ -423,7 +439,7 @@ mod tests {
             let mut one = Speaker::new(0.0);
             one.speaks(300, -26.0);
             let before = one.lead();
-            // As the loudness of three seconds has it.
+            // Its edges are softer, as three seconds are heard at once.
             let loud = -26.0 + by_db;
             for second in 0..seconds + 2 {
                 let edge = second == 0 || second == seconds + 1;
