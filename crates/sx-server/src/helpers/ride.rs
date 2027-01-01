@@ -75,18 +75,31 @@ struct Heard {
     is_known: bool,
     /// Whether somebody at another microphone has begun to speak.
     is_another: bool,
-    /// How loud the stream is, in LUFS.
+    /// How loud the stream is, in LUFS, and the words in it, without the pauses
+    /// between them: speech belongs where those are.
     loud: f64,
+    words: f64,
     /// Nothing when the site names no group, or no engine says it that can lead
     /// it.
     group: Option<Group>,
+}
+
+impl Heard {
+    /// How loud what goes on is. What is compared with something else goes by
+    /// [`Heard::loud`], of the stream as of the group.
+    fn of_it(&self) -> f64 {
+        match self.kind {
+            Some(Kind::Speech) => self.words,
+            Some(Kind::Music) | None => self.loud,
+        }
+    }
 }
 
 /// What it knows now, and what is done.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Would {
     pub kind: Option<Kind>,
-    /// How loud the stream is, in LUFS, and what it lacks, in dB.
+    /// How loud what goes on is, in LUFS, and what it lacks, in dB.
     pub loud: f64,
     pub gain_db: f64,
     /// What comes through the group.
@@ -227,12 +240,13 @@ impl Ride {
     /// So many dB louder what is heard should be, or softer. In a pause that stays
     /// as it was.
     fn lacks(&mut self, heard: &Heard) -> f64 {
-        let gain_db = self.rider.second(heard.kind, heard.loud);
+        let loud = heard.of_it();
+        let gain_db = self.rider.second(heard.kind, loud);
         let Some(kind) = heard.kind else {
             return self.lacks_db;
         };
-        self.louds.push(heard.loud);
-        let lately = self.louds.loud().unwrap_or(heard.loud);
+        self.louds.push(loud);
+        let lately = self.louds.loud().unwrap_or(loud);
         let Range { from_lufs, to_lufs } = match kind {
             // Together they are as loud as music may be.
             Kind::Speech if is_over_a_band(heard) => Range {
@@ -262,16 +276,14 @@ impl Ride {
 
     /// Once a second. What it does, and whether that is to be written down.
     fn second(&mut self, heard: Heard) -> (Would, bool) {
-        let Heard {
-            kind, loud, group, ..
-        } = heard;
+        let Heard { kind, group, .. } = heard;
         let voice = group.map(|group| voice(&heard, &group));
         let gain_db = self.lacks(&heard);
         let lead_db = self.hold(voice, &heard);
         let missing_db = self.missing(&heard, voice);
         let would = Would {
             kind,
-            loud,
+            loud: heard.of_it(),
             gain_db,
             voice,
             lead_db,
@@ -290,7 +302,7 @@ impl Ride {
 }
 
 fn voice(heard: &Heard, group: &Group) -> Voice {
-    let Some(loud) = group.loud else {
+    let (Some(loud), Some(words)) = (group.loud, group.words) else {
         return Voice::Nobody;
     };
     let raw = loud - group.lead_db;
@@ -304,9 +316,9 @@ fn voice(heard: &Heard, group: &Group) -> Voice {
     }
     let is_here = loud + group.fader_db >= heard.loud - SHARE_LU;
     if heard.kind == Some(Kind::Speech) && is_here && raw >= SPILL {
-        Voice::Speaks(loud)
+        Voice::Speaks(words)
     } else {
-        Voice::Nobody
+        Voice::Other(loud)
     }
 }
 
@@ -327,11 +339,13 @@ fn hear(
     speech: Option<&str>,
     now: Instant,
 ) -> Heard {
+    let [loud, words] = engine.stream_loud(now).unwrap_or([SILENCE_DB; 2]);
     Heard {
         kind: hall.kind(now),
         is_known: hall.at(now).is_some(),
         is_another: turn.second(&hall.microphones(now)),
-        loud: engine.stream_loud(now).unwrap_or(SILENCE_DB).into(),
+        loud: loud.into(),
+        words: words.into(),
         group: speech.and_then(|id| engine.group(id, now)),
     }
 }
@@ -410,8 +424,8 @@ pub async fn along(
 mod tests {
     use fohmixer_proto::happening::{Happening, HappeningKind, HappeningSource};
     use sx_proto::{
-        Desk, EngineView, LEAD_DB, Loud, SoundValues, State, StreamValues, SubmasterState,
-        SubmasterView, Values,
+        Desk, EngineView, FADER_MIN_DB, LEAD_DB, Loud, SoundValues, State, StreamValues,
+        SubmasterState, SubmasterView, ToPage, Values,
     };
     use tokio::sync::mpsc;
     use tokio::time::timeout;
@@ -438,6 +452,9 @@ mod tests {
         is_another: bool,
         /// How loud everything beside the group is.
         others: f64,
+        /// So many LU the pauses between the words take from the loudness of
+        /// three seconds.
+        pauses: f64,
         /// Whether the engine says how it is.
         is_there: bool,
     }
@@ -453,29 +470,36 @@ mod tests {
                 is_known: true,
                 is_another: false,
                 others: -60.0,
+                pauses: 0.0,
                 is_there: true,
             }
         }
 
-        /// For so many seconds the group brings `raw` LUFS.
+        /// For so many seconds the group brings words of `raw` LUFS.
         fn run(&mut self, seconds: usize, kind: Option<Kind>, raw: f64) -> Vec<Would> {
             let mut all = Vec::new();
             for _ in 0..seconds {
                 let lead = |back: usize| self.gave[self.gave.len() - back];
-                let loud = raw + (lead(1) + lead(2) + lead(3)) / 3.0;
+                let words = raw + (lead(1) + lead(2) + lead(3)) / 3.0;
+                let loud = words - self.pauses;
                 let power = |db: f64| 10_f64.powf(db / 10.0);
                 let group = Group {
                     loud: Some(loud),
+                    words: Some(words),
                     fader_db: self.fader_db,
                     lead_db: lead(1),
                     by_hand: self.by_hand,
                 };
-                let all_of_it = power(loud + self.fader_db) + power(self.others);
+                let whole = |group: f64| {
+                    let all = power(group + self.fader_db) + power(self.others);
+                    10.0 * all.log10()
+                };
                 let (would, _) = self.ride.second(Heard {
                     kind: kind.filter(|_| self.is_known),
                     is_known: self.is_known,
                     is_another: std::mem::take(&mut self.is_another),
-                    loud: 10.0 * all_of_it.log10(),
+                    loud: whole(loud),
+                    words: whole(words),
                     group: self.is_there.then_some(group),
                 });
                 self.gave.push(would.lead_db.unwrap_or(lead(1)));
@@ -525,6 +549,23 @@ mod tests {
             stream.others = -60.0;
             stream.run(100, None, -60.0);
             assert_eq!(stream.lead(), last);
+        }
+    }
+
+    /// One with long pauses ends as loud as one who makes none.
+    #[test]
+    fn speech_is_as_loud_as_its_words() {
+        for pauses in [0.0, 0.5, 3.0, 5.0] {
+            let mut stream = Stream::new(0.0);
+            stream.pauses = pauses;
+            for (raw, there) in [(-29.0, -19.5), (-15.0, -18.5)] {
+                let all = stream.run(300, SPEECH, raw);
+                near(all[299].loud, there);
+                near(stream.lead(), there - raw);
+                // What is told of the whole stream goes by the words too.
+                near(all[299].gain_db, 0.0);
+                assert!(!is_said(&all), "{pauses}");
+            }
         }
     }
 
@@ -744,7 +785,7 @@ mod tests {
         let all = stream.run(100, SPEECH, -35.0);
         assert_eq!(stream.lead(), 2.0);
         assert!(all[99].view.off_db.is_some());
-        assert_eq!(all[99].voice, Some(Voice::Nobody));
+        assert_eq!(all[99].voice, Some(Voice::Other(-33.0)));
     }
 
     #[test]
@@ -754,10 +795,13 @@ mod tests {
             is_known: true,
             is_another: false,
             loud: -26.0,
+            words: -20.0,
             group: None,
         };
+        // Its words are 2 LU louder than it is with their pauses.
         let group = |loud, fader_db| Group {
             loud: Some(loud),
+            words: Some(loud + 2.0),
             fader_db,
             ..Group::default()
         };
@@ -777,15 +821,15 @@ mod tests {
         };
         let edge = -26.0 - SHARE_LU;
         for (heard, group, is) in [
-            (heard, group(edge, 0.0), Voice::Speaks(edge)),
-            (heard, group(edge - 0.1, 0.0), Voice::Nobody),
-            (heard, group(edge - 5.0, 5.0), Voice::Speaks(edge - 5.0)),
-            (heard, group(edge + 4.9, -5.0), Voice::Nobody),
+            (heard, group(edge, 0.0), Voice::Speaks(edge + 2.0)),
+            (heard, group(edge - 0.1, 0.0), Voice::Other(edge - 0.1)),
+            (heard, group(edge - 5.0, 5.0), Voice::Speaks(edge - 3.0)),
+            (heard, group(edge + 4.9, -5.0), Voice::Other(edge + 4.9)),
             (heard, Group::default(), Voice::Nobody),
-            (soft, group(SPILL, 0.0), Voice::Speaks(SPILL)),
-            (soft, group(SPILL - 0.1, 0.0), Voice::Nobody),
-            (soft, led(SPILL + 7.0), Voice::Speaks(SPILL + 7.0)),
-            (soft, led(SPILL + 6.9), Voice::Nobody),
+            (soft, group(SPILL, 0.0), Voice::Speaks(SPILL + 2.0)),
+            (soft, group(SPILL - 0.1, 0.0), Voice::Other(SPILL - 0.1)),
+            (soft, led(SPILL + 7.0), Voice::Speaks(SPILL + 9.0)),
+            (soft, led(SPILL + 6.9), Voice::Other(SPILL + 6.9)),
             (unknown, led(QUIET + 7.0), Voice::Unknown(QUIET + 7.0)),
             (unknown, led(QUIET + 6.9), Voice::Nobody),
             (
@@ -794,7 +838,7 @@ mod tests {
                     ..heard
                 },
                 group(-26.0, 0.0),
-                Voice::Nobody,
+                Voice::Other(-26.0),
             ),
         ] {
             assert_eq!(voice(&heard, &group), is, "{heard:?} {group:?}");
@@ -875,6 +919,7 @@ mod tests {
         let sound = SoundValues {
             loud: Loud {
                 short_term: loud,
+                words: loud.map(|loud| loud + 1.5),
                 ..Loud::default()
             },
             ..SoundValues::default()
@@ -932,6 +977,7 @@ mod tests {
         };
         let group = Group {
             loud: Some(-21.0),
+            words: Some(-19.5),
             fader_db: 0.0,
             lead_db: 4.0,
             by_hand: true,
@@ -941,6 +987,7 @@ mod tests {
             is_known: true,
             is_another: false,
             loud: -21.0,
+            words: -19.5,
             group: Some(group),
         };
         for (label, is_another) in [("A", [false; 3]), ("B", [false, false, true])] {
@@ -962,6 +1009,32 @@ mod tests {
             ..speaks
         };
         assert_eq!(hear(&Hall::default(), None), nobody_knows);
+    }
+
+    #[test]
+    fn of_a_group_that_is_closed_nothing_is_heard() {
+        let (engine, _asked) = engine(false, Some(-21.0));
+        let of = |muted, fader_db| {
+            engine.tell(ToPage::State(State {
+                submasters: [(
+                    "hands".to_owned(),
+                    SubmasterState {
+                        fader_db,
+                        muted,
+                        point_lufs: None,
+                        by_hand: false,
+                    },
+                )]
+                .into(),
+                ..State::default()
+            }));
+            let group = engine.group("hands", Instant::now()).unwrap();
+            (group.loud, group.words)
+        };
+        let is_heard = (Some(-21.0), Some(-19.5));
+        assert_eq!(of(false, FADER_MIN_DB + 0.1), is_heard);
+        assert_eq!(of(false, FADER_MIN_DB), (None, None));
+        assert_eq!(of(true, 0.0), (None, None));
     }
 
     #[tokio::test]

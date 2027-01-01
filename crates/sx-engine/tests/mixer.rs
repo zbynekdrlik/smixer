@@ -1388,7 +1388,9 @@ fn a_pause_between_words_does_not_count_as_words() {
     let level = 10_f64.powf(-30.0 / 20.0);
     // A second of words, and one without.
     let sound = |input: &str, at: u64| match input {
-        "Voice" if at / 96_000 % 2 == 0 => level * (std::f64::consts::TAU * at as f64 / 96.0).sin(),
+        "Voice" if (at / 96_000).is_multiple_of(2) => {
+            level * (std::f64::consts::TAU * at as f64 / 96.0).sin()
+        }
         _ => 0.0,
     };
     let mut loud = rig.loudness.update().unwrap();
