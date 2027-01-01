@@ -19,6 +19,10 @@ pub struct Loud {
     pub short_term: Option<f64>,
     /// Of the voice in the last three seconds, without its pauses.
     pub voice: Option<f64>,
+    /// Of the last three seconds as EBU R128 has a whole programme: what is much
+    /// softer than the rest is a pause and does not count, however loud somebody
+    /// speaks.
+    pub words: Option<f64>,
 }
 
 /// How loud the stream is.
@@ -101,6 +105,7 @@ fn loud(window: &LoudnessWindow) -> Loud {
         momentary: window.momentary(),
         short_term: window.short_term(),
         voice: window.voice(),
+        words: window.words(),
     }
 }
 

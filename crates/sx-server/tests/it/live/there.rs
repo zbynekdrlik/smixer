@@ -145,6 +145,7 @@ fn loudness_is_sent_while_somebody_asks_for_it() {
             momentary: None,
             short_term,
             voice,
+            words: None,
         },
         ..SoundValues::default()
     };
