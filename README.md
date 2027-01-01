@@ -369,6 +369,28 @@ the page says so over the faders, with how much (`off_db` in `/api/status`; `rid
 what HOLD adds). Without `speech` that is all that is done. `[hall.rider]` sets where
 speech and music belong; whoever writes it writes all of it.
 
+## The faders on another page
+
+Programs with a page of their own, such as the mixer of the hall, show and work
+smixer's faders over `/api/v1` on the page's port, in the language of all our
+mixers (`wstack-mixer` of zbynekdrlik/wstack, whose `follow` is their half of it).
+A file with a key turns it on, at least 20 characters without a space:
+
+```toml
+[server]
+surface_key_file = "surface-key"  # beside this file
+```
+
+They get every strip, every submaster and the stream with their levels, and may
+write faders and mutes, and the pan of a strip. The stream has no fader: its
+loudness is set at the submaster that is off. A fader that is sent somewhere in a
+time of its own stops as soon as somebody moves it, there or here. Who moved
+something last is told beside the value, and is `smixer` for all that was done on
+smixer's page.
+
+The ids are `strip:` or `submaster:` and the id in the site file, and `stream`.
+The rehearsal (above) has the key `a-key-for-the-rehearsal`.
+
 ## In the place of Ableton Live, for fohmixer
 
 fohmixer's hub talks to a control script inside Ableton Live. smixer's server

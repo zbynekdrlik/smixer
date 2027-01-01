@@ -13,6 +13,7 @@ mod http;
 mod live;
 mod page;
 mod rig;
+mod surface;
 
 use std::io::Write;
 use std::net::{Ipv4Addr, SocketAddr};
@@ -71,6 +72,7 @@ impl Server {
         let folder = tempfile::tempdir().unwrap();
         assert!(set_pin(&folder.path().join("data"), PIN));
         std::fs::write(folder.path().join("token"), "the token\n").unwrap();
+        std::fs::write(folder.path().join("key"), "a-key-that-nobody-guesses\n").unwrap();
         let port = free_port();
         let site = format!("[server]\nport = {port}\nengine_port = {engine_port}\n{more}\n");
         std::fs::write(folder.path().join("site.toml"), site).unwrap();

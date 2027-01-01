@@ -45,9 +45,11 @@ tower-http = { version = "0.7", features = ["compression-gzip"] }
 tracing = "0.1"
 wstack-listen = { workspace = true, features = ["encode", "send"] }
 wstack-login = { workspace = true, features = ["serve"] }
+wstack-mixer = { workspace = true, features = ["serve"] }
 wstack-page.workspace = true
 
 [dev-dependencies]
 socket2 = "0.6"
 tempfile = "3"
 tokio = { version = "1", features = ["test-util"] }
+wstack-mixer = { workspace = true, features = ["follow"] }
