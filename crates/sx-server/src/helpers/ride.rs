@@ -425,7 +425,7 @@ mod tests {
     use fohmixer_proto::happening::{Happening, HappeningKind, HappeningSource};
     use sx_proto::{
         Desk, EngineView, FADER_MIN_DB, LEAD_DB, Loud, SoundValues, State, StreamValues,
-        SubmasterState, SubmasterView, ToPage, Values,
+        SubmasterState, SubmasterView, Values,
     };
     use tokio::sync::mpsc;
     use tokio::time::timeout;
@@ -1015,19 +1015,11 @@ mod tests {
     fn of_a_group_that_is_closed_nothing_is_heard() {
         let (engine, _asked) = engine(false, Some(-21.0));
         let of = |muted, fader_db| {
-            engine.tell(ToPage::State(State {
-                submasters: [(
-                    "hands".to_owned(),
-                    SubmasterState {
-                        fader_db,
-                        muted,
-                        point_lufs: None,
-                        by_hand: false,
-                    },
-                )]
-                .into(),
-                ..State::default()
-            }));
+            let mut told = engine.told();
+            let groups = &mut told.state.as_mut().unwrap().submasters;
+            let hands = groups.get_mut("hands").unwrap();
+            (hands.muted, hands.fader_db) = (muted, fader_db);
+            drop(engine.stand_in(told));
             let group = engine.group("hands", Instant::now()).unwrap();
             (group.loud, group.words)
         };
