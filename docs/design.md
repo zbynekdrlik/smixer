@@ -26,7 +26,7 @@ Sources in different states come at different times and strengths: hand micropho
 3. **No plug-in in the mixer's process.** Without its plug-ins a path goes on dry, in its place in time.
 4. **Every setting has one home** (section 5), and what is heard is what is kept.
 5. **Nothing changes the sound of the stream behind the operator's back.** What is tuned is heard first (COMPARE) and can be undone.
-6. **What is general is not here.** Processing is astack's, the page's basics and listening are wstack's, Dante is dstack's.
+6. **What is general is not here.** Processing is astack's, the page's basics, listening, the log and the kept file are wstack's, Dante is dstack's.
 
 ## 3. The parts
 

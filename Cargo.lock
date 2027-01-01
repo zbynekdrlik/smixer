@@ -4601,7 +4601,7 @@ checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 
 [[package]]
 name = "sx-conformance"
-version = "0.30.3"
+version = "0.31.0"
 dependencies = [
  "fohmixer-proto",
  "serde_json",
@@ -4613,7 +4613,7 @@ dependencies = [
 
 [[package]]
 name = "sx-dante"
-version = "0.30.3"
+version = "0.31.0"
 dependencies = [
  "assert_no_alloc",
  "chrono",
@@ -4638,7 +4638,7 @@ dependencies = [
 
 [[package]]
 name = "sx-engine"
-version = "0.30.3"
+version = "0.31.0"
 dependencies = [
  "assert_no_alloc",
  "astack-core",
@@ -4661,7 +4661,7 @@ dependencies = [
 
 [[package]]
 name = "sx-mixer"
-version = "0.30.3"
+version = "0.31.0"
 dependencies = [
  "astack-align",
  "astack-core",
@@ -4696,7 +4696,7 @@ dependencies = [
 
 [[package]]
 name = "sx-proto"
-version = "0.30.3"
+version = "0.31.0"
 dependencies = [
  "astack-core",
  "astack-dynamics",
@@ -4707,7 +4707,7 @@ dependencies = [
 
 [[package]]
 name = "sx-server"
-version = "0.30.3"
+version = "0.31.0"
 dependencies = [
  "astack-core",
  "astack-rider",
@@ -4744,7 +4744,7 @@ dependencies = [
 
 [[package]]
 name = "sx-tray"
-version = "0.30.3"
+version = "0.31.0"
 dependencies = [
  "clap",
  "serde",
@@ -4758,7 +4758,7 @@ dependencies = [
 
 [[package]]
 name = "sx-ui"
-version = "0.30.3"
+version = "0.31.0"
 dependencies = [
  "console_error_panic_hook",
  "fohmixer-proto",
