@@ -239,14 +239,25 @@ jobs:
           foreach ($name in 'smixer-engine', 'smixer-server', 'smixer-tray', 'sx-probe', 'sx-record', 'sx-render') {
             Copy-Item "target/release/$name.exe" package
           }
-          Copy-Item installer/*.ps1, installer/*.psm1 package
-          Set-Content package/version.txt $version
+          Copy-Item installer/app.ps1 package
+          # The installer and version.txt: wstack-install of the version in Cargo.lock.
+          cargo run --locked --release -p sx-tray --example bundle -- package
+          if ($LASTEXITCODE -ne 0) { throw 'the installer is not written' }
           $zip = "smixer-windows-$version.zip"
           Compress-Archive package/* $zip
           "$((Get-FileHash $zip -Algorithm SHA256).Hash.ToLower())  $zip" | Set-Content SHA256SUMS
-      - name: It installs, changes its version, and goes back from a broken one
+      - name: The last release with an installer of our own
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          gh release download v0.30.1 --pattern smixer-windows-0.30.1.zip --dir before
+          if ($LASTEXITCODE -ne 0) { throw 'it does not come' }
+          Expand-Archive before/smixer-windows-0.30.1.zip before/package
+      - name: It comes after the release before, leaves the engine alone, and goes back from a broken one
         shell: powershell
-        run: installer/tests/Test-Install.ps1 -Package "$PWD\package" -Plugin "$PWD\target\release\sx_testplug.dll"
+        run: installer/tests/real-install.ps1 -Package "$PWD\package" -Plugin "$PWD\target\release\sx_testplug.dll" -Before "$PWD\before\package"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: smixer-windows

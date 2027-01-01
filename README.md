@@ -248,7 +248,10 @@ powershell -ExecutionPolicy Bypass -File install.ps1 -User <user of the desktop>
 From then on it looks for a newer release by itself and installs it between 3 and
 5 in the morning; `C:\ProgramData\smixer\update.off` stops that. An engine that
 runs is never touched: its new version begins with its next start, which the page
-offers. A version that does not answer is taken back.
+offers. A version that does not answer is taken back. To go back by hand, run the
+`install.ps1` in `C:\ProgramData\smixer\app\<version>`. All of it is `wstack-install`
+of [wstack](https://github.com/zbynekdrlik/wstack); `installer/app.ps1` tells it what
+there is of smixer.
 
 ### On Linux, with plug-ins for Windows
 
