@@ -120,8 +120,11 @@ pub enum Word {
 /// What the engine tells of the submaster of those who speak.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Group {
-    /// How loud it was in the last three seconds before its fader, in LUFS;
-    /// nothing while it is silent, and while nothing of it is in the stream.
+    /// Whether it is in the stream: neither muted nor its fader all the way
+    /// down.
+    pub is_open: bool,
+    /// How loud it was in the last three seconds before its fader, in LUFS, open
+    /// or not; nothing while it is silent.
     pub loud: Option<f64>,
     /// The same of the words in it, without the pauses between them.
     pub words: Option<f64>,
@@ -244,10 +247,9 @@ impl Engine {
         let desk = told.desk.as_ref()?;
         let place = desk.submasters.iter().position(|it| it.id == id)?;
         let state = told.state.as_ref()?.submasters.get(id)?;
-        let is_open = !state.muted && state.fader_db > FADER_MIN_DB;
-        let sound = values.submasters.get(place)?;
-        let loud = if is_open { sound.loud } else { Loud::default() };
+        let loud = values.submasters.get(place)?.loud;
         Some(Group {
+            is_open: !state.muted && state.fader_db > FADER_MIN_DB,
             loud: loud.short_term.map(f64::from),
             words: words(loud).map(f64::from),
             fader_db: state.fader_db,

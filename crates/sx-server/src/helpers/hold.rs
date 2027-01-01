@@ -32,8 +32,8 @@ const REST: u32 = 600;
 pub enum Voice {
     /// Somebody speaks, with words so loud before the group's fader, in LUFS.
     Speaks(f64),
-    /// Nobody speaks, and so loud is what is heard all the same: applause, or a
-    /// band in an open microphone.
+    /// Nobody speaks, and so loud is what comes to the group all the same:
+    /// applause, a band in an open microphone, or anything while it is closed.
     Other(f64),
     Nobody,
     /// Something is heard, so loud, and nobody knows what goes on in the hall.

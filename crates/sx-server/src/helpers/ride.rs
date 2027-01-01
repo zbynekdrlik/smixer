@@ -305,6 +305,9 @@ fn voice(heard: &Heard, group: &Group) -> Voice {
     let (Some(loud), Some(words)) = (group.loud, group.words) else {
         return Voice::Nobody;
     };
+    if !group.is_open {
+        return Voice::Other(loud);
+    }
     let raw = loud - group.lead_db;
     if !heard.is_known {
         // Where nothing is heard it needs nobody to say so.
@@ -326,7 +329,7 @@ fn voice(heard: &Heard, group: &Group) -> Voice {
 fn is_over_a_band(heard: &Heard) -> bool {
     let is_part = |group: Group| {
         let loud = group.loud.map(|loud| loud + group.fader_db);
-        loud.is_none_or(|loud| loud < heard.loud - ALONE_LU)
+        !group.is_open || loud.is_none_or(|loud| loud < heard.loud - ALONE_LU)
     };
     heard.kind == Some(Kind::Speech) && heard.group.is_some_and(is_part)
 }
@@ -484,6 +487,7 @@ mod tests {
                 let loud = words - self.pauses;
                 let power = |db: f64| 10_f64.powf(db / 10.0);
                 let group = Group {
+                    is_open: true,
                     loud: Some(loud),
                     words: Some(words),
                     fader_db: self.fader_db,
@@ -817,6 +821,7 @@ mod tests {
         };
         // Its words are 2 LU louder than it is with their pauses.
         let group = |loud, fader_db| Group {
+            is_open: true,
             loud: Some(loud),
             words: Some(loud + 2.0),
             fader_db,
@@ -993,6 +998,7 @@ mod tests {
             })
         };
         let group = Group {
+            is_open: true,
             loud: Some(-21.0),
             words: Some(-19.5),
             fader_db: 0.0,
@@ -1035,7 +1041,7 @@ mod tests {
             kind: HappeningKind::Speech,
             ..Happening::default()
         });
-        let mut of = |muted, fader_db| {
+        let of = |muted, fader_db| {
             let mut told = engine.told();
             let groups = &mut told.state.as_mut().unwrap().submasters;
             let hands = groups.get_mut("hands").unwrap();
