@@ -36,7 +36,9 @@ astack-window = { git = "https://github.com/zbynekdrlik/astack", tag = "v0.18.0"
 fohmixer-proto = { git = "https://github.com/zbynekdrlik/fohmixer", tag = "v2.14.0" }
 # The shared parts around a page, all of wstack from one tag.
 wstack-install = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.32.0" }
+wstack-keep = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.32.0" }
 wstack-listen = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.32.0" }
+wstack-log = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.32.0" }
 wstack-login = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.32.0" }
 wstack-look = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.32.0" }
 wstack-mixer = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.32.0" }

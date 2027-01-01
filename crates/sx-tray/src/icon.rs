@@ -28,9 +28,10 @@ const NAME: &str = "smixer-tray";
 
 pub fn main() -> ExitCode {
     let cli = Cli::parse();
-    if sx_log::start("tray", cli.log.as_deref()).is_err() {
+    let version = env!("CARGO_PKG_VERSION");
+    let Ok(_log) = wstack_log::start("tray", version, cli.log.as_deref(), "info") else {
         return ExitCode::FAILURE;
-    }
+    };
     let Some(site) = cli.site.filter(|_| !cli.end) else {
         return match end(NAME) {
             Ok(_) => ExitCode::SUCCESS,
@@ -53,7 +54,6 @@ pub fn main() -> ExitCode {
 }
 
 fn run(site: &Path) -> Result<Ended, Box<dyn std::error::Error>> {
-    tracing::info!(version = env!("CARGO_PKG_VERSION"), "smixer-tray");
     let place = Place::parse(&std::fs::read_to_string(site)?)?;
     let status = place.status();
     let ended = Tray::new(NAME, shown(None)).click(Do::Open).run(

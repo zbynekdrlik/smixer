@@ -13,8 +13,8 @@ use astack_window::Window;
 use astack_window::answers::{self, Answers};
 use sx_engine::PluginsSite;
 use sx_proto::{ChainState, ChainStatus, Change, InsertId, Learned, PluginStatus, WindowView};
+use wstack_keep::{For, replace};
 
-use crate::keep::replace;
 use crate::lesson::{self, LOOKS, Lesson};
 use crate::running::{BLOCK, Places};
 use crate::seat::{Heard, Seat, Way};
@@ -823,7 +823,7 @@ impl Watch {
             let Some(state) = now.as_ref().filter(|_| is_wanted) else {
                 continue;
             };
-            match replace(file, state.as_bytes()) {
+            match replace(file, state.as_bytes(), For::Everybody) {
                 Ok(()) => {
                     tracing::info!(chain = ?self.id, file = %file.display(), "changed settings saved");
                     *saved = now;
@@ -892,7 +892,7 @@ impl Watch {
         for (state, file) in settings.iter().zip(&self.files) {
             let Some(state) = state else { continue };
             let file = to_compare(file, at);
-            replace(&file, state.as_bytes())
+            replace(&file, state.as_bytes(), For::Everybody)
                 .map_err(|error| format!("{}: {error}", file.display()))?;
         }
         self.kept = Some((at, settings));
@@ -1011,7 +1011,7 @@ impl Watch {
         }
         for (settings, file) in settings.iter_mut().zip(&self.files) {
             if let Some(state) = settings
-                && let Err(error) = replace(file, state.as_bytes())
+                && let Err(error) = replace(file, state.as_bytes(), For::Everybody)
             {
                 tracing::error!(chain = ?self.id, %error, "the settings were not saved");
                 // Unknown, so that the next save writes them.

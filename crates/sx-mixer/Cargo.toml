@@ -35,11 +35,12 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 sx-dante = { path = "../sx-dante" }
 sx-engine = { path = "../sx-engine" }
-sx-log = { path = "../sx-log" }
 sx-proto = { path = "../sx-proto" }
 thiserror = "2"
 toml = "1"
 tracing = "0.1"
+wstack-keep.workspace = true
+wstack-log.workspace = true
 wstack-listen.workspace = true
 
 [dev-dependencies]
