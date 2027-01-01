@@ -8,11 +8,11 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use astack_host::{Event, Failure, HostError, Keeper, LiveChain, Plugin, SavedState, Setting};
+use astack_window::Window;
+use astack_window::answers::{self, Answers};
 use sx_engine::PluginsSite;
-use sx_host::{Event, Failure, HostError, Keeper, LiveChain, Plugin, SavedState, Setting};
 use sx_proto::{ChainState, ChainStatus, Change, InsertId, Learned, PluginStatus, WindowView};
-use sx_window::Window;
-use sx_window::answers::{self, Answers};
 
 use crate::keep::replace;
 use crate::lesson::{self, LOOKS, Lesson};
@@ -87,7 +87,7 @@ struct Known {
     /// They are wanted.
     on: bool,
     /// Of those that are heard.
-    status: sx_host::Status,
+    status: astack_host::Status,
     /// Quanta that were missed, by whomever.
     missed: u64,
     /// Quanta that were heard without the plug-ins, which were wanted.

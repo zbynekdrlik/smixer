@@ -1,10 +1,6 @@
 profile = "mutants"
 test_tool = "nextest"
-# What runs plug-ins needs a computer with plug-ins, or processes that crash on
-# purpose; a mutant there costs minutes. Its own tests stay in the test job.
 exclude_globs = [
-  "crates/sx-host/**",
-  "crates/sx-testplug/**",
   "crates/*/examples/**",
   # The engine's program on its device, and the hand on its plug-ins.
   "crates/sx-mixer/src/{desk,hand,main,running}.rs",
@@ -14,8 +10,6 @@ exclude_globs = [
   # What only the taskbar of Windows shows; no other system builds it. What the
   # icon says is in view.rs.
   "crates/sx-tray/src/{main,icon}.rs",
-  # What only a window of Windows shows; tests/window.rs looks at one there.
-  "crates/sx-window/src/windows/**",
 ]
 exclude_re = [
   # What only a running Dante device shows. Those tests take seconds each, in
@@ -37,18 +31,13 @@ exclude_re = [
   "crates/sx-server/src/hall.rs.* replace \\|\\| with && in hear\\b",
   # A recording has no gap after which its plug-ins would begin anew.
   "crates/sx-mixer/src/render.rs.* replace <impl Insert for Watched>::restart",
-  # What needs a window, or a process of its own: tests/window.rs on Windows, and
-  # e2e/ there, where a page that is closed lets go of what it held.
-  "crates/sx-window/src/answers.rs.* replace serve ",
-  "crates/sx-window/src/input.rs.* replace Hand::(act|let_go) ",
+  # What needs a window, or a process of its own: e2e/ on Windows, where a page
+  # that is closed lets go of what it held.
   "crates/sx-server/src/window.rs.* replace (Shown::(act|leaves|pace)|Windows::(close|leave)) ",
   "crates/sx-server/src/window.rs.* (in|replace) Windows::(act|begin_work|keep|show|small|take)\\b",
   "crates/sx-server/src/web.rs.* (in|replace) (show_window|show_small|open_window|work_window)\\b",
-  # No window of Linux has such a number; tests/wine.rs has a real one say it.
-  "crates/sx-window/src/lib.rs.* replace Window::number_on_x ",
   # Ten seconds to the nanosecond.
   "crates/sx-server/src/web.rs.* replace < with <= in Pulse::beat",
-  "crates/sx-window/src/pictures.rs.* replace (<impl Drop for Pictures>::drop|Pictures::at_most) ",
   # Linux tells once that a connection broke, and then its end; Windows repeats
   # it for ever.
   "crates/sx-server/src/phones.rs.* replace (is_limit -> bool|match guard is_limit\\(&error\\)) with true",

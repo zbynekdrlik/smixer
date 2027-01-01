@@ -6,8 +6,8 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use astack_window::{Picture, Reader};
 use sx_proto::{ChainState, Ended, LessonState, LessonStatus, Status, TuningStatus};
-use sx_window::{Picture, Reader};
 use tokio::sync::{Mutex, watch};
 
 use crate::engine::Told;
@@ -204,8 +204,8 @@ pub fn is_drawn(open_for: Duration, is_worked: bool) -> bool {
 mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
+    use astack_window::Spot;
     use sx_proto::{ChainStatus, EngineView, InsertId, Place, PluginId, PluginStatus, ServerView};
-    use sx_window::Spot;
 
     use super::*;
 

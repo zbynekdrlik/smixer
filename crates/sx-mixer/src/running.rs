@@ -6,11 +6,11 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use astack_core::Insert;
+use astack_host::{QUANTUM, Setting};
 use sx_dante::{Device, NetworkTime};
 use sx_engine::{
     BuildError, Control, InsertSite, Loudness, PluginsSite, State, Surroundings, build,
 };
-use sx_host::{QUANTUM, Setting};
 use sx_proto::{AUTO_DB, Desk, InsertId, SourceId, Status};
 
 use crate::alike::Alike;
@@ -255,7 +255,7 @@ impl Running {
 
 #[cfg(test)]
 mod tests {
-    use sx_host::{Home, Priority, Room};
+    use astack_host::{Home, Priority, Room};
     use sx_proto::Place;
 
     use super::*;

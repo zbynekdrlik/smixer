@@ -5,4 +5,4 @@
 [env]
 DSTACK_TEST_LOOPBACK = "1"
 # Where the plug-in of the tests notes that it was asked for its settings.
-SX_TESTPLUG_SAID = { value = "target/testplug-said", relative = true }
+ASTACK_TESTPLUG_SAID = { value = "target/testplug-said", relative = true }

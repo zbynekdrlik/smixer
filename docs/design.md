@@ -38,7 +38,7 @@ Sources in different states come at different times and strengths: hand micropho
 | `smixer-tray` (Windows) | shows by its colour how the mixer does | nothing |
 | the updater | installs what was released, at night or by hand | the version of now stays |
 
-`sx-proto` is all they say to each other, `sx-engine` the mixer without any computer around it, `sx-host` the only crate that knows plug-ins, `sx-window` their windows, `sx-dante` the network and the recorder, `sx-ui` the page.
+`sx-proto` is all they say to each other, `sx-engine` the mixer without any computer around it, `astack-host` the only crate that knows plug-ins, `astack-window` their windows, `sx-dante` the network and the recorder, `sx-ui` the page.
 
 Rejected: plug-ins inside the engine (one crash silences the stream); a sound card between (`dlink` does it without one); iemmixer's engine with buses added (a fault there would reach the band's ears).
 

@@ -36,7 +36,7 @@ struct Cli {
 
 fn main() -> ExitCode {
     // The plug-ins run in further processes of this program.
-    if let Some(ended) = sx_host::run_if_helper() {
+    if let Some(ended) = astack_host::run_if_helper() {
         return ended;
     }
     match run(Cli::parse()) {

@@ -152,8 +152,8 @@ checksum = "55ca83137a482d61d916ceb1eba52a684f98004f18e0cafea230fe5579c178a3"
 
 [[package]]
 name = "astack-align"
-version = "0.16.0"
-source = "git+https://github.com/zbynekdrlik/astack?tag=v0.16.0#d4e268617eb67473cfb78891943a94908cde2003"
+version = "0.17.0"
+source = "git+https://github.com/zbynekdrlik/astack?tag=v0.17.0#41d03bc4a04bec56a6dc6c287d2a5298589997bc"
 dependencies = [
  "astack-core",
  "realfft",
@@ -161,18 +161,18 @@ dependencies = [
 
 [[package]]
 name = "astack-core"
-version = "0.16.0"
-source = "git+https://github.com/zbynekdrlik/astack?tag=v0.16.0#d4e268617eb67473cfb78891943a94908cde2003"
+version = "0.17.0"
+source = "git+https://github.com/zbynekdrlik/astack?tag=v0.17.0#41d03bc4a04bec56a6dc6c287d2a5298589997bc"
 
 [[package]]
 name = "astack-delay"
-version = "0.16.0"
-source = "git+https://github.com/zbynekdrlik/astack?tag=v0.16.0#d4e268617eb67473cfb78891943a94908cde2003"
+version = "0.17.0"
+source = "git+https://github.com/zbynekdrlik/astack?tag=v0.17.0#41d03bc4a04bec56a6dc6c287d2a5298589997bc"
 
 [[package]]
 name = "astack-dynamics"
-version = "0.16.0"
-source = "git+https://github.com/zbynekdrlik/astack?tag=v0.16.0#d4e268617eb67473cfb78891943a94908cde2003"
+version = "0.17.0"
+source = "git+https://github.com/zbynekdrlik/astack?tag=v0.17.0#41d03bc4a04bec56a6dc6c287d2a5298589997bc"
 dependencies = [
  "astack-core",
  "serde",
@@ -180,33 +180,51 @@ dependencies = [
 
 [[package]]
 name = "astack-eq"
-version = "0.16.0"
-source = "git+https://github.com/zbynekdrlik/astack?tag=v0.16.0#d4e268617eb67473cfb78891943a94908cde2003"
+version = "0.17.0"
+source = "git+https://github.com/zbynekdrlik/astack?tag=v0.17.0#41d03bc4a04bec56a6dc6c287d2a5298589997bc"
 dependencies = [
  "astack-core",
  "serde",
 ]
 
 [[package]]
+name = "astack-host"
+version = "0.17.0"
+source = "git+https://github.com/zbynekdrlik/astack?tag=v0.17.0#41d03bc4a04bec56a6dc6c287d2a5298589997bc"
+dependencies = [
+ "astack-core",
+ "astack-window",
+ "getrandom 0.4.4",
+ "memmap2",
+ "plughost",
+ "plughost-helper",
+ "postcard",
+ "serde",
+ "tempfile",
+ "thiserror 2.0.24",
+ "windows 0.62.2",
+]
+
+[[package]]
 name = "astack-loudness"
-version = "0.16.0"
-source = "git+https://github.com/zbynekdrlik/astack?tag=v0.16.0#d4e268617eb67473cfb78891943a94908cde2003"
+version = "0.17.0"
+source = "git+https://github.com/zbynekdrlik/astack?tag=v0.17.0#41d03bc4a04bec56a6dc6c287d2a5298589997bc"
 dependencies = [
  "astack-core",
 ]
 
 [[package]]
 name = "astack-pan"
-version = "0.16.0"
-source = "git+https://github.com/zbynekdrlik/astack?tag=v0.16.0#d4e268617eb67473cfb78891943a94908cde2003"
+version = "0.17.0"
+source = "git+https://github.com/zbynekdrlik/astack?tag=v0.17.0#41d03bc4a04bec56a6dc6c287d2a5298589997bc"
 dependencies = [
  "astack-core",
 ]
 
 [[package]]
 name = "astack-rider"
-version = "0.16.0"
-source = "git+https://github.com/zbynekdrlik/astack?tag=v0.16.0#d4e268617eb67473cfb78891943a94908cde2003"
+version = "0.17.0"
+source = "git+https://github.com/zbynekdrlik/astack?tag=v0.17.0#41d03bc4a04bec56a6dc6c287d2a5298589997bc"
 dependencies = [
  "astack-core",
  "serde",
@@ -214,11 +232,32 @@ dependencies = [
 
 [[package]]
 name = "astack-spectrum"
-version = "0.16.0"
-source = "git+https://github.com/zbynekdrlik/astack?tag=v0.16.0#d4e268617eb67473cfb78891943a94908cde2003"
+version = "0.17.0"
+source = "git+https://github.com/zbynekdrlik/astack?tag=v0.17.0#41d03bc4a04bec56a6dc6c287d2a5298589997bc"
 dependencies = [
  "astack-core",
  "rustfft",
+]
+
+[[package]]
+name = "astack-testplug"
+version = "0.17.0"
+source = "git+https://github.com/zbynekdrlik/astack?tag=v0.17.0#41d03bc4a04bec56a6dc6c287d2a5298589997bc"
+dependencies = [
+ "vst3",
+ "windows 0.62.2",
+]
+
+[[package]]
+name = "astack-window"
+version = "0.17.0"
+source = "git+https://github.com/zbynekdrlik/astack?tag=v0.17.0#41d03bc4a04bec56a6dc6c287d2a5298589997bc"
+dependencies = [
+ "jpeg-encoder",
+ "thiserror 2.0.24",
+ "tracing",
+ "windows 0.62.2",
+ "x11rb",
 ]
 
 [[package]]
@@ -2453,12 +2492,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "jpeg-decoder"
-version = "0.3.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "00810f1d8b74be64b13dbf3db89ac67740615d6c891f0e7b6179326533011a07"
-
-[[package]]
 name = "jpeg-encoder"
 version = "0.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3423,6 +3456,7 @@ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 [[package]]
 name = "plughost"
 version = "0.6.2"
+source = "git+https://github.com/zbynekdrlik/astack?tag=v0.17.0#41d03bc4a04bec56a6dc6c287d2a5298589997bc"
 dependencies = [
  "base64 0.23.1",
  "hound",
@@ -3484,6 +3518,7 @@ dependencies = [
 [[package]]
 name = "plughost-helper"
 version = "0.6.2"
+source = "git+https://github.com/zbynekdrlik/astack?tag=v0.17.0#41d03bc4a04bec56a6dc6c287d2a5298589997bc"
 dependencies = [
  "block2",
  "interprocess",
@@ -4433,29 +4468,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "sx-host"
-version = "0.30.3"
-dependencies = [
- "assert_no_alloc",
- "astack-core",
- "astack-loudness",
- "clap",
- "getrandom 0.4.4",
- "hound",
- "jpeg-decoder",
- "memmap2",
- "plughost",
- "plughost-helper",
- "postcard",
- "serde",
- "sx-testplug",
- "sx-window",
- "tempfile",
- "thiserror 2.0.24",
- "windows 0.62.2",
-]
-
-[[package]]
 name = "sx-log"
 version = "0.30.3"
 dependencies = [
@@ -4471,6 +4483,9 @@ version = "0.30.3"
 dependencies = [
  "astack-align",
  "astack-core",
+ "astack-host",
+ "astack-testplug",
+ "astack-window",
  "clap",
  "ctrlc",
  "dstack",
@@ -4486,11 +4501,8 @@ dependencies = [
  "socket2 0.6.7",
  "sx-dante",
  "sx-engine",
- "sx-host",
  "sx-log",
  "sx-proto",
- "sx-testplug",
- "sx-window",
  "tempfile",
  "thiserror 2.0.24",
  "toml 1.2.3+spec-1.1.0",
@@ -4516,6 +4528,7 @@ version = "0.30.3"
 dependencies = [
  "astack-core",
  "astack-rider",
+ "astack-window",
  "axum",
  "clap",
  "dstack",
@@ -4532,7 +4545,6 @@ dependencies = [
  "socket2 0.6.7",
  "sx-log",
  "sx-proto",
- "sx-window",
  "tempfile",
  "thiserror 2.0.24",
  "tokio",
@@ -4544,14 +4556,6 @@ dependencies = [
  "wstack-listen",
  "wstack-login",
  "wstack-page",
-]
-
-[[package]]
-name = "sx-testplug"
-version = "0.30.3"
-dependencies = [
- "vst3",
- "windows 0.62.2",
 ]
 
 [[package]]
@@ -4586,18 +4590,6 @@ dependencies = [
  "wstack-listen",
  "wstack-login",
  "wstack-look",
-]
-
-[[package]]
-name = "sx-window"
-version = "0.30.3"
-dependencies = [
- "jpeg-decoder",
- "jpeg-encoder",
- "thiserror 2.0.24",
- "tracing",
- "windows 0.62.2",
- "x11rb",
 ]
 
 [[package]]

@@ -19,7 +19,7 @@ pub fn start(site: &Path, data: &Path, port: u16) -> Child {
         .arg("--data")
         .arg(data)
         .args(["--port", &port.to_string()])
-        .env(sx_testplug::WINDOW, "1")
+        .env(astack_testplug::WINDOW, "1")
         .stdin(Stdio::null())
         .stderr(Stdio::piped())
         .spawn()
@@ -91,9 +91,9 @@ fn what_was_set_a_moment_before_a_signal_is_kept() {
 fn a_plug_ins_window_is_open_as_long_as_who_asked_for_it_is_there() {
     let _one = hold();
     let folder = tempfile::tempdir().unwrap();
-    sx_testplug::install(folder.path()).unwrap();
+    astack_testplug::install(folder.path()).unwrap();
     let insert = "[[mixer.strip.insert]]\nkind = \"plugins\"\n\
-                  [[mixer.strip.insert.plugin]]\nfile = \"sx-testplug.vst3\"";
+                  [[mixer.strip.insert.plugin]]\nfile = \"astack-testplug.vst3\"";
     let site = write_site(folder.path(), &unique("window"), "nobody", insert);
     let port = free_port();
     let engine = start(&site, &folder.path().join("data"), port);

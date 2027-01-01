@@ -5,6 +5,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use astack_window::{Picture, Reader};
 use axum::Router;
 use axum::body::Bytes;
 use axum::extract::ws::{Message, Utf8Bytes, WebSocket, WebSocketUpgrade};
@@ -19,7 +20,6 @@ use futures_util::{FutureExt, SinkExt, StreamExt};
 use rust_embed::RustEmbed;
 use serde::Serialize;
 use sx_proto::{Ask, Ended, FromWindow, Missed, PictureHead, ToPage, ToWindow};
-use sx_window::{Picture, Reader};
 use tokio::net::TcpListener;
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::{mpsc, watch};
@@ -800,7 +800,7 @@ mod tests {
             number: 7,
             width: 640,
             height: 480,
-            corner: sx_window::Spot { x: 3, y: 4 },
+            corner: astack_window::Spot { x: 3, y: 4 },
             jpeg: b"jpeg".to_vec(),
             took: Duration::ZERO,
         };

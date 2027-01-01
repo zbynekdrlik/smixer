@@ -1,7 +1,7 @@
 //! Whether a plug-in has learned, told by its settings alone: the plug-ins say
 //! nothing, and those of the stream leave their switch on for ever.
 
-use sx_host::Knob;
+use astack_host::Knob;
 
 /// It is looked at so many times a second.
 pub const LOOKS: u32 = 2;
@@ -195,6 +195,6 @@ mod tests {
             assert_eq!(has_learned(name, new), Some(false), "{name}");
             assert_eq!(has_learned(name, learned), Some(true), "{name}");
         }
-        assert_eq!(has_learned("sx-testplug 1.0.0", 40), None);
+        assert_eq!(has_learned("astack-testplug 1.0.0", 40), None);
     }
 }
