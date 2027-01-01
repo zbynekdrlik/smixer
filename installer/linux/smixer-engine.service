@@ -26,8 +26,8 @@ KillMode=mixed
 # not when it is killed: a licence may be in it.
 ExecStopPost=-/usr/bin/timeout 5 sh -c 'pkill -TERM -u smixer -x wineserver && while pgrep -u smixer -x wineserver; do sleep 0.1; done'
 TimeoutStopSec=20
-# Its threads of the sound ask for real-time priority, the racks go before what
-# else the computer does.
+# Its threads of the sound ask for real-time priority. The racks go before what
+# else the computer does, unless the site file puts them behind the sound.
 LimitRTPRIO=80
 Nice=-10
 # The device sends past the queue of the network card, and hears the network's
