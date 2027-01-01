@@ -569,6 +569,23 @@ mod tests {
         }
     }
 
+    /// A song has no pauses that should not count.
+    #[test]
+    fn music_is_as_loud_as_three_seconds_of_it() {
+        let mut ride = ride();
+        for kind in [MUSIC, None] {
+            let heard = Heard {
+                kind,
+                loud: -17.0,
+                words: -14.0,
+                ..Heard::default()
+            };
+            let all: Vec<_> = (0..100).map(|_| ride.second(heard).0).collect();
+            near(all[99].loud, -17.0);
+            near(all[99].gain_db, 2.0);
+        }
+    }
+
     /// HOLD goes there over minutes, as it may be the same speaker in a prayer.
     #[test]
     fn what_hold_is_still_doing_is_not_asked_for() {

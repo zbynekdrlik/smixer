@@ -358,6 +358,26 @@ mod tests {
         }
     }
 
+    /// So long that whoever speaks then is another one, who is followed anew.
+    #[test]
+    fn a_rest_of_a_song_is_not_who_speaks_after_it() {
+        for (seconds, unknown) in [(REST as usize, false), (LOUDER as usize, true)] {
+            let mut one = Speaker::new(0.0);
+            for _ in 0..seconds {
+                let loud = one.loud(-12.0);
+                let heard = if unknown {
+                    Voice::Unknown
+                } else {
+                    Voice::Other
+                };
+                one.hear(1, heard(loud));
+            }
+            one.speaks(3, -14.0);
+            one.speaks(12, -29.0);
+            assert!(one.lead() > 8.0, "{}", one.lead());
+        }
+    }
+
     #[test]
     fn it_knows_what_it_will_still_add() {
         let mut one = Speaker::new(0.0);
