@@ -55,10 +55,10 @@ const MASTERING: &str = r#"
     [[mixer.submaster.insert]]
     kind = "plugins"
     [[mixer.submaster.insert.plugin]]
-    file = "sx-testplug.vst3"
+    file = "astack-testplug.vst3"
     settings = "fifty"
     [[mixer.submaster.insert.plugin]]
-    file = "sx-testplug.vst3"
+    file = "astack-testplug.vst3"
     settings = "fifty"
 "#;
 const DUCKING: &str = r#"
@@ -78,7 +78,7 @@ const VOICE: &str = r#"
     [[mixer.strip.source.insert]]
     kind = "plugins"
     [[mixer.strip.source.insert.plugin]]
-    file = "sx-testplug.vst3"
+    file = "astack-testplug.vst3"
     settings = "fifty"
 "#;
 const TONE: &str = r#"
@@ -471,11 +471,11 @@ fn install(folder: &Path) -> Result<String, Box<dyn Error>> {
     let said = |name| std::env::var_os(name).map(PathBuf::from);
     let (Some(wine), Some(windows)) = (said("SMIXER_TEST_WINE"), said("SMIXER_TEST_WINDOWS"))
     else {
-        sx_testplug::install(folder)?;
+        astack_testplug::install(folder)?;
         return Ok(String::new());
     };
-    let plugin = windows.join("sx_testplug.dll");
-    std::fs::copy(&plugin, folder.join("sx-testplug.vst3"))
+    let plugin = windows.join("astack_testplug.dll");
+    std::fs::copy(&plugin, folder.join("astack-testplug.vst3"))
         .map_err(|error| format!("{}: {error}", plugin.display()))?;
     let engine = windows.join("smixer-engine.exe");
     Ok(format!("[computer]\nrack = [{wine:?}, {engine:?}]\n"))
@@ -514,10 +514,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     let file = at.join("site.toml");
     let site = site(&name, &stage, port, engine_port, other)?;
     std::fs::write(&file, site + &fohmixer + &hall + &install(at)?)?;
-    let fifty = sx_testplug::Settings {
+    let fifty = astack_testplug::Settings {
         gain: 0.9,
         delay: 4_800,
-        ..sx_testplug::Settings::default()
+        ..astack_testplug::Settings::default()
     };
     std::fs::write(at.join("fifty"), fifty.to_state())?;
     let data = at.join("data");

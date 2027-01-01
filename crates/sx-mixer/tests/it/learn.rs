@@ -15,8 +15,8 @@ use crate::stage::PLAYED;
 
 /// Two of them in one chain, each at a half.
 const TWO: &str = "[[mixer.strip.insert]]\nkind = \"plugins\"\n\
-                   [[mixer.strip.insert.plugin]]\nfile = \"sx-testplug.vst3\"\nsettings = \"half\"\n\
-                   [[mixer.strip.insert.plugin]]\nfile = \"sx-testplug.vst3\"\nsettings = \"half\"\n";
+                   [[mixer.strip.insert.plugin]]\nfile = \"astack-testplug.vst3\"\nsettings = \"half\"\n\
+                   [[mixer.strip.insert.plugin]]\nfile = \"astack-testplug.vst3\"\nsettings = \"half\"\n";
 /// What the stream has of an impulse then, and once both have learned: they
 /// take away a half, and their gain is as it was.
 const HALVES: f64 = PLAYED * 0.25;
@@ -72,7 +72,7 @@ fn lowers(client: &mut Client) -> f64 {
 
 /// How often the plug-ins of these processes have said their settings.
 fn said(processes: &[String]) -> usize {
-    let file = std::env::var_os(sx_testplug::SAID).unwrap();
+    let file = std::env::var_os(astack_testplug::SAID).unwrap();
     let said = std::fs::read_to_string(file).unwrap_or_default();
     let said = said
         .lines()

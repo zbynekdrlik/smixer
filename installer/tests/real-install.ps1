@@ -86,9 +86,10 @@ $web = Join-Path $work 'web'
 $python = $null
 try {
     New-Item -ItemType Directory -Force $work, $web, "$root\site" | Out-Null
-    # The engine's Dante device stays on this computer.
+    # The Dante devices stay on this computer: the engine's, whose task takes it from here, and the recorder's.
     [Environment]::SetEnvironmentVariable('DSTACK_TEST_LOOPBACK', '1', 'Machine')
-    Copy-Item $Plugin "$root\site\sx-testplug.vst3"
+    $env:DSTACK_TEST_LOOPBACK = '1'
+    Copy-Item $Plugin "$root\site\astack-testplug.vst3"
     Set-Content "$root\site\site.toml" @'
 [mixer]
 rate = 96000
@@ -103,7 +104,7 @@ submaster = "speech"
 [[mixer.strip.insert]]
 kind = "plugins"
 [[mixer.strip.insert.plugin]]
-file = "sx-testplug.vst3"
+file = "astack-testplug.vst3"
 [[mixer.strip.source]]
 id = "cable"
 name = "Cable"
@@ -135,10 +136,19 @@ start_engine = ["schtasks", "/run", "/tn", '\smixer\engine']
     '2468' | & "$root\app\0.30.1\smixer-server.exe" pin --data "$root\data" | Out-Host
     Assert ($LASTEXITCODE -eq 0) 'the PIN is taken'
 
-    # As somebody measures or records while the version changes: a program of ours without a task.
-    $measure = Start-Process "$root\app\0.30.1\sx-probe.exe" -PassThru -WindowStyle Hidden `
-        -ArgumentList 'live', '--seconds', '3600', "`"$root\site\sx-testplug.vst3`""
-    Wait-Until 'somebody measures with a program of this version' { @(Get-All 'sx-probe').Count -ge 2 }
+    # As somebody records a service while the version changes: a program of ours without a task.
+    Set-Content "$work\recorder.toml" @'
+[dante]
+name = "recorder-ci"
+state = "recorder-ci.toml"
+address = "127.0.0.1"
+[[dante.receive]]
+label = "Voice"
+source = "Voice@nobody"
+'@
+    $recorder = Start-Process "$root\app\0.30.1\sx-record.exe" -PassThru -WindowStyle Hidden `
+        -ArgumentList 'record', '--site', "`"$work\recorder.toml`"", '--out', "`"$work\recordings`""
+    Wait-Until 'somebody records with a program of this version' { Test-Path "$work\recordings\*\*.wav" }
 
     Write-Host '=== It updates itself to this one'
     $engine = Get-Ids 'smixer-engine'
@@ -154,7 +164,7 @@ start_engine = ["schtasks", "/run", "/tn", '\smixer\engine']
     # Its task looks every minute whether it runs.
     Start-Sleep -Seconds 70
     Assert ((Get-Ids 'smixer-engine') -eq $engine) 'the engine and its plug-ins are the ones from before, and there is no second one'
-    Assert (-not $measure.HasExited) 'who measures goes on'
+    Assert (-not $recorder.HasExited) 'who records goes on'
     Wait-Until 'the new icon runs, alone' { $all = @(Get-All 'smixer-tray'); $all.Count -eq 1 -and $all[0].Path -like "$root\app\$version\*" }
     $tasks = @(Get-ScheduledTask -TaskPath '\smixer\')
     Assert (@($tasks.TaskName | Sort-Object) -join ' ' -eq 'engine server tray update') 'the tasks have the names of before'
@@ -188,8 +198,8 @@ start_engine = ["schtasks", "/run", "/tn", '\smixer\engine']
     Assert ((Get-Status).version -eq $version) 'and its server answers'
     Wait-Until 'it has the engine' { Test-On }
     Assert ((Get-Ids 'smixer-engine') -eq $engine) 'which went on through all of it'
-    Assert (-not $measure.HasExited) 'as did who measures'
-    Stop-All 'sx-probe'
+    Assert (-not $recorder.HasExited) 'as did who records'
+    Stop-All 'sx-record'
 
     Write-Host '=== A version whose engine does not run'
     # Nothing may start the good one while the installation begins.

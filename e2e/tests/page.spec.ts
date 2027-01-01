@@ -938,7 +938,7 @@ test('switching off wants a second press, and on again is on', async ({ page }) 
   await expect(page.getByTestId('state')).toHaveText('SWITCHED OFF');
   await dark();
   // A plug-in of it says why there is nothing to see.
-  await row(page, 'HAND 1').locator('..').getByRole('button', { name: /SX-TESTPLUG/ }).first().click();
+  await row(page, 'HAND 1').locator('..').getByRole('button', { name: /ASTACK-TESTPLUG/ }).first().click();
   await expect(page.getByTestId('health')).toHaveText('Mixér je vypnutý. Pluginy sa spustia s ním.');
   await expect(page.getByText('Koľko času potrebuje, sa ukáže, keď beží.')).toBeVisible();
   await expect(page.getByText('Nepotrebuje žiadny čas')).toHaveCount(0);

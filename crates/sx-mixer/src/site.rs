@@ -4,10 +4,10 @@
 
 use std::path::{Path, PathBuf};
 
+use astack_host::{Home, Room, RoomError};
 use serde::Deserialize;
 use sx_dante::{Section, SectionError};
 use sx_engine::{Site, SiteError};
-use sx_host::{Home, Room, RoomError};
 
 /// How many channels the device may send: the stream, or the headphones too.
 const OUTPUTS: [usize; 2] = [2, 4];
@@ -178,7 +178,7 @@ impl SiteFile {
 
 #[cfg(test)]
 mod tests {
-    use sx_host::Priority;
+    use astack_host::Priority;
 
     use super::*;
 

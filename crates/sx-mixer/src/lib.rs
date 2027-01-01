@@ -2,7 +2,7 @@
 //!
 //! It puts the parts together: the mixer (`sx-engine`) runs on a Dante device
 //! of its own (`sx-dante`), with plug-ins in processes of their own
-//! (`sx-host`). It is the only owner of the site file and of what the operator
+//! (`astack-host`). It is the only owner of the site file and of what the operator
 //! has set, and plays on with nobody connected. Whoever wants to see or change
 //! something connects over TCP on the computer itself and speaks `sx-proto`
 //! ([`serve`]).

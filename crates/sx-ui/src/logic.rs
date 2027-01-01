@@ -774,7 +774,7 @@ pub(crate) mod tests {
             ("smartEQ4", "EQ 4"),
             ("smartdeess", "deess"),
             ("smart", "smart"),
-            ("sx-testplug", "sx-testplug"),
+            ("astack-testplug", "astack-testplug"),
             ("1176", "1176"),
         ] {
             assert_eq!(short(name), brief);

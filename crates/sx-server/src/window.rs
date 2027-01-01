@@ -7,8 +7,10 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
+use astack_window::{
+    Hand, Input, Key, NOTCH, Picture, Pictures, Settings, Spot, Window, WindowError,
+};
 use sx_proto::{Command, Ended, InsertId, Missed, ToWindow, WindowKey};
-use sx_window::{Hand, Input, Key, NOTCH, Picture, Pictures, Settings, Spot, Window, WindowError};
 use tokio::sync::watch;
 use tokio::task::spawn_blocking;
 use tokio::time::timeout;

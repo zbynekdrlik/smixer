@@ -46,7 +46,7 @@ impl Stage {
     fn new(insert: &str, sound: &[i32], rate: u32) -> Self {
         let folder = tempfile::tempdir().unwrap();
         let place = folder.path();
-        sx_testplug::install(place).unwrap();
+        astack_testplug::install(place).unwrap();
         let site = write_site(place, "nobody", "nobody-else", insert);
         for name in ["recording", "data"] {
             std::fs::create_dir(place.join(name)).unwrap();
@@ -122,7 +122,7 @@ fn read(file: &Path) -> Vec<i32> {
 fn plugin(settings: &str) -> String {
     format!(
         "[[mixer.strip.insert]]\nkind = \"plugins\"\n\
-         [[mixer.strip.insert.plugin]]\nfile = \"sx-testplug.vst3\"\n{settings}"
+         [[mixer.strip.insert.plugin]]\nfile = \"astack-testplug.vst3\"\n{settings}"
     )
 }
 
@@ -170,10 +170,10 @@ fn what_ran_elsewhere_is_not_in_a_recording_so_the_mute_alone_counts() {
 fn its_plug_ins_are_heard_as_they_were_set_and_not_when_they_are_off() {
     let sound = sound();
     let stage = Stage::new(&plugin("settings = \"half\""), &sound, RATE);
-    let half = sx_testplug::Settings {
+    let half = astack_testplug::Settings {
         gain: 0.5,
         delay: 6_144,
-        ..sx_testplug::Settings::default()
+        ..astack_testplug::Settings::default()
     };
     std::fs::write(stage.at("half"), half.to_state()).unwrap();
     let (done, said) = stage.render();
@@ -197,10 +197,10 @@ fn a_plug_in_that_fails_on_the_way_ends_it() {
     let mut sound = sound();
     sound[60_000] = 8_388_607;
     let stage = Stage::new(&plugin(""), &sound, RATE);
-    let broken = sx_testplug::Settings {
+    let broken = astack_testplug::Settings {
         gain: f64::INFINITY,
         delay: 0,
-        ..sx_testplug::Settings::default()
+        ..astack_testplug::Settings::default()
     };
     std::fs::write(stage.at("broken"), broken.to_state()).unwrap();
     let text = std::fs::read_to_string(&stage.site).unwrap();

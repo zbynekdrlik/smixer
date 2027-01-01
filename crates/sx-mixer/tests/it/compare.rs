@@ -13,18 +13,18 @@ use crate::stage::{PLAYED, Stage};
 use crate::{hold, unique, until, write_site};
 
 const HALF: &str = "[[mixer.strip.insert]]\nkind = \"plugins\"\n\
-                    [[mixer.strip.insert.plugin]]\nfile = \"sx-testplug.vst3\"\nsettings = \"half\"\n";
+                    [[mixer.strip.insert.plugin]]\nfile = \"astack-testplug.vst3\"\nsettings = \"half\"\n";
 pub const NOTHING_SET: &str = "[[mixer.strip.insert]]\nkind = \"plugins\"\n\
-                           [[mixer.strip.insert.plugin]]\nfile = \"sx-testplug.vst3\"\n";
+                           [[mixer.strip.insert.plugin]]\nfile = \"astack-testplug.vst3\"\n";
 
 /// The plug-in with the settings `limits` lets no more in than this.
 pub const LIMIT: f64 = 0.05;
 
 fn settings(gain: f64) -> Vec<u8> {
-    sx_testplug::Settings {
+    astack_testplug::Settings {
         gain,
         delay: 6_144,
-        ..sx_testplug::Settings::default()
+        ..astack_testplug::Settings::default()
     }
     .to_state()
 }
@@ -61,18 +61,18 @@ impl Set {
             unique(&format!("{name}-mixer")),
             unique(&format!("{name}-stage")),
         );
-        sx_testplug::install(folder.path()).unwrap();
+        astack_testplug::install(folder.path()).unwrap();
         std::fs::write(folder.path().join("half"), settings(0.5)).unwrap();
-        let (cut, gain) = sx_testplug::LEARNED;
-        let learned = sx_testplug::Settings {
+        let (cut, gain) = astack_testplug::LEARNED;
+        let learned = astack_testplug::Settings {
             cut,
             gain,
-            ..sx_testplug::Settings::default()
+            ..astack_testplug::Settings::default()
         };
         std::fs::write(folder.path().join("learned"), learned.to_state()).unwrap();
-        let limits = sx_testplug::Settings {
+        let limits = astack_testplug::Settings {
             most: LIMIT,
-            ..sx_testplug::Settings::default()
+            ..astack_testplug::Settings::default()
         };
         std::fs::write(folder.path().join("limits"), limits.to_state()).unwrap();
         let site = write_site(folder.path(), &mixer, &stage, insert);
@@ -325,10 +325,10 @@ fn a_tuning_has_its_lateness_whatever_the_other_one_holds() {
         ms,
     };
     let state = |gain, delay| {
-        sx_testplug::Settings {
+        astack_testplug::Settings {
             gain,
             delay,
-            ..sx_testplug::Settings::default()
+            ..astack_testplug::Settings::default()
         }
         .to_state()
     };
@@ -446,7 +446,7 @@ fn plug_ins_that_do_not_run_are_not_compared_with() {
     client.ask(compare(true)).unwrap();
     let mut saved = processes();
     saved.retain(|process| !before.contains(process));
-    let plugin = set.folder.path().join("sx-testplug.vst3");
+    let plugin = set.folder.path().join("astack-testplug.vst3");
     let away = plugin.with_extension("away");
     std::fs::rename(&plugin, &away).unwrap();
     let killed = std::process::Command::new("kill")
@@ -478,7 +478,7 @@ fn plug_ins_that_do_not_run_are_not_compared_with() {
         std::thread::sleep(Duration::from_millis(20));
         for process in processes().iter().filter(|it| !before.contains(it)) {
             let maps = std::fs::read_to_string(format!("/proc/{process}/maps"));
-            if maps.is_ok_and(|maps| maps.contains("sx-testplug")) {
+            if maps.is_ok_and(|maps| maps.contains("astack-testplug")) {
                 // So long it takes to say that it is there.
                 std::thread::sleep(Duration::from_millis(200));
                 let kill = std::process::Command::new("kill")
@@ -555,7 +555,7 @@ pub fn said_in_turn(set: &Set, end: &str) {
 fn a_window_that_is_only_looked_at_changes_nothing() {
     let _one = hold();
     let folder = tempfile::tempdir().unwrap();
-    sx_testplug::install(folder.path()).unwrap();
+    astack_testplug::install(folder.path()).unwrap();
     std::fs::write(folder.path().join("half"), settings(0.5)).unwrap();
     let site = write_site(folder.path(), &unique("looks"), "nobody", HALF);
     let port = crate::free_port::free_port();
@@ -602,7 +602,7 @@ fn a_window_that_is_only_looked_at_changes_nothing() {
 fn what_is_changed_meanwhile_is_compared_too() {
     let _one = hold();
     let folder = tempfile::tempdir().unwrap();
-    sx_testplug::install(folder.path()).unwrap();
+    astack_testplug::install(folder.path()).unwrap();
     std::fs::write(folder.path().join("half"), settings(0.5)).unwrap();
     let inserts = format!("{HALF}{HALF}");
     let site = write_site(folder.path(), &unique("meanwhile"), "nobody", &inserts);
