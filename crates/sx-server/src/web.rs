@@ -36,7 +36,6 @@ use crate::engine::Engine;
 use crate::hall::{self, Hall};
 use crate::helpers::ride::{self, Ride, Would};
 use crate::https;
-use crate::live::{self, Service};
 use crate::phones::{Heard, Phones};
 use crate::pin::{self, WHOSE};
 use crate::rig::Rig;
@@ -103,7 +102,6 @@ pub struct Server {
     engine: Arc<Engine>,
     section: Section,
     https: Option<(https::Section, PathBuf, watch::Sender<Option<Https>>)>,
-    fohmixer: Option<Service>,
     surfaces: Option<Surfaces>,
     hall: Option<(hall::Section, watch::Sender<Hall>, watch::Sender<Would>)>,
 }
@@ -121,11 +119,8 @@ impl Server {
         if login.pins().names().map_err(StartError::Logins)?.is_empty() {
             tracing::warn!("there is no PIN: nobody can log in until `smixer-server pin` sets one");
         }
-        // Files from before `mix` have it among what they say for fohmixer.
-        let mix = Some(section.mix.clone()).filter(|mix| !mix.is_empty());
-        let mix = mix.or_else(|| site.fohmixer.as_ref().map(live::Section::mix));
         let held = site.hall.as_ref().and_then(|hall| hall.speech.clone());
-        let engine = Engine::new(mix.unwrap_or_default(), held);
+        let engine = Engine::new(section.mix.clone(), held);
         // Without a name the rig's map goes by the address.
         let machine = machine::this_machine(section.machine.as_deref()).unwrap_or_else(|error| {
             tracing::warn!(error, "the rig is not told which computer this is");
@@ -153,19 +148,10 @@ impl Server {
         let door = Door::new(Arc::new(login), "smixer", |_| vec![WHOSE.into()]);
         let keys = section.surface_key().map_err(StartError::SurfaceKey)?;
         let surfaces = keys.map(|keys| {
-            let surfaces = Surfaces::new(Arc::clone(&engine), site.fohmixer.clone());
+            let surfaces = Surfaces::new(Arc::clone(&engine));
             (surfaces.router(keys), surfaces)
         });
         let (for_surfaces, surfaces) = surfaces.unzip();
-        // First what the page does not show: once the page is there, all is.
-        let fohmixer = match site.fohmixer {
-            Some(section) => {
-                let port = section.port;
-                let service = Service::open(section, Arc::clone(&engine)).await;
-                Some(service.map_err(|source| StartError::Port { port, source })?)
-            }
-            None => None,
-        };
         let shared = Shared {
             engine: Arc::clone(&engine),
             windows: Arc::new(Windows::new(Arc::clone(&engine))),
@@ -201,7 +187,6 @@ impl Server {
             engine,
             https: section.https.clone().map(|name| (name, data.into(), https)),
             section,
-            fohmixer,
             surfaces,
             hall,
         })
@@ -259,32 +244,12 @@ impl Server {
         let service = self
             .router
             .into_make_service_with_connect_info::<SocketAddr>();
-        let (ending, mut ended) = watch::channel(());
-        let ended = async move {
-            // It is over also when nobody says so any more.
-            let _ = ended.changed().await;
-        };
-        let mut fohmixer = self.fohmixer.map(|it| tokio::spawn(it.run(ended)));
         let served = tokio::select! {
             served = async { axum::serve(listener, service).await } => served,
-            failed = until_it_fails(fohmixer.as_mut()) => failed,
             () = end => Ok(()),
         };
-        drop(ending);
-        if let Some(fohmixer) = fohmixer.filter(|it| !it.is_finished()) {
-            // It says goodbye, which takes a moment at most.
-            let _ = fohmixer.await;
-        }
         engine.abort();
         served
-    }
-}
-
-/// Waits for the end of what stands in for Live; for ever when there is none.
-async fn until_it_fails(it: Option<&mut JoinHandle<std::io::Result<()>>>) -> std::io::Result<()> {
-    match it {
-        Some(it) => it.await?,
-        None => std::future::pending().await,
     }
 }
 

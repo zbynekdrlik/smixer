@@ -52,7 +52,7 @@ async function hear(page: Page, change: (said: Record<string, any>) => void) {
 
 test('the page begins with the desk that a service is run from @phone', async ({ page }) => {
   await enter(page);
-  // The tracks of fohmixer's page in their order, in their groups.
+  // Those the site file names, in its order, in their groups.
   const names = page.getByTestId('strip').getByRole('button', { name: /^Mute / });
   await expect(names).toHaveText(['HAND 1', 'HAND 2', 'MODERATOR', 'HAND MICS', 'BAND', 'BAND 2', 'CG']);
   await expect(strip(page, 'HAND 1').getByTestId('loud')).toHaveText(/^\u2212\d+\.\dLUFS$/);
@@ -181,7 +181,7 @@ test('a muted sound that is there calls, and one out of use is folded away @phon
 
 test('a strip that is kept silent says why, and is heard again by itself @phone', async ({ page, baseURL }) => {
   const other = new URL(baseURL!);
-  other.port = String(Number(other.port) + 5);
+  other.port = String(Number(other.port) + 3);
   const say = (active: string) => page.request.get(new URL(`/say/${active}`, other).href);
   const heard = async () => (await (await page.request.get('/api/status')).json()).heard;
   await enter(page);
@@ -363,7 +363,7 @@ test('a stream far from its aim is told, and the aim goes with the hall @phone',
 test('speech is held by itself, and that can be switched off and taken back @phone', async ({ page, baseURL }) => {
   test.setTimeout(180_000);
   const hub = new URL(baseURL!);
-  hub.port = String(Number(hub.port) + 4);
+  hub.port = String(Number(hub.port) + 2);
   const say = (kind: string) => page.request.get(`${hub.origin}/say/${kind}`);
   await enter(page);
   const key = page.getByRole('button', { name: /^HOLD SPEECH/ });

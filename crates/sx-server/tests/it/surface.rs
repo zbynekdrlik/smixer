@@ -32,15 +32,10 @@ struct Rig {
     runtime: Runtime,
 }
 
-fn start(engine: Engine, more: &str) -> Server {
-    // A line of `[server]` comes before any other section.
-    Server::start(engine.port, &format!("surface_key_file = \"key\"\n{more}"))
-}
-
 impl Rig {
-    fn start(more: &str) -> Self {
+    fn start() -> Self {
         let engine = Engine::start(0);
-        let server = start(engine.clone(), more);
+        let server = Server::start(engine.port, "surface_key_file = \"key\"\n");
         let runtime = Runtime::new().unwrap();
         let (surface, live) = surface(&runtime, &server, GOOD);
         let rig = Self {
@@ -136,8 +131,7 @@ fn voice(change: impl FnOnce(&mut StripState)) -> impl FnOnce(&mut crate::engine
 
 #[test]
 fn a_surface_sees_the_mixer() {
-    let track = "[fohmixer]\nport = 0\n[[fohmixer.track]]\nstrip = \"voice\"\nname = \"Hand\"\n";
-    let rig = Rig::start(track);
+    let rig = Rig::start();
     let state = rig.until(|_| true);
     assert_eq!(state.mixer.name, "smixer");
     assert_eq!(state.mixer.version, env!("CARGO_PKG_VERSION"));
@@ -152,12 +146,6 @@ fn a_surface_sees_the_mixer() {
     assert_eq!(strips, all);
     assert_eq!(state.strips[0].into, [SPEECH]);
     assert_eq!(state.strips[1].into, ["stream"]);
-    // So fohmixer's pages find what they had: the bus is the first track.
-    assert_eq!(state.strips[0].replaces, ["tracks 2", "tracks[name=Hand]"]);
-    assert_eq!(
-        state.strips[1].replaces,
-        ["tracks 1", "tracks[name=Speech]"]
-    );
     let open = &state.at[VOICE];
     assert_eq!(open.fader, Some(Value::is(Level::Db(0.0))));
     assert_eq!(open.mute, Some(Value::is(false)));
@@ -168,7 +156,7 @@ fn a_surface_sees_the_mixer() {
 
 #[test]
 fn a_fader_goes_there_and_back() {
-    let rig = Rig::start("");
+    let rig = Rig::start();
     let muted = (SPEECH, What::Mute(true));
     rig.set(&[(VOICE, db(-6.5)), muted, (VOICE, What::Pan(-0.5))])
         .unwrap();
@@ -208,7 +196,7 @@ fn a_fader_goes_there_and_back() {
 
 #[test]
 fn what_cannot_be_is_refused() {
-    let rig = Rig::start("");
+    let rig = Rig::start();
     let code = |writes: &[(&str, What)]| match rig.set(writes) {
         Err(NotDone::Refused(why)) => why.code,
         other => panic!("{other:?}"),
@@ -253,7 +241,7 @@ fn what_cannot_be_is_refused() {
 
 #[test]
 fn a_fader_goes_to_a_level_in_its_time() {
-    let rig = Rig::start("");
+    let rig = Rig::start();
     rig.ramp(Level::Db(-12.0), 300);
     let end = |end| move |now: &Now| now.ramp.as_ref().is_some_and(|ramp| ramp.end == end);
     let there = rig.at(VOICE, end(Some(End::Reached)));
@@ -285,7 +273,7 @@ fn a_fader_goes_to_a_level_in_its_time() {
 /// nobody expects.
 #[test]
 fn what_nobody_waits_for_is_not_done() {
-    let rig = Rig::start("");
+    let rig = Rig::start();
     rig.engine.change(|now| now.deaf = true);
     let none = |muted| {
         until("it is asked for in vain", || {
@@ -312,7 +300,7 @@ fn what_nobody_waits_for_is_not_done() {
 
 #[test]
 fn a_surface_sees_the_levels() {
-    let mut rig = Rig::start("");
+    let mut rig = Rig::start();
     let sound = |peak, before, short_term| SoundValues {
         peak,
         before,
@@ -371,7 +359,7 @@ fn a_surface_sees_the_levels() {
 
 #[test]
 fn without_an_engine_it_says_so() {
-    let rig = Rig::start("");
+    let rig = Rig::start();
     let list = rig.until(|_| true).mixer.set_up.version;
     rig.ramp(Level::Down, 60_000);
     // One that nobody here understands is none.

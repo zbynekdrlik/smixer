@@ -47,7 +47,6 @@ wstack-listen.workspace = true
 astack-testplug.workspace = true
 dstack.workspace = true
 dstack-audio-io.workspace = true
-fohmixer-proto.workspace = true
 socket2 = "0.6"
 tempfile = "3"
 tracing-subscriber = "0.3"

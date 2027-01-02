@@ -38,9 +38,9 @@ export default defineConfig({
     { name: 'tablet', use: { ...devices['Galaxy Tab S9 landscape'] }, grep: tests('.*@finger') },
   ],
   webServer: {
-    // Two are for fohmixer: with them it knows its tracks. Then the hall's, and
-    // that of another computer that a strip goes by.
-    command: `${BUILD} && ${RUN} ${[0, 1, 2, 3, 4, 5].map((nth) => PORT + nth).join(' ')}`,
+    // The page's, the engine's, the hall's, and that of another computer that a
+    // strip goes by.
+    command: `${BUILD} && ${RUN} ${[0, 1, 2, 3].map((nth) => PORT + nth).join(' ')}`,
     // What cargo runs has it from .cargo/config.toml: no Dante device of a test
     // shows up in the network.
     env: { DSTACK_TEST_LOOPBACK: '1', ASTACK_TESTPLUG_WINDOW: '1' },

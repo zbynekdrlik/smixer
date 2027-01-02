@@ -1,5 +1,5 @@
-//! What the server reads of the site file: the sections `[server]`,
-//! `[fohmixer]` and `[hall]`.
+//! What the server reads of the site file: the sections `[server]` and
+//! `[hall]`.
 
 use std::path::{Path, PathBuf};
 
@@ -8,7 +8,7 @@ use serde::Deserialize;
 use sx_proto::Fader;
 use wstack_mixer::serve::Keys;
 
-use crate::{hall, https, live};
+use crate::{hall, https};
 
 /// What the server is told by the site file.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -71,8 +71,6 @@ pub enum SectionError {
     Twice(Fader),
     #[error("[server.https]: {0:?} is no public name")]
     Name(String),
-    #[error("[fohmixer]: {0}")]
-    Fohmixer(#[from] live::SiteError),
     #[error("[hall.rider]: {0}")]
     Rider(#[from] astack_core::SettingError),
 }
@@ -81,8 +79,6 @@ pub enum SectionError {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Site {
     pub server: Section,
-    /// Without it nothing is there for fohmixer.
-    pub fohmixer: Option<live::Section>,
     /// Without it nobody knows what goes on in the hall.
     pub hall: Option<hall::Section>,
 }
@@ -90,7 +86,6 @@ pub struct Site {
 #[derive(Deserialize)]
 struct File {
     server: Option<Section>,
-    fohmixer: Option<live::Section>,
     hall: Option<hall::Section>,
 }
 
@@ -106,11 +101,7 @@ impl Site {
             path: path.to_path_buf(),
             source,
         })?;
-        let File {
-            server,
-            fohmixer,
-            mut hall,
-        } = toml::from_str(&text)?;
+        let File { server, mut hall } = toml::from_str(&text)?;
         let mut server = match server {
             Some(section) => section,
             None => toml::from_str("")?,
@@ -132,14 +123,7 @@ impl Site {
         if let Some(section) = &hall {
             Rider::new(&section.rider)?;
         }
-        if let Some(section) = &fohmixer {
-            section.check()?;
-        }
-        Ok(Self {
-            server,
-            fohmixer,
-            hall,
-        })
+        Ok(Self { server, hall })
     }
 }
 
@@ -199,16 +183,6 @@ mod tests {
         assert_eq!(usual.token().unwrap(), None);
         let said = read("[server]\nport = 80\ntoken_file = \"token\"").unwrap();
         assert_eq!(said.port, 80);
-    }
-
-    #[test]
-    fn fohmixer_is_there_when_the_file_says_so() {
-        assert_eq!(site("[server]\nport = 80").unwrap().fohmixer, None);
-        let said = site("[fohmixer]\nport = 39104").unwrap();
-        assert_eq!(said.fohmixer.unwrap().port, 39104);
-        let track = "[[fohmixer.track]]\nstrip = \"a\"\nname = \"A\"\n";
-        let error = site(&format!("[fohmixer]\nport = 1\n{track}{track}")).unwrap_err();
-        assert!(error.to_string().starts_with("[fohmixer]: two"), "{error}");
     }
 
     #[test]
