@@ -298,9 +298,9 @@ rack = ["chrt", "--idle", "0", "wine/bin/wine", "windows/smixer-engine.exe"]
 
 `chrt --idle 0` lets the plug-ins compute whenever the sound does not want the
 processor, and the sound never waits for them. Without it 50 blocks a minute came
-late on the stream's computer, with it one in two minutes. The plug-ins then wait
-for everything else on their processors too, so the processors have to be smixer's
-alone, with room to spare (`CPUAffinity` of the service).
+late on the stream's computer, with it one. The plug-ins then wait for everything else
+on their processors too, so the processors have to be smixer's alone, with room to
+spare (`CPUAffinity` of the service).
 
 Three services run then as the user `smixer`: `smixer-engine`, `smixer-server`, and
 `smixer-display`, a display of X in memory for the plug-ins' windows. It is smixer's
