@@ -779,7 +779,7 @@ impl Watch {
                     Event::Started { .. } | Event::LatencyChanged { .. } => {
                         tracing::info!(chain = ?self.id, place = side.place, "{event}");
                     }
-                    Event::Missed { .. } => {
+                    Event::Missed { .. } | Event::NotSet { .. } => {
                         tracing::warn!(chain = ?self.id, place = side.place, "{event}");
                     }
                     Event::Failed { how, .. } => {
